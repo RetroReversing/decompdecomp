@@ -749,7 +749,7 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
         "last_diff": ("A page of rows from your last compile diff; start is zero-based and limit is at most 200. "
                       "Costs no compile.", s(function=st("function", True), context=it("equal rows around each difference"), start=it("zero-based row"), limit=it("up to 200 rows"))),
         "release_function": ("Give up a function once compile_and_diff says to move "
-                             "on (before that it answers once with what to try; call again to release anyway). A "
+                             "on (before that it answers once with what to try; call it again once you've compiled it, to release anyway). A "
                              "release with no compile since you claimed it is pushed back: compile first, pass move_on "
                              "with your reasons, or end your session.",
                              s(claim_token=st("Always pass the current claim token from the claim, continuation state or get_candidate on the first release and retries; stale tokens cannot release a newer claim"), function=st("function", True), notes=st("Optional findings: remaining assembly difference, tried approach and judged result (including failures), and one untested Next step: if available. Required for move_on and not_c."),
