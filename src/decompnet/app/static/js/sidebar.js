@@ -45,20 +45,27 @@ function colourOf(slug) {
   }
   return navColours.map.get(slug) ?? 0;
 }
-/* Past NAV_FILTER_FROM projects a filter box shows above the list; the list is only rebuilt when its HTML changed
-   (with hundreds of projects a rebuild every 5 s cost the page more than the ask). */
-const NAV_FILTER_FROM = 12;
+/* With hundreds of projects a rebuild every 5 s cost the page more than the ask. */
+const navTitleOrder = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 let navDrawn = "";
 function navShown() {
-  const words = ($("navFilter")?.value || "").trim().toLowerCase();
-  if (!words || S.projects.length < NAV_FILTER_FROM) return S.projects;
-  return S.projects.filter((p) => `${p.title} ${p.slug} ${p.platform_short || ""} ${p.platform_name || ""}`.toLowerCase().includes(words));
+  const words = String($("navFilter").value).trim().toLowerCase();
+  const shown = words
+    ? S.projects.filter((p) => `${p.title} ${p.slug} ${p.platform_short || ""} ${p.platform_name || ""}`.toLowerCase().includes(words))
+    : [...S.projects];
+  const order = $("navSort").value;
+  if (order === "oldest") return shown.reverse();
+  if (order === "newest") return shown;
+  const direction = order === "za" ? -1 : 1;
+  return shown.sort((a, b) => direction * navTitleOrder.compare(a.title, b.title));
 }
 function renderNav() {
-  const box = $("navProjects"), filter = $("navFilter");
-  if (filter) filter.hidden = S.projects.length < NAV_FILTER_FROM;
-  if (!S.projects.length) { navDrawn = ""; box.innerHTML = `<p class="nav-empty">None yet: drop in a game.</p>`; return; }
-  const shown = navShown();
+  const box = $("navProjects"), count = $("navCount");
+  const shown = navShown(), total = S.projects.length;
+  $("navControls").hidden = !total;
+  const label = shown.length === total ? ` (${total})` : ` (${shown.length} of ${total})`;
+  if (count.textContent !== label) count.textContent = label;
+  if (!total) { navDrawn = ""; box.innerHTML = `<p class="nav-empty">None yet: drop in a game.</p>`; return; }
   const html = !shown.length ? `<p class="nav-empty">No project matches.</p>` : shown.map((project) => {
     const selected = project.variants?.find(v => v.project === S.slug);
     const p = selected ? {...project, ...selected.summary, slug:project.slug, title:project.title, working:project.working} : project;
@@ -81,7 +88,8 @@ function renderNav() {
   if (html !== navDrawn) { box.innerHTML = navDrawn = html; setWidths(box); }
   markNav();
 }
-$("navFilter")?.addEventListener("input", renderNav);
+$("navFilter").addEventListener("input", renderNav);
+$("navSort").addEventListener("change", renderNav);
 /* The list every NAV_MS (not while the window is hidden), less often after errors or slow answers. */
 const NAV_MS = 5000, NAV_MAX_MS = 30000;
 let navDelay = NAV_MS;
