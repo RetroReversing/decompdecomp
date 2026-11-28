@@ -50,14 +50,24 @@ const navTitleOrder = new Intl.Collator(undefined, { sensitivity: "base", numeri
 let navDrawn = "";
 function navShown() {
   const words = String($("navFilter").value).trim().toLowerCase();
-  const shown = words
+  const projects = words
     ? S.projects.filter((p) => `${p.title} ${p.slug} ${p.platform_short || ""} ${p.platform_name || ""}`.toLowerCase().includes(words))
-    : [...S.projects];
+    : S.projects;
+  const shown = projects.map((project) => {
+    const selected = project.variants?.find(v => v.project === S.slug);
+    const p = selected ? {...project, ...selected.summary, slug:project.slug, title:project.title, working:project.working} : project;
+    return {p, pct: codePct(p), showPct: !p.missing && !p.broken && !(p.kind === "fork" && !p.ready)};
+  });
   const order = $("navSort").value;
   if (order === "oldest") return shown.reverse();
   if (order === "newest") return shown;
-  const direction = order === "za" ? -1 : 1;
-  return shown.sort((a, b) => direction * navTitleOrder.compare(a.title, b.title));
+  const byTitle = (a, b) => navTitleOrder.compare(a.p.title, b.p.title);
+  if (order === "progress-desc" || order === "progress-asc") {
+    const direction = order === "progress-desc" ? -1 : 1;
+    return shown.sort((a, b) => Number(b.showPct) - Number(a.showPct)
+      || (a.showPct ? direction * (a.pct - b.pct) : 0) || byTitle(a, b));
+  }
+  return shown.sort(order === "za" ? (a, b) => byTitle(b, a) : byTitle);
 }
 function renderNav() {
   const box = $("navProjects"), count = $("navCount");
@@ -66,10 +76,7 @@ function renderNav() {
   const label = shown.length === total ? ` (${total})` : ` (${shown.length} of ${total})`;
   if (count.textContent !== label) count.textContent = label;
   if (!total) { navDrawn = ""; box.innerHTML = `<p class="nav-empty">None yet: drop in a game.</p>`; return; }
-  const html = !shown.length ? `<p class="nav-empty">No project matches.</p>` : shown.map((project) => {
-    const selected = project.variants?.find(v => v.project === S.slug);
-    const p = selected ? {...project, ...selected.summary, slug:project.slug, title:project.title, working:project.working} : project;
-    const pct = codePct(p);
+  const html = !shown.length ? `<p class="nav-empty">No project matches.</p>` : shown.map(({p, pct, showPct}) => {
     const short = p.platform_short || p.platform_name || "?";
     const deep = p.deep_permuter ? `<span class="np-deep" title="Deep permuter running">deep</span>` : "";
     const state = p.working ? `<span class="dot on" title="${p.working} agent${p.working === 1 ? "" : "s"} working"></span>`
@@ -82,7 +89,7 @@ function renderNav() {
       <span class="np-meta"><span>can't be opened: hover for why</span></span></a>`;
     return `<a class="nav-proj" href="#/p/${esc(p.slug)}" data-slug="${esc(p.slug)}" title="${esc(p.progress_error || p.title)}">
       <span class="np-top"><span class="swatch pc-${colourOf(p.slug)}" aria-hidden="true"></span><span class="np-name">${esc(p.title)}</span>${state}${deep}${p.room ? `<span class="np-room" title="${p.room === "host" ? "you share this project" : "in a team room"}">●●</span>` : ""}</span>
-      <span class="np-meta"><span>${p.progress_error ? "progress needs attention" : esc(short)}</span><span class="grow"></span><span>${p.kind === "fork" && !p.ready ? "set up" : pctNum(pct) + "%"}</span></span>
+      <span class="np-meta"><span>${p.progress_error ? "progress needs attention" : esc(short)}</span><span class="grow"></span><span>${showPct ? pctNum(pct) + "%" : "set up"}</span></span>
       <span class="np-bar"><i data-w="${pct.toFixed(2)}"></i></span></a>`;
   }).join("");
   if (html !== navDrawn) { box.innerHTML = navDrawn = html; setWidths(box); }

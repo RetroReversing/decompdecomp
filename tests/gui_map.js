@@ -209,6 +209,26 @@ const reset = () => { drawn.base.length = 0; drawn.map.length = 0; };
   navEvents.change();
   assert.deepEqual(slugs(), ["g0", "g1"]);
 
+  const variants = [{ project: "active-release", summary: { matched_bytes: 9 } }];
+  answers["/api/projects"] = () => [
+    {...many[0], variants},
+    {...many[1], matched_bytes: 5},
+    {...many[2], kind: "fork", ready: false},
+  ];
+  vm.runInContext('S.slug = "active-release"', ctx);
+  await ctx.loadNav();
+  sortBox.value = "progress-desc";
+  navEvents.change();
+  assert.deepEqual(slugs(), ["g0", "g1", "g2"]);
+  assert.match(navHtml, /90\.0%/);
+  sortBox.value = "progress-asc";
+  navEvents.change();
+  assert.deepEqual(slugs(), ["g1", "g0", "g2"]);
+  filterBox.value = "game 1";
+  navEvents.input();
+  assert.deepEqual(slugs(), ["g1"]);
+  assert.equal(count.textContent, " (1 of 3)");
+
   // the stats: one ask at a time
   asked.length = 0;
   hold = "/api/stats";
