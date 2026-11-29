@@ -43,7 +43,7 @@ def default_layout() -> dict:
     """Thumbs on either side of a 4:3 picture: the stick and Z on the left, A, B and the C buttons on the right."""
     b = BUTTONS
     return {"version": 1, "enabled": True, "hide_with_gamepad": True, "controls": [
-        _control("stick", "Stick", 0.11, 0.70, 0.36, 0.36, shape="stick", color="#888888"),
+        _control("stick", "", 0.11, 0.70, 0.36, 0.36, shape="stick", color="#888888"),
         _control("button", "Z", 0.07, 0.36, 0.16, 0.16, b["Z"], "rounded", "#777777"),
         _control("button", "L", 0.07, 0.12, 0.18, 0.11, b["L"], "rounded", "#777777"),
         _control("button", "R", 0.93, 0.12, 0.18, 0.11, b["R"], "rounded", "#777777"),
