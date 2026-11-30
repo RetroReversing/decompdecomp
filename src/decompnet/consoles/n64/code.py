@@ -1656,6 +1656,7 @@ def finish_import(result, workdir, rom_name, console, *, symbols=None, log=print
                 if represented:
                     log(f'{len(represented)} staged candidates are already represented by final function bodies.')
                 if deferred:
+                    log(f'{len(deferred)} recovered code candidates still need boundary review.')
                     note_recovery(result, deferred)
             return result
         log(f'Import found {len(bodies)} more verified code bodies; checking the updated split.')
@@ -1691,8 +1692,8 @@ def finish_import(result, workdir, rom_name, console, *, symbols=None, log=print
             note_recovery(restored, deferred | set(bodies), lost=len(lost))
             return restored
         if missed:
-            log(f'Left {len(missed)} staged bod{"y" if len(missed) == 1 else "ies"} for boundary review '
-                'after the final split combined or changed them.')
+            log(f'Checking {len(missed)} staged bod{"y" if len(missed) == 1 else "ies"} after the final split '
+                'combined or changed them.')
         previous_memory = getattr(result, 'runtime_memory', None)
         evidence = runtime_memory.merge_observations(image, captures, set(bodies) & retained, previous_memory)
         updated.runtime_memory = evidence if evidence['contexts'] else previous_memory
