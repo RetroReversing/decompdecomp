@@ -5,6 +5,7 @@
   aliases for its modules. The console gives it the MIPS code reader its audio and fonts use (`asset_regions`).
 - rom.py: the ROM file: its byte order (.z64, .v64, .n64), header and a first guess at the compiler.
 - code.py: code splat's own look misses: segments the game loads later, and code kept compressed in the ROM.
+- indexed_dma_directory.py: ROM bank bounds and destinations established by an indexed transfer loader.
 - paged_rnc_code.py: separately scoped paged code banks corroborated by their linked calls.
 - uso.py / uso_match.py: bounded USO text and relocations, matching and cartridge reconstruction.
 - loader_code.py: full-bank closed-body recovery with CPU call, callback and adjacency evidence.
@@ -22,6 +23,7 @@
 - runtime_ring.py: a source-backed ring-buffer program identified by its loader and runtime bytes.
 - runtime_textures.py: bounded emulator snapshots for texture loads whose pixels match the cartridge.
 - level_overlay_table.py: shared-slot level banks and adjacent helpers verified from loader instructions.
+- scene_directory.py: indexed code, data and BSS banks verified against their resident loader.
 - named_map_overlays.py: named shared-slot banks bounded by resident directory records.
 - inferred_overlays.py: overlapping code-bank mappings supported by independently called local entries.
 - reloc_fragments.py: text and linked addresses from consecutive relocation-section fragments.
@@ -568,6 +570,15 @@ class Nintendo64(Console):
 
         if not emulator.installed() or not image_path.is_file() or image_path.read_bytes() != image:
             return {'observations': [], 'complete': False}
+        if image_path.stem.endswith('.runtime-decoded'):
+            from ...rom import split
+            from .runtime_byte_cipher import observation_image
+
+            configs = list(image_path.parent.glob('*.yaml'))
+            image_path = observation_image(image_path, image, split.code_ranges(configs[0])) if len(configs) == 1 else None
+            if image_path is None:
+                log('Skipped runtime observations: the original cartridge is missing or does not match the analysis image.')
+                return {'observations': [], 'complete': False}
         return runtime_indirect.observe(image_path, image, functions, log)
 
     def preserve_reimport_entries(self, net, project, result, image, rows, log=print):

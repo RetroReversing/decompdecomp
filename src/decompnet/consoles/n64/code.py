@@ -723,6 +723,12 @@ def add_segments(config: Path, workdir: Path, image: str, log=print, *, skip_rep
     found = find_segments(rom, taken, tuple(s.rom_end for s in known), log=log,
                           declared=tuple((s.rom_start, s.rom_end, s.vram) for s in known),source_ranges=sources) if taken else []
     if sources:found=_within_sources(found,sources)
+    if not packed and taken:
+        from . import scene_directory
+
+        if (banks := scene_directory.read(original_rom, taken, check=getattr(log, 'check_cancel', lambda: None))) and scene_directory.add(
+                config, original_rom, found, banks, log):
+            return original
     if not packed and taken and (banks := copied_overlays.read(original_rom, taken)):
         copied_overlays.add(config, original_rom, found, banks, log)
         return original
@@ -801,13 +807,38 @@ def add_segments(config: Path, workdir: Path, image: str, log=print, *, skip_rep
     overlaps = [item for item in loaded.get('overlap_segments', ())
                 if not any(a < item[1] and item[0] < b for a,b,_ in (*taken, *found))]
     found = sorted(found + overlaps)
-    found, runtime = inferred_overlays.runtime_mappings(rom, found, loaded.get('moved_ranges', ()), taken)
+    mappings = list(loaded.get('moved_ranges', ()))
+    if not packed and loaded.get('snapshots'):
+        from . import indexed_overlay_directory
+
+        mappings.extend(indexed_overlay_directory.observed_ranges(
+            rom, loaded['snapshots'], check=getattr(log, 'check_cancel', lambda: None)))
+    declared_ranges = []
+    if not packed:
+        from . import indexed_dma_directory
+
+        mapped = [(s.rom_start, s.rom_end, s.vram) for s in known]
+        declared = indexed_dma_directory.read(rom, taken, mapped=mapped, check=getattr(log, 'check_cancel', lambda: None))
+        declared_ranges = [(bank.start, bank.end, bank.vram) for bank in declared]
+        mappings.extend(declared_ranges)
+    found, runtime = inferred_overlays.runtime_mappings(rom, found, mappings, taken, declared=declared_ranges)
+    entries = indexed_dma_directory.entry_bodies(rom, declared, found, taken,
+                                                check=getattr(log, 'check_cancel', lambda: None)) if not packed else []
+    if entries:
+        found = sorted(found + entries)
+        log(f'Recovered {len(entries)} closed functions named by loader headers.')
+    headers = indexed_dma_directory.data_headers(rom, declared, found, taken,
+                                                  check=getattr(log, 'check_cancel', lambda: None)) if not packed else []
+    if headers:
+        found = [part for part in found if part not in headers]
+        log(f'Kept {len(headers)} proven loader pointer headers as raw data.')
     found = inferred_overlays.extend_adjacent_frame(rom, found)
     found = inferred_overlays.extend_tail_wrapper(rom, found, taken)
     found, banks = inferred_overlays.split_concatenated(rom, found, getattr(log, 'check_cancel', lambda: None),
                                                        taken=taken)
     found, scoped = inferred_overlays.recover(rom, found, taken, getattr(log, 'check_cancel', lambda: None),
-                                             changed=runtime | banks | {start for start,_,_ in overlaps})
+                                             changed=runtime | banks | {start for start,_,_ in overlaps}
+                                             | {start for start,_,_ in entries})
     # Corrected addresses can expose a called prologue whose frame lies beyond
     # the scanner's original alignment tail.
     from .code_tails import bridge_called_frame, bridge_observed_delay_cut
@@ -957,6 +988,14 @@ def add_segments(config: Path, workdir: Path, image: str, log=print, *, skip_rep
         else:
             config.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding='utf-8')
             log('Recovered overlapping code-bank addresses from their independent internal calls.')
+    if not packed and loaded.get('snapshots'):
+        from . import indexed_overlay_directory
+
+        current = yaml.safe_load(config.read_text(encoding='utf-8'))
+        staged, count, unverified = indexed_overlay_directory.stage(current, rom, loaded['snapshots'], log)
+        if count:
+            config.write_text(yaml.safe_dump(staged, sort_keys=False), encoding='utf-8')
+            indexed_overlay_directory.coverage_note(workdir, unverified)
     kib = sum(en - st for st, en, _ in found) // 1024
     log(f"found {len(found)} more code segment{'s' if len(found) != 1 else ''} the game loads later ({kib} KiB)")
     if not packed and loaded.get('decoded_programs'):
@@ -1267,6 +1306,16 @@ def missed_functions(config: Path, rom: bytes, log=print, known_functions=(), *,
     moved_data = set()
     reviews = []
     if emulator.installed() and image.is_file() and image.read_bytes() == rom:
+        # The runtime loader would decode an already decoded analysis image a
+        # second time. Sample its verified original cartridge instead.
+        from .runtime_byte_cipher import observation_image
+
+        image = observation_image(image, rom, taken)
+        if image is None:
+            log('Skipped runtime observations: the original cartridge is missing or does not match the analysis image.')
+    else:
+        image = None
+    if emulator.installed() and image is not None and image.is_file():
         log('Running the game to check for directly called code missing from its mappings.')
         cancel = getattr(log, 'cancel_event', None)
         def inspect(dumps):
@@ -1408,6 +1457,10 @@ def missed_functions(config: Path, rom: bytes, log=print, known_functions=(), *,
         from . import runtime_staging
 
         log(f'Checking {len(candidates)} recovered bodies in a temporary split.')
+        # The preceding scan can report 100% long before this split finishes.
+        # Its duration is unknown until the proposed bodies have been checked.
+        progress = getattr(log, 'progress', lambda _value: None)
+        progress({'phase': f'Checking {len(candidates)} recovered bodies against existing functions'})
         with tempfile.TemporaryDirectory(prefix='decomp-overlay-config-') as tmp:
             staged = Path(tmp) / 'game.yaml'
             scopes = {e['rom_start']: e['scope'] for e in inherited + scoped}

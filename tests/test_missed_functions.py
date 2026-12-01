@@ -43,6 +43,35 @@ def splat_config():
         {"type": "bin", "start": 0x1028}, [0x2000]]}
 
 
+def test_runtime_search_observes_the_cartridge_for_decoded_analysis(tmp_path, monkeypatch):
+    from decompnet.consoles.n64 import code, emulator, loaded_code, runtime_byte_cipher
+
+    decoded = image()
+    cfg = splat_config()
+    cfg['options']['target_path'] = 'rom.runtime-decoded.z64'
+    config = tmp_path / 'game.yaml'
+    config.write_text(yaml.safe_dump(cfg))
+    (tmp_path / 'rom.runtime-decoded.z64').write_bytes(decoded)
+    cartridge = tmp_path / 'rom.z64'
+    cartridge.write_bytes(b'original')
+    monkeypatch.setattr(runtime_byte_cipher, 'verify_analysis', lambda original, analysis, ranges:
+                        original == b'original' and analysis == decoded)
+    monkeypatch.setattr(code, 'complete_gaps', lambda *a, **kw: [])
+    monkeypatch.setattr(emulator, 'installed', lambda: tmp_path)
+
+    class Observed(Exception):
+        pass
+
+    def observe(path, analysis, *args, **kwargs):
+        assert path == cartridge
+        assert analysis == decoded
+        raise Observed
+
+    monkeypatch.setattr(loaded_code, 'find', observe)
+    with pytest.raises(Observed):
+        missed_functions(config, decoded, log=lambda *_: None)
+
+
 def test_the_search_writes_what_it_finds_into_splats_config(tmp_path):
     config = tmp_path / "game.yaml"
     config.write_text(yaml.safe_dump(splat_config()))
@@ -1245,3 +1274,41 @@ def test_scoped_recovery_receives_later_runtime_snapshots(tmp_path, monkeypatch)
     monkeypatch.setattr(runtime_scoped, 'closure', lambda rom, segments, functions, samples, **kw: seen.extend(samples) or [])
     missed_functions(config, rom, known_functions=[(0x1000, 0x1010, 0x80001000)])
     assert seen == [later, additional]
+
+
+def test_staged_recovery_replaces_the_completed_scan_progress(tmp_path, monkeypatch):
+    from decompnet.consoles.n64 import runtime_staging
+
+    snapshots = []
+    class Log:
+        def __call__(self, _message):
+            pass
+
+        def progress(self, value):
+            snapshots.append(value)
+
+    def verify(*args, **kwargs):
+        assert snapshots[-1] == {'phase': 'Checking 1 recovered bodies against existing functions'}
+        return True
+
+    monkeypatch.setattr(runtime_staging, 'verify', verify)
+    config = tmp_path / 'game.yaml'
+    config.write_text(yaml.safe_dump(splat_config()))
+    assert missed_functions(config, image(), log=Log()) == [(0x1010, 0x1020, 0x80001010)]
+
+
+def test_executed_overlapping_candidate_keeps_existing_function(tmp_path, monkeypatch):
+    from decompnet.consoles.n64 import code, emulator
+
+    cfg = splat_config()
+    cfg['segments'] = [s for s in cfg['segments'] if not isinstance(s, dict) or s.get('start') != 0x1010]
+    config = tmp_path / 'game.yaml'
+    original = yaml.safe_dump(cfg)
+    config.write_text(original)
+    known = [(0x1000, 0x1010, 0x80001000), (0x1020, 0x1028, 0x80001020)]
+    body = (0x1008, 0x1020, 0x80001008)
+    monkeypatch.setattr(code, 'complete_gaps', lambda *a, **kw: [])
+    monkeypatch.setattr(code, '_bodies_inside_code', lambda *a, **kw: [])
+    monkeypatch.setattr(emulator, 'installed', lambda: None)
+    assert missed_functions(config, image(), log=lambda *_: None, known_functions=known, executed_bodies=[body]) == []
+    assert config.read_text() == original
