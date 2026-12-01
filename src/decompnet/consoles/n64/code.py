@@ -726,7 +726,7 @@ def add_segments(config: Path, workdir: Path, image: str, log=print, *, skip_rep
     if not packed and taken:
         from . import scene_directory
 
-        if (banks := scene_directory.read(original_rom, taken)) and scene_directory.add(
+        if (banks := scene_directory.read(original_rom, taken, check=getattr(log, 'check_cancel', lambda: None))) and scene_directory.add(
                 config, original_rom, found, banks, log):
             return original
     if not packed and taken and (banks := copied_overlays.read(original_rom, taken)):

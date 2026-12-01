@@ -146,3 +146,11 @@ def test_import_pipeline_uses_directory_before_runtime_heuristics(tmp_path, monk
     assert code.add_segments(config, tmp_path, 'rom.z64', lambda *_: None) == 'rom.z64'
     segments = yaml.safe_load(config.read_text())['segments']
     assert len([s for s in segments if isinstance(s, dict) and str(s.get('name', '')).startswith('scene_bank_')]) == 4
+
+
+def test_directory_search_honors_cancellation():
+    image, taken = _fixture()
+    def stop():
+        raise InterruptedError('cancelled')
+    with pytest.raises(InterruptedError, match='cancelled'):
+        scene_directory.read(image, taken, check=stop)

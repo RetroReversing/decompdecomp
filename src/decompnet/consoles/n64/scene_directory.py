@@ -8,13 +8,15 @@ from .copied_overlays import Bank
 _ROW = struct.Struct('>9I')
 
 
-def _directory(image, offset):
+def _directory(image, offset, check):
     """Bound every record; an incomplete directory cannot authorize mappings."""
     if offset < 0 or offset % 4:
         return []
     banks = []
     bases = {}
-    for at in range(offset, min(offset + 512*_ROW.size, len(image)-_ROW.size+1), _ROW.size):
+    for number, at in enumerate(range(offset, min(offset + 512*_ROW.size, len(image)-_ROW.size+1), _ROW.size)):
+        if not number % 16:
+            check()
         if image[at:at+4] == b'\x44\x20\x00\x00':
             ordered = sorted(banks, key=lambda bank: bank.start)
             if (len(ordered) >= 4 and max(bases.values(), default=0) >= 4
@@ -43,14 +45,21 @@ def _directory(image, offset):
     return []
 
 
-def read(image, taken):
+def read(image, taken, *, check=lambda: None):
     """Require an indexed nine-word loader, its copy arguments and the complete directory."""
     for start, end, vram in taken:
         if start < 0 or end > len(image) or start >= end or (start | end) % 4:
             continue
-        words = [word for word, in struct.iter_unpack('>I', image[start:end])]
-        for i in range(len(words)-23):
-            shift, add, scale = words[i:i+3]
+        for pos in range(start, end-23*4, 4):
+            if not pos % 4096:
+                check()
+            shift = struct.unpack_from('>I', image, pos)[0]
+            if shift >> 26 or (shift >> 21) & 31 or shift & 63 or (shift >> 6) & 31 != 3:
+                continue
+            count = min(33, (end-pos)//4)
+            words = struct.unpack_from(f'>{count}I', image, pos)
+            i = 0
+            shift, add, scale = words[:3]
             source, index = (shift >> 16) & 31, (shift >> 11) & 31
             if (not source or not index or shift != (source << 16 | index << 11 | 3 << 6)
                     or add != (index << 21 | source << 16 | index << 11 | 0x21)
@@ -78,7 +87,7 @@ def read(image, taken):
                             or not any(w == (start_reg << 21 | 4 << 11 | 0x21) for w in words[i+3:j])):
                         continue
                     offset = start+address-vram
-                    if banks := _directory(image, offset):
+                    if banks := _directory(image, offset, check):
                         return banks
     return []
 
