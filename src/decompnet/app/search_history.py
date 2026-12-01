@@ -129,6 +129,29 @@ def record_miss(store, fid, key, reason, value):
                             memo=(('reuse_trials', fid, key), value))
 
 
+def local_feedback(parent, rows, parent_focus, arch, best, score, output):
+    """Keep full diffs for improvements and misses with a new repair lead.
+
+    Scored candidates still expose their live rows to the current search. On
+    replay, the scoped score is enough to skip compiling a routine miss.
+    """
+    from . import permuter_focus, search_frontier
+
+    value = {'score': score, 'output': output}
+    if not rows:
+        return value
+    if (score < best
+            or permuter_focus.classify(rows) != parent_focus
+            or score <= best * 2 and search_frontier.structure_recovery(parent, rows, arch)
+            or score <= best * 4 and search_frontier.mask_recovery(parent, rows, arch)
+            or score <= best * 1.25 and (
+                not parent
+                or search_frontier.mismatch_positions(parent) - search_frontier.mismatch_positions(rows)
+                or search_frontier.structure(rows) < search_frontier.structure(parent))):
+        value['rows'] = rows
+    return value
+
+
 def feedback(value):
     if not isinstance(value,dict):return value
     packed=json.dumps(value,separators=(',',':'))
