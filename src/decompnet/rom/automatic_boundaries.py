@@ -1408,7 +1408,7 @@ def repair(functions, data, image, console, segments, *, symbols=(), log=print, 
     tables=[dict(rom_start=s.rom_start,rom_end=s.rom_end,vram=s.vram) for s in segments
             if 0<=s.rom_start<s.rom_end<=len(image) and not s.rom_start%4 and not s.rom_end%4]
     functions = recover_segment_switch_data(functions, data, image, order, tables,
-                                            explicit | pointers | transfer_targets, references, log)
+                                            explicit | pointers | transfer_targets, references, log, segments=segments)
     tables.extend(console.import_table_ranges(image,segments))
     functions, removed = split_address_tables_after_return(functions, data, image, order, console, owner,
                                                           segments, explicit | pointers | set(references))
@@ -2879,7 +2879,7 @@ def assembly_extent(image, start, end, vram, console, order, *, allow_cache=Fals
     return size if cache or console.asm_reason(body) else None
 
 
-def recover_segment_switch_data(functions, data, image, order, tables, protected, references, log):
+def recover_segment_switch_data(functions, data, image, order, tables, protected, references, log, *, segments=()):
     """Recover a segment prefix whose data precedes a proven switch table."""
     from ..arch.mips_indirect import jump_table
     from .split import DataSymbol
@@ -2906,11 +2906,15 @@ def recover_segment_switch_data(functions, data, image, order, tables, protected
         for consumer in functions:
             if not constant_prefix and not any(consumer.rom<=offset<consumer.rom+consumer.size for offset in offsets):
                 continue
+            owners = [segment for segment in segments
+                      if segment.rom_start <= consumer.rom < consumer.rom+consumer.size <= segment.rom_end
+                      and segment.vram-segment.rom_start == consumer.vram-consumer.rom]
+            consumer_tables = _tables_for_bank(tables, segments, owners[0]) if len(owners) == 1 else tables
             for line in consumer.lines:
                 if line.word==JR_RA or line.word&0xfc1fffff!=8:
                     continue
                 table = jump_table(image,consumer.rom,consumer.rom+consumer.size,consumer.vram,
-                                   line.rom,order,tables,allow_saved_base=True)
+                                   line.rom,order,consumer_tables,allow_saved_base=True)
                 if not table or table['state']!='validated':
                     continue
                 start = table['rom_offset']-fn.rom
