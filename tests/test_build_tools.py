@@ -52,7 +52,7 @@ def test_sync_updates_an_untouched_build_with_its_pinned_tools(repository, monke
     assert (root/'export_entry.py').read_text() == '# current\n'
     assert (root/'requirements.txt').read_text() == export.standalone_requirements()
     assert set(json.loads((root/'build.json').read_text())['tools']) == {
-        'binutils-mips', 'gcc-2.7.2-kmc', 'recipes', 'judge'}
+        'binutils-mips', 'gcc-2.7.2-kmc', 'recipes'}
     assert not build_tools.outdated(root) and text(root, 'status', '--porcelain') == ''
     # The sync recorded what it wrote, so the next version can replace that too.
     (folder/'export_entry.py').write_text('# newer\n')
@@ -111,7 +111,7 @@ def test_tools_follow_the_compilers_and_name_those_that_cannot_be_downloaded(tmp
     lines = []
     assert build_tools.refresh(tmp_path, lines.append)
     assert set(json.loads((tmp_path/'build.json').read_text())['tools']) == {
-        'binutils-mips', 'gcc-2.7.2-kmc', 'recipes', 'judge'}
+        'binutils-mips', 'gcc-2.7.2-kmc', 'recipes'}
     assert len(lines) == 1 and lines[0].endswith('need decompdecomp: gcc-4.4.0-n64')
     assert not build_tools.refresh(tmp_path)
 

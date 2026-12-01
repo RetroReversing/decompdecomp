@@ -1047,7 +1047,7 @@ def standalone_tools(build: dict) -> dict:
     names and the tools those run through (SN64's wibo and object converter), with their upstream archives and
     SHA-256 from toolchains.toml. A driver is one of decompdecomp's own standalone scripts: its source is recorded
     too. A compiler build.py can't run (a Linux-only runtime, a prelude) is left out: build.py then names it."""
-    from . import export_judge
+    from . import export_recipes
 
     names = {build["compiler"].get("toolchain")}
     names |= {r.get("toolchain") for r in build.get("compiler_ranges") or ()}
@@ -1068,11 +1068,9 @@ def standalone_tools(build: dict) -> dict:
             driver = Path(toolchains.__file__).parent / tc.driver
             tools[driver.name] = {"name": f"decompdecomp's {driver.name}", "parts": [],
                                   "files": {driver.name: driver.read_text(encoding="utf-8")}}
-    if any(part.get("build") in export_judge._RECIPES for tool in tools.values() for part in tool["parts"]):
-        tools[export_judge.RECIPES] = {"name": "decompdecomp's compiler recipes (AGPL-3.0)", "parts": [],
-                                       "files": export_judge.recipe_files()}
-    tools[export_judge.NAME] = {"name": "decompdecomp's judge (AGPL-3.0, https://github.com/RetroReversing/"
-                                        "decompdecomp)", "parts": [], "files": export_judge.files()}
+    if any(part.get("build") in export_recipes._RECIPES for tool in tools.values() for part in tool["parts"]):
+        tools[export_recipes.RECIPES] = {"name": "decompdecomp's compiler recipes (AGPL-3.0)", "parts": [],
+                                       "files": export_recipes.recipe_files()}
     return tools
 
 
@@ -1120,7 +1118,7 @@ BUILD_STEPS = """2. `python3 -m pip install -r requirements.txt` (Python 3.9 or 
    `~/.cache/decompdecomp-build` (`DECOMP_TOOLS` picks another folder). On macOS the MIPS binutils are built from
    their pinned source, as some compilers are on Apple Silicon: that needs Xcode's command line tools, and Intel
    programs run under Rosetta. Before it downloads proprietary software the build asks; `DECOMP_ACCEPT_LICENSES=1`
-   answers yes. `python3 build.py check NAME` works the same way."""
+   answers yes. Only `python3 build.py check NAME`, which uses its matcher, needs decompdecomp."""
 OLD_BUILD_STEP = ("2. `python3 build.py` (it uses decompdecomp's period compiler and assembler, "
                   "so decompdecomp must be installed).")
 

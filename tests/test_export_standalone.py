@@ -162,7 +162,7 @@ def test_compile_command_is_the_pinned_one(tmp_path, monkeypatch):
 def test_export_pins_its_tools_and_requirements():
     tools = standalone_tools({'compiler': {'toolchain': 'gcc-2.7.2-kmc'},
                               'compiler_ranges': [{'toolchain': 'gcc-2.6.3-psx'}], 'function_compilers': {}})
-    assert set(tools) == {'gcc-2.7.2-kmc', 'binutils-mips', 'recipes', 'judge'}  # (PS1's needs maspsx: not standalone)
+    assert set(tools) == {'gcc-2.7.2-kmc', 'binutils-mips', 'recipes'}  # (PS1's needs maspsx: not standalone)
     assert all(part['sha256'] and part['url'].startswith('https://') for t in tools.values() for part in t['parts'])
     requirements = standalone_requirements()
     assert 'pyelftools' in requirements and 'splat64[mips]' in requirements
@@ -215,7 +215,7 @@ def test_download_rejects_an_archive_that_is_not_the_pinned_one(tmp_path, monkey
 
 
 def test_what_the_build_does_not_record_still_names_decompdecomp(tmp_path, monkeypatch):
-    module = standalone(tmp_path, monkeypatch)  # (no judge, and a compiler no pin describes)
+    module = standalone(tmp_path, monkeypatch)  # (`check` is decompdecomp's; no pin describes this compiler)
     with pytest.raises(SystemExit, match='needs decompdecomp'):
         module.check('func_80001000')
     with pytest.raises(SystemExit, match='needs decompdecomp'):
@@ -274,44 +274,71 @@ def test_apple_silicon_builds_the_compilers_whose_intel_release_crashes(tmp_path
     assert builds('gcc-2.7.2-kmc') == [None, None]  # an older build.json: the Intel release, compiler and assembler
 
 
-def test_recorded_judge_and_recipes_are_decompdecomps_own_source():
+def test_only_the_driver_and_decompdecomps_own_recipes_are_recorded():
     import ast
 
-    from decompnet.rom import export_judge
+    from decompnet.rom import export_recipes
 
-    package = Path(toolchains.__file__).parent
-    judge = export_judge.files()
-    for name in export_judge._MODULES:
-        assert judge[f'decompnet/{name}'] == (package / name).read_text()
-    recipes = export_judge.recipe_files()['decompdecomp_recipes.py']
-    original = (package / 'toolchains.py').read_text()
-    for node in ast.parse(recipes).body:
+    recipes = export_recipes.recipe_files()['decompdecomp_recipes.py']
+    original = (Path(toolchains.__file__).parent / 'toolchains.py').read_text()
+    for node in ast.parse(recipes, feature_version=(3, 9)).body:
         if isinstance(node, ast.FunctionDef):
             assert ast.get_source_segment(recipes, node) in original
     assert 'class Toolchain:' not in recipes  # (a local named `binary` isn't toolchains.binary)
-    for text in (*judge.values(), recipes):
-        tree = ast.parse(text, feature_version=(3, 9))
-        # Python 3.9 parses `X | None` in an annotation but can't evaluate it
-        hints = [hint for node in ast.walk(tree) for hint in (getattr(node, 'annotation', None),
-                                                             getattr(node, 'returns', None)) if hint]
-        if any(isinstance(part, ast.BinOp) for hint in hints for part in ast.walk(hint)):
-            assert 'from __future__ import annotations' in text
+    assert 'from __future__ import annotations' in recipes
+    tools = standalone_tools({'compiler': {'toolchain': 'sn-n64-281'},
+                              'compiler_ranges': [{'toolchain': 'gcc-2.7.2-kmc'}]})
+    assert {name for name, tool in tools.items() if 'files' in tool} == {'sn64.py', 'recipes'}
 
 
-def test_recorded_judge_imports_without_decompdecomp(tmp_path):
-    import subprocess
+def test_cpp_names_match_elfobj(tmp_path, monkeypatch):
+    from decompnet.elfobj import unmangle
 
-    from decompnet.rom import export_judge
+    module = standalone(tmp_path, monkeypatch)
+    known = {'func_80001000', 'func_80002000', 'func_80003000', '_vt_4CPed'}.__contains__
+    obj = _mips_object(bytes(8), [('func_80001000__4CPedi', 0, 8, 0x12), ('_ZN4CPed13func_80002000Ei', 0, 0, 0x10, 0),
+                                  ('__0fECPedNfunc_80003000i', 0, 0, 0x10, 0), ('_vt$4CPed', 0, 0, 0x10, 0),
+                                  ('other__Fi', 0, 0, 0x10, 0)])
+    assert module.standalone_unmangle(obj, known) == unmangle(obj, known) != obj
 
-    for name, text in export_judge.files().items():
-        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / name).write_text(text)
-    script = ('import sys; sys.path.insert(0, sys.argv[1]); import decompnet; '
-              'assert decompnet.__file__.startswith(sys.argv[1]); '
-              'from decompnet.rom import match, split, export, symbols; from decompnet.elfobj import unmangle; '
-              'from decompnet.arch import mips_indirect; from decompnet.consoles import get; '
-              'assert not any(m.startswith(("decomprepair", "capstone")) for m in sys.modules)')
-    subprocess.run([sys.executable, '-c', script, str(tmp_path)], check=True)
+
+def _entry_game():
+    """func_80001000 loads its own constant (HI16/LO16), calls a name and a library helper, and jumps to itself."""
+    words = [0x3C040000, 0x8C840008, 0x0C000000, 0x0C000000, 0x08000000, 0x00000000]
+    obj = _mips_object(b''.join(w.to_bytes(4, 'big') for w in words),
+                       [('func_80001000', 0, 24, 0x12), ('pool', 0, 0, 0x03, 2), ('named', 0, 0, 0x10, 0),
+                        ('__helper', 0, 0, 0x10, 0)],
+                       [(0, 2, 5), (4, 2, 6), (8, 3, 4), (12, 4, 4), (16, 1, 4)])
+    build = {'platform': 'n64', 'big_endian': True, 'compiler': {}, 'symbols': {'named': 0x80005000},
+             'functions': [{'name': 'func_80001000', 'vram': 0x80001000}]}
+    links = {'span': [1, 0, 24], 'own': [[2, 8, 0x8003F000]], 'calls': {'__helper': 0x80006000}}
+    linked = [0x3C048004, 0x8C84F000, 0x0C001400, 0x0C001800, 0x08000400, 0x00000000]
+    return obj, build, links, b''.join(w.to_bytes(4, 'big') for w in linked)
+
+
+def test_matching_only_entry_links_from_its_record(tmp_path, monkeypatch):
+    obj, build, links, expected = _entry_game()
+    module = standalone(tmp_path, monkeypatch, build)
+    fn = module.B['functions'][0]
+    assert module.link_entry(fn, obj, links) == expected
+    module.B['symbols']['named'] += 4  # ordinary names aren't recorded: calling something else changes the image
+    module._NAMES.clear()
+    assert module.link_entry(fn, obj, links) != expected
+    with pytest.raises(ValueError, match='own data'):
+        module.link_entry(fn, obj, {**links, 'own': []})
+
+
+def test_links_are_recorded_only_when_they_give_the_judged_code(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    obj, build, links, expected = _entry_game()
+    module = standalone(tmp_path, monkeypatch, build)
+    fn = module.B['functions'][0]
+    target = SimpleNamespace(relocs=[(0, 5, 0x8003F000), (4, 6, 0x8003F000)])
+    linked = SimpleNamespace(placements={}, inferred_library_calls=links['calls'], linked_code=expected)
+    assert module.entry_links(fn, obj, linked, target) == links
+    linked.linked_code = expected[:-4] + b'\x24\x02\x00\x01'
+    assert module.entry_links(fn, obj, linked, target) is None
 
 
 def test_recorded_files_stay_inside_their_folder(tmp_path, monkeypatch):
