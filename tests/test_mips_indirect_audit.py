@@ -45,6 +45,11 @@ def test_switch_table_accepts_only_a_nop_between_load_and_jump(order):
     result = jump_table(image, 0x1000, 0x1040, 0x80001000, 0x1020, order, ranges)
     assert result['state'] == 'validated' and result['entry_count'] == 2
     assert extent(image, 0x1000, 0x1040, 0x80001000, order, table_ranges=ranges)['flow_closed']
+    # A later case jumping into the padding bypasses the validated guard/load.
+    image[0x1030:0x1034] = (0x1000fffa).to_bytes(4, order)
+    result = jump_table(image, 0x1000, 0x1040, 0x80001000, 0x1020, order, ranges)
+    assert result['state'] != 'validated'
+    image[0x1030:0x1034] = (0x03e00008).to_bytes(4, order)
     image[0x101c:0x1020] = (0x24020001).to_bytes(4, order)  # overwrite the loaded destination
     assert jump_table(image, 0x1000, 0x1040, 0x80001000, 0x1020, order, ranges) is None
 
