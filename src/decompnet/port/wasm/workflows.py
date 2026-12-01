@@ -23,6 +23,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from ...hostenv import NO_WINDOW
+
 MANIFEST = Path("port") / "wasm" / "export.json"
 REPOSITORY = "https://github.com/RetroReversing/decompdecomp.git"
 # The runner each exported system builds on
@@ -75,7 +77,8 @@ def _top(repo: Path) -> tuple[Path, str]:
     """The git repository holding the save (the workflow goes in its .github/), and the save's folder in it."""
     git = shutil.which("git")
     if git:
-        done = subprocess.run([git, "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        done = subprocess.run([git, "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                              creationflags=NO_WINDOW)
         if done.returncode == 0 and done.stdout.strip():
             top = Path(done.stdout.strip()).resolve()
             rel = Path(repo).resolve().relative_to(top).as_posix()
@@ -209,9 +212,11 @@ def write(repo: Path, kind: str, platform: str, data: dict, log=print) -> dict:
     git = shutil.which("git")
     if git and (top / ".git").exists():
         paths = [str(p.relative_to(top)) for p in (path, manifest_path.resolve())]
-        subprocess.run([git, "-C", str(top), "add", "-f", "--", *paths], capture_output=True, text=True)
+        subprocess.run([git, "-C", str(top), "add", "-f", "--", *paths], capture_output=True, text=True,
+                       creationflags=NO_WINDOW)
         done = subprocess.run([git, "-C", str(top), "commit", "-q", "-m", f"Export {data.get('title') or 'the game'}"
-                               f" again on each release ({name})", "--", *paths], capture_output=True, text=True)
+                               f" again on each release ({name})", "--", *paths], capture_output=True, text=True,
+                              creationflags=NO_WINDOW)
         committed = done.returncode == 0
         if not committed and "nothing" not in (done.stdout + done.stderr):
             log(f"the export's workflow is in {path}, but committing it failed: {(done.stderr or done.stdout).strip()[-300:]}")

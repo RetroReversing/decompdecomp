@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from .. import agents, limits
+from ..hostenv import NO_WINDOW
 from ..network import NetworkError
 from .agents import _which
 from .updates import REPO
@@ -102,12 +103,13 @@ input("Press Enter to close this investigation terminal.")
     command = terminal_command(folder, driver)  # fail before cloning when no desktop terminal exists
     log('Preparing a fresh decompdecomp checkout; your game projects are not changed.')
     result = subprocess.run(limits.capped([git, 'clone', '--depth', '1', '--', f'https://github.com/{REPO}.git', str(repo)]),
-                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=180)
+                            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=180,
+                            creationflags=NO_WINDOW)
     if result.returncode:
         raise NetworkError('Could not clone decompdecomp. Check your connection and Git installation, then try again. '
                            + result.stderr[-400:])
     subprocess.run([git, '-C', str(repo), 'switch', '-c', 'feat/repair-investigation'], check=True,
-                   capture_output=True, timeout=15)
+                   capture_output=True, timeout=15, creationflags=NO_WINDOW)
     log(f'Opening {kind.name} in your terminal with its configured model/account.')
     subprocess.Popen(command, creationflags=getattr(subprocess, 'CREATE_NEW_CONSOLE', 0) if sys.platform == 'win32' else 0)
     return {'folder': str(folder), 'repository': str(repo), 'agent': kind.name,

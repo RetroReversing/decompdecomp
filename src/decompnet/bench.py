@@ -35,6 +35,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from .hostenv import NO_WINDOW
+
 ROOT = Path(__file__).resolve().parents[2]
 PROJECTS = ROOT / "projects"
 SECONDS = 120  # default budget per demo, wall clock
@@ -244,7 +246,7 @@ def run(wanted: list[str] | None = None, *, seconds: float = SECONDS, workers: i
 def _revision() -> str:
     try:
         out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True,
-                             text=True, timeout=10)
+                             text=True, timeout=10, creationflags=NO_WINDOW)
         return out.stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return ""
