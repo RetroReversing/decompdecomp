@@ -94,6 +94,26 @@ def host_platform() -> str:
     return f"{system}-{arch}"
 
 
+def can_build(part: dict) -> bool:
+    return part["build"] in SOURCE_BUILDS or (part["build"] in ("gcc-2.7.2-kmc", "binutils-2.6-kmc", "gcc-papermario")
+                                              and "recipes" in B.get("tools", {}))
+
+
+def build_recipe(part: dict, archive: Path, folder: Path) -> None:
+    """decompdecomp's own recipe for a compiler built from its pinned source, as build.json records it."""
+    import importlib.util
+
+    path = standalone_files("recipes") / "decompdecomp_recipes.py"
+    module_spec = importlib.util.spec_from_file_location("decompdecomp_recipes", path)
+    recipes = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(recipes)
+    recipes._extract = lambda source, dest, subdir=None: _unpack(source, dest, subdir)
+    try:
+        recipes.BUILDS[part["build"]](archive, folder, part.get("subdir"), print)
+    except recipes.ToolchainError as error:
+        fail(str(error))
+
+
 def tool_parts(tid: str, spec: dict) -> list[dict]:
     """The pinned parts of one tool for this machine: its own archives, else (Apple Silicon) the Intel Mac ones under
     Rosetta, else a source build this script knows how to make."""
@@ -103,10 +123,12 @@ def tool_parts(tid: str, spec: dict) -> list[dict]:
         return [p for p in spec["parts"] if platform in p.get("platforms", (platform,)) and bool(p.get("build")) == built]
 
     parts = on(host, False)
-    if not parts and host == "macos-arm64":
-        parts = on("macos-x86_64", False)
+    if host == "macos-arm64" and on(host, True) and all(can_build(p) for p in on(host, True)):
+        return [p for p in spec["parts"] if host in p.get("platforms", (host,))]  # its compiler, and any ready part
+    if host == "macos-arm64" and (not parts or on(host, True)):
+        parts = on("macos-x86_64", False)  # all of it: an assembler for this host is no use without its compiler
     if not parts:
-        parts = [p for p in on(host, True) if p["build"] in SOURCE_BUILDS]
+        parts = [p for p in on(host, True) if can_build(p)]
     if not parts:
         fail(f"{tid} has no pinned build for {host}. Install decompdecomp (https://github.com/RetroReversing/decompdecomp), "
              "which runs it there (WSL on Windows).")
@@ -220,7 +242,50 @@ def _build_mips_binutils(source: Path, dest: Path) -> None:
         (dest / f"mips-ps2-decompals-{name}").chmod(0o755)
 
 
+def _build_psyq_parser(dest: Path) -> None:
+    """decompdecomp's recipe (toolchains._build_psyq_parser): the pinned converter, keeping C++'s constructor tables."""
+    parser = dest / "source/pcsx/src/supportpsx/psyq-obj.cc"
+    anchor = '        {".data", ELFIO::SHF_ALLOC | ELFIO::SHF_WRITE},'
+    code = parser.read_text(encoding="utf-8")
+    if code.count(anchor) != 1:
+        fail("the pinned PsyQ converter's section table changed")
+    parser.write_text(code.replace(anchor, anchor + '\n'
+                      '        {".ctors", ELFIO::SHF_ALLOC | ELFIO::SHF_WRITE},\n'
+                      '        {".dtors", ELFIO::SHF_ALLOC | ELFIO::SHF_WRITE},'), encoding="utf-8")
+    argv = ["c++", "-std=c++20", "-O2", "-DNDEBUG", "-DFMT_HEADER_ONLY",
+            *["-Isource/" + p for p in ("", "pcsx/src", "fmt/include", "elfio", "args", "magic_enum/include")],
+            *["source/pcsx/" + p for p in ("tools/psyq-obj-parser/psyq-obj-parser.cc",
+                                           "src/supportpsx/psyq-obj.cc", "src/support/file.cc")],
+            "-lz", "-o", "psyq-obj-parser"]
+    print("  building the pinned PsyQ-to-ELF converter (first build only)")
+    try:
+        res = subprocess.run(argv, cwd=dest, capture_output=True, text=True, errors="replace")
+        problem = (res.stdout + res.stderr)[-3000:]
+    except OSError as error:
+        problem = str(error)
+    if not (dest / "psyq-obj-parser").is_file():
+        fail("building the PsyQ converter needs a C++20 compiler and zlib headers (macOS: `xcode-select --install`; "
+             "Linux: g++ and zlib1g-dev)\n" + problem)
+
+
 SOURCE_BUILDS = {"mips-binutils": _build_mips_binutils}
+TOOL_BUILDS = {"psyq-obj-parser": _build_psyq_parser}
+
+
+def accept_license(tid: str, spec: dict) -> None:
+    """Downloading proprietary software is the user's own decision, as in decompdecomp."""
+    if spec.get("license") != "proprietary" or os.environ.get("DECOMP_ACCEPT_LICENSES") == "1":
+        return
+    print(f"{spec.get('name', tid)} is proprietary software. Using it is your own licensing decision.")
+    if sys.stdin is not None and sys.stdin.isatty():
+        try:
+            if input("Download it? [y/N] ").strip().lower() in ("y", "yes"):
+                return
+        except EOFError:
+            pass
+    fail(f"{tid} wasn't downloaded. To accept, set DECOMP_ACCEPT_LICENSES=1 and run this again.")
+
+
 _TOOLS: dict[str, Path] = {}
 _TOOLS_LOCK = __import__("threading").Lock()
 
@@ -237,9 +302,11 @@ def standalone_tool(tid: str) -> Path:
         if spec is None:
             fail(f"build.json pins no {tid}: this compiler needs decompdecomp (https://github.com/RetroReversing/decompdecomp)")
         parts = tool_parts(tid, spec)
-        key = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12]
+        made_from = [parts, spec["build"]] if spec.get("build") else parts
+        key = hashlib.sha256(json.dumps(made_from, sort_keys=True).encode()).hexdigest()[:12]
         dest = tools_home() / f"{tid}-{key}"
         if not (dest / ".complete").exists():
+            accept_license(tid, spec)
             print(f"installing {spec.get('name', tid)} (first build only) into {dest}")
             dest.parent.mkdir(parents=True, exist_ok=True)
             downloads = tools_home() / "downloads"
@@ -249,15 +316,25 @@ def standalone_tool(tid: str) -> Path:
                 folder = work / "tool"
                 folder.mkdir()
                 for part in parts:
-                    archive = downloads / (part.get("file") or part["url"].rsplit("/", 1)[-1])
+                    name = part.get("file") or part["url"].rsplit("/", 1)[-1]
+                    archive = downloads / (f"{part['sha256'][:12]}-{name}" if part.get("binary") else name)
                     _download(part["url"], part["sha256"], archive)
-                    if part.get("build"):
+                    if part.get("build") and part["build"] not in SOURCE_BUILDS:
+                        build_recipe(part, archive, folder)
+                    elif part.get("build"):
                         source = work / "source"
                         source.mkdir()
                         _unpack(archive, source, part.get("subdir"))
                         SOURCE_BUILDS[part["build"]](source, folder)
+                    elif part.get("binary"):  # a plain program, not an archive
+                        shutil.copyfile(archive, folder / part["binary"])
+                        (folder / part["binary"]).chmod(0o755)
                     else:
-                        _unpack(archive, folder, part.get("subdir"))
+                        into = folder / part.get("into", "")
+                        into.mkdir(parents=True, exist_ok=True)
+                        _unpack(archive, into, part.get("subdir"))
+                if spec.get("build"):
+                    TOOL_BUILDS[spec["build"]](folder)
                 (folder / ".complete").write_text(json.dumps(parts, indent=1), encoding="utf-8")
                 if dest.exists():
                     shutil.rmtree(dest)
@@ -272,19 +349,61 @@ def standalone_tool(tid: str) -> Path:
         return dest
 
 
+def standalone_files(name: str) -> Path:
+    """The folder of one of decompdecomp's own scripts (a compiler's driver, the judge), as build.json records it."""
+    import tempfile
+
+    files = B["tools"][name]["files"]
+    digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:12]
+    folder = tools_home() / f"{Path(name).stem}-{digest}"
+    for relative, text in files.items():
+        path, source = folder / relative, text.encode("utf-8")
+        if folder.resolve() not in path.resolve().parents:
+            fail(f"build.json's {name}: refusing to write {relative} outside its folder")
+        if not path.is_file() or path.read_bytes() != source:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+                out.write(source)
+            os.replace(out.name, path)
+    return folder
+
+
+def use_judge(what: str) -> None:
+    """Make `decompnet` importable: decompdecomp itself, else the judge's modules build.json records."""
+    if HAVE_DECOMPNET:
+        return
+    with _TOOLS_LOCK:
+        if "judge" in _TOOLS:
+            return
+        if "judge" not in B.get("tools", {}):
+            need_decompnet(what)
+        _TOOLS["judge"] = standalone_files("judge")
+        sys.path.insert(0, str(_TOOLS["judge"]))
+
+
 class StandaloneCompiler:
     def __init__(self, cmd: list[str], timeout: float):
         self.cmd, self.timeout = cmd, timeout
 
 
 def standalone_compiler_config(root: Path, cfg: dict) -> StandaloneCompiler:
-    """project.compiler_config's command for a pinned compiler that takes GCC's arguments ({tc}/gcc ... -c)."""
+    """project.compiler_config's command for a pinned compiler: GCC's arguments ({tc}/gcc ... -c), or its driver's."""
     c = cfg["compiler"]
     tid = c.get("toolchain")
     spec = B.get("tools", {}).get(tid or "")
-    if c.get("cmd") or not spec or not spec.get("cc"):
+    if c.get("cmd") or not spec or not (spec.get("cc") or spec.get("cmd")):
         need_decompnet(f"this function's compiler ({tid or 'a custom command'})")
     tc = str(standalone_tool(tid))
+    if spec.get("cmd"):
+        names = {"{tc}": tc, "{python}": sys.executable, "{driver}": str(standalone_files(spec["driver"]) / spec["driver"])}
+        names.update({"{tc:%s}" % dep: str(standalone_tool(dep)) for dep in spec["requires"]})
+        flags = c.get("flags", spec.get("flags", []))
+        cmd = [x for a in spec["cmd"] for x in (flags if a == "{flags}" else [a])]
+        # `{tc?:id}` is a tool the command only uses when it's there (SN64's faster preprocessor): here it never is
+        cmd = ["" if "{tc?:" in a else a for a in cmd]
+        for mark, value in names.items():
+            cmd = [a.replace(mark, value) for a in cmd]
+        return StandaloneCompiler(cmd, float(c.get("timeout", 15)))
     cmd = [*spec["cc"], *c.get("flags", spec.get("flags", [])), "-I{include}", "{src}", "-o", "{obj}"]
     return StandaloneCompiler([a.replace("{tc}", tc) for a in cmd], float(c.get("timeout", 15)))
 
@@ -319,8 +438,11 @@ def standalone_compiler_for(cfg: dict, vram: int | None, function=None) -> dict:
     return cfg["compiler"]
 
 
-def standalone_unmangle(*_):
-    need_decompnet("C++ (unmangling its names back to the game's)")
+def standalone_unmangle(data, known):
+    use_judge("C++ (unmangling its names back to the game's)")
+    from decompnet.elfobj import unmangle as judge_unmangle
+
+    return judge_unmangle(data, known)
 
 
 if not HAVE_DECOMPNET:
@@ -395,7 +517,10 @@ def function_symbols(elf) -> dict[str, tuple[int, int, int]]:
     if symtab is None:
         return {}
     if elf.get_section_by_name(".mdebug") is not None:
-        need_decompnet("an object with ECOFF debug information (.mdebug)")
+        use_judge("an object with ECOFF debug information (.mdebug)")
+        from decompnet.elfobj import _function_symbols
+
+        return _function_symbols(elf)
     out: dict[str, tuple[int, int, int]] = {}
     loose: dict[int, list[tuple[int, str]]] = {}
     for s in symtab.iter_symbols():
@@ -962,7 +1087,7 @@ def build_objects(todo: list[tuple[str, str, str]], overlays=()) -> None:
 
 def normalize_entry(fn, path):
     """Matching-only extraction, recompiled and rejudged every build; never copies target instructions."""
-    need_decompnet(f"{fn['name']}'s matching-only entry")
+    use_judge(f"{fn['name']}'s matching-only entry")
     from export_entry import write
 
     try:write(ROOT,B,fn,path)
@@ -1351,6 +1476,21 @@ def check_config(fn: dict, inputs: dict):
     return inputs["configs"][key]
 
 
+def standalone_compile(cfg, src: str) -> tuple[bytes | None, str]:
+    """(object, log) of one source as the full build compiles it, without touching the build's own object."""
+    import tempfile
+
+    (ROOT / "build").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=ROOT / "build") as temp:
+        obj = Path(temp) / "check.o"
+        name = obj.relative_to(ROOT).as_posix()
+        argv = [a.replace("{src}", src).replace("{obj}", name).replace("{include}", "include") for a in cfg.cmd]
+        res = run_in(cfg, ROOT, argv)
+        if res.returncode or not obj.exists():
+            return None, (res.stdout + res.stderr)[-3000:]
+        return obj.read_bytes(), ""
+
+
 def check_function(name: str, inputs: dict, include_dirs=None) -> tuple[bool, str, dict]:
     """One function's verdict, what to say about it, and its build.json entry when it's identical. B stays as it is:
     check_many runs several of these at once."""
@@ -1358,7 +1498,6 @@ def check_function(name: str, inputs: dict, include_dirs=None) -> tuple[bool, st
 
     from export_entry import shared_delay_target, verify_target
 
-    from decompnet.compiler import compile_source
     from decompnet.rom import match, split
 
     fn = next((f for f in B["functions"] if name in (f["name"], f.get('symbol'))), None)
@@ -1384,16 +1523,24 @@ def check_function(name: str, inputs: dict, include_dirs=None) -> tuple[bool, st
     header = (ROOT / "include" / m.group(1)).read_text(encoding="utf-8") if m else ""
     if include_dirs:
         cfg = replace(cfg, include_dirs=include_dirs(text + header))
-    res = compile_source(cfg, header, text[m.end():] if m else text, trusted=True)
-    if not res.ok:
-        return False, res.log, {}
+    if HAVE_DECOMPNET:
+        from decompnet.compiler import compile_source
+
+        res = compile_source(cfg, header, text[m.end():] if m else text, trusted=True)
+        if not res.ok:
+            return False, res.log, {}
+        compiled = res.obj
+    else:
+        compiled, log = standalone_compile(cfg, src)
+        if compiled is None:
+            return False, log, {}
     symbol = fn.get('symbol') or fn['name']
     from decompnet.consoles import get
 
     console = get(B.get("platform"))
     linker = console.link_function if console.rust_desktop_judge else match.link
     try:
-        linked = linker(res.obj, symbol, target, table, read)
+        linked = linker(compiled, symbol, target, table, read)
     except ValueError as error:
         return False, f"{name}: {error}", {}
     if not linked.exact or linked.missing_data_reads:
@@ -1405,7 +1552,7 @@ def check_function(name: str, inputs: dict, include_dirs=None) -> tuple[bool, st
     from decompnet.rom.export import _needs_entry_only, _section_bases, _single_definition
     _,problem=_section_bases(linked.placements)
     # As the export decides: a library call only this function's own target names (sqrtf) has no address to link to.
-    if _needs_entry_only(linked, problem, _single_definition(res.obj,symbol), False) or fn.get('shared_delay'):
+    if _needs_entry_only(linked, problem, _single_definition(compiled,symbol), False) or fn.get('shared_delay'):
         # A full-image rebuild still has to pass before this becomes accepted C.
         fn['entry_only']=True
         fn['own']={}
@@ -1424,7 +1571,7 @@ def record_checks(entries: list[dict]) -> None:
 
 def check(name: str) -> bool:
     """Compile one function and link it at its address with decompdecomp's matcher; record where its data goes."""
-    need_decompnet("`build.py check` (decompdecomp's matcher)")
+    use_judge("`build.py check` (decompdecomp's matcher)")
     setup()
     overlay = next((f for f in B.get('overlay_functions', []) if f['name'] == name), None)
     if overlay:

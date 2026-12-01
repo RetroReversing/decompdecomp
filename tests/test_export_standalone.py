@@ -162,7 +162,7 @@ def test_compile_command_is_the_pinned_one(tmp_path, monkeypatch):
 def test_export_pins_its_tools_and_requirements():
     tools = standalone_tools({'compiler': {'toolchain': 'gcc-2.7.2-kmc'},
                               'compiler_ranges': [{'toolchain': 'gcc-2.6.3-psx'}], 'function_compilers': {}})
-    assert set(tools) == {'gcc-2.7.2-kmc', 'binutils-mips'}  # (the PS1 compiler needs maspsx: not standalone)
+    assert set(tools) == {'gcc-2.7.2-kmc', 'binutils-mips', 'recipes', 'judge'}  # (PS1's needs maspsx: not standalone)
     assert all(part['sha256'] and part['url'].startswith('https://') for t in tools.values() for part in t['parts'])
     requirements = standalone_requirements()
     assert 'pyelftools' in requirements and 'splat64[mips]' in requirements
@@ -171,12 +171,13 @@ def test_export_pins_its_tools_and_requirements():
 @pytest.mark.parametrize('host,expected', [
     ('linux-x86_64', ['gcc-2.7.2-linux.tar.gz', 'binutils-2.6-linux.tar.gz']),
     ('macos-x86_64', ['gcc-2.7.2-mac.tar.gz', 'binutils-2.6-mac.tar.gz']),
-    ('macos-arm64', ['gcc-2.7.2-mac.tar.gz', 'binutils-2.6-mac.tar.gz']),  # Rosetta
+    ('macos-arm64', ['e6271f14b095d7d8b2638c2b5e07d0d5cd05bc14', '54514ded39ceb32165a125ddba04ca5b551773a2']),
 ])
 def test_tool_parts_for_each_host(tmp_path, monkeypatch, host, expected):
-    module = standalone(tmp_path, monkeypatch)
-    monkeypatch.setattr(module, 'host_platform', lambda: host)
     tools = standalone_tools({'compiler': {'toolchain': 'gcc-2.7.2-kmc'}})
+    module = standalone(tmp_path, monkeypatch, {'platform': 'n64', 'big_endian': True, 'tools': tools,
+                                                'compiler': {'toolchain': 'gcc-2.7.2-kmc'}})
+    monkeypatch.setattr(module, 'host_platform', lambda: host)
     assert [p['url'].rsplit('/', 1)[-1] for p in module.tool_parts('gcc-2.7.2-kmc', tools['gcc-2.7.2-kmc'])] == expected
     binutils = module.tool_parts('binutils-mips', tools['binutils-mips'])
     assert len(binutils) == 1 and bool(binutils[0].get('build')) == host.startswith('macos')
@@ -213,12 +214,113 @@ def test_download_rejects_an_archive_that_is_not_the_pinned_one(tmp_path, monkey
     assert not (tmp_path / 'download.tar.gz').exists()
 
 
-def test_matcher_commands_say_they_need_decompdecomp(tmp_path, monkeypatch):
-    module = standalone(tmp_path, monkeypatch)
+def test_what_the_build_does_not_record_still_names_decompdecomp(tmp_path, monkeypatch):
+    module = standalone(tmp_path, monkeypatch)  # (no judge, and a compiler no pin describes)
     with pytest.raises(SystemExit, match='needs decompdecomp'):
         module.check('func_80001000')
     with pytest.raises(SystemExit, match='needs decompdecomp'):
         module.compiler_config(tmp_path, {'compiler': {'cmd': ['cc', '{src}']}})
+
+
+SN = ['sn-n64-281', 'sn-n64-272-0001', 'sn-n64-272-0001-as0004', 'sn-n64-272-0004', 'sn-n64-272-0006',
+      'gcc-2.8.1-pm-sn-as']
+
+
+@pytest.mark.parametrize('tid', SN)
+def test_driver_compilers_run_decompdecomps_command(tmp_path, monkeypatch, tid):
+    build = {'platform': 'n64', 'big_endian': True, 'compiler': {'toolchain': tid}}
+    build['tools'] = standalone_tools(build)
+    module = standalone(tmp_path, monkeypatch, build)
+    monkeypatch.setenv('DECOMP_TOOLS', str(tmp_path / 'tools'))
+    monkeypatch.setattr(module, 'standalone_tool', lambda name: Path('/pinned') / name)
+    cmd = module.compiler_config(tmp_path, {'compiler': {'toolchain': tid, 'flags': ['-O1', '-G0']}}).cmd
+    tc = toolchains.get(tid)
+    assert cmd[0] == sys.executable and cmd[-5:] == ['{src}', '{obj}', '{include}', '-O1', '-G0']
+    assert Path(cmd[1]).read_bytes() == (Path(toolchains.__file__).parent / tc.driver).read_bytes()
+    assert not any(mark in arg for arg in cmd for mark in ('{tc', '{python}', '{driver}', '{flags}'))
+    assert all(f'/pinned/{dep}/' in ' '.join(cmd) for dep in tc.requires)
+    assert set(tc.requires) < set(build['tools']) and build['tools'][tid]['license'] == 'proprietary'
+
+
+def test_proprietary_tools_are_not_downloaded_without_consent(tmp_path, monkeypatch):
+    build = {'platform': 'n64', 'big_endian': True, 'compiler': {'toolchain': 'sn-n64-281'}}
+    build['tools'] = standalone_tools(build)
+    module = standalone(tmp_path, monkeypatch, build)
+    monkeypatch.setenv('DECOMP_TOOLS', str(tmp_path / 'tools'))
+    monkeypatch.delenv('DECOMP_ACCEPT_LICENSES', raising=False)
+    monkeypatch.setattr(module, 'host_platform', lambda: 'linux-x86_64')
+    monkeypatch.setattr(module, '_download', lambda *_: pytest.fail('downloaded without consent'))
+    monkeypatch.setattr(module.sys, 'stdin', io.StringIO('y'))  # not a terminal: nobody answered
+    with pytest.raises(SystemExit, match='DECOMP_ACCEPT_LICENSES=1'):
+        module.standalone_tool('sn-n64-281')
+    module.accept_license('wibo', build['tools']['wibo'])  # free software needs none
+    monkeypatch.setenv('DECOMP_ACCEPT_LICENSES', '1')
+    module.accept_license('sn-n64-281', build['tools']['sn-n64-281'])
+
+
+def test_apple_silicon_builds_the_compilers_whose_intel_release_crashes(tmp_path, monkeypatch):
+    build = {'platform': 'n64', 'big_endian': True, 'compiler': {'toolchain': 'gcc-2.7.2-kmc'},
+             'compiler_ranges': [{'toolchain': 'gcc-2.8.1-pm'}]}
+    build['tools'] = standalone_tools(build)
+    module = standalone(tmp_path, monkeypatch, build)
+    monkeypatch.setattr(module, 'host_platform', lambda: 'macos-arm64')
+
+    def builds(tid):
+        return [part.get('build') for part in module.tool_parts(tid, build['tools'][tid])]
+
+    assert builds('gcc-2.7.2-kmc') == ['gcc-2.7.2-kmc', 'binutils-2.6-kmc']
+    assert builds('gcc-2.8.1-pm') == ['gcc-papermario', None]
+    del module.B['tools']['recipes']
+    assert builds('gcc-2.7.2-kmc') == [None, None]  # an older build.json: the Intel release, compiler and assembler
+
+
+def test_recorded_judge_and_recipes_are_decompdecomps_own_source():
+    import ast
+
+    from decompnet.rom import export_judge
+
+    package = Path(toolchains.__file__).parent
+    judge = export_judge.files()
+    for name in export_judge._MODULES:
+        assert judge[f'decompnet/{name}'] == (package / name).read_text()
+    recipes = export_judge.recipe_files()['decompdecomp_recipes.py']
+    original = (package / 'toolchains.py').read_text()
+    for node in ast.parse(recipes).body:
+        if isinstance(node, ast.FunctionDef):
+            assert ast.get_source_segment(recipes, node) in original
+    assert 'class Toolchain:' not in recipes  # (a local named `binary` isn't toolchains.binary)
+    for text in (*judge.values(), recipes):
+        tree = ast.parse(text, feature_version=(3, 9))
+        # Python 3.9 parses `X | None` in an annotation but can't evaluate it
+        hints = [hint for node in ast.walk(tree) for hint in (getattr(node, 'annotation', None),
+                                                             getattr(node, 'returns', None)) if hint]
+        if any(isinstance(part, ast.BinOp) for hint in hints for part in ast.walk(hint)):
+            assert 'from __future__ import annotations' in text
+
+
+def test_recorded_judge_imports_without_decompdecomp(tmp_path):
+    import subprocess
+
+    from decompnet.rom import export_judge
+
+    for name, text in export_judge.files().items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    script = ('import sys; sys.path.insert(0, sys.argv[1]); import decompnet; '
+              'assert decompnet.__file__.startswith(sys.argv[1]); '
+              'from decompnet.rom import match, split, export, symbols; from decompnet.elfobj import unmangle; '
+              'from decompnet.arch import mips_indirect; from decompnet.consoles import get; '
+              'assert not any(m.startswith(("decomprepair", "capstone")) for m in sys.modules)')
+    subprocess.run([sys.executable, '-c', script, str(tmp_path)], check=True)
+
+
+def test_recorded_files_stay_inside_their_folder(tmp_path, monkeypatch):
+    module = standalone(tmp_path, monkeypatch, {'platform': 'n64', 'big_endian': True, 'compiler': {},
+                                                'tools': {'bad': {'files': {'../../escaped.py': ''}}}})
+    monkeypatch.setenv('DECOMP_TOOLS', str(tmp_path / 'tools'))
+    with pytest.raises(SystemExit, match='outside its folder'):
+        module.standalone_files('bad')
+    assert not list(tmp_path.rglob('escaped.py'))
 
 
 def test_standalone_build_script_parses_on_python_3_9():
