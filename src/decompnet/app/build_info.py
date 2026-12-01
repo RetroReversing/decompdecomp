@@ -5,6 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from .. import __version__
+from ..hostenv import NO_WINDOW
 
 FORK = 'RetroReversing fork'
 
@@ -22,7 +23,8 @@ def commit():
     if not (root / '.git').exists():
         return ''
     try:
-        return subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True, timeout=2).strip()
+        return subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True, timeout=2,
+                                       creationflags=NO_WINDOW).strip()
     except (OSError, subprocess.SubprocessError):
         return ''
 
