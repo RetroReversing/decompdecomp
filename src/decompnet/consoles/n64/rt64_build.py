@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 from ... import limits, toolchains
+from ...hostenv import NO_WINDOW
 
 UPSTREAM = {
     "modern": ("https://github.com/N64Recomp/N64ModernRuntime.git", "e4342ae030a9d94aa97a81aafd3368ed7daa74df"),
@@ -107,7 +108,7 @@ def notices(output, sources, env):
     licenses.mkdir(exist_ok=True)
     for name, source in zip(UPSTREAM, sources):
         submodules = subprocess.check_output(["git", "submodule", "status", "--recursive"], cwd=source,
-                                             env=env, text=True, timeout=60)
+                                             env=env, text=True, timeout=60, creationflags=NO_WINDOW)
         folders = [source, *(source / line.split()[1] for line in submodules.splitlines())]
         for folder_ in folders:
             for pattern in ("LICENSE*", "COPYING*", "NOTICE*"):
