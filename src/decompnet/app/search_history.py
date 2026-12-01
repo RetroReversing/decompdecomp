@@ -140,14 +140,20 @@ def local_feedback(parent, rows, parent_focus, arch, best, score, output):
     value = {'score': score, 'output': output}
     if not rows:
         return value
-    if (score < best
-            or permuter_focus.classify(rows) != parent_focus
-            or score <= best * 2 and search_frontier.structure_recovery(parent, rows, arch)
-            or score <= best * 4 and search_frontier.mask_recovery(parent, rows, arch)
-            or score <= best * 1.25 and (
-                not parent
-                or search_frontier.mismatch_positions(parent) - search_frontier.mismatch_positions(rows)
-                or search_frontier.structure(rows) < search_frontier.structure(parent))):
+    close = best <= score <= best * 1.25
+    changed_focus = permuter_focus.classify(rows) != parent_focus
+    structure = best <= score <= best * 2 and search_frontier.structure_recovery(parent, rows, arch)
+    masks = best <= score <= best * 4 and search_frontier.mask_recovery(parent, rows, arch)
+    if score >= best and not (close or changed_focus or structure or masks):
+        return score
+    if (score < best or structure or masks
+            or close and (changed_focus
+                          or not parent
+                          or search_frontier.mismatch_positions(parent) - search_frontier.mismatch_positions(rows)
+                          or search_frontier.structure(rows) < search_frontier.structure(parent))
+            or changed_focus and best <= score <= best * 4 and (
+                search_frontier.pipeline_recovery(parent, rows, arch)
+                or search_frontier.allocation_bridge(parent, rows, arch))):
         value['rows'] = rows
     return value
 
