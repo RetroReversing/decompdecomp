@@ -26,11 +26,14 @@ def _guard(image,at,order,scheduled):
     """The guard/scale/LUI/add/load/JR words before the JR at `at`, as (guard's address, bound, branch, delay,
     scale, hi, add, load, jump, slot), or None. `scheduled`: the scale sits in the guard branch's delay slot, as
     an N64 racing game's GCC scheduled it (sltiu; beqz; sll in its slot; lui; addu; lw; jr), one word shorter."""
+    # A load-delay interlock may leave an explicit nop before the indirect jump.
+    gap = 4 if image[at-4:at] == bytes(4) else 0
+    jump,slot=[int.from_bytes(image[p:p+4],order) for p in (at,at+4)]
     if scheduled:
-        bound,branch,scale,hi,add,load,jump,slot=[int.from_bytes(image[p:p+4],order) for p in range(at-24,at+8,4)]
-        return at-24,bound,branch,0,scale,hi,add,load,jump,slot
-    bound,branch,delay,scale,hi,add,load,jump,slot=[int.from_bytes(image[p:p+4],order) for p in range(at-28,at+8,4)]
-    return at-28,bound,branch,delay,scale,hi,add,load,jump,slot
+        bound,branch,scale,hi,add,load=[int.from_bytes(image[p:p+4],order) for p in range(at-24-gap,at-gap,4)]
+        return at-24-gap,bound,branch,0,scale,hi,add,load,jump,slot
+    bound,branch,delay,scale,hi,add,load=[int.from_bytes(image[p:p+4],order) for p in range(at-28-gap,at-gap,4)]
+    return at-28-gap,bound,branch,delay,scale,hi,add,load,jump,slot
 
 
 def _saved_base(image,start,guard,order,register):
@@ -308,7 +311,8 @@ def jump_table(image,start,end,vram,at,order,ranges=(),mappings=(),*,reader=None
     stack_guard = False
     early_returns = False
     for scheduled in (False,True):
-        if at-start<(24 if scheduled else 28):continue
+        gap = 4 if image[at-4:at] == bytes(4) else 0
+        if at-start<(24 if scheduled else 28)+gap:continue
         guard,bound,branch,delay,scale,hi,add,load,jump,slot=_guard(image,at,order,scheduled)
         branch_pc = guard+4
         if scheduled and guard-start >= 12:
