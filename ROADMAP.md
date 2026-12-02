@@ -3073,8 +3073,18 @@ newer through wine). Without a copy, games built with 2017 and newer are still r
   may need RTM (decomp.me's `msvc8.0`). wibo 1.2.0 doesn't run these compilers' linkers (`lstrcmpiW`, added to wibo
   after it), which only the demo's build needs. On a Windows computer the pack is untested: there the compilers need
   their C runtime (msvcr80, msvcr90 through side-by-side manifests, msvcr100), which wibo has built in.
-- **D, 2012-2013, then 2015.** The same, per generation: SSE2 float code by default from 2012, and one toolset for
-  2015's updates.
+- **D, 2012-2013, then 2015, then 2019 and newer.** The same, per generation: SSE2 float code by default from 2012,
+  and one toolset for 2015's updates (Update 3 brought the new SSA optimizer). Until then 2015's games build with
+  2017's 14.16, 2019 and newer's too, 2012-2013's with 2010 SP1. A game linking the C runtime from DLLs builds with
+  /MD from 2015 on; older games doing so (msvcrt.dll, msvcr71...) don't yet. /MD is the whole project's, from the
+  program: a DLL of the game's built the other way (/MT where the program has /MD, or the reverse) builds as the
+  program does, and its calls into the C runtime may not match; the import says which. Giving each program its
+  own needs per-file flags that a file keeps through split_file.
+- **Files split off before split_file kept their flags.** Until #346 a file split_file made got its source's
+  compiler but not its flags, so a file split off one built with /Oy- builds without it, and its open functions
+  that keep a frame can't match. New splits get their own (`split_flags`); the files split before stay as they are
+  until an analysis step (`WindowsPC.on_start`) gives /Oy- to each file whose functions keep a frame, has no entry
+  in `file_flags.json` and no matched code, as step 6 did once.
 - **E, whole-program optimisation.** With /GL the linker generates the code for the whole program, so one file's
   object says nothing about the program's bytes. Find out whether some functions can be judged by compiling their
   file with /GL and linking it with /LTCG against stubs; until then a mostly-/GL game isn't started.
