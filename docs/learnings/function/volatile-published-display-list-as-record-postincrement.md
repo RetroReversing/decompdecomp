@@ -2,7 +2,7 @@
 title: volatile published display list as record postincrement
 kind: function
 compiler: SN GCC 2.8.1 (sn-n64-281) -G0 -mips3 -O2 -mfp64
-evidence: measured
+evidence: verified
 date: 2026-12-02
 ---
 
