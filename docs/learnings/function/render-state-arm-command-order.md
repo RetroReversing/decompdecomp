@@ -2,7 +2,7 @@
 title: render state arm command order
 kind: function
 compiler: SN GCC 2.8.1 (sn-n64-281 -G0 -mips3 -O2)
-evidence: match
+evidence: controlled
 date: 2026-12-02
 ---
 
