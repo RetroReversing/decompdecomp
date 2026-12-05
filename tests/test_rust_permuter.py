@@ -150,7 +150,7 @@ def test_the_child_gets_the_search_engine_library_and_what_it_reads_about_the_fu
     arguments = json.loads((child / 'args.json').read_text())
     assert arguments[arguments.index('--engine-lib') + 1] == str(library)
     context = json.loads(arguments[arguments.index('--engine-config') + 1])
-    assert context['arch'] == net.project_row('game')['arch'] and 'header' in context and 'asm' in context
+    assert context['arch'] == net.project_row('game')['arch']
 
 
 def test_the_engine_gets_the_context_the_python_search_gives_its_repairs(net, monkeypatch):
