@@ -1806,6 +1806,16 @@ class ForkProject:
                 log(*parts)
 
             ok, tail = self.run(cmd, log=tee)
+            if (not ok and sys.platform == "darwin" and platform.machine() == "arm64"
+                    and Path(cmd[0]).name in ("make", "gmake") and "toolchain" in cmd[1:]
+                    and self._needs_linux_multilib()):
+                for _ in range(4):
+                    if ok or "Segmentation fault" not in tail:
+                        break
+                    # A host compiler can crash transiently under x86 emulation. Make keeps
+                    # the objects already built and continues at the failed target.
+                    log("the compiler toolchain build crashed under x86 emulation; resuming make toolchain")
+                    ok, tail = self.run(cmd, log=tee)
             if not ok and (missing := re.search(r"No rule to make target [`'‘](baserom[\w.-]*\.z64)['’]", tail)) \
                     and getattr(self, "_rom_placed", None) and not (self.root / missing.group(1)).exists():
                 # the Makefile reads the ROM under a name nothing else said: that name, then, for this game

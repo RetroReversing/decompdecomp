@@ -198,6 +198,30 @@ def test_macos_source_built_linux_toolchain_uses_isolated_docker_context(tmp_pat
     assert not fp._docker_only_macos()
 
 
+def test_macos_emulated_toolchain_setup_retries_a_compiler_crash(tmp_path, monkeypatch):
+    from decompnet.forks import project as project_module
+
+    fp = ForkProject(tmp_path)
+    (tmp_path / "objdiff.json").write_text("{}")
+    monkeypatch.setattr(project_module.sys, "platform", "darwin")
+    monkeypatch.setattr(project_module.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(fp, "_needs_linux_multilib", lambda: True)
+    monkeypatch.setattr(fp, "setup_commands", lambda _: [["make", "toolchain"], ["make", "setup"]])
+    commands = []
+    messages = []
+
+    def run(cmd, **kwargs):
+        commands.append(cmd)
+        if len(commands) == 1:
+            return False, "cc: internal compiler error: Segmentation fault signal terminated program cc1"
+        return True, ""
+
+    monkeypatch.setattr(fp, "run", run)
+    fp.setup(log=messages.append)
+    assert commands == [["make", "toolchain"], ["make", "toolchain"], ["make", "setup"]]
+    assert any("resuming make toolchain" in message for message in messages)
+
+
 @pytest.fixture(scope="module")
 def fork(tmp_path_factory):
     base = tmp_path_factory.mktemp("fork")
