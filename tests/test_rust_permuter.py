@@ -169,6 +169,20 @@ def test_the_engine_gets_the_context_the_python_search_gives_its_repairs(net, mo
     json.dumps(context)  # what goes on the command line
 
 
+def test_the_header_is_read_from_the_row_the_network_returns(net, monkeypatch, caplog):
+    """`net._context` returns a sqlite3.Row, which has no `.get`: reading the header that way failed on a real network and the engine
+    ran with no header or asm (found running the real search; a dict-shaped fake hid it)."""
+    import sqlite3
+    db = sqlite3.connect(':memory:')
+    db.row_factory = sqlite3.Row
+    row = db.execute("SELECT 'int helper(int);' AS header").fetchone()
+    monkeypatch.setattr(net, '_context', lambda project_id, unit: row)
+    with caplog.at_level('WARNING'):
+        context = rust_permuter.engine_context(net, 'game', net._function('f0', 'game'))
+    assert context['header'] == 'int helper(int);'
+    assert not [record for record in caplog.records if '(header)' in record.getMessage()]
+
+
 def test_a_piece_of_context_that_cannot_be_read_is_left_out_not_the_rest(net, monkeypatch, caplog):
     from decompnet import project
     from decompnet.app import float_literal_words, switch_tables

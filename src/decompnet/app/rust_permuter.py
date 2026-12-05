@@ -152,7 +152,7 @@ def engine_context(net, slug, fn):
         return context
     source = dict(fn).get('best_source') or ''
     piece('arch', lambda: proj['arch'])
-    piece('header', lambda: (net._context(proj['id'], fn['unit']) or {}).get('header') or '')
+    piece('header', lambda: net._context(proj['id'], fn['unit'])['header'] or '')  # a row, as Search reads it: it has no .get
 
     def asm():
         from . import repair_asm
