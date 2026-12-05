@@ -155,8 +155,8 @@ def test_the_child_gets_the_search_engine_library_and_what_it_reads_about_the_fu
 
 def test_the_engine_gets_the_context_the_python_search_gives_its_repairs(net, monkeypatch):
     """Float words, the callees' matched C, the jump tables and the compiler flags, with the arch, header and assembly."""
-    from decompnet.app import capture_followup_repairs, draft_repairs, float_literal_words, switch_tables
     from decompnet import project
+    from decompnet.app import capture_followup_repairs, draft_repairs, float_literal_words, switch_tables
     monkeypatch.setattr(float_literal_words, 'read', lambda net_, proj, fn: {'D_80001234': 0x3F800000})
     monkeypatch.setattr(capture_followup_repairs, 'callee_evidence', lambda net_, proj, fn, source: 'int g(int a);')
     monkeypatch.setattr(draft_repairs, 'capture_followup_repairs', capture_followup_repairs)
@@ -170,8 +170,8 @@ def test_the_engine_gets_the_context_the_python_search_gives_its_repairs(net, mo
 
 
 def test_a_piece_of_context_that_cannot_be_read_is_left_out_not_the_rest(net, monkeypatch, caplog):
-    from decompnet.app import float_literal_words, switch_tables
     from decompnet import project
+    from decompnet.app import float_literal_words, switch_tables
 
     def broken(*args):
         raise RuntimeError('no symbols')
