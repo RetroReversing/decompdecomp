@@ -1373,9 +1373,12 @@ class ForkProject:
         the project's build lock, for hours (#114, whose fix this is)."""
         console = consoles.get((self.manifest or {}).get("platform") or platform or getattr(self, "platform", None)
                                or self.detect_platform())
-        if self._docker_only_macos() and Path(cmd[0]).name in ("make", "gmake"):
-            self._prepare_docker(log)
-            cmd = self._docker_command(["make", *cmd[1:]])
+        if self._docker_only_macos():
+            # Docker and Git commands during setup also pass through here. Running
+            # host tool preparation for them can replace the container's compilers.
+            if Path(cmd[0]).name in ("make", "gmake"):
+                self._prepare_docker(log)
+                cmd = self._docker_command(["make", *cmd[1:]])
         else:
             cmd = console.project_build_command(self, cmd)
         if Path(cmd[0]).name == "make" and sys.platform == "darwin" and (gnu := shutil.which("gmake")):
