@@ -629,7 +629,14 @@ pub fn serve(args: &[String]) -> i32 {
     run(args, &out, &stop)
 }
 
+/// What `deep-permute --help` prints. The app's supervisor (app/rust_permuter.py) runs it to learn that this gateway can search.
+const USAGE: &str = "usage: decomp-mcp-gateway deep-permute --project-db <project .sqlite3> --function <id|name> --minutes <f> --max-variants <n> --profile <n> [--seed N] [--workers N] (--judge-argv '<JSON array>' | --judge-target <file> [--judge-delay-ms N])";
+
 pub fn run(args: &[String], out: &Out, stop: &Arc<AtomicBool>) -> i32 {
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{USAGE}");
+        return 0;
+    }
     let fail = |message: String| -> i32 {
         emit(out, json!({"type": "done", "reason": "error", "tried": 0, "compiled": 0, "best": Value::Null, "message": message}));
         1
@@ -713,6 +720,14 @@ mod tests {
 
     fn options(max: u64, minutes: f64) -> Options {
         Options { function: "f".into(), function_id: 1, minutes, max_variants: max, profile: 1, seed: 1, starting_best: None, engine_name: "swap-stub" }
+    }
+
+    #[test]
+    fn help_exits_cleanly_and_names_the_project_db_so_the_app_can_probe_for_the_subcommand() {
+        let (out, bytes) = capture();
+        assert_eq!(run(&["--help".to_string()], &out, &Arc::new(AtomicBool::new(false))), 0);
+        assert!(bytes.lock().unwrap().is_empty(), "usage goes to stdout, not the protocol sink");
+        assert!(USAGE.contains("--project-db") && USAGE.contains("--judge-argv"));
     }
 
     #[test]
