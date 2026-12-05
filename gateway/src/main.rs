@@ -28,6 +28,7 @@ mod twins_prints;
 mod automatic_boundaries;
 mod candidate_runner;
 mod deep_frontier;
+mod deep_engine;
 mod deep_permute;
 mod mips_link;
 mod mips_elf;

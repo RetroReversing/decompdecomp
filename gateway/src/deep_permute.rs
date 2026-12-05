@@ -18,7 +18,7 @@
 //!
 //! ```text
 //! decomp-mcp-gateway deep-permute --project-db <project .sqlite3> --function <id|name> --minutes <f> --max-variants <n>
-//!     --profile <n> [--seed N] [--workers N] (--judge-argv '<JSON array>' | --judge-target <file> [--judge-delay-ms N])
+//!     --profile <n> [--seed N] [--workers N] [--engine-lib <libdecomprepair_core> [--engine-config <JSON object>] [--shard I/N]] (--judge-argv '<JSON array>' | --judge-target <file> [--judge-delay-ms N])
 //! ```
 //! Output: `start`, `progress` (at most one a second, and at each improvement), `match`, `done`. Exit code 0 unless `done` says `error`.
 
@@ -76,6 +76,14 @@ pub trait SearchEngine: Send {
     /// The best candidate so far: (id, score).
     fn best(&self) -> Option<(u64, i64)>;
     fn stats(&self) -> Stats;
+    /// Strategies the engine could not run (they need a C parser) and the caller should run on `best_source`, once the search ended.
+    fn handoff(&self) -> Vec<String> {
+        vec![]
+    }
+    /// The best source's text, when the engine keeps it.
+    fn best_source(&self) -> Option<String> {
+        None
+    }
 }
 
 fn fnv(text: &str) -> u64 {
@@ -455,6 +463,7 @@ pub fn search(engine: &mut dyn SearchEngine, judges: Vec<Arc<dyn Judge>>, option
                         message = why;
                         break 'search;
                     }
+                    engine.report(candidate.id, None, false); // the engine waits for every candidate it handed out
                     continue; // one judge process ended: the others go on
                 }
                 if verdict.score.is_some() {
@@ -498,9 +507,14 @@ pub fn search(engine: &mut dyn SearchEngine, judges: Vec<Arc<dyn Judge>>, option
     for stopper in stoppers {
         let _ = stopper.join();
     }
+    let handoff = if reason == "match" { vec![] } else { engine.handoff() };
+    let mut message = message;
+    if !handoff.is_empty() && message.is_empty() {
+        message = format!("hand-off: {} still to run on the best source (they need a C parser)", handoff.join(", "));
+    }
     let outcome = Outcome { reason, tried, compiled, best, message };
     emit(out, json!({"type": "done", "reason": outcome.reason, "tried": outcome.tried, "compiled": outcome.compiled,
-                     "best": outcome.best, "message": outcome.message, "proposed": engine.stats().proposed}));
+                     "best": outcome.best, "message": outcome.message, "proposed": engine.stats().proposed, "handoff": handoff}));
     outcome
 }
 
@@ -517,6 +531,9 @@ struct Args {
     judge_argv: Option<Vec<String>>,
     judge_target: Option<String>,
     judge_delay_ms: u64,
+    engine_lib: Option<String>,
+    engine_config: Option<Value>,
+    shard: Option<(u64, u64)>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -553,6 +570,16 @@ fn parse(args: &[String]) -> Result<Args, String> {
         judge_argv,
         judge_target: found.get("judge-target").map(|text| text.to_string()),
         judge_delay_ms: number("judge-delay-ms", 0.0)? as u64,
+        engine_lib: found.get("engine-lib").map(|text| text.to_string()).filter(|text| !text.is_empty()),
+        engine_config: match found.get("engine-config") {
+            Some(text) => Some(serde_json::from_str::<Value>(text).ok().filter(Value::is_object).ok_or("--engine-config is not a JSON object")?),
+            None => None,
+        },
+        shard: match found.get("shard") {
+            Some(text) => Some(text.split_once('/').and_then(|(i, n)| Some((i.parse::<u64>().ok()?, n.parse::<u64>().ok()?))).filter(|(i, n)| *n > 0 && i < n)
+                .ok_or("--shard is INDEX/COUNT, with INDEX below COUNT")?),
+            None => None,
+        },
     })
 }
 
@@ -626,7 +653,14 @@ pub fn serve(args: &[String]) -> i32 {
     let out: Out = Arc::new(Mutex::new(Box::new(std::io::stdout())));
     let stop = Arc::new(AtomicBool::new(false));
     stdin_stop(&stop);
-    run(args, &out, &stop)
+    // DECOMP_REPAIR_ENGINE_LIB is the process's default for --engine-lib (read here, not in `parse`, so a test's arguments decide alone)
+    let mut args = args.to_vec();
+    if !args.iter().any(|a| a == "--engine-lib") {
+        if let Some(path) = std::env::var("DECOMP_REPAIR_ENGINE_LIB").ok().filter(|text| !text.is_empty()) {
+            args.extend(["--engine-lib".to_string(), path]);
+        }
+    }
+    run(&args, &out, &stop)
 }
 
 /// What `deep-permute --help` prints. The app's supervisor (app/rust_permuter.py) runs it to learn that this gateway can search.
@@ -668,7 +702,23 @@ pub fn run(args: &[String], out: &Out, stop: &Arc<AtomicBool>) -> i32 {
     };
     let stalled = crate::deep_frontier::stalled_passes(&args.project_db, function.id);
     let config = Config { source, name: function.name.clone(), seed: args.seed, width_scale: escalation(stalled) };
-    let mut engine = SwapEngine::new(&config);
+    // The library's search engine when the app gave one that loads (--engine-lib); otherwise the stand-in, with the reason said.
+    let (mut engine, engine_name, engine_fallback): (Box<dyn SearchEngine>, &'static str, Option<String>) = match &args.engine_lib {
+        None => (Box::new(SwapEngine::new(&config)), "swap-stub", None),
+        Some(library) => {
+            let wanted = crate::deep_engine::EngineOptions {
+                max_candidates: args.max_variants,
+                minutes_hint: args.minutes,
+                stalled_passes: stalled,
+                shard: args.shard,
+                context: args.engine_config.clone(),
+            };
+            match crate::deep_engine::RustEngine::open(library, &config, &wanted) {
+                Ok(engine) => (Box::new(engine), "rust-search", None),
+                Err(why) => (Box::new(SwapEngine::new(&config)), "swap-stub", Some(why)),
+            }
+        }
+    };
     let options = Options {
         function: function.name.clone(),
         function_id: function.id,
@@ -677,13 +727,13 @@ pub fn run(args: &[String], out: &Out, stop: &Arc<AtomicBool>) -> i32 {
         profile: args.profile,
         seed: args.seed,
         starting_best: function.best_score,
-        engine_name: "swap-stub",
+        engine_name,
     };
     emit(out, json!({"type": "start", "function": options.function, "function_id": options.function_id, "name": config.name, "best": options.starting_best,
                      "workers": judges.len(), "minutes": options.minutes, "max_variants": options.max_variants,
                      "profile": options.profile, "seed": options.seed, "engine": options.engine_name,
-                     "stalled_passes": stalled, "width_scale": config.width_scale}));
-    let outcome = search(&mut engine, judges, &options, stop, out);
+                     "stalled_passes": stalled, "width_scale": config.width_scale, "engine_fallback": engine_fallback}));
+    let outcome = search(&mut *engine, judges, &options, stop, out);
     if outcome.reason == "error" { 1 } else { 0 }
 }
 
