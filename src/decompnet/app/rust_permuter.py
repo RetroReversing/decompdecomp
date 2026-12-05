@@ -322,4 +322,6 @@ def _clear_claims(net, fn):
 
 def remaining(minutes, max_variants, error):
     """What the Python search gets after a Rust attempt that spent some of the budget (never less than one minute and one candidate)."""
-    return max(1.0, minutes - error.seconds / 60), max(1, max_variants - error.tested)
+    if not error.tested and error.seconds < 1:
+        return minutes, max_variants  # nothing spent: the very values the caller was given (the pass's records key on them)
+    return max(1.0, round(minutes - error.seconds / 60, 2)), max(1, max_variants - error.tested)
