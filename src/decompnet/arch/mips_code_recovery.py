@@ -13,7 +13,8 @@ def _closed(info, table_ranges):
 
 
 def called_extent(image, start, end, vram, *, big_endian=True, cpu='', asm_check=None, table_ranges=(),
-                  allow_loop_epilogue=False, max_lead=None, resolved_indirect=None, global_store_lead=False):
+                  allow_loop_epilogue=False, max_lead=None, resolved_indirect=None, global_store_lead=False,
+                  allow_load_delay=False, allow_scheduled_stores=False):
     """Reject incomplete, unbalanced and multi-frame bodies; this never grants a match.
 
     A call into raw disassembler output can locate code, but a frame pattern alone is
@@ -38,7 +39,7 @@ def called_extent(image, start, end, vram, *, big_endian=True, cpu='', asm_check
     if amount%8 or amount>0x7ff8:
         return None
     info=extent(image,entry,end,vram,order,cpu,table_ranges=table_ranges,max_steps=MAX_BYTES//4,
-                resolved_indirect=resolved_indirect)
+                resolved_indirect=resolved_indirect, allow_load_delay=allow_load_delay)
     size=info['extent_bytes']-lead
     if info['step_limit'] or size<16:
         return None
@@ -84,6 +85,27 @@ def called_extent(image, start, end, vram, *, big_endian=True, cpu='', asm_check
                 and (delay_pop or before_pop) and restore < fp_load
                 and word(fp_load) == 0x8fbe0000 | saved[0]):
             fp_pair = (setup, restore, fp_load)
+    # Some compilers restore the frame before a straight run of stores to a
+    # separate object. Keep the proof local: no stack access, control transfer,
+    # or incoming branch may bypass the restore on the way to the return.
+    scheduled = {}
+    for ret in range(start+8, start+size-4, 4) if allow_scheduled_stores else ():
+        if word(ret) != JR_RA:
+            continue
+        for at in range(ret-4, max(start, ret-52), -4):
+            w = word(at)
+            if w == pop:
+                previous = rabbitizer.Instruction(word(at-4), 0, rabbitizer_category(cpu))
+                if at < ret-4 and not previous.hasDelaySlot():
+                    scheduled[ret] = at
+                break
+            op, base, source = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+            if op not in (40, 41, 43, 57, 61) or base == 29 or (op in (40, 41, 43) and source == 29):
+                break
+    if scheduled:
+        # Switch edges can enter the store sequence just like explicit branches.
+        destinations.update(start + target - vram for table in info['jump_tables']
+                            if table['state'] == 'validated' for target in table['targets'])
     for at in range(start,start+size,4):
         w=word(at)
         if not rabbitizer.Instruction(w,0,rabbitizer_category(cpu)).isValid():
@@ -100,7 +122,8 @@ def called_extent(image, start, end, vram, *, big_endian=True, cpu='', asm_check
         before_value=(at+8<start+size and word(at+8)==JR_RA and at>=start+4
                       and _return_value_move(word(at+4))
                       and not rabbitizer.Instruction(word(at-4),0,rabbitizer_category(cpu)).hasDelaySlot())
-        valid_pop=w==pop and (at>=start+4 and word(at-4)==JR_RA or before_return or before_value)
+        valid_pop=w==pop and (at>=start+4 and word(at-4)==JR_RA or before_return or before_value
+                              or at in scheduled.values())
         if ins.modifiesRt() and ins.rt.value==29 and not valid_pop:
             if at!=start:return None
         if ins.modifiesRs() and ins.rs.value==29:
@@ -125,6 +148,8 @@ def called_extent(image, start, end, vram, *, big_endian=True, cpu='', asm_check
                 protected_returns.update((at,at+4))
             elif at>start+4 and word(at-8)==pop and _return_value_move(word(at-4)):
                 protected_returns.update((at-4,at,at+4))
+            elif at in scheduled:
+                protected_returns.update(range(scheduled[at]+4, at+8, 4))
             else:return None
             returns+=1
     if fp_pair and (returns != 1 or destinations & ({*range(entry+4, fp_pair[0]+4, 4)}
@@ -240,7 +265,8 @@ def _lead(image, start, end, order, cpu, *, max_lead=None, global_store_lead=Fal
     return None
 
 
-def leaf_extent(image,start,end,vram,*,big_endian=True,cpu='',asm_check=None,table_ranges=(),resolved_indirect=None):
+def leaf_extent(image,start,end,vram,*,big_endian=True,cpu='',asm_check=None,table_ranges=(),resolved_indirect=None,
+                allow_load_delay=False):
     """A closed frameless leaf: no calls, stack writes or callee-saved clobbers.
 
     Callers must independently establish its entry from a call, callback or known
@@ -255,7 +281,7 @@ def leaf_extent(image,start,end,vram,*,big_endian=True,cpu='',asm_check=None,tab
     if start<0 or start%4 or start+8>end or end>len(image):return None
     order='big' if big_endian else 'little'
     info=extent(image,start,end,vram,order,cpu,table_ranges=table_ranges,max_steps=MAX_BYTES//4,
-                resolved_indirect=resolved_indirect)
+                resolved_indirect=resolved_indirect, allow_load_delay=allow_load_delay)
     size=info['extent_bytes']
     if not _closed(info,table_ranges or resolved_indirect) or info['step_limit'] or size<8:return None
     body=image[start:start+size]

@@ -691,6 +691,31 @@ def test_constant_prefix_before_validated_switch_is_data(case):
         assert result==functions
 
 
+@pytest.mark.parametrize('scoped', [False, True])
+def test_switch_data_recovery_does_not_read_another_slot_occupant(scoped):
+    from decompnet.rom.automatic_boundaries import recover_segment_switch_data
+
+    start = BASE+24
+    prefix = [0x30000000, 0, 0, 0, start+44, start+52]
+    call = 0x0c000000 | (((BASE+0x200) >> 2) & 0x3ffffff)
+    code = [0x3c158000, 0x26b51010, call, 0, 0x2c620002, 0x10400007, 0x00031080,
+            0x00551021, 0x8c420000, 0x00400008, 0, 0x03e00008, 0, 0x03e00008, 0]
+    image, functions, _ = fixture(prefix+code, cuts=(0, 24, 84))
+    image += bytes(0x100)
+    bank = Segment('bank', 0, 84, BASE, 'slot')
+    other = Segment('other', 0x100, 0x154, BASE, 'slot' if scoped else '')
+    segments = [bank, other]
+    tables = [dict(rom_start=s.rom_start, rom_end=s.rom_end, vram=s.vram) for s in segments]
+    data = []
+    result = recover_segment_switch_data(functions, data, image, 'big', tables, set(), {},
+                                         lambda *_: None, segments=segments)
+    if scoped:
+        assert [(fn.rom, fn.size) for fn in result] == [(24, 60)]
+        assert [(row.rom, row.size, row.kind) for row in data] == [(0, 16, 'data'), (16, 8, 'jtbl')]
+    else:
+        assert result == functions and not data
+
+
 @pytest.mark.parametrize('protected',[False,True])
 def test_alignment_word_decoding_as_conditional_link_does_not_cut_a_leaf(protected):
     words=[0x8c820000,0x03e00008,0,0x04330002,0x24840001,0x24820001,0x03e00008,0]
@@ -2519,6 +2544,24 @@ def test_called_scheduled_prefix_joins_unentered_frame_but_preserves_an_entry(bi
     result = repair(functions, [], image, console, segments,
                     symbols=[f'entry = 0x{BASE+56:08X}; // type:func'], log=lambda *_: None)
     assert {BASE+32, BASE+56} <= {fn.vram for fn in result}
+
+
+@pytest.mark.parametrize('independent', [False, True])
+def test_long_scheduled_prefix_requires_unentered_frame(independent):
+    caller = [0x27bdffe8, 0xafbf0014, 0x0c000000 | ((BASE+32) >> 2 & 0x3ffffff), 0,
+              0x8fbf0014, 0x03e00008, 0x27bd0018, 0]
+    lead = [0x24840001] * 14
+    body = [0x27bdffe8, 0xafbf0010, 0x8fbf0010, 0x03e00008, 0x27bd0018]
+    if independent:
+        caller[3] = 0x0c000000 | ((BASE+88) >> 2 & 0x3ffffff)
+    image, functions, segments = fixture(caller+lead+body, cuts=(0, 32, 88, 108))
+    result = repair(functions, [], image, consoles.get('n64'), segments, log=lambda *_: None)
+    by_start = {fn.vram: fn for fn in result}
+    if independent:
+        assert BASE+88 in by_start
+    else:
+        assert by_start[BASE+32].size == (len(lead)+len(body))*4
+        assert BASE+88 not in by_start
 
 
 @pytest.mark.parametrize('independent', [False, True])

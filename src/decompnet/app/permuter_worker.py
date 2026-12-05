@@ -30,6 +30,7 @@ WATCHED = ("read_cache.py", "metadata_rows.py", "function_rows.py", "candidate_s
            "app/wrapper_families.py", "app/repair_asm.py", "app/view_snapshots.py", "app/code_coverage.py", "app/progress.py", "app/saves.py", "app/permuter_worker.py", "thread_cpu.py", "permuter_claims.py", "app/permute.py", "app/local_claims.py", "app/permuter_initialization.py", "app/permuter_local.py",
            "app/snapshot_branch_repairs.py", "app/dispatch_specialization.py", "app/layout_frontiers.py", "app/targeted_debug_layout.py", "app/compiler_phase_repairs.py", "app/carrier_sequence_repairs.py", "app/record_layout_search.py", "app/compiler_phase_routing.py",
            "app/permuter_macro_effects.py", "app/inline_scheduling_repairs.py", "app/call_preparation_repairs.py", "app/repair_cleanup.py", "inline_helpers.py", "object_emission.py", "app/argument_mask_repairs.py", "app/store_result_repairs.py", "app/loop_weight_repairs.py", "app/local_flow.py",
+           "indexed_record_repairs.py", "indexed_record_support.py",
            "app/target_memory_schedule_diff_repairs.py", "app/target_memory_schedule_repairs.py",
            "app/target_inline_storage_diff_repairs.py", "app/target_inline_storage_repairs.py",
            "app/target_guard_width_diff_repairs.py", "app/target_guard_width_repairs.py",
@@ -495,13 +496,15 @@ def child(db_path: str, workspace: str) -> None:
             if action == "shutdown":
                 break
             if action == "configure":
-                permuter.configure(message["settings"])
+                settings = message["settings"]
+                net.progress.matched_rechecks_paused = settings.get("saved_match_rechecks_paused", False)
+                permuter.configure(settings)
                 try:  # (background passes here keep the app's own CPU limit for maintenance work)
                     from . import maintenance
-                    maintenance.configure_cpu(message["settings"].get("maintenance_cpu_percent", 0))
+                    maintenance.configure_cpu(settings.get("maintenance_cpu_percent", 0))
                 except ValueError:
                     pass
-                workers.configure(max(1, workers.clamp(message["settings"].get("worker_threads")) - 1))
+                workers.configure(max(1, workers.clamp(settings.get("worker_threads")) - 1))
             elif action == "links":
                 linked = set(message["slugs"])
                 for slug in linked:
