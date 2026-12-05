@@ -34,7 +34,14 @@ def serve(judge, source=None, sink=None) -> None:
 
     The advisory counts a candidate leaves (`trial_bookkeeping`) are batched for the whole run and written when it ends, as the
     Deep Permuter's own search does, instead of one transaction per candidate."""
+    import inspect
+
     from . import trial_bookkeeping
+    try:  # a judge that does not take the candidate's family (a test's, a plain function) is called as before
+        parameters = inspect.signature(judge).parameters
+        families = 'family' in parameters or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values())
+    except (TypeError, ValueError):
+        families = False
     source = sys.stdin if source is None else source
     sink = sys.stdout if sink is None else sink
     with trial_bookkeeping.scope():
@@ -59,7 +66,7 @@ def serve(judge, source=None, sink=None) -> None:
                 continue
             reply = {'id': message['id'], 'score': None, 'matched': False}
             try:
-                reply.update(judge(message.get('source') or '', family=message['family']) if message.get('family')
+                reply.update(judge(message.get('source') or '', family=message['family']) if families and message.get('family')
                              else judge(message.get('source') or ''))
             except Exception as error:  # noqa: BLE001 - one candidate's failure is its answer, never the end of the search
                 log.exception('deep judge: candidate %s failed', message['id'])
