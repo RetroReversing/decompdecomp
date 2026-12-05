@@ -471,6 +471,8 @@ pub trait Judge: Send + Sync {
     fn judge_family(&self, source: &str, _family: &str) -> Verdict {
         self.judge(source)
     }
+    /// The native judge's score for a candidate this judge also scored (`app/judge_parity.py` keeps both). No answer is read.
+    fn parity(&self, _source: &str, _native: i64, _app: Option<i64>) {}
     /// A batch of the records natively judged candidates leave (`app/deep_records.py` writes them as `Search._score` would have):
     /// `items` and the texts of the `bases` they were measured against. How many were written (0: not written, never an error).
     fn records(&self, _items: &[Value], _bases: &serde_json::Map<String, Value>) -> usize {
@@ -549,6 +551,14 @@ impl ProcJudge {
 impl Judge for ProcJudge {
     fn judge(&self, source: &str) -> Verdict {
         self.ask(source, None)
+    }
+
+    fn parity(&self, source: &str, native: i64, app: Option<i64>) {
+        let mut guard = self.io.lock().unwrap();
+        if let Some((stdin, _)) = guard.as_mut() {
+            let note = json!({"cmd": "parity", "source": source, "native": native, "app": app});
+            let _ = writeln!(stdin, "{note}").and_then(|_| stdin.flush()); // advisory: a lost note never ends a search
+        }
     }
 
     fn judge_family(&self, source: &str, family: &str) -> Verdict {
@@ -702,6 +712,8 @@ pub struct Options {
     pub seed: u64,
     pub starting_best: Option<i64>,
     pub engine_name: &'static str,
+    /// `--trial-scope`: misses an earlier run judged in the same inputs are reported without compiling (deep_trials.rs).
+    pub trials: Option<Arc<crate::deep_trials::TrialCache>>,
 }
 
 pub type Out = Arc<Mutex<Box<dyn Write + Send>>>;
@@ -716,6 +728,8 @@ pub struct Outcome {
     pub reason: &'static str,
     pub tried: u64,
     pub compiled: u64,
+    /// Tried from the durable cache, without compiling (counted in `tried`, not in `compiled`).
+    pub reused: u64,
     pub best: Option<i64>,
     pub message: String,
 }
@@ -751,7 +765,7 @@ pub fn search(engine: &mut dyn SearchEngine, judges: Vec<Arc<dyn Judge>>, option
     drop(result_tx);
 
     let capacity = judges.len() * 2;
-    let (mut inflight, mut dispatched, mut tried, mut compiled) = (0usize, 0u64, 0u64, 0u64);
+    let (mut inflight, mut dispatched, mut tried, mut compiled, mut reused) = (0usize, 0u64, 0u64, 0u64, 0u64);
     let mut best = options.starting_best;
     let mut family = String::new();
     let mut last_progress = Instant::now();
@@ -759,8 +773,8 @@ pub fn search(engine: &mut dyn SearchEngine, judges: Vec<Arc<dyn Judge>>, option
     let (mut reason, mut message) = ("exhausted", String::new());
     let mut dead = 0usize;
 
-    let progress = |tried: u64, compiled: u64, best: Option<i64>, family: &str| {
-        emit(out, json!({"type": "progress", "tried": tried, "compiled": compiled, "best": best,
+    let progress = |tried: u64, compiled: u64, reused: u64, best: Option<i64>, family: &str| {
+        emit(out, json!({"type": "progress", "tried": tried, "compiled": compiled, "reused": reused, "best": best,
                          "elapsed": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0, "family": family}));
     };
 
@@ -780,6 +794,17 @@ pub fn search(engine: &mut dyn SearchEngine, judges: Vec<Arc<dyn Judge>>, option
                 break;
             }
             for candidate in batch {
+                // A miss judged before in the same inputs, no better than the best so far: the engine hears its score without a
+                // compile. It does not count against the variant budget, so a run after the first look searches further.
+                if let Some(hit) = options.trials.as_ref().and_then(|trials| trials.lookup(&candidate.source)) {
+                    if best.map_or(true, |current| hit.score >= current) {
+                        tried += 1;
+                        reused += 1;
+                        family = candidate.family.clone();
+                        engine.report_rows(candidate.id, Some(hit.score), false, hit.rows);
+                        continue;
+                    }
+                }
                 inflight += 1;
                 dispatched += 1;
                 let _ = task_tx.send(candidate);
@@ -809,6 +834,9 @@ pub fn search(engine: &mut dyn SearchEngine, judges: Vec<Arc<dyn Judge>>, option
                 // the native judge keeps rows under the source's hash, which is an engine candidate's id; a seed's id is its own
                 let key = if candidate.id >= SEED_IDS { fnv(&candidate.source) } else { candidate.id };
                 let rows = judges.iter().find_map(|judge| judge.rows_of(key));
+                if let Some(trials) = &options.trials {
+                    trials.record(&candidate.source, verdict.score, verdict.matched);
+                }
                 engine.report_rows(candidate.id, verdict.score, verdict.matched, rows);
                 family = candidate.family.clone();
                 if verdict.matched {
@@ -820,7 +848,7 @@ pub fn search(engine: &mut dyn SearchEngine, judges: Vec<Arc<dyn Judge>>, option
                 if let Some(score) = verdict.score {
                     if best.map_or(true, |current| score < current) {
                         best = Some(score);
-                        progress(tried, compiled, best, &family);
+                        progress(tried, compiled, reused, best, &family);
                         last_progress = Instant::now();
                     }
                 }
@@ -833,12 +861,15 @@ pub fn search(engine: &mut dyn SearchEngine, judges: Vec<Arc<dyn Judge>>, option
             }
         }
         if last_progress.elapsed() >= PROGRESS_EVERY {
-            progress(tried, compiled, best, &family);
+            progress(tried, compiled, reused, best, &family);
             last_progress = Instant::now();
         }
     }
     ending.store(true, Ordering::Relaxed);
     drop(task_tx);
+    if let Some(trials) = &options.trials {
+        trials.flush();
+    }
     // Judges end together, so the stop costs one grace period however many there are.
     let stoppers: Vec<_> = judges.iter().map(|judge| {
         let judge = Arc::clone(judge);
@@ -852,8 +883,8 @@ pub fn search(engine: &mut dyn SearchEngine, judges: Vec<Arc<dyn Judge>>, option
     if !handoff.is_empty() && message.is_empty() {
         message = format!("hand-off: {} still to run on the best source (they need a C parser)", handoff.join(", "));
     }
-    let outcome = Outcome { reason, tried, compiled, best, message };
-    emit(out, json!({"type": "done", "reason": outcome.reason, "tried": outcome.tried, "compiled": outcome.compiled,
+    let outcome = Outcome { reason, tried, compiled, reused, best, message };
+    emit(out, json!({"type": "done", "reason": outcome.reason, "tried": outcome.tried, "compiled": outcome.compiled, "reused": outcome.reused,
                      "best": outcome.best, "message": outcome.message, "proposed": engine.stats().proposed, "handoff": handoff}));
     outcome
 }
@@ -881,8 +912,13 @@ struct Args {
     search_profile: Option<String>,
     /// `experiment_evidence.build_scope`, computed by the app once: with it the records are written here instead of by the app's judge.
     records_scope: Option<String>,
+    /// `agent_tokens.target_scope` of the saved C, computed by the app: with it the search reads and writes `reuse_trials` (deep_trials.rs).
+    trial_scope: Option<String>,
     /// A JSON file of `[{"family","source"}]` the app made before the search (the learnt rewrites): judged first (`SeededEngine`).
     seed_candidates: Option<String>,
+    /// `--rank-immediates`: the target's LUI/ORI constants; with them each batch is ranked as the Python search's
+    /// `rank_candidates` order ranked it (deep_rank.rs).
+    rank_immediates: Option<Vec<u32>>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -937,7 +973,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
             Some(other) => return Err(format!("unknown --search-profile {other} (default or all_repairs)")),
         },
         records_scope: found.get("records-scope").map(|text| text.to_string()).filter(|text| !text.is_empty()),
+        trial_scope: found.get("trial-scope").map(|text| text.to_string()).filter(|text| !text.is_empty()),
         seed_candidates: found.get("seed-candidates").map(|text| text.to_string()).filter(|text| !text.is_empty()),
+        rank_immediates: match found.get("rank-immediates") {
+            Some(text) => Some(crate::deep_rank::parse(text)?),
+            None => None,
+        },
     })
 }
 
@@ -1049,7 +1090,7 @@ fn native_judges(args: &Args, argv: Option<&[String]>, function: &FunctionRow) -
 }
 
 /// What `deep-permute --help` prints. The app's supervisor (app/rust_permuter.py) runs it to learn that this gateway can search.
-const USAGE: &str = "usage: decomp-mcp-gateway deep-permute --project-db <project .sqlite3> --function <id|name> --minutes <f> --max-variants <n> --profile <n> [--seed N] [--workers N] [--search-profile default|all_repairs] [--seed-candidates <JSON file of {family, source, expand?}> (expand: {call, args, limit, climb?, skip?, prefix?})] (--judge-argv '<JSON array>' [--judge rust --judge-plan <file> [--records-scope <hash>]] | --judge-target <file> [--judge-delay-ms N])\njudge plans: mips, arm";
+const USAGE: &str = "usage: decomp-mcp-gateway deep-permute --project-db <project .sqlite3> --function <id|name> --minutes <f> --max-variants <n> --profile <n> [--seed N] [--workers N] [--search-profile default|all_repairs] [--seed-candidates <JSON file of {family, source, expand?}> (expand: {call, args, limit, climb?, skip?, prefix?})] [--rank-immediates <0x..,0x..>] (--judge-argv '<JSON array>' [--judge rust --judge-plan <file> [--records-scope <hash>] [--trial-scope <hash>]] | --judge-target <file> [--judge-delay-ms N])\njudge plans: mips, arm";
 
 pub fn run(args: &[String], out: &Out, stop: &Arc<AtomicBool>) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -1112,6 +1153,15 @@ pub fn run(args: &[String], out: &Out, stop: &Arc<AtomicBool>) -> i32 {
         },
         _ => (Box::new(SwapEngine::new(&config)), "swap-stub", None),
     };
+    // the CPU constant ranking wraps each engine, the one opened on an improved C too, so a batch is ranked against its own root
+    let ranking = args.rank_immediates.clone();
+    let rank = move |engine: Box<dyn SearchEngine>, source: &str| -> Box<dyn SearchEngine> {
+        match &ranking {
+            Some(target) => Box::new(crate::deep_rank::RankedEngine::new(engine, source, target)),
+            None => engine,
+        }
+    };
+    let engine = rank(engine, &config.source);
     let mut engine: Box<dyn SearchEngine> = if seeds.is_empty() {
         engine
     } else {
@@ -1119,13 +1169,14 @@ pub fn run(args: &[String], out: &Out, stop: &Arc<AtomicBool>) -> i32 {
         let (library, base) = (args.engine_lib.clone().filter(|_| engine_name == "rust-search"), config.clone());
         let open = move |source: &str| -> Box<dyn SearchEngine> {
             let config = Config { source: source.to_string(), ..base.clone() };
-            match (&library, &wanted) {
+            let engine: Box<dyn SearchEngine> = match (&library, &wanted) {
                 (Some(library), Some(wanted)) => match crate::deep_engine::RustEngine::open(library, &config, wanted) {
                     Ok(engine) => Box::new(engine),
                     Err(_) => Box::new(SwapEngine::new(&config)),
                 },
                 _ => Box::new(SwapEngine::new(&config)),
-            }
+            };
+            rank(engine, source)
         };
         let seeded = SeededEngine::new(seeds, function.best_score, engine, Box::new(open));
         match args.engine_lib.clone() {
@@ -1156,11 +1207,15 @@ pub fn run(args: &[String], out: &Out, stop: &Arc<AtomicBool>) -> i32 {
         seed: args.seed,
         starting_best: function.best_score,
         engine_name,
+        // only beside the native judge: its scores are the ones written, and the app's judge keeps its own memory
+        trials: args.trial_scope.as_ref().filter(|_| args.judge.as_deref() == Some("rust"))
+            .map(|scope| Arc::new(crate::deep_trials::TrialCache::new(std::path::Path::new(&args.project_db), function.id, scope))),
     };
     emit(out, json!({"type": "start", "function": options.function, "function_id": options.function_id, "name": config.name, "best": options.starting_best,
                      "workers": judges.len(), "minutes": options.minutes, "max_variants": options.max_variants,
                      "profile": options.profile, "seed": options.seed, "engine": options.engine_name,
-                     "stalled_passes": stalled, "width_scale": config.width_scale, "engine_fallback": engine_fallback}));
+                     "stalled_passes": stalled, "width_scale": config.width_scale, "engine_fallback": engine_fallback,
+                     "ranked_immediates": args.rank_immediates.as_ref().map(Vec::len)}));
     let outcome = search(&mut *engine, judges, &options, stop, out);
     if outcome.reason == "error" { 1 } else { 0 }
 }
@@ -1197,7 +1252,7 @@ mod tests {
     }
 
     fn options(max: u64, minutes: f64) -> Options {
-        Options { function: "f".into(), function_id: 1, minutes, max_variants: max, profile: 1, seed: 1, starting_best: None, engine_name: "swap-stub" }
+        Options { function: "f".into(), function_id: 1, minutes, max_variants: max, profile: 1, seed: 1, starting_best: None, engine_name: "swap-stub", trials: None }
     }
 
     /// The target judge, keeping the order of the families it was asked to judge.
@@ -1454,6 +1509,33 @@ mod tests {
         assert_eq!(next.parent, Some(first.id), "the improved candidate's own variants come before the rest");
         engine.report(next.id, Some(30), false); // worse: nothing widens
         assert_eq!(engine.best(), Some((first.id, 10)));
+    }
+
+    #[test]
+    fn a_later_run_reuses_the_judged_misses_without_compiling_but_always_compiles_a_match() {
+        let (_folder, path) = crate::deep_trials::tests::database();
+        let run = |target: &str, scope: &str| {
+            let (out, bytes) = capture();
+            let judges: Vec<Arc<dyn Judge>> = vec![Arc::new(TargetJudge::new(target, Duration::ZERO))];
+            let trials = Some(Arc::new(crate::deep_trials::TrialCache::new(&path, 1, scope)));
+            let outcome = search(&mut SwapEngine::new(&config(1)), judges, &Options { trials, ..options(10_000, 1.0) }, &Arc::new(AtomicBool::new(false)), &out);
+            (outcome, lines(&bytes).last().unwrap().clone())
+        };
+        let never = "nothing like the source";
+        let (first, _) = run(never, "a");
+        assert!(first.compiled > 0 && first.reused == 0);
+        let (second, done) = run(never, "a");
+        assert_eq!((second.compiled, second.reused, second.tried), (0, first.compiled, first.tried));
+        assert_eq!(done["reused"], first.compiled);
+        // other inputs (another compiler, header or target): nothing is reused
+        let (other, _) = run(never, "b");
+        assert_eq!((other.compiled, other.reused), (first.compiled, 0));
+        // the match is never served from the cache: the misses before it are, the match itself compiles
+        let (found, _) = run(TARGET, "c");
+        assert_eq!(found.reason, "match");
+        let (again, _) = run(TARGET, "c");
+        assert_eq!((again.reason, again.compiled), ("match", 1));
+        assert_eq!(again.reused + 1, again.tried);
     }
 
     #[test]

@@ -818,6 +818,7 @@
           <legend class="sr-only">Search options</legend>
           <h3>Search limits</h3>
           <label class="deep-sweep-repeat"><input id="deepSweepAllRepairs" type="checkbox" checked><span>Try every known repair<small>Visit every targeted repair the search knows for each function, with no random rewrites. Uncheck to set a time and candidate budget instead.</small></span></label>
+          <label class="deep-sweep-repeat"><input id="deepSweepFirstLook" type="checkbox" checked><span>Quick first look at every function<small>Give each function a short early turn before the full searches, so easy repairs land across the whole project first. Uncheck to go straight to each function's full search.</small></span></label>
           <div class="local-search-option-pair" id="deepSweepBudgetFields" hidden><label class="field"><span>Minutes per function (1–120)</span><input id="deepSweepMinutes" type="number" min="1" max="120" value="5" disabled></label><label class="field"><span>Candidates per function (1–1,000,000)</span><input id="deepSweepVariants" type="number" min="1" max="1000000" value="750" disabled></label></div>
           <label class="field"><span>Compiler profiles per candidate (1–16)</span><input id="deepSweepProfiles" type="number" min="1" max="16" value="1" required><small>Each function's own settings first, then the project default (always tried when it differs), then other profiles ranked by matched functions. Each profile uses compile allowance. ROM rooms submit exact source, header and compiler settings for host verification. Imported builds use their own compiler settings.</small></label>
           <label class="field"><span>Functions to search first</span><select id="deepSweepOrder">
@@ -1336,6 +1337,7 @@
     </div>
   </details>
   <details class="panel settings-disclosure" id="matchLibraryPanel"><summary class="panel-head"><h2>Local match library <span class="disclosure-context" id="matchLibraryCount">— Loading</span></h2></summary><div class="pad"><p class="small muted">This compact index stores function fingerprints and project locations. C source and headers stay in their original projects, which must be available locally to reuse a match. Removed projects remain listed as references. New games must still pass their own byte or object verification.</p><div class="row"><label class="field grow"><span>Find a function or game</span><input id="matchLibrarySearch" type="search" placeholder="Function name or game"></label><button class="ghost small-btn" id="matchLibraryRefresh">Search</button><button class="ghost small-btn" id="matchLibraryIndex">Index existing matches</button></div><p class="small muted">Database size includes SQLite journal files. Showing up to 100 functions, most widely shared first. This library stays on this computer; no game data is uploaded.</p><div id="matchLibraryLog"></div><div id="matchLibraryItems"></div></div></details>
+  <details class="panel settings-disclosure" id="judgeParityPanel"><summary class="panel-head"><h2>Rust judge agreement <span class="disclosure-context" id="judgeParityContext">— Loading</span></h2></summary><div class="pad"><p class="small muted">The Deep Permuter's Rust judge scores candidates itself; every one that could be kept, and every match it reports, is judged again by the app's judge. This compares the two, per console, to show when the Rust judge can be trusted on its own. The app's verdict is always the one kept. Recorded on this computer only.</p><div id="judgeParityStats"></div></div></details>
   <details class="panel settings-disclosure" id="compilerServicePanel"><summary class="panel-head"><h2>Compiler services <span class="disclosure-context" id="compilerServiceContext">— Hosted projects</span></h2></summary><div class="pad" id="compilerService"><p class="small muted">Loading…</p></div></details>
   <div class="cols">
     <section class="panel"><header class="panel-head"><h2>Pair a browser worker</h2></header><div class="pad">
@@ -1586,6 +1588,7 @@
 <script defer src="/assets/js/pages.js"></script>
 <script defer src="/assets/js/database-cleanup.js"></script>
 <script defer src="/assets/js/header-storage.js"></script>
+<script defer src="/assets/js/judge-parity.js"></script>
 <script defer src="/assets/js/pwa.js"></script>
 
 </body>

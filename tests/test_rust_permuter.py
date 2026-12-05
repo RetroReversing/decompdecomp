@@ -25,10 +25,12 @@ if args[:1] != ["deep-permute"]:
     sys.exit(2)
 if "--help" in args:
     print(("usage: deep-permute --project-db PATH --function ID --minutes F --max-variants N --profile N [--seed N]"
-           + (" [--judge rust --judge-plan FILE" + (" [--records-scope HASH]" if os.environ.get("FAKE_RECORDS") else "") + "]"
+           + (" [--judge rust --judge-plan FILE" + (" [--records-scope HASH]" if os.environ.get("FAKE_RECORDS") else "")
+                                                     + (" [--trial-scope HASH]" if os.environ.get("FAKE_TRIALS") else "") + "]"
               if os.environ.get("FAKE_NATIVE") else "")
            + (" [--search-profile default|all_repairs]" if os.environ.get("FAKE_ALL_REPAIRS") else "")
            + (" [--seed-candidates FILE]" if os.environ.get("FAKE_SEEDS") else "")
+           + (" [--rank-immediates 0x..]" if os.environ.get("FAKE_RANK") else "")
            + (" (of {{family, source, expand?}})" if os.environ.get("FAKE_EXPAND") else "")
            + (" (expand: {{call, args, limit, climb?}})" if os.environ.get("FAKE_CLIMB") else "")) if not os.environ.get("FAKE_NO_HELP") else "usage: nothing")
     sys.exit(0)
@@ -551,6 +553,21 @@ def test_a_gateway_that_writes_the_records_is_given_their_scope_and_the_judge_ke
     assert '--shared-history' in json.loads(arguments[arguments.index('--judge-argv') + 1])
 
 
+def test_the_native_search_shares_the_python_searchs_judged_misses(net, child, monkeypatch, tmp_path):
+    """The child reads and writes `reuse_trials` under the Python search's own scope, so the first look's misses are not
+    compiled again by the full search; a gateway that cannot is given no scope."""
+    from decompnet.app import agent_tokens
+    native_plan(monkeypatch, tmp_path)
+    run(net, Log())
+    assert '--trial-scope' not in json.loads((child / 'args.json').read_text())
+    monkeypatch.setenv('FAKE_TRIALS', '1')
+    monkeypatch.setattr(rust_permuter, '_PROBED', {})
+    run(net, Log())
+    arguments = json.loads((child / 'args.json').read_text())
+    fn = net._function('f0', 'game')
+    assert arguments[arguments.index('--trial-scope') + 1] == agent_tokens.target_scope(net, fn, '')
+
+
 def test_the_app_writes_the_records_when_the_gateway_cannot_or_it_is_switched_off(net, child, monkeypatch, tmp_path):
     native_plan(monkeypatch, tmp_path)
     run(net, Log())  # a gateway whose help does not list --records-scope
@@ -630,7 +647,10 @@ def test_the_search_log_says_why_a_function_is_searched_in_python(net, child, mo
     assert rust_permuter.why_python(net, 'game') == 'DECOMP_RUST_PERMUTER=off'
     monkeypatch.setenv('DECOMP_RUST_PERMUTER', 'on')
     assert rust_permuter.why_python(net, 'game') == ''
-    assert 'ranked' in rust_permuter.why_python(net, 'game', rank_candidates=True)
+    assert 'ranked' in rust_permuter.why_python(net, 'game', rank_candidates=True)  # this gateway does not rank
+    monkeypatch.setenv('FAKE_RANK', '1')
+    rust_permuter._PROBED.clear()
+    assert rust_permuter.why_python(net, 'game', rank_candidates=True) == ''
     monkeypatch.setattr(net, 'fork_slug', lambda slug: True)
     assert 'imported' in rust_permuter.why_python(net, 'game')
 
@@ -915,6 +935,24 @@ def test_the_python_relocated_pass_skips_only_the_call_base_branch_while_the_rus
     finally:
         dp._RELOCATED_IN_RUST.reset(token)
     assert dp._relocated_argument(source) and not dp._relocated_argument('void f(void) {}')
+
+
+def test_a_ranked_pass_searches_in_rust_with_the_targets_constants_as_data(net, child, monkeypatch):
+    """The CPU constant ranking runs in the Rust search (gateway/src/deep_rank.rs): the app reads the target's LUI/ORI constants
+    as the Python order does and passes them; a target without any passes none (the Python order leaves its batches alone too)."""
+    monkeypatch.setenv('FAKE_RANK', '1')
+    with net.project_store('game').tx() as db:
+        db.execute("UPDATE projects SET big_endian=1 WHERE slug='game'")
+        db.execute("UPDATE functions SET target=?, relocs='[]' WHERE name='f0'", (bytes.fromhex('3c02000f3442423f03e0000800821021'),))
+    run(net, rank_candidates=True)
+    arguments = json.loads((child / 'args.json').read_text())
+    assert arguments[arguments.index('--rank-immediates') + 1] == '0xf423f'
+    run(net)
+    assert '--rank-immediates' not in json.loads((child / 'args.json').read_text())
+    with net.project_store('game').tx() as db:
+        db.execute("UPDATE functions SET target=? WHERE name='f0'", (bytes.fromhex('03e0000800821021'),))
+    run(net, rank_candidates=True)
+    assert '--rank-immediates' not in json.loads((child / 'args.json').read_text())
 
 
 def _diff_gated_child(net, monkeypatch, tmp_path, covers=True):

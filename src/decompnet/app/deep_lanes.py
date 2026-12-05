@@ -14,7 +14,7 @@ applying a winning compiler setting, set-asides, claims, the twin trial's exact-
 baseline and draft passes. One child per lane then only multiplied interpreters (each with its own engine, caches and Rust
 lane process) that mostly waited. A coordinated `Lanes` starts ONE child that runs up to `count` turns at once, each on a
 thread of its own with its own compile pool (as a lane had), and its one Rust lane process searches them all. A pass whose
-searches stay in Python (no gateway engine, imported builds, ranked passes) keeps a child per lane: there the interpreter
+searches stay in Python (no gateway engine, imported builds, a gateway too old to rank) keeps a child per lane: there the interpreter
 is the bottleneck.
 """
 from __future__ import annotations
@@ -474,6 +474,8 @@ def child(db_path, workspace, background, shared_compiles=False, coordinator=Fal
     out = sys.stdout
     sys.stdout = sys.stderr  # nothing printed may corrupt the messages
     net = RomNetwork(db_path, Path(workspace))
+    from .permuter_worker import follow_symbol_edits
+    follow_symbol_edits(net)  # (a rename in the app drops only the app's symbol table: this lane's follows the database)
     net.deep_sweeps = Sweeps(net, None)  # (recording only: the pass itself stays in the app)
     net.progress.passive = True  # the app keeps the saved tree in sync (Progress.sync)
     output = threading.Lock()
