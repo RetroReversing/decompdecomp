@@ -517,6 +517,9 @@ struct Args {
     judge_argv: Option<Vec<String>>,
     judge_target: Option<String>,
     judge_delay_ms: u64,
+    /// `rust`: the native judge (deep_judge.rs), planned by `--judge-plan`, with `--judge-argv` as the app's judge for what could be kept.
+    judge: Option<String>,
+    judge_plan: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -553,6 +556,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         judge_argv,
         judge_target: found.get("judge-target").map(|text| text.to_string()),
         judge_delay_ms: number("judge-delay-ms", 0.0)? as u64,
+        judge: found.get("judge").map(|text| text.to_string()),
+        judge_plan: found.get("judge-plan").map(|text| text.to_string()),
     })
 }
 
@@ -629,8 +634,19 @@ pub fn serve(args: &[String]) -> i32 {
     run(args, &out, &stop)
 }
 
+/// `--judge rust`: one shared native judge (compile, link, score here) with the app's judge behind it for what could be kept.
+fn native_judges(args: &Args, argv: Option<&[String]>, function: &FunctionRow) -> Result<Vec<Arc<dyn Judge>>, String> {
+    let argv = argv.ok_or("--judge rust needs --judge-argv too: the app's judge records what could be kept")?;
+    let path = args.judge_plan.as_deref().ok_or("--judge rust needs --judge-plan <file>")?;
+    let plan = crate::deep_judge::Plan::load(std::path::Path::new(path))?;
+    let link = crate::deep_judge::Shared::rom_linker(&plan)?;
+    let recorder: Arc<dyn Judge> = Arc::new(ProcJudge::spawn(argv)?);
+    let shared = crate::deep_judge::Shared::new(plan, link, recorder, function.best_score);
+    Ok((0..args.workers).map(|_| Arc::new(crate::deep_judge::NativeJudge(Arc::clone(&shared))) as Arc<dyn Judge>).collect())
+}
+
 /// What `deep-permute --help` prints. The app's supervisor (app/rust_permuter.py) runs it to learn that this gateway can search.
-const USAGE: &str = "usage: decomp-mcp-gateway deep-permute --project-db <project .sqlite3> --function <id|name> --minutes <f> --max-variants <n> --profile <n> [--seed N] [--workers N] (--judge-argv '<JSON array>' | --judge-target <file> [--judge-delay-ms N])";
+const USAGE: &str = "usage: decomp-mcp-gateway deep-permute --project-db <project .sqlite3> --function <id|name> --minutes <f> --max-variants <n> --profile <n> [--seed N] [--workers N] (--judge-argv '<JSON array>' [--judge rust --judge-plan <file>] | --judge-target <file> [--judge-delay-ms N])";
 
 pub fn run(args: &[String], out: &Out, stop: &Arc<AtomicBool>) -> i32 {
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -656,6 +672,7 @@ pub fn run(args: &[String], out: &Out, stop: &Arc<AtomicBool>) -> i32 {
         return fail(format!("{} has no draft to search from", function.name));
     };
     let judges: Result<Vec<Arc<dyn Judge>>, String> = match (&args.judge_argv, &args.judge_target) {
+        (argv, _) if args.judge.as_deref() == Some("rust") => native_judges(&args, argv.as_deref(), &function),
         (Some(argv), _) => (0..args.workers).map(|_| ProcJudge::spawn(argv).map(|judge| Arc::new(judge) as Arc<dyn Judge>)).collect(),
         (None, Some(path)) => std::fs::read_to_string(path)
             .map(|target| (0..args.workers).map(|_| Arc::new(TargetJudge::new(&target, Duration::from_millis(args.judge_delay_ms))) as Arc<dyn Judge>).collect())
