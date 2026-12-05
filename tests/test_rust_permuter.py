@@ -140,6 +140,26 @@ def test_progress_and_the_result_reach_the_same_log_the_python_search_uses(net, 
     assert judge[judge.index('--slug') + 1] == 'game' and judge[judge.index('--function') + 1] == 'f0'
 
 
+def test_the_child_gets_the_search_engine_library_and_what_it_reads_about_the_function(net, child, monkeypatch, tmp_path):
+    from decompnet.app import native_library
+    library = tmp_path / 'libdecomprepair_core.dylib'
+    library.write_bytes(b'lib')
+    monkeypatch.setattr(native_library, 'engine_library', lambda *a: library)
+    run(net, Log())
+    arguments = json.loads((child / 'args.json').read_text())
+    assert arguments[arguments.index('--engine-lib') + 1] == str(library)
+    context = json.loads(arguments[arguments.index('--engine-config') + 1])
+    assert context['arch'] == net.project_row('game')['arch'] and 'header' in context and 'asm' in context
+
+
+def test_without_the_built_library_the_child_is_not_given_an_engine(net, child, monkeypatch):
+    from decompnet.app import native_library
+    monkeypatch.setattr(native_library, 'engine_library', lambda *a: None)
+    run(net, Log())
+    arguments = json.loads((child / 'args.json').read_text())
+    assert '--engine-lib' not in arguments and '--engine-config' not in arguments
+
+
 def test_a_match_is_judged_by_the_app_and_never_taken_on_the_childs_word(net, child, monkeypatch):
     monkeypatch.setenv('FAKE_MODE', 'match')
     judged = []

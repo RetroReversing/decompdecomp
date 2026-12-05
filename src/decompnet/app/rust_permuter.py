@@ -113,6 +113,27 @@ def _reset_slots():
         _SLOTS.clear()
 
 
+def _engine_arguments(net, slug, fn):
+    """`--engine-lib` and `--engine-config` for the child: decomp-repair's Rust search engine (the library the app built from its
+    pin, app/native_library.py) and what it needs to know about the function. Without that library the child keeps its stand-in
+    engine, which says so in its `start` event. The context is what the repairs read (`arch`, the header, the target's assembly);
+    what only the Python search computes (the float words, callees' C, jump tables, compiler flags) is not sent yet."""
+    from . import native_library
+    library = native_library.engine_library()
+    if library is None:
+        return []
+    context = {}
+    try:
+        proj = net.project_row(slug)
+        context['arch'] = proj['arch']
+        context['header'] = (net._context(proj['id'], fn['unit']) or {}).get('header') or ''
+        from . import repair_asm
+        context['asm'] = repair_asm.current(net, proj, dict(fn).get('asm') or '', dict(fn).get('best_source') or '')
+    except Exception as error:  # noqa: BLE001 - optional context: the engine runs on the source alone, and this says why it is thinner
+        log.warning('The Rust search engine gets less context for %s: %s', fn['name'], error)
+    return ['--engine-lib', str(library), '--engine-config', json.dumps(context)]
+
+
 def _eligible(net, slug, rank_candidates, all_repairs):
     """Why this search stays in Python, or ''. The child searches a ROM project's own database; the rest of what the Python search
     does for a room, an imported build, a ranked order or a repairs-only pass is not in its protocol yet."""
@@ -207,6 +228,7 @@ def run(net, slug, name, minutes, max_variants, function_log, compiler_profiles=
     # and compares, so a match is what the app says is byte-identical and every attempt is written by the code that always did.
     command += ['--judge-argv', json.dumps([sys.executable, '-m', 'decompnet.app.deep_judge_worker', '--db', str(net.store.path),
                                            '--workspace', str(net.workspace), '--slug', slug, '--function', name])]
+    command += _engine_arguments(net, slug, fn)
     environment = {key: value for key, value in os.environ.items() if key != 'DECOMP_GATEWAY_WINDOW_SECRET'}
     semaphore = slots(getattr(getattr(function_log, 'compile_pool', None), 'maximum', False))
     _acquire(semaphore, function_log)
