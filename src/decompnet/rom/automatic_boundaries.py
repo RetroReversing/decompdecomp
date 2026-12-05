@@ -146,6 +146,17 @@ def _sibling_scoped_reference(source, target, bank, segments, image, order):
                     for segment in segments))
 
 
+def _tables_for_bank(tables, segments, bank):
+    """Keep shared tables and this occupant, excluding other occupants of its slot."""
+    if not bank.exclusive_ram_id:
+        return tables
+    mapping = bank.vram - bank.rom_start
+    excluded = {(s.rom_start, s.rom_end, s.vram) for s in segments
+                if s.exclusive_ram_id == bank.exclusive_ram_id and s.vram-s.rom_start != mapping}
+    return [table for table in tables
+            if (table['rom_start'], table['rom_end'], table['vram']) not in excluded]
+
+
 def _external_entries(first, last, named_addresses, destinations, references):
     """Only entries in these adjacent bodies can prevent their join."""
     lo, hi = first.vram, last.vram+last.size
@@ -1397,7 +1408,7 @@ def repair(functions, data, image, console, segments, *, symbols=(), log=print, 
     tables=[dict(rom_start=s.rom_start,rom_end=s.rom_end,vram=s.vram) for s in segments
             if 0<=s.rom_start<s.rom_end<=len(image) and not s.rom_start%4 and not s.rom_end%4]
     functions = recover_segment_switch_data(functions, data, image, order, tables,
-                                            explicit | pointers | transfer_targets, references, log)
+                                            explicit | pointers | transfer_targets, references, log, segments=segments)
     tables.extend(console.import_table_ranges(image,segments))
     functions, removed = split_address_tables_after_return(functions, data, image, order, console, owner,
                                                           segments, explicit | pointers | set(references))
@@ -1467,6 +1478,7 @@ def repair(functions, data, image, console, segments, *, symbols=(), log=print, 
                        for s in segments)):
             result.extend(group);continue
         segment = owners[0]
+        bank_tables = _tables_for_bank(tables, segments, segment)
         siblings = [other for other in segments if other is not segment and segment.exclusive_ram_id
                     and other.exclusive_ram_id == segment.exclusive_ram_id]
         cuts={f.rom for f in group}|{hi}|{x for hole in holes for x in hole};accepted=[]
@@ -1517,8 +1529,9 @@ def repair(functions, data, image, console, segments, *, symbols=(), log=print, 
             # A switch's table is read where the config maps data, so a body with one closes (a shared overlay
             # slot's switch functions stayed cut where outside calls had cut them). An entry after a return that is
             # no leaf can be a frame the compiler scheduled a load or two ahead of (called_extent's lead).
-            framed=dict(big_endian=console.big_endian,cpu=console.cpu_variant,asm_check=console.asm_reason)
-            size=leaf_extent(image,at,hi,at+mapping,table_ranges=tables,**framed) if at in leaves else None
+            framed=dict(big_endian=console.big_endian,cpu=console.cpu_variant,asm_check=console.asm_reason,
+                        allow_load_delay=True)
+            size=leaf_extent(image,at,hi,at+mapping,table_ranges=bank_tables,**framed) if at in leaves else None
             closed_leaf=bool(size)
             ignored_edge=None
             if at in link_fill:
@@ -1531,14 +1544,14 @@ def repair(functions, data, image, console, segments, *, symbols=(), log=print, 
                 independently_entered = (at+mapping in named_or_pointed or
                                          any(source < at or source >= hi
                                              for source,_ in references.get(at+mapping, ())))
-                size=size or called_extent(image,at,hi,at+mapping,**framed,table_ranges=tables,
-                                           allow_loop_epilogue=independently_entered)
+                size=size or called_extent(image,at,hi,at+mapping,**framed,table_ranges=bank_tables,
+                                           allow_loop_epilogue=independently_entered, allow_scheduled_stores=True)
                 if not size and at+mapping in direct_calls:
                     # Some compilers initialize fixed globals before the
                     # stack frame. Require a real call and a closed, balanced
                     # body; unknown-address stores remain ineligible.
-                    candidate=called_extent(image,at,hi,at+mapping,**framed,table_ranges=tables,
-                                            max_lead=16,global_store_lead=True)
+                    candidate=called_extent(image,at,hi,at+mapping,**framed,table_ranges=bank_tables,
+                                            max_lead=16,global_store_lead=True,allow_scheduled_stores=True)
                     if candidate and any((source < at or source >= at+candidate)
                                          and int.from_bytes(image[source:source+4], order) >> 26 == 3
                                          for source,_ in references.get(at+mapping, ())):
@@ -1808,7 +1821,8 @@ def repair(functions, data, image, console, segments, *, symbols=(), log=print, 
                 and not data_index.overlaps(fn.rom, fn.rom+4)
                 and called_extent(image, successor.rom, successor.rom+successor.size, successor.vram,
                                   big_endian=console.big_endian, cpu=console.cpu_variant,
-                                  asm_check=console.asm_reason, table_ranges=tables) == successor.size):
+                                  asm_check=console.asm_reason,
+                                  table_ranges=_tables_for_bank(tables, segments, segments[owner(fn)[0]])) == successor.size):
             # A call may enter on the previous return's NOP delay slot and then
             # fall into the next closed function. Keep both addresses: the
             # word completes the return, while the entry remains a symbol.
@@ -1915,7 +1929,7 @@ def repair(functions, data, image, console, segments, *, symbols=(), log=print, 
             continue
         if (same_owner and not previous.piece and not fn.piece
                 and not previous.entry_aliases and not fn.entry_aliases
-                and 4 <= previous.size <= 32 and previous.rom+previous.size == fn.rom
+                and 4 <= previous.size <= 64 and previous.rom+previous.size == fn.rom
                 and previous.vram+previous.size == fn.vram and fn.lines
                 and (is_frame(fn.lines[0].word) or len(fn.lines) > 1 and is_frame(fn.lines[1].word))
                 and not data_index.overlaps(previous.rom, fn.rom+fn.size)
@@ -2873,7 +2887,7 @@ def assembly_extent(image, start, end, vram, console, order, *, allow_cache=Fals
     return size if cache or console.asm_reason(body) else None
 
 
-def recover_segment_switch_data(functions, data, image, order, tables, protected, references, log):
+def recover_segment_switch_data(functions, data, image, order, tables, protected, references, log, *, segments=()):
     """Recover a segment prefix whose data precedes a proven switch table."""
     from ..arch.mips_indirect import jump_table
     from .split import DataSymbol
@@ -2900,11 +2914,15 @@ def recover_segment_switch_data(functions, data, image, order, tables, protected
         for consumer in functions:
             if not constant_prefix and not any(consumer.rom<=offset<consumer.rom+consumer.size for offset in offsets):
                 continue
+            owners = [segment for segment in segments
+                      if segment.rom_start <= consumer.rom < consumer.rom+consumer.size <= segment.rom_end
+                      and segment.vram-segment.rom_start == consumer.vram-consumer.rom]
+            consumer_tables = _tables_for_bank(tables, segments, owners[0]) if len(owners) == 1 else tables
             for line in consumer.lines:
                 if line.word==JR_RA or line.word&0xfc1fffff!=8:
                     continue
                 table = jump_table(image,consumer.rom,consumer.rom+consumer.size,consumer.vram,
-                                   line.rom,order,tables,allow_saved_base=True)
+                                   line.rom,order,consumer_tables,allow_saved_base=True)
                 if not table or table['state']!='validated':
                     continue
                 start = table['rom_offset']-fn.rom

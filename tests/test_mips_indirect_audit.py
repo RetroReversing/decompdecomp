@@ -34,6 +34,47 @@ def fixture(order='big'):
     return image,[dict(rom_start=0x1100,rom_end=0x1108,vram=0x80001100)]
 
 
+def test_switch_mapping_uses_own_slot_and_keeps_shared_ranges():
+    from decompnet.rom.automatic_boundaries import _tables_for_bank
+    from decompnet.rom.split import Segment
+
+    image, _ = fixture()
+    bank = Segment('one', 0x1000, 0x1108, 0x80001000, 'slot')
+    other = Segment('two', 0, 0x108, 0x80001000, 'slot')
+    shared = Segment('shared', 0x1180, 0x1200, 0x80002000)
+    segments = [bank, other, shared]
+    tables = [dict(rom_start=s.rom_start, rom_end=s.rom_end, vram=s.vram) for s in segments]
+    assert not extent(image, 0x1000, 0x103c, 0x80001000, 'big', table_ranges=tables)['flow_closed']
+    selected = _tables_for_bank(tables, segments, bank)
+    assert selected == [tables[0], tables[2]]
+    assert extent(image, 0x1000, 0x103c, 0x80001000, 'big', table_ranges=selected)['flow_closed']
+    # Unscoped mappings remain ambiguous, not silently attributed to the current bank.
+    unscoped = Segment('unknown', 0, 0x108, 0x80001000)
+    assert _tables_for_bank(tables, [bank, unscoped, shared], bank) == tables
+
+
+@pytest.mark.parametrize('order', ['big', 'little'])
+def test_switch_table_accepts_only_a_nop_between_load_and_jump(order):
+    image = bytearray(0x1200)
+    words = [0x2c620002, 0x1040000c, 0, 0x00031080, 0x3c018000, 0x00220821, 0x8c221100, 0,
+             0x00400008, 0, 0x03e00008, 0, 0x03e00008, 0, 0x03e00008, 0]
+    image[0x1000:0x1040] = b''.join(w.to_bytes(4, order) for w in words)
+    image[0x1100:0x1108] = b''.join(w.to_bytes(4, order) for w in [0x80001028, 0x80001030])
+    ranges = [dict(rom_start=0x1100, rom_end=0x1108, vram=0x80001100)]
+    result = jump_table(image, 0x1000, 0x1040, 0x80001000, 0x1020, order, ranges)
+    assert result['state'] == 'validated' and result['entry_count'] == 2
+    assert not extent(image, 0x1000, 0x1040, 0x80001000, order, table_ranges=ranges)['flow_closed']
+    assert extent(image, 0x1000, 0x1040, 0x80001000, order,
+                  table_ranges=ranges, allow_load_delay=True)['flow_closed']
+    # A later case jumping into the padding bypasses the validated guard/load.
+    image[0x1030:0x1034] = (0x1000fffa).to_bytes(4, order)
+    result = jump_table(image, 0x1000, 0x1040, 0x80001000, 0x1020, order, ranges)
+    assert result['state'] != 'validated'
+    image[0x1030:0x1034] = (0x03e00008).to_bytes(4, order)
+    image[0x101c:0x1020] = (0x24020001).to_bytes(4, order)  # overwrite the loaded destination
+    assert jump_table(image, 0x1000, 0x1040, 0x80001000, 0x1020, order, ranges) is None
+
+
 @pytest.mark.parametrize('order', ['big', 'little'])
 def test_switch_guard_allows_float_subtraction_in_delay_slot(order):
     image, ranges = fixture(order)
