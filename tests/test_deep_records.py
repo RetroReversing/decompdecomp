@@ -58,13 +58,13 @@ def test_every_kind_of_outcome_is_counted_under_its_family(game):
              item('int f0(void) { return 3; }', 'reorder', 70, 'rs1:base', 'rs1:base'),  # the base's own output again
              item('int f0(void) { return 4; }', 'swap', None),                          # did not compile
              item('int f0(void) { return 5; }', 'swap', 20, 'rs1:b', 'rs1:base'),      # better than the best of 50
-             item(BASE, 'widen', 50, 'rs1:base', 'rs1:base')]                           # the base itself: no edit
-    assert deep_records.write(game, proj, fn, items, {sha(BASE): BASE}) == 5
+             item(BASE, 'baseline', 50, 'rs1:base', 'rs1:base')]                        # the base itself: measured, not a trial
+    assert deep_records.write(game, proj, fn, items, {sha(BASE): BASE}) == 4
     _, _, effects, history = rows(game, 'game', 'f0')
     by = {row['family']: row for row in effects}
     assert (by['reorder']['attempted'], by['reorder']['worse'], by['reorder']['same_output'], by['reorder']['failed']) == (2, 2, 1, 0)
     assert (by['swap']['attempted'], by['swap']['failed'], by['swap']['improved']) == (2, 1, 1)
-    assert (by['widen']['attempted'], by['widen']['no_edit']) == (1, 1)
+    assert 'baseline' not in by and 'widen' not in by
     assert json.loads(by['reorder']['last_edits'])  # the spans that changed, as `experiment_evidence.edits` finds them
     # the output history keeps compiled misses that did not match, newest last, under the family that made them (not the base itself,
     # which was never compiled as a trial, and not a candidate that did not compile)
@@ -104,9 +104,11 @@ def test_a_candidate_with_no_family_leaves_only_the_output_history(game):
 def test_the_base_a_batch_names_is_what_the_edit_is_measured_against(game):
     proj, fn = game.project_row('game'), game._function('f0', 'game')
     other = 'int f0(void) { return 9; }'
-    deep_records.write(game, proj, fn, [item('int f0(void) { return 9; }', 'swap', 70, 'rs1:a', base=sha(other))], {sha(other): other})
+    assert deep_records.write(game, proj, fn, [item('int f0(void) { return 9; }', 'swap', 70, 'rs1:a', base=sha(other))], {sha(other): other}) == 0
+    deep_records.write(game, proj, fn, [item('int f0(void) { return 8; }', 'swap', 70, 'rs1:a', base=sha(other))], {sha(other): other})
     _, _, effects, _ = rows(game, 'game', 'f0')
-    assert effects[0]['no_edit'] == 1 and effects[0]['attempted'] == 1, 'a candidate equal to its own base is no edit'
+    assert effects[0]['attempted'] == 1, 'a candidate equal to its own base is not a trial; one that differs from it is'
+    assert json.loads(effects[0]['last_edits']), 'and what changed is measured against the base the batch names, not the saved best'
 
 
 def test_the_judge_process_writes_records_and_counts_candidates_under_the_family(game, monkeypatch):
@@ -236,7 +238,7 @@ def test_native_records_are_the_rows_the_apps_own_judging_leaves(demo, tmp_path)
         pytest.skip('the native judge is not eligible for this project here')
     plan_path, stage = prepared
     # Each distinct source once: the app counts only fresh trials (a repeated source is its search cache's), and the engine never proposes one twice.
-    candidates = list(dict.fromkeys(variants(base, name)))
+    candidates = [candidate for candidate in dict.fromkeys(variants(base, name)) if candidate != base]  # the base is measured, not tried
     # A deep search starts from a saved draft with its score: that is the base every candidate is measured against.
     from .test_deep_judge_plan import app_score
     fn = net._function(name, slug)
@@ -263,8 +265,7 @@ def test_native_records_are_the_rows_the_apps_own_judging_leaves(demo, tmp_path)
         if answer['result'] == 'declined':
             continue  # the app's judge writes those itself
         score = answer.get('score') if answer['result'] == 'scored' else None
-        # the base itself is no experiment: the app does not compile it (no score), and the record says no edit
-        assert candidate == base or score == expected, (candidate, answer, expected)
+        assert score == expected, (candidate, answer, expected)
         items.append({'source': candidate, 'family': family, 'score': score, 'output': answer.get('output'), 'prior': base_output,
                       'baseline': best, 'base': sha(base), 'elapsed_ms': 1})
     assert len(items) >= 8 and deep_records.write(net, proj, fn, items, {sha(base): base}) == len(items)
@@ -284,3 +285,35 @@ def test_gateway_surface_needs_no_toolchain_to_import():
     """Importing this module (and the demo fixtures it borrows) must never need a compiler: only the tests above that use `demo` do."""
     assert callable(deep_records.write)
     assert RomNetwork
+
+
+def test_the_saved_best_is_judged_without_a_family_and_every_other_candidate_under_its_own(game):
+    """The engine's first candidate is the saved best itself. With a family the app's `measured` would call it "no edit" and give it no
+    score, which the engine reads as a function that does not compile: it is measured as a baseline, and only the others are trials."""
+    from decompnet.repair_feedback import current_trial
+
+    judge = deep_judge_worker.NetJudge(game, 'game', 'f0')
+    seen = []
+    judge.search._score = lambda agent, proj, fn, source, best, fork: seen.append((source, (current_trial() or {}).get('family'))) or 33
+    assert judge(BASE, family='baseline') == {'score': 33, 'matched': False}
+    assert judge('int f0(void) { return 2; }', family='swap')['score'] == 33
+    assert judge('int f0(void) { return 3; }')['score'] == 33
+    assert seen == [(BASE, None), ('int f0(void) { return 2; }', 'swap'), ('int f0(void) { return 3; }', None)]
+
+
+def test_judge_workers_started_together_share_one_agent_name(game, monkeypatch):
+    """The Rust process starts one judge per worker at the same moment; the registration of the one name can lose the race."""
+    from decompnet.network import NetworkError
+
+    real, calls = game.local_agent, []
+
+    def racing(name):
+        calls.append(name)
+        if len(calls) == 1:
+            real(name)  # the other worker got there first
+            raise NetworkError('That agent name is taken')
+        return real(name)
+
+    monkeypatch.setattr(game, 'local_agent', racing)
+    judge = deep_judge_worker.NetJudge(game, 'game', 'f0')
+    assert len(calls) == 2 and judge.agent.id

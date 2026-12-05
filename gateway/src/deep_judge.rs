@@ -13,8 +13,13 @@
 //! kept, so it can never make a function match. A candidate the native path cannot judge the way Python does (a name the
 //! function was renamed from, C++ names in the object, a link the project reader declines) is handed to the same Python judge.
 //!
-//! Not written by this path (the app's judge writes them for the candidates it judges): the miss cache, the recipes and the kept
-//! diffs of ordinary misses. They feed later passes' ranking and are lost for natively judged misses; see docs/RUST_MIGRATION_PLAN.md.
+//! Records: a candidate judged here still leaves what `Search._score` leaves behind it (the trial counted under its repair family in
+//! `repair_input_effects`, its measured output in the function's saved output history). It is kept in memory (`Shared::record`: the
+//! family, the base it was measured against, the best at the time, a fingerprint of what it linked to) and sent in batches to the
+//! app's judge process, which writes them with the app's own functions (`app/deep_records.py`): one request for a full batch or a
+//! second of them, never one per candidate. `DECOMP_DEEP_JUDGE_RECORDS=off` keeps none. The fingerprint is the one difference from
+//! the app's own (it hashes the unlinked object, this the linked code and relocations); see deep_records.py. Not kept: what only
+//! the app's process can hold in memory (the search's evidence pool and the last diff rows an agent's brief reads).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

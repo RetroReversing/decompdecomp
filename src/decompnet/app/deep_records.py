@@ -41,20 +41,19 @@ def write(net, proj, fn, items, bases=None):
             family = item.get('family') or ''  # no family: `measured` keeps the output history only, and counts nothing
             source = item['source']
             base_hash = item.get('base') or hashlib.sha256(fallback.encode()).hexdigest()
+            digest = hashlib.sha256(source.encode()).hexdigest()
+            if digest == base_hash:
+                continue  # the base is measured, not tried: no search counts it (the engine's baseline is this)
             before = bases.get(base_hash, fallback)
             score = item.get('score')
             key = hashlib.sha256((context + base_hash).encode()).hexdigest()
-            no_edit = bool(family) and hashlib.sha256(source.encode()).hexdigest() == base_hash
-            if no_edit:
-                before, score = source, None  # `measured` does not compile a candidate that is the base: no score, no output
             with repair_feedback.trial({'kind': KIND, 'family': family or None}):
-                if score is not None and score > 0 and item.get('output') and not no_edit:
-                    search_evidence._remember_fingerprint(
-                        net, current, context, hashlib.sha256(source.encode()).hexdigest(),
-                        {'output': item['output'], 'family': family or 'manual'})
+                if score is not None and score > 0 and item.get('output'):
+                    search_evidence._remember_fingerprint(net, current, context, digest,
+                                                          {'output': item['output'], 'family': family or 'manual'})
                 if family:
                     experiment_evidence.record(
                         net, fn, key, family, before, source, item.get('baseline', 10**9), score, item.get('prior'),
-                        None if no_edit else item.get('output'), item.get('elapsed_ms') or 0)
+                        item.get('output'), item.get('elapsed_ms') or 0)
             written += 1
     return written

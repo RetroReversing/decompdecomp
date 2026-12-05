@@ -92,7 +92,7 @@ class NetJudge:
         self.proj = self.net.project_row(slug)
         fn = self.net._function(name, slug)
         self.fork = self.net.fork_slug(slug)
-        self.agent, _ = self.net.local_agent(f'permuter-{fn["id"]}')
+        self.agent, _ = self._agent(f'permuter-{fn["id"]}')
 
         class Quiet:
             def __call__(self, text):
@@ -108,6 +108,15 @@ class NetJudge:
         self.search.best = self.search.starting_score = fn['best_score']
         self.search.baseline_measured = True
 
+    def _agent(self, name):
+        """The permuter's local agent. The Rust process starts one judge per worker at once, and each asks for the same name: the
+        second registration finds it taken, and then the name exists to be found."""
+        from ..network import NetworkError
+        try:
+            return self.net.local_agent(name)
+        except NetworkError:
+            return self.net.local_agent(name)
+
     def __call__(self, source: str, family: str | None = None) -> dict:
         from ..network import NetworkError
         from ..repair_feedback import trial
@@ -118,7 +127,9 @@ class NetJudge:
         try:
             # The family the engine proposed it under, as the Deep Permuter's own search names a candidate's: what the trial is
             # counted under (experiment_evidence) and what the saved output history says made it.
-            with trial({'kind': 'deep local repair', 'family': family}) if family else nullcontext():
+            # The saved best itself (the engine's first candidate, the baseline) is measured, not tried: with a family the app's
+            # `measured` calls a candidate equal to its base "no edit" and never compiles it, and the engine needs its score.
+            with trial({'kind': 'deep local repair', 'family': family}) if family and source != fn['best_source'] else nullcontext():
                 score = self.search._score(self.agent, self.proj, fn, source, best, self.fork)
         except NetworkError as error:
             return {'error': str(error)}
