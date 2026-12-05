@@ -14,7 +14,7 @@ def _closed(info, table_ranges):
 
 def called_extent(image, start, end, vram, *, big_endian=True, cpu='', asm_check=None, table_ranges=(),
                   allow_loop_epilogue=False, max_lead=None, resolved_indirect=None, global_store_lead=False,
-                  allow_load_delay=False):
+                  allow_load_delay=False, allow_scheduled_stores=False):
     """Reject incomplete, unbalanced and multi-frame bodies; this never grants a match.
 
     A call into raw disassembler output can locate code, but a frame pattern alone is
@@ -89,7 +89,7 @@ def called_extent(image, start, end, vram, *, big_endian=True, cpu='', asm_check
     # separate object. Keep the proof local: no stack access, control transfer,
     # or incoming branch may bypass the restore on the way to the return.
     scheduled = {}
-    for ret in range(start+8, start+size-4, 4):
+    for ret in range(start+8, start+size-4, 4) if allow_scheduled_stores else ():
         if word(ret) != JR_RA:
             continue
         for at in range(ret-4, max(start, ret-52), -4):

@@ -85,7 +85,9 @@ def test_stack_restore_can_precede_object_stores(platform, stores):
     console = consoles.get(platform)
     words = [FRAME, 0xafbf0014, 0x8fbf0014, POP] + [0xa4800088]*stores + [RETURN, 0]
     data = image(words, console.big_endian)
-    assert called_extent(data, 0, len(data), BASE, big_endian=console.big_endian, cpu=console.cpu_variant) == len(data)
+    kwargs = dict(big_endian=console.big_endian, cpu=console.cpu_variant)
+    assert called_extent(data, 0, len(data), BASE, **kwargs) is None
+    assert called_extent(data, 0, len(data), BASE, allow_scheduled_stores=True, **kwargs) == len(data)
 
 
 @pytest.mark.parametrize('words', [
@@ -96,7 +98,7 @@ def test_stack_restore_can_precede_object_stores(platform, stores):
 ])
 def test_scheduled_stores_reject_stack_access_and_bypasses(words):
     data = image(words)
-    assert called_extent(data, 0, len(data), BASE) is None
+    assert called_extent(data, 0, len(data), BASE, allow_scheduled_stores=True) is None
 
 
 @pytest.mark.parametrize('words',[
