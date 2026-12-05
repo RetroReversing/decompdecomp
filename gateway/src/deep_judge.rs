@@ -23,7 +23,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::deep_permute::{Judge, Verdict};
 use crate::{mips_diff, mips_elf, mips_rom, rom_project};
@@ -223,6 +223,18 @@ pub struct Linked {
     pub score: i64,
 }
 
+/// The native path's own answer for one candidate.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Native {
+    /// The source check refused it (the app's compile refuses it too).
+    Rejected,
+    /// It did not compile (or timed out, or the search was stopped).
+    Failed,
+    /// The native path cannot judge it as Python does: the app's judge must.
+    Declined(String),
+    Scored(Linked),
+}
+
 #[derive(Default)]
 pub struct Counters {
     pub native: AtomicU64,
@@ -308,38 +320,51 @@ impl Shared {
         verdict
     }
 
-    pub fn judge_one(&self, source: &str) -> Verdict {
+    /// What the native path alone says about a candidate, with nothing sent to the app's judge.
+    pub fn native_only(&self, source: &str) -> Native {
         if self.plan.aliases.iter().any(|alias| source.contains(alias.as_str())) {
-            return self.delegate(source, "a name the function had before");
+            return Native::Declined("a name the function had before".into());
         }
         if check_source(source, self.plan.max_bytes).is_err() {
-            self.counters.rejected.fetch_add(1, Ordering::Relaxed);
-            return Verdict::default();
+            return Native::Rejected;
         }
         let job = self.plan.stage.join("jobs").join(self.jobs.fetch_add(1, Ordering::Relaxed).to_string());
         let compiled = compile(&self.plan, source, &job, &self.stopped);
         let _ = std::fs::remove_dir_all(&job);
         let object = match compiled {
             Ok(Compiled::Object(object)) => object,
-            Ok(Compiled::Failed) => {
-                self.counters.failed.fetch_add(1, Ordering::Relaxed);
-                return Verdict::default();
-            }
-            Err(message) => return self.delegate(source, &message),
+            Ok(Compiled::Failed) => return Native::Failed,
+            Err(message) => return Native::Declined(message),
         };
         if needs_unmangle(&object) {
-            return self.delegate(source, "names the app's unmangler may rewrite");
+            return Native::Declined("names the app's unmangler may rewrite".into());
         }
-        let linked = match (self.link)(&object) {
-            Ok(linked) => linked,
-            Err(message) => return self.delegate(source, &message),
-        };
-        self.counters.native.fetch_add(1, Ordering::Relaxed);
-        let score = if linked.exact { 0 } else { linked.score.max(1) };
-        if linked.exact || score < self.best.load(Ordering::Relaxed) {
-            return self.authoritative(source, Some(linked));
+        match (self.link)(&object) {
+            Ok(linked) => Native::Scored(linked),
+            Err(message) => Native::Declined(message),
         }
-        Verdict { score: Some(score), matched: false, fatal: None }
+    }
+
+    pub fn judge_one(&self, source: &str) -> Verdict {
+        match self.native_only(source) {
+            Native::Rejected => {
+                self.counters.rejected.fetch_add(1, Ordering::Relaxed);
+                Verdict::default()
+            }
+            Native::Failed => {
+                self.counters.failed.fetch_add(1, Ordering::Relaxed);
+                Verdict::default()
+            }
+            Native::Declined(why) => self.delegate(source, &why),
+            Native::Scored(linked) => {
+                self.counters.native.fetch_add(1, Ordering::Relaxed);
+                let score = if linked.exact { 0 } else { linked.score.max(1) };
+                if linked.exact || score < self.best.load(Ordering::Relaxed) {
+                    return self.authoritative(source, Some(linked));
+                }
+                Verdict { score: Some(score), matched: false, fatal: None }
+            }
+        }
     }
 
     pub fn summary(&self) -> String {
@@ -382,10 +407,56 @@ impl mips_rom::Reader for ProjectReader<'_> {
     }
 }
 
+
+/// `decomp-mcp-gateway deep-judge-score --judge-plan <file>`: a diagnostic. Reads `{"source": ...}` lines on stdin and prints what the
+/// native path alone says (`{"result": "scored", "score", "exact"}`, `"rejected"`, `"failed"` or `{"result": "declined", "why"}`),
+/// without any app judge behind it. The differential test (tests/test_deep_judge_plan.py) compares it with the app's own score.
+pub fn score_serve(args: &[String]) -> i32 {
+    use std::io::{BufRead, Write};
+    let path = match args {
+        [flag, path] if flag == "--judge-plan" => path,
+        _ => {
+            eprintln!("usage: decomp-mcp-gateway deep-judge-score --judge-plan <file>");
+            return 2;
+        }
+    };
+    let loaded = Plan::load(Path::new(path)).and_then(|plan| Shared::rom_linker(&plan).map(|link| (plan, link)));
+    let (plan, link) = match loaded {
+        Ok(pair) => pair,
+        Err(message) => {
+            eprintln!("{message}");
+            return 1;
+        }
+    };
+    struct None_;
+    impl Judge for None_ {
+        fn judge(&self, _source: &str) -> Verdict {
+            Verdict::default()
+        }
+    }
+    let shared = Shared::new(plan, link, Arc::new(None_), None);
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout().lock();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { return 1 };
+        let Ok(request) = serde_json::from_str::<Value>(&line) else { continue };
+        let source = request["source"].as_str().unwrap_or("");
+        let reply = match shared.native_only(source) {
+            Native::Scored(linked) => json!({"result": "scored", "score": if linked.exact { 0 } else { linked.score.max(1) }, "exact": linked.exact}),
+            Native::Rejected => json!({"result": "rejected"}),
+            Native::Failed => json!({"result": "failed"}),
+            Native::Declined(why) => json!({"result": "declined", "why": why}),
+        };
+        if writeln!(out, "{reply}").and_then(|_| out.flush()).is_err() {
+            return 1;
+        }
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use std::sync::Mutex;
 
     #[test]

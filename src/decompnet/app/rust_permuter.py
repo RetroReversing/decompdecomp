@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -71,10 +72,25 @@ def _supports(exe):
         try:
             reply = subprocess.run([key, SUBCOMMAND, '--help'], capture_output=True, text=True, timeout=PROBE_SECONDS, check=False,
                                    creationflags=NO_WINDOW)
-            _PROBED[key] = reply.returncode == 0 and '--project-db' in (reply.stdout + reply.stderr)
+            text = reply.stdout + reply.stderr
+            _PROBED[key] = reply.returncode == 0 and '--project-db' in text
+            _PROBED[key + '#native'] = _PROBED[key] and '--judge-plan' in text
         except (OSError, subprocess.SubprocessError):
-            _PROBED[key] = False
+            _PROBED[key] = _PROBED[key + '#native'] = False
     return _PROBED[key]
+
+
+def _native_judge(exe, net, slug, name):
+    """(plan file, its stage folder) when the child can compile, link and score on its own threads for this function, else None
+    (the app's judge, one Python child per worker, judges every candidate). `DECOMP_RUST_JUDGE=off` keeps that."""
+    if os.environ.get('DECOMP_RUST_JUDGE', '').strip().lower() in DISABLED or not _supports(exe) or not _PROBED.get(str(exe) + '#native'):
+        return None
+    from . import deep_judge_plan
+    try:
+        return deep_judge_plan.prepare(net, slug, name)
+    except Exception:  # noqa: BLE001 - the native judge is an optimisation: whatever stops its plan leaves the app's judge
+        log.exception('The native judge could not be planned for %s; the app judges its candidates.', name)
+        return None
 
 
 def program():
@@ -211,10 +227,13 @@ def run(net, slug, name, minutes, max_variants, function_log, compiler_profiles=
     semaphore = slots(getattr(getattr(function_log, 'compile_pool', None), 'maximum', False))
     _acquire(semaphore, function_log)
     started = time.monotonic()
-    process = None
+    process = native = None
     state = {'tried': 0, 'best': fn['best_score'], 'match': None, 'done': None, 'started': False}
     try:
         function_log.check_cancel()
+        native = _native_judge(exe, net, slug, name)
+        if native is not None:  # the child judges on its own threads; the app's judge above still records whatever could be kept
+            command += ['--judge', 'rust', '--judge-plan', native[0]]
         try:
             process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                        encoding='utf-8', bufsize=1, env=environment, creationflags=NO_WINDOW)
@@ -233,6 +252,8 @@ def run(net, slug, name, minutes, max_variants, function_log, compiler_profiles=
             if process is not None:
                 _end(process)
         finally:
+            if native is not None:
+                shutil.rmtree(native[1], ignore_errors=True)
             _clear_claims(net, fn)
             semaphore.release()
 
