@@ -22,7 +22,8 @@ args = sys.argv[1:]
 if args[:1] != ["deep-permute"]:
     sys.exit(2)
 if "--help" in args:
-    print("usage: deep-permute --project-db PATH --function ID --minutes F --max-variants N --profile N [--seed N]" if not os.environ.get("FAKE_NO_HELP") else "usage: nothing")
+    print(("usage: deep-permute --project-db PATH --function ID --minutes F --max-variants N --profile N [--seed N]"
+           + (" [--judge rust --judge-plan FILE]" if os.environ.get("FAKE_NATIVE") else "")) if not os.environ.get("FAKE_NO_HELP") else "usage: nothing")
     sys.exit(0)
 folder = os.environ["FAKE_DIR"]
 mode = os.environ.get("FAKE_MODE", "budget")
@@ -325,3 +326,33 @@ def test_the_setting_modes(monkeypatch):
     for value, expected in (('', 'auto'), ('auto', 'auto'), ('off', 'off'), ('0', 'off'), ('No', 'off'), ('on', 'on'), ('force', 'on')):
         monkeypatch.setenv('DECOMP_RUST_PERMUTER', value)
         assert rust_permuter.mode() == expected
+
+
+def test_a_gateway_with_the_native_judge_gets_a_plan_and_the_stage_folder_is_removed(net, child, monkeypatch, tmp_path):
+    from decompnet.app import deep_judge_plan
+    stage = tmp_path / 'stage'
+    stage.mkdir()
+    (stage / 'plan.json').write_text('{}')
+    monkeypatch.setenv('FAKE_NATIVE', '1')
+    monkeypatch.setattr(rust_permuter, '_PROBED', {})
+    monkeypatch.setattr(deep_judge_plan, 'prepare', lambda *a: (str(stage / 'plan.json'), stage))
+    run(net, Log())
+    arguments = json.loads((child / 'args.json').read_text())
+    assert arguments[arguments.index('--judge') + 1] == 'rust' and arguments[arguments.index('--judge-plan') + 1] == str(stage / 'plan.json')
+    assert '--judge-argv' in arguments, 'the app judge stays behind it, for whatever could be kept'
+    assert not stage.exists()
+
+
+def test_the_app_judge_alone_when_the_gateway_lacks_the_native_one_or_the_plan_says_no(net, child, monkeypatch):
+    from decompnet.app import deep_judge_plan
+    monkeypatch.setattr(deep_judge_plan, 'prepare', lambda *a: pytest.fail('a gateway without --judge-plan is not asked for a plan'))
+    run(net, Log())
+    assert '--judge' not in json.loads((child / 'args.json').read_text())
+    monkeypatch.setenv('FAKE_NATIVE', '1')
+    monkeypatch.setattr(rust_permuter, '_PROBED', {})
+    monkeypatch.setattr(deep_judge_plan, 'prepare', lambda *a: None)  # the plan declines this function
+    run(net, Log())
+    assert '--judge' not in json.loads((child / 'args.json').read_text())
+    monkeypatch.setattr(deep_judge_plan, 'prepare', lambda *a: pytest.fail('switched off'))
+    monkeypatch.setenv('DECOMP_RUST_JUDGE', 'off')
+    run(net, Log())
