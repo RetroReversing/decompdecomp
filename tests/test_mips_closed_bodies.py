@@ -79,6 +79,26 @@ def test_return_value_can_be_scheduled_after_stack_restore(platform, move):
     assert called_extent(data,0,len(data),BASE,big_endian=console.big_endian,cpu=console.cpu_variant)==len(data)
 
 
+@pytest.mark.parametrize('platform', ['n64', 'psx', 'ps2', 'psp'])
+@pytest.mark.parametrize('stores', [1, 3, 9])
+def test_stack_restore_can_precede_object_stores(platform, stores):
+    console = consoles.get(platform)
+    words = [FRAME, 0xafbf0014, 0x8fbf0014, POP] + [0xa4800088]*stores + [RETURN, 0]
+    data = image(words, console.big_endian)
+    assert called_extent(data, 0, len(data), BASE, big_endian=console.big_endian, cpu=console.cpu_variant) == len(data)
+
+
+@pytest.mark.parametrize('words', [
+    [FRAME, 0xafbf0014, 0x10800003, 0, 0x8fbf0014, POP, 0xa4800088, 0xa480008a, RETURN, 0],
+    [FRAME, 0xafbf0014, 0x8fbf0014, POP, 0xafa20000, RETURN, 0],  # store through restored sp
+    [FRAME, 0xafbf0014, 0x8fbf0014, POP, 0xac9d0000, RETURN, 0],  # store the restored sp
+    [FRAME, 0xafbf0014, 0x8fbf0014, 0x10000001, POP, 0xa4800088, RETURN, 0],
+])
+def test_scheduled_stores_reject_stack_access_and_bypasses(words):
+    data = image(words)
+    assert called_extent(data, 0, len(data), BASE) is None
+
+
 @pytest.mark.parametrize('words',[
     [FRAME,0xafbf0014,0x10800003,0,POP,0x00601021,RETURN,0],  # skip restore
     [FRAME,0xafbf0014,0x10000001,POP,0x00601021,RETURN,0],  # restore in a delay slot
