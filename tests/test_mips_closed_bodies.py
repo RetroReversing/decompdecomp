@@ -101,6 +101,20 @@ def test_scheduled_stores_reject_stack_access_and_bypasses(words):
     assert called_extent(data, 0, len(data), BASE, allow_scheduled_stores=True) is None
 
 
+def test_switch_cannot_bypass_the_scheduled_stack_restore():
+    words = [FRAME, 0xafbf0014, 0x8fbf0014, 0x2c620002, 0x10400007, 0, 0x00031080, 0x3c018000,
+             0x00220821, 0x8c220100, 0x00400008, 0, POP, 0xa4800088, RETURN, 0]
+    body = image(words)
+    table = [dict(rom_start=0x100, rom_end=0x108, vram=0x80000100)]
+
+    def with_targets(first, second):
+        return body.ljust(0x100, b'\0') + image([BASE + first, BASE + second])
+
+    options = dict(table_ranges=table, allow_scheduled_stores=True, asm_check=lambda _: None)
+    assert called_extent(with_targets(48, 48), 0, len(body), BASE, **options) == len(body)
+    assert called_extent(with_targets(48, 52), 0, len(body), BASE, **options) is None
+
+
 @pytest.mark.parametrize('words',[
     [FRAME,0xafbf0014,0x10800003,0,POP,0x00601021,RETURN,0],  # skip restore
     [FRAME,0xafbf0014,0x10000001,POP,0x00601021,RETURN,0],  # restore in a delay slot

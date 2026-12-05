@@ -102,6 +102,10 @@ def called_extent(image, start, end, vram, *, big_endian=True, cpu='', asm_check
             op, base, source = w >> 26, (w >> 21) & 31, (w >> 16) & 31
             if op not in (40, 41, 43, 57, 61) or base == 29 or (op in (40, 41, 43) and source == 29):
                 break
+    if scheduled:
+        # Switch edges can enter the store sequence just like explicit branches.
+        destinations.update(start + target - vram for table in info['jump_tables']
+                            if table['state'] == 'validated' for target in table['targets'])
     for at in range(start,start+size,4):
         w=word(at)
         if not rabbitizer.Instruction(w,0,rabbitizer_category(cpu)).isValid():
