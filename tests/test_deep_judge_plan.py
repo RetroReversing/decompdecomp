@@ -40,7 +40,14 @@ def demo(tmp_path_factory):
     built = json.loads(key.read_text())
     work = tmp_path_factory.mktemp('judge')
     net = RomNetwork(work / 'app.db', work)
-    slug = net.import_rom(folder / 'build' / built['game'], confirmed=True, log=lambda *_: None)
+    # The import's runtime observations run the reference emulator for up to 15 minutes; judging does not read them.
+    from decompnet.consoles.n64 import emulator
+    patch = pytest.MonkeyPatch()
+    patch.setattr(emulator, 'installed', lambda *a, **k: None)
+    try:
+        slug = net.import_rom(folder / 'build' / built['game'], confirmed=True, log=lambda *_: None)
+    finally:
+        patch.undo()
     return net, slug, built['symbols']
 
 
@@ -144,3 +151,50 @@ def test_the_plan_is_what_the_apps_compile_would_run(demo):
     finally:
         import shutil
         shutil.rmtree(stage, ignore_errors=True)
+
+
+def test_the_deep_permute_process_judges_natively_and_the_app_records_what_could_be_kept(demo):
+    """The whole child on the demo game: native judging for the misses, the app's judge for what beats the draft."""
+    import sys
+
+    net, slug, symbols = demo
+    name, source = _function(net, slug, symbols, 'checksum_save')
+    agent, _ = net.local_agent('native-judge-agent')
+    net.claim(agent, slug, name)
+    net.attempt(agent, name, source.replace('(sum << 5) + sum', '(sum << 4) + sum'), slug)  # a saved draft that is not a match
+    net.release(agent, name, '', slug)
+    fn = net._function(name, slug)
+    assert fn['status'] == 'open' and fn['best_source']
+    prepared = deep_judge_plan.prepare(net, slug, name)
+    if prepared is None:
+        pytest.skip('the native judge is not eligible for this project here')
+    plan_path, stage = prepared
+    judge = [sys.executable, '-m', 'decompnet.app.deep_judge_worker', '--db', str(net.store.path), '--workspace', str(net.workspace),
+             '--slug', slug, '--function', name]
+    try:
+        child = subprocess.Popen([str(_gateway()), 'deep-permute', '--project-db', net.project_store(fn['project_id']).path, '--function', str(fn['id']),
+                                  '--minutes', '1', '--max-variants', '40', '--profile', '1', '--workers', '2', '--judge', 'rust',
+                                  '--judge-plan', plan_path, '--judge-argv', json.dumps(judge)],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)  # (closing stdin stops it)
+        try:
+            lines = []
+            for line in child.stdout:
+                lines.append(line)
+                if '"type":"done"' in line.replace(' ', ''):
+                    break
+        finally:
+            child.stdin.close()
+            err = child.stderr.read()
+            child.wait(timeout=30)
+        run = type('Run', (), {'stdout': ''.join(lines), 'stderr': err})
+    finally:
+        import shutil
+        shutil.rmtree(stage, ignore_errors=True)
+    events = [json.loads(line) for line in run.stdout.splitlines() if line.startswith('{')]
+    assert events[0]['type'] == 'start' and events[-1]['type'] == 'done', (run.stdout, run.stderr)
+    assert events[-1]['reason'] != 'error', events[-1]
+    assert events[-1]['tried'] >= 1, (events[-1], run.stderr[-1500:])
+    # the summary line says how the candidates were judged: some natively, none disagreeing with the app
+    judged = re.search(r'deep judge: native (\d+) judged here', run.stderr)
+    assert judged and int(judged[1]) >= 1, run.stderr
+    assert ' 0 disagreements' in run.stderr, run.stderr
