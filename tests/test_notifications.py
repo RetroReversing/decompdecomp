@@ -104,8 +104,12 @@ def test_parts_of_a_game_without_a_compiler_map_are_checked_too(tmp_path, monkey
     surveys, audits = [], []
     monkeypatch.setattr(net, "start_survey", lambda slug: surveys.append(slug) or {"state": "running"})
     monkeypatch.setattr(net.rangechecks, "audit", lambda proj: audits.append(proj["slug"]) or 0)
+    again = []
+    monkeypatch.setattr(net.rangechecks, "reweigh_audits", lambda proj: again.append(proj["slug"]) or 0)
     net.compiler_answer("game")
-    assert audits == ["game"] and surveys == []
+    assert audits == ["game"] and surveys == again == []
+    net.compiler_answer("game", check_now=True)  # "Check again now": the settled parts too
+    assert again == ["game"]
 
 
 def test_compiler_answer_includes_function_profiles(tmp_path):
