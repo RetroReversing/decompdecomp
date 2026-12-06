@@ -26,6 +26,11 @@ ALIASES = {"default-model": "the account's default", "deep-model": "the stronges
            "balanced-model": "balanced", "fast-model": "fastest, cheapest"}
 
 
+# Signed out, it answers this as an ordinary reply, not an error: the session would end with no tool call and start
+# again forever. It becomes an error that pauses the helper with the sign-in instructions.
+SIGNED_OUT = re.compile(r"authentication required|use /login", re.I)
+
+
 class WorkBuddy(ClaudeCode):
     id = "workbuddy"
     name = "WorkBuddy (CodeBuddy Code)"
@@ -68,6 +73,14 @@ class WorkBuddy(ClaudeCode):
 
     def signin_for(self, options: dict) -> str:
         return self.signin
+
+    def parse(self, event: dict, state: dict) -> list[tuple[str, str] | None]:
+        return [("error", f"Not signed in to CodeBuddy. {self.signin}")
+                if item and item[0] == "text" and SIGNED_OUT.search(item[1]) else item
+                for item in super().parse(event, state)]
+
+    def fatal(self, error: str) -> bool:
+        return bool(SIGNED_OUT.search(error) or re.search(r"not signed in|invalid model|unknown model", error, re.I))
 
     def session_command(self, exe: str, workdir: Path, mcp_url: str, token: str, model: str) -> tuple[list[str], dict]:
         cfg = workdir / "mcp.json"

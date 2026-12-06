@@ -40,3 +40,11 @@ def test_the_cli_inside_the_app_bundle_is_found(tmp_path, monkeypatch):
 def test_its_events_read_like_claude_codes():
     line = '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__decomp__claim","input":{}}]}}'
     assert any(kind == "tool" for kind, _ in agents.get("workbuddy").parse_line(line, {}))
+
+
+def test_signed_out_is_a_fatal_error_with_the_signin():
+    w = agents.get("workbuddy")
+    line = '{"type":"assistant","message":{"content":[{"type":"text","text":"Authentication required. Please use /login command to sign in to your account"}]}}'
+    [(kind, said)] = w.parse_line(line, {})
+    assert kind == "error" and "/login" in said and w.fatal(said)
+    assert not w.fatal("rate limited, try again")
