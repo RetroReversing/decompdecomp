@@ -327,7 +327,19 @@ def inputs(net, slug: str, log=print) -> dict:
     functions with no C yet (`recomp`)."""
     return {"leave_out": library(net, slug, log) | unverified(net, slug, log) | relative_bank_code(net, slug, log), "library_c": library_c(net, slug),
             "library_names": library_names(net, slug), "recomp": recompiled(net, slug, log),
-            "function_headers": function_headers(net, slug), "code_offsets": code_offsets(net, slug)}
+            "function_headers": function_headers(net, slug), "code_offsets": code_offsets(net, slug),
+            "idle_random": idle_random(net, slug)}
+
+
+def idle_random(net, slug: str) -> str | None:
+    """The name of the function that is the game's libultra guRandom when the project doesn't call it that (found by
+    its signature, port/idle_random.py), for the host's one draw per retrace; None when the project names it or has none."""
+    from .. import idle_random as found
+
+    with net.progress.view():
+        proj = net._project(slug)
+    name = found.find(net, proj)
+    return name if name and name != found.NAME else None
 
 
 def function_headers(net, slug: str) -> dict[str, str]:
@@ -388,14 +400,11 @@ def play(net, slug: str, log=print, *, adapter: Path | None = None, compare: boo
     once it answers: {"url": ...}. `compare`: play it beside the console (side_by_side.py): the game and the reversing
     emulator run in lockstep in one page, one pad for both, and the RAM that differs is listed; the address is that page's.
     `dev_boot`: start the game with the project's dev boot recipe (port/dev_boot.py), straight into its state. The
-    console starts the usual way, so it isn't offered beside the console."""
+    console beside it (`compare`) is given the same start: the recipe's settings at the same retraces and its redirect as a code patch."""
     from . import build
 
     if view := running_result(slug):
         return view
-    if dev_boot and compare:
-        raise NetworkError("The dev boot starts only the port: the console beside it would still be at its title. "
-                           "Play with the dev boot on its own, or beside the console without it.")
     if compare:
         from ...consoles.n64 import emulator
         with net.progress.view():
@@ -426,6 +435,9 @@ def play(net, slug: str, log=print, *, adapter: Path | None = None, compare: boo
         from .. import dev_boot as recipe
         env.update(recipe.environment(net, slug, out))
         log("Starting with the dev boot: " + recipe.summary(recipe.read(net, slug)))
+        console_patches, console_writes = recipe.emulator_start(recipe.read(net, slug)["recipe"])
+    else:
+        console_patches, console_writes = None, ()
     if adapter:
         from ... import toolchains
 
@@ -480,13 +492,15 @@ def play(net, slug: str, log=print, *, adapter: Path | None = None, compare: boo
         try:  # the emulator has the Expansion Pak when the port's console does (the port defaults to it)
             session = side_by_side.Session(rom, url, out / "side-by-side", expansion_pak=megabytes != 4,
                                            lockstep=True, symbols=project_symbols(net, slug), title=slug,
-                                           port=proc, keep=rom.parent / "side-by-side")
+                                           port=proc, keep=rom.parent / "side-by-side",
+                                           patches=console_patches or None, writes=console_writes)
         except BaseException:
             end(proc)
             raise
         _sessions[slug] = session
         url, title = session.url, title.replace("(PC port)", "(PC port beside the console)")
-        log("Playing beside the console: the port and the reversing emulator run in lockstep, with one pad for both.")
+        log("Playing beside the console: the port and the reversing emulator run in lockstep, with one pad for both"
+            + (", both started with the dev boot." if dev_boot else "."))
     with _lock:
         _running[slug] = (proc, url)
         if adapter:

@@ -5,7 +5,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const source=fs.readFileSync(path.join(__dirname,'../src/decompnet/app/static/js/port.js'),'utf8');
 const base=fs.readFileSync(path.join(__dirname,'../src/decompnet/app/static/js/base.js'),'utf8');
 function element(){return {open:false,disabled:false,hidden:false,textContent:'',dataset:{},children:[],style:{},className:'',
-  focused:0,focus(){this.focused++;},querySelector(){return this._summary||(this._summary=element());},contains(t){return t===this||t===this._summary;},
+  focused:0,focus(){this.focused++;},classList:{toggle(){},add(){},remove(){},contains(){return false;}},parentElement:null,querySelector(){return this._summary||(this._summary=element());},contains(t){return t===this||t===this._summary;},
   listeners:{},addEventListener(k,f){this.listeners[k]=f;},append(...c){this.children.push(...c);},before(){},remove(){},
   setAttribute(){},replaceChildren(...c){this.children=c;}};}
 function setup(){
@@ -17,8 +17,9 @@ function setup(){
       if(url.startsWith('/api/recompile?'))return c.recompileStatus(url);
       if(url.startsWith('/api/port-export-options?'))return c.exportOptions(url);
       if(url.startsWith('/api/dev-boot?'))return c.devBoot(url);
+      if(url.startsWith('/api/port-inspector?'))return c.inspectorGet(url);
       calls.push(url);bodies.push(opts&&opts.body);return c.reply(url,opts);
-    },recompileStatus:async()=>({recomp_available:false}),exportOptions:async()=>({available:true,mac:true,targets:[]}),devBoot:async()=>({available:false,recipe:null,tries:[]}),reply:async()=>({})});
+    },recompileStatus:async()=>({recomp_available:false}),exportOptions:async()=>({available:true,mac:true,targets:[]}),devBoot:async()=>({available:false,recipe:null,tries:[]}),inspectorGet:async()=>({}),reply:async()=>({})});
   vm.runInContext(base.slice(base.indexOf('function beginWork('),base.indexOf('function updateWorkProgress(')),c);
   vm.runInContext(base.slice(base.indexOf('function showJobError('),base.indexOf('/*',base.indexOf('function showJobError('))),c);
   vm.runInContext(source,c);
@@ -50,6 +51,42 @@ const report={console:'Nintendo 64',kit:{name:'libultraship and Torch',summary:'
    t.c.devBoot=async()=>({available:false,recipe:null,tries:[]});await t.run('loadDevBoot()');
    assert.equal(t.c.$('devBootPanel').hidden,true,'a console with no port kit shows no panel');
    t.c.S.tab='rom';t.c.devBoot=async()=>{throw new Error('asked on another tab');};await t.run('loadDevBoot()');}
+  {const t=setup();t.c.S.tab='porting';  // the inspector watch list: drawn sorted, saved on every change, a struct's fields read from the code
+   const watch=[{name:'gScore',address:0x80123450,type:'s16'},{name:'actors',address:'gActors',type:'ptr',count:4,fields:[{name:'f0',offset:0,type:'u32'}]},{name:'angle',address:0x80100000,type:'f32'}];
+   t.c.inspectorGet=async()=>({config:{version:1,enabled:true,watch},types:['u8','s16','u32','f32','ptr']});
+   t.c.reply=async(url,opts)=>{
+     if(url==='/api/port-inspector'&&opts&&opts.method==='POST')return {config:{...opts.body.config,watch:opts.body.config.watch.map(w=>({...w}))}};
+     if(url==='/api/port-inspector-layout')return {layout:{what:'arg0',size:8,fields:[{name:'f0',offset:0,type:'u32'},{name:'f4',offset:4,type:'f32'}]}};
+     return {};};
+   await t.run('loadInspectorEditor()');
+   assert.equal(t.c.$('inspectorPanel').hidden,false);
+   assert.equal(t.c.$('inspectorRows').children.length,3);
+   assert.deepEqual(t.run("inspectorSorted(inspectorEdit.config.watch).map(x=>x.w.name).join()").split(','),['actors','angle','gScore']);
+   t.run("inspectorEdit.sort='address'");  // a symbol not yet resolved goes last
+   assert.deepEqual(t.run("inspectorSorted(inspectorEdit.config.watch).map(x=>x.w.name).join()").split(','),['angle','gScore','actors']);
+   t.run("inspectorEdit.descending=true");
+   assert.deepEqual(t.run("inspectorSorted(inspectorEdit.config.watch).map(x=>x.w.name).join()").split(','),['gScore','angle','actors']);
+   assert.match(t.c.$('inspectorContext').textContent,/3 watched/);
+   // an empty box is refused before any request
+   t.c.$('inspectorAddress').value='';t.run('addWatched()');
+   assert.match(t.c.$('inspectorStatus').textContent,/Type a symbol/);assert.equal(t.calls.filter(u=>u==='/api/port-inspector').length,0);
+   // fields from the code ride along with the next entry
+   t.c.$('inspectorAddress').value='gPlayer';t.c.$('inspectorFunction').value='';t.c.$('inspectorArgument').value='';
+   await t.run('guessInspectorFields()');
+   assert.match(t.c.$('inspectorFields').textContent,/2 fields of arg0 \(8 bytes seen\): \+0x0 u32, \+0x4 f32/);
+   t.c.$('inspectorType').value='ptr';t.c.$('inspectorCount').value='2';t.c.$('inspectorStride').value='';
+   await t.run('addWatched()');
+   const saved=t.bodies[t.bodies.length-1].config.watch;
+   assert.equal(saved.length,4);assert.equal(JSON.stringify(saved[3]),JSON.stringify({name:'gPlayer',address:'gPlayer',type:'ptr',count:2,fields:[{name:'f0',offset:0,type:'u32'},{name:'f4',offset:4,type:'f32'}]}));
+   assert.equal(t.c.$('inspectorAddress').value,'');assert.equal(t.c.$('inspectorAdd').disabled,false);
+   // a refusal is shown and the box keeps what was typed, the controls come back
+   t.c.reply=async()=>{throw new Error("'nope' isn't a symbol of this project or an address like 0x80123456");};
+   t.c.$('inspectorAddress').value='nope';await t.run('addWatched()');
+   assert.match(t.c.$('inspectorStatus').textContent,/isn't a symbol/);assert.equal(t.c.$('inspectorAddress').value,'nope');assert.equal(t.c.$('inspectorAdd').disabled,false);
+   // a reply for a project the user has left is never drawn
+   const slow=deferred();t.c.inspectorGet=()=>slow.promise;
+   const pending=t.run('loadInspectorEditor()');t.c.S.slug='b';slow.resolve({config:{version:1,enabled:true,watch:[]}});await pending;
+   assert.equal(t.run('inspectorEdit.config.watch.length'),4,'the other project\'s list was not drawn');}
   {const t=setup();t.c.S.tab='porting';t.c.reply=async()=>({...report,mode:'project',
     code:{...report.code,unread:3},data:{symbols:0,checked:false},rom_data:{available:false,bytes:0},
     source:{files:4,inferred:2},limitations:{data:'Read project data in its own source files.',
@@ -72,10 +109,14 @@ const report={console:'Nintendo 64',kit:{name:'libultraship and Torch',summary:'
    t.run('renderPortReadiness(projectReport)');
    assert.notEqual(t.c.$('portOverall').textContent,'100%','unavailable build steps cannot show a finished port');
    t.c.reply=async()=>report;await t.run('loadPortReadiness()');
-   assert.ok(t.run('portSteps(projectReport).length')===13);
+   assert.ok(t.run('portSteps(projectReport).length')===14);
    {const s=t.run('portSteps(Object.assign({}, projectReport, {pictures_available: true, state: {frames: 4, differing_frames: 1, differences: 2, first: {frame: 9}, sentence: "Frame 9: p.+0x4 differs", list: [{frame: 9}]}}))').find(x=>x.title==='Game state matches the console');
     assert.ok(s && s.pct===75 && s.detail.startsWith('Frame 9') && s.drawer && s.buttons.includes('portState'));}
-   assert.ok(t.c.$('portSteps').children[14].children[1].children.some(c=>c.children&&c.children.includes(t.c.$('portPlay'))),
+   {const s=t.run('portSteps(Object.assign({}, projectReport, {pictures_available: true, sound: {sounding: 8, same: 6, differences: 2, seconds: 12, first: {at: 3.5}, sentence: "At 3.50 s: the port is silent", list: [{at: 3.5, kind: "missing", detail: "x", clip: "14"}]}}))').find(x=>x.title==='Sound matches the console');
+    assert.ok(s && s.pct===75 && s.detail.startsWith('At 3.50 s') && s.drawer && s.buttons.includes('portSound'));
+    const none=t.run('portSteps(Object.assign({}, projectReport, {pictures_available: true}))').find(x=>x.title==='Sound matches the console');
+    assert.ok(none && none.pct===null && none.detail.startsWith('not checked yet'));}
+   assert.ok(t.c.$('portSteps').children[15].children[1].children.some(c=>c.children&&c.children.includes(t.c.$('portPlay'))),
      'returning to a ROM report restores its supported controls');
   }
   {const t=setup();await t.run('loadPortReadiness()');assert.equal(t.calls.length,0,'another tab asks for nothing');}
@@ -85,9 +126,9 @@ const report={console:'Nintendo 64',kit:{name:'libultraship and Torch',summary:'
    assert.deepEqual(t.calls,['/api/port-readiness?cached=1&slug=a','/api/port-readiness?slug=a']);
    assert.equal(t.c.$('portBlockers').children.length,2);
    const steps=t.c.$('portSteps').children;
-   assert.equal(steps.length,15,'fifteen steps');
+   assert.equal(steps.length,16,'sixteen steps');
    assert.match(steps[1].className,/part/);assert.equal(steps[1].children[1].children[0].children[1].textContent,'57%');
-   assert.ok(steps[14].children[1].children.some(c=>c.children&&c.children.includes(t.c.$('portPlay'))),'Play sits in its step');
+   assert.ok(steps[15].children[1].children.some(c=>c.children&&c.children.includes(t.c.$('portPlay'))),'Play sits in its step');
    assert.equal(steps[7].children[1].children[0].children[1].textContent,'to do','calls: not built yet');
    assert.match(t.c.$('portOverall').textContent,/^\d+%$/);
    assert.match(t.c.$('portKit').textContent,/libultraship and Torch/);
@@ -203,9 +244,9 @@ const report={console:'Nintendo 64',kit:{name:'libultraship and Torch',summary:'
    const step=t.c.$('portSteps').children.map(c=>c.children[1]).find(c=>c&&c.children[0].children[0].textContent==='Pictures match the console');
    assert.ok(step,'the pictures step is listed');assert.equal(step.children[0].children[1].textContent,'83%','10 of 12 pictures match');
    assert.ok(step.children.some(c=>c.children&&c.children.includes(t.c.$('portPictures'))),'Check pictures sits in its step');
-   t.c.$('portPicturesTasks').value='3000';t.c.$('portPicturesInput').value='300:START';t.c.$('portPicturesTolerance').value='2';
+   t.c.$('portPicturesTasks').value='3000';t.c.$('portPicturesInput').value='300:START';t.c.$('portPicturesTolerance').value='2';t.c.$('portPicturesLockstep').checked=true;
    const checking=t.run('checkPictures()');for(let i=0;i<6;i++)await Promise.resolve();
-   assert.equal(JSON.stringify(t.bodies[t.calls.indexOf('/api/picture-check')]),'{"slug":"a","tasks":3000,"input":"300:START","tolerance":2}');
+   assert.equal(JSON.stringify(t.bodies[t.calls.indexOf('/api/picture-check')]),'{"slug":"a","tasks":3000,"input":"300:START","tolerance":2,"lockstep":true}');
    assert.equal(t.c.$('portPictures').disabled,true,'one check at a time');assert.equal(t.c.$('portPicturesStop').hidden,false);
    await t.run('stopPictures()');assert.deepEqual(cancels,['p1'],'Stop cancels the check');
    follow.resolve({});await checking;
@@ -263,7 +304,7 @@ const report={console:'Nintendo 64',kit:{name:'libultraship and Torch',summary:'
    assert.ok(rows.some(r=>r.startsWith('Recompiled (N64Recomp): 2,125 of the split\'s functions and 12 it doesn\'t list, as C in 42 files: 14 set aside as stubs, 4 for the runtime to provide, 1 compile error')),rows.join('\n'));
    assert.ok(rows.some(r=>r.includes('set aside')&&r.includes('func_8008AE70 (cop0), ...')));
    assert.ok(rows.some(r=>r.includes('generated.c: invalid operand')));
-   const play=t.c.$('portSteps').children[14].children[1];
+   const play=t.c.$('portSteps').children[15].children[1];
    const buttons=play.children.flatMap(c=>c.children||[]);
    assert.ok(buttons.includes(t.c.$('portPlay')),'Play stays in the Play step');
    assert.ok(!buttons.includes(t.c.$('portRecompile')),'the diagnostic has its own step');
@@ -368,7 +409,7 @@ const report={console:'Nintendo 64',kit:{name:'libultraship and Torch',summary:'
    assert.equal(t.c.$('portStop').hidden,false);assert.equal(t.c.$('portStop').textContent,'Stop the build');
    await t.run('playGame()');assert.deepEqual(t.calls.filter(u=>u==='/api/play'),['/api/play'],'a second click starts nothing');
    await t.run('loadPortReadiness()');
-   const body=t.c.$('portSteps').children[14].children[1].children;
+   const body=t.c.$('portSteps').children[15].children[1].children;
    assert.ok(body.includes(log._workStatus)&&body.includes(log._workBar)&&body.includes(log),'status, bar and log move together');
    assert.ok(body.indexOf(log._workBar)<body.indexOf(log));
    await t.run('stopGame()');assert.deepEqual(cancels,['p3'],'Stop cancels the build');

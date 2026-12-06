@@ -463,7 +463,18 @@ def register(app: App) -> None:
 
         if request.method == "POST":
             return {"config": inspector.save(net, slug, data.get("config") or inspector.default_config()), "types": list(inspector.TYPES)}
+        found = request.query_params.get("symbols")  # the editor's search box: project symbols containing the text
+        if found is not None:
+            needle = found.strip().lower()
+            names = inspector.project_symbols(net, slug)
+            hits = sorted((n, a) for n, a in names.items() if needle in n.lower())[:30]
+            return {"symbols": [[n, a] for n, a in hits]}
         return {"config": inspector.read(net, slug), "types": list(inspector.TYPES)}
+
+    def port_inspector_layout(slug, request, data):
+        """The inspector editor's struct picker: the fields guess_struct's layout gives a global or a function's pointer
+        argument (nothing is saved; it reads the whole game's code, so it is not on the control queue)."""
+        return {"layout": net.struct_fields(slug, str(data.get("argument") or ""), data.get("function") or None)}
 
     def p_play_export(slug, request, data):
         """Build the selected targets in one cancellable job, or open an existing export's folder."""
@@ -623,10 +634,11 @@ def register(app: App) -> None:
             raise NetworkError("The tolerance is 0 to 8 pixels")
         text = str(data.get("input") or "")[:20000]
         pace = data.get("pace") is not False
+        lockstep = bool(data.get("lockstep"))
         with jobs._lock:
             if (running := jobs.active(("picture-check",), project=slug)):  # a second click follows the run: two would clear each other's folder
                 return {"job": running["id"]}
-            return {"job": jobs.start("picture-check", lambda log: picture_check.check(net, slug, tasks, text, tolerance, pace, log=log),
+            return {"job": jobs.start("picture-check", lambda log: picture_check.check(net, slug, tasks, text, tolerance, pace, lockstep, log=log),
                                       project=slug)}
 
     def p_state_check(slug, request, data):
@@ -647,6 +659,36 @@ def register(app: App) -> None:
                 return {"job": running["id"]}
             return {"job": jobs.start("state-check", lambda log: state_check.check(net, slug, tasks, text, regions, pointers, log=log),
                                       project=slug)}
+
+    def p_sound_check(slug, request, data):
+        """Check sound: the first moment and kind of difference between the port's sound and the console's
+        (app/sound_check.py), in the background; Stop keeps nothing of the run."""
+        from .. import sound_check
+        try:
+            tasks = int(data.get("tasks") or 6000)
+        except (TypeError, ValueError):
+            raise NetworkError("How far to run is a number of frames") from None
+        if not 700 <= tasks <= 60000:
+            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+        text = str(data.get("input") or "")[:20000]
+        align = data.get("align") is not False
+        with jobs._lock:
+            if (running := jobs.active(("sound-check",), project=slug)):
+                return {"job": running["id"]}
+            return {"job": jobs.start("sound-check", lambda log: sound_check.check(net, slug, tasks, text, align, log=log),
+                                      project=slug)}
+
+    def g_sound_clip(slug, request, data):
+        """One listening clip of the last Check sound (the console's or the port's, a second or two around a difference), as a data URL."""
+        import base64
+
+        from .. import sound_check
+        with net.progress.view():
+            root = Path(net.project_row(slug)["root"])
+        path = sound_check.clip_path(root, request.query_params.get("clip", ""), request.query_params.get("side", ""))
+        if path is None:
+            raise NetworkError("That clip isn't kept any more: run Check sound again")
+        return {"url": "data:audio/wav;base64," + base64.b64encode(path.read_bytes()).decode()}
 
     def g_picture_image(slug, request, data):
         """One side-by-side picture of the last Check pictures (the console's, the port's, their difference x4), as a data URL."""
@@ -722,6 +764,7 @@ def register(app: App) -> None:
                           "render_scan_job": jobs.active(("render-scan",), project=slug),
                           "pictures_job": jobs.active(("picture-check",), project=slug),
                           "state_job": jobs.active(("state-check",), project=slug),
+                          "sound_job": jobs.active(("sound-check",), project=slug),
                           "shiftability_job": jobs.active(("shiftability-check",), project=slug)}
         return report
 
@@ -1834,6 +1877,7 @@ def register(app: App) -> None:
         "/api/port-touch": (port_touch, ["GET", "POST"]),
         "/api/port-options": (port_options, ["GET", "POST"]),
         "/api/port-inspector": (port_inspector, ["GET", "POST"]),
+        "/api/port-inspector-layout": (port_inspector_layout, ["POST"]),
         "/api/rename-calls": (p_rename_calls, ["POST"]),
         "/api/fix-calls": (p_fix_calls, ["POST"]),
         "/api/dev-boot": (p_dev_boot, ["GET", "POST"]),
@@ -1846,6 +1890,8 @@ def register(app: App) -> None:
         "/api/picture-check": (p_picture_check, ["POST"]),
         "/api/picture-check/image": (g_picture_image, ["GET"]),
         "/api/state-check": (p_state_check, ["POST"]),
+        "/api/sound-check": (p_sound_check, ["POST"]),
+        "/api/sound-check/clip": (g_sound_clip, ["GET"]),
         "/api/shiftability-check": (p_shiftability_check, ["POST"]),
         "/api/shiftability-check/image": (g_shiftability_image, ["GET"]),
         "/api/compilermap": (p_compilermap, ["GET", "POST"]),

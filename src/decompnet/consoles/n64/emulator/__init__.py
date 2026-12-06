@@ -408,13 +408,19 @@ def _call_stream(server, callback, stop, errors):
             conn.close()
 
 
+def writes_env(writes) -> str:
+    """`EMU_WRITES` for [(retrace, address, size, value)]: a dev boot's settings, each written once at that retrace
+    (frontend.c apply_writes), as the port's host writes them for the same recipe."""
+    return ",".join(f"{int(vi)}:{a & 0xFFFFFFFF:X}:{int(size)}:{v & 0xFFFFFFFF:X}" for vi, a, size, v in writes)
+
+
 def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None = None,
         watches: list[tuple[int, int]] | tuple = (), breaks: list[int] | tuple = (), report_from: int = 0,
         max_hits: int = 200, expansion_pak: bool = False, controller_pak: bool = False, timeout: float = 1800,
         record: tuple[Path, int] | None = None, stop=lambda: False, on_record=None, pending: int = 0, on_call=None, on_call_progress=None,
         frame_dumps: dict[int, Path] | None = None, vi_frame_dumps: dict[int, Path] | None = None, input_clock: str = "vi", extra_env: dict[str, str] | None = None, saves: Path | None = None,
-        patches: dict[int, int] | None = None, first_only: bool = False,
-        scenes: tuple[int, ...] | list[int] = ()) -> Run:
+        patches: dict[int, int] | None = None, first_only: bool = False, writes: tuple = (),
+        scenes: tuple[int, ...] | list[int] = (), audio_log: Path | None = None) -> Run:
     """Run the user's ROM in the reversing emulator for `vis` vertical interrupts. `inputs`: the input script
     (input.c), timed in retraces or, with `input_clock` "frames", in the game's frames (its graphics tasks); `dumps`:
     {vi: file}; `frame_dumps`: {frame: file}; `vi_frame_dumps`: {vi: file}, the first task at or after the VI. Both task dumps capture RDRAM when the game submits it; `watches`: (physical address, length) write breakpoints; `breaks`: virtual
@@ -424,14 +430,15 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
     `first_only`: each break
     is reported once and then switched off, so thousands of them (every function of a game: app/function_trace.py) cost
     the run almost nothing; `scenes`: VIs at which every break is switched on again, to be reported once more in the
-    scene that starts there. Breaks given this way reach the frontend in a file, not the environment."""
+    scene that starts there. `audio_log`: the file the audio plugin writes each buffer the game plays to, with its retrace
+    (audio.c; port/sound_log.py reads it). Breaks given this way reach the frontend in a file, not the environment."""
     folder = installed()
     if folder is None:
         raise EmulatorError("The reversing emulator isn't installed: install mupenRE under Compilers & tools → Tools (it builds from its source).")
     env = {**os.environ, "EMU_VIS": str(vis), "EMU_MAX": str(max_hits), "EMU_FROM": str(report_from)}
     for key in ("EMU_INPUT", "EMU_DUMP", "EMU_WATCH", "EMU_BREAK", "EMU_BREAK_FILE", "EMU_FIRST", "EMU_SCENES", "EMU_8MB",
                 "EMU_FRAME_DUMP", "EMU_INPUT_CLOCK", "EMU_VI_FRAME_DUMP", "EMU_CALL_SOCKET", "EMU_RECORD",
-                "EMU_RECORD_PENDING", "EMU_MEMPAK", "EMU_PATCH"):
+                "EMU_RECORD_PENDING", "EMU_MEMPAK", "EMU_PATCH", "EMU_WRITES"):
         env.pop(key, None)
     if input_clock == "frames":
         env["EMU_INPUT_CLOCK"] = "frames"
@@ -450,6 +457,8 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
         env["EMU_BREAK"] = ",".join(f"{a & 0xFFFFFFFF:X}" for a in breaks)
     if patches:
         env["EMU_PATCH"] = ",".join(f"{a & 0xFFFFFFFF:X}:{w & 0xFFFFFFFF:X}" for a, w in sorted(patches.items()))
+    if writes:
+        env["EMU_WRITES"] = writes_env(writes)
     if first_only:
         env["EMU_FIRST"] = "1"
         if scenes:
@@ -492,6 +501,9 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
         env["EMU_SAVES"] = str(kept_saves)
         argv = [folder / "mupenre-frontend", folder / f"libmupen64plus.{SO}", folder / f"rsp-hle.{SO}",
                 folder / f"input.{SO}", folder / f"video.{SO}", Path(rom).resolve()]
+        if audio_log is not None:
+            env["EMU_AUDIO_LOG"] = str(Path(audio_log).resolve())
+            argv.append(folder / f"audio.{SO}")
         proc = subprocess.Popen(limits.capped([str(a) for a in argv]), cwd=tmp, env=env, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
         started, cut, last_stream_vi = time.monotonic(), False, 0
