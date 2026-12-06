@@ -786,6 +786,21 @@ class CompilerMixin:
             lines.append(self.rangechecks.task_text(c, fn["name"]))
         return ["", "### Compiler"] + lines if lines else []
 
+    def _in_game(self, proj, spans) -> None:
+        """Each address range starts and ends among the game's functions. A GBA game's agent wrote 0x38E04-0x80390E4
+        for 0x08038E04: its range check grew it to nearly the whole game, and Apply could only fail (it broke 1,447
+        matches)."""
+        if not spans:
+            return
+        row = self.project_store(proj["id"]).one("SELECT MIN(vram) lo, MAX(vram+size) hi FROM functions WHERE project_id=?",
+                                                 proj["id"])
+        if not row or row["lo"] is None:
+            return
+        for a, b in spans:
+            if b <= a or a < row["lo"] or b > row["hi"]:
+                raise NetworkError(f"0x{a:X}-0x{b:X} isn't inside the game's code (0x{row['lo']:X}-0x{row['hi']:X}): "
+                                   "check the range's start and end")
+
     def suggest(self, agent: Agent, slug: str, text: str, compiler: str = "", flags: str = "",
                 function: str | None = None, ranges: str = "", source: str = "", *, review_only: bool = False) -> str:
         """A change to the project's setup an agent can't make itself (the compiler, its flags, anything), for the user
@@ -801,6 +816,7 @@ class CompilerMixin:
             raise NetworkError("say what should change, and what you saw that says so")
         proj = self._project(slug)
         cfg = self.cfg(proj)
+        self._in_game(proj, spans)
         tc, flag_list, check = None, [], None
         if compiler and self.filecompilers.applies(slug):  # its files each have one: a range is checked on files
             return self.filecompilers.suggest(agent, slug, text, compiler, function, ranges)
@@ -1304,7 +1320,8 @@ class CompilerMixin:
         Returns the functions `reopen` opened, so the page can say which the range no longer matches."""
         if self.fork_slug(slug):
             raise NetworkError("a fork builds with the project's own compilers and flags")
-        if toolchain:
+        if toolchain:  # (taking a range out needn't be inside the game: Check again removes ranges that aren't)
+            self._in_game(self._project(slug), ranges)
             cfg = self.cfg(self._project(slug))
             toolchain = toolchains.get(toolchain).id
             flags = flags or consoles.default_flags(cfg, toolchain)
