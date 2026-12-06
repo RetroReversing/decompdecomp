@@ -899,15 +899,17 @@ class CompilerMixin:
         ranges = cfg.get("compiler_ranges", [])
         cmap = self.compiler_map(proj)  # None: this console has no map (no map, no survey)
         state = self.surveys.get(slug) or {}
-        if cmap is not None:
+        if cmap is not None:  # the survey reads the compiler map
             last = cfg.get("compiler_survey") or {}
             several = len({main} | {(r["toolchain"], tuple(r["flags"])) for r in ranges}) > 1  # (one compiler: nothing to try)
             if not display_only and several and state.get("state") != "running" and (check_now or time.time() - (last.get("t") or 0) > self.SURVEY_AGAIN_SECONDS):
                 state = self.start_survey(slug)
-            audited = {(tuple(map(tuple, c["spans"])), c["toolchain"]) for c in cfg.get("range_checks", []) if c.get("audit")}
-            if not display_only and ranges and (check_now or any((((r["start"], r["end"]),), r["toolchain"]) not in audited for r in ranges)):
-                self.rangechecks.audit(proj)
-                cfg = self.cfg(self._project(slug))
+        # checking a part on its neighbours needs only the judge: every ROM project's parts get it (a GBA game's 120
+        # parts all said "not checked yet" while it waited behind the compiler map, which reads MIPS code only)
+        audited = {(tuple(map(tuple, c["spans"])), c["toolchain"]) for c in cfg.get("range_checks", []) if c.get("audit")}
+        if not display_only and ranges and (check_now or any((((r["start"], r["end"]),), r["toolchain"]) not in audited for r in ranges)):
+            self.rangechecks.audit(proj)
+            cfg = self.cfg(self._project(slug))
         checks = [dict(c) for c in cfg.get("range_checks", [])]
         if any(c["status"] == "waiting" for c in checks):
             rows = self.rangechecks._rows(proj)
