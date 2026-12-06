@@ -455,7 +455,18 @@ def register(app: App) -> None:
 
         if request.method == "POST":
             return {"config": inspector.save(net, slug, data.get("config") or inspector.default_config()), "types": list(inspector.TYPES)}
+        found = request.query_params.get("symbols")  # the editor's search box: project symbols containing the text
+        if found is not None:
+            needle = found.strip().lower()
+            names = inspector.project_symbols(net, slug)
+            hits = sorted((n, a) for n, a in names.items() if needle in n.lower())[:30]
+            return {"symbols": [[n, a] for n, a in hits]}
         return {"config": inspector.read(net, slug), "types": list(inspector.TYPES)}
+
+    def port_inspector_layout(slug, request, data):
+        """The inspector editor's struct picker: the fields guess_struct's layout gives a global or a function's pointer
+        argument (nothing is saved; it reads the whole game's code, so it is not on the control queue)."""
+        return {"layout": net.struct_fields(slug, str(data.get("argument") or ""), data.get("function") or None)}
 
     def p_play_export(slug, request, data):
         """Build the selected targets in one cancellable job, or open an existing export's folder."""
@@ -615,10 +626,11 @@ def register(app: App) -> None:
             raise NetworkError("The tolerance is 0 to 8 pixels")
         text = str(data.get("input") or "")[:20000]
         pace = data.get("pace") is not False
+        lockstep = bool(data.get("lockstep"))
         with jobs._lock:
             if (running := jobs.active(("picture-check",), project=slug)):  # a second click follows the run: two would clear each other's folder
                 return {"job": running["id"]}
-            return {"job": jobs.start("picture-check", lambda log: picture_check.check(net, slug, tasks, text, tolerance, pace, log=log),
+            return {"job": jobs.start("picture-check", lambda log: picture_check.check(net, slug, tasks, text, tolerance, pace, lockstep, log=log),
                                       project=slug)}
 
     def p_state_check(slug, request, data):
@@ -1825,6 +1837,7 @@ def register(app: App) -> None:
         "/api/port-export-options": (port_export_options, ["GET", "POST"]),
         "/api/port-touch": (port_touch, ["GET", "POST"]),
         "/api/port-inspector": (port_inspector, ["GET", "POST"]),
+        "/api/port-inspector-layout": (port_inspector_layout, ["POST"]),
         "/api/rename-calls": (p_rename_calls, ["POST"]),
         "/api/fix-calls": (p_fix_calls, ["POST"]),
         "/api/dev-boot": (p_dev_boot, ["GET", "POST"]),

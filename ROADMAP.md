@@ -1024,7 +1024,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Audio browser, filters, sortable samples and explicit WAV preparation | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — original image adapter | — original image adapter | — | — | — original image adapter | — original image adapter |
 | Indexed dialogue scripts with scene and speaker browsing, verified voice playback and related cutscene scripts | ✓ ROM | — | — | — | — | — | — | — | — | — | — | — | — |
 | Port settings menu (Tab or F1 in the game's window; recomp-ui's menu model when built: docs/PORTING.md) | ✓ SDL3 window; RT64 window (adapter ABI 4; drawn over a real game, key presses there not yet tried); browser build (web/settings.js); — Miyoo build | — | — | — | — | — | — | — | — | — | — | — | — |
-| Port inspector (F3 in the browser build: live watch of project symbols and struct fields, and the newest frame's display list; a release export leaves it out: docs/PORTING.md) | ✓ browser build (web/inspector.js; built and run in a browser: not yet) — window builds, Miyoo, Android, iOS | — | — | — | — | — | — | — | — | — | — | — | — |
+| Port inspector (F3 in the browser build: live watch of project symbols and struct fields, and the newest frame's display list; a release export leaves it out: docs/PORTING.md) | ✓ browser build (web/inspector.js; built and run in a browser: not yet); watch list edited in the Porting tab (struct fields from guess_struct) — window builds, Miyoo, Android, iOS | — | — | — | — | — | — | — | — | — | — | — | — |
 | ELv9 sector extents, PATH keyframes and NCS command inspection | ✓ ROM | — | — | — | — | — | — | — | — | — | — | — | — |
 | Texture gallery, filters and distinct address / loader reference links | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — original image adapter | — original image adapter | — | — | — original image adapter | ✓ forks with the game file (N64 checked) |
 | Native directory roles: animation, collision, placements, grid, sequences and demos | ✓ validated schema / linked records | — native formats planned | — native formats planned | — | — | — native formats planned | — | — original image adapter | — original image adapter | — | — | — original image adapter | — original image adapter |
@@ -1915,14 +1915,18 @@ Timing moved a port's random numbers and its uninitialised locals, so lockstep a
 bug. On the console an idle thread calls libultra's `guRandom` whenever the CPU idles; the glue
 (`port_glue/threads.c`) and the WebAssembly host (`port_wasm/host.c`, the table's `port_idle_random_address`) draw
 exactly one number per retrace instead, paid by a game thread, and `PORT_IDLE_RANDOM=0` turns it off (for an emulator
-whose idle call is patched out). The game's C is compiled with `-ftrivial-auto-var-init=zero` (`IR_FLAGS`). Left: nothing registers the game's `guRandom` with the libultraship glue yet (`port_idle_random_function`, tested by the driver only), the
-browser build's host has no idle draw yet, and a game whose `guRandom` has no project name is not found (the table
-looks it up by name only). Neither has been run on a real game here.
+whose idle call is patched out). The game's C is compiled with `-ftrivial-auto-var-init=zero` (`IR_FLAGS`). The browser build's host draws the same way
+(through the page's table; `web.py` gives it `port_idle_random_address`), a game whose `guRandom` has no project name is
+found by library detection (a full-size signature match or a person's confirmation: `port/idle_random.py`, passed to
+every build as `idle_random`), and the native export's `port/src` gets a registration file that hands the function to
+the thread glue (`port_idle_random_function`) before `main`. Left: the libultraship export that compiles
+`port_glue/threads.c` with `port/src` doesn't exist yet, so the registration is tested by linking it against the glue and
+not by a game; none of it has been run on a real game here, and the browser host was not rebuilt.
 
 Lockstep with the reference emulator (`--lockstep` in `tools/n64_frame_compare.py`, `--idle-random` in the side-by-side
 viewer): the emulator's idle thread's `guRandom` call is found in a short run's RAM and patched to a nop (`EMU_PATCH`, pure
 interpreter), the port runs with `PORT_IDLE_RANDOM=0`, and frames pair by count. Left: not run against a built emulator or
-a real game yet, the Check pictures panel (`app/picture_check.py`) doesn't offer it, and a game whose idle thread doesn't
+a real game yet (Check pictures offers it as a checkbox, `app/picture_check.py`), and a game whose idle thread doesn't
 loop on a bare `guRandom` call isn't recognised (it says so and compares as before).
 
 ### Library functions a person confirms, for the port

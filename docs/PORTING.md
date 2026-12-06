@@ -716,7 +716,11 @@ input while it is open, Escape or Close shuts it):
   (`u8 s8 u16 s16 u32 s32 f32 ptr`), a `count` and `stride` for an array, and, for a struct, its `fields` (offset, type). A
   `guess_struct` layout (structs.py) turns into fields with `inspector.fields_from_layout`. A name or address typed into the
   panel's box adds one (kept in the browser; the project's symbols complete it), and **Copy list** gives the list as JSON for
-  the project's settings. Export writes it, with the project's symbols, as `inspector.json`; the release workflow's manifest
+  the project's settings. The Porting tab's **Inspector watch list** card edits the same list (every change is saved at
+  once): add a symbol (the box completes the project's names) or an address, a type, an array's items and stride, and take a
+  struct's fields from the code with **Read the fields** (a global, or a function's `arg0`..`arg3`/`return` with `+0x14` to
+  follow a pointer: `engine.struct_fields` over `guess_struct`'s layout, `/api/port-inspector-layout`); remove entries and sort
+  the table by any column. Export writes it, with the project's symbols, as `inspector.json`; the release workflow's manifest
   (`export.json`, `inspector`) carries it too.
 - **Display list**: the newest graphics task's commands decoded by name (F3DEX2 and the GBI 1 microcodes, picked from the task's
   microcode data as render.c does; S2DEX and F3DDKR commands show as raw opcodes), the display lists they call indented under
@@ -895,8 +899,11 @@ Two things made runs differ with the same input, and both are now fixed. The con
 glue, `port_glue/threads.c`, once a port registers the game's `guRandom` with `port_idle_random_function`) draws exactly one number per retrace in its place, paid by a game thread at its next
 safe point, whatever the machine's load. `PORT_IDLE_RANDOM=0` turns it off, for comparing with an emulator whose idle
 call is patched to a no-op (the generator then moves only when the game calls it); `PORT_SEED_LOG` reports the draws.
-The game is found by the project's name `guRandom` (the function table's `port_idle_random_address`); the browser build
-doesn't draw yet. And the game's C is compiled with `-ftrivial-auto-var-init=zero`, so a local read before it is set
+The game's function is found by the project's name `guRandom`, else by library detection (a full-size signature match, or a
+person's confirmation for the port; never a familiar name: `port/idle_random.py`, given to the builds as `idle_random`),
+and the function table's `port_idle_random_address` holds it. The browser build draws the same way (host.c, through the
+page's table; web.py writes the address beside its host), and the native export's `port/src` carries
+`port_idle_random.c`, a constructor that registers the function with the thread glue. And the game's C is compiled with `-ftrivial-auto-var-init=zero`, so a local read before it is set
 starts at zero in every run instead of holding what the stack had.
 Lockstep with the emulator: `tools/n64_frame_compare.py --lockstep [GURANDOM]` (and `side_by_side --program ... --idle-random [GURANDOM]`)
 makes the reference emulator draw only where the game asks too. A short unpatched run of the emulator is dumped (retrace 300)
