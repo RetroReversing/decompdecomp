@@ -1348,6 +1348,30 @@ class CompilerMixin:
                         if toolchain else f"the project's compiler again for {where}")
         return reopened
 
+    def drop_ranges_outside(self, slug: str, log=lambda line: None) -> int:
+        """Compiler ranges that don't start and end among the game's functions taken out, Check again's repair: a GBA
+        game's 0x38E04-0x80390E4 (an agent's 0x08038E04 without its 0x08) was applied over 1,487 matches made with
+        the game's compiler, before such ranges were refused. A match that holds only with the range's compiler keeps
+        it, for that function alone (`preserve_matches`). How many ranges went."""
+        proj = self._project(slug)
+        cfg = json.loads(proj["config"])
+        bad = []
+        for r in cfg.get("compiler_ranges") or []:
+            try:
+                self._in_game(proj, [[r["start"], r["end"]]])
+            except NetworkError:
+                bad.append(r)
+        if not bad:
+            return 0
+        log(f"taking out {len(bad)} compiler range(s) outside the game, checking the matches inside them")
+        cfg["compiler_ranges"] = [r for r in cfg["compiler_ranges"] if r not in bad]
+        self._apply_compiler_config(proj, cfg, log=log, preserve_matches=True)
+        with self.project_store(proj['id']).tx() as db:
+            for r in bad:
+                self._event(db, proj["id"], None, "compiler", f"the project's compiler again for 0x{r['start']:X}-"
+                            f"0x{r['end']:X}: that range isn't inside the game")
+        return len(bad)
+
     def _reopen(self, proj, names: list[str], why: str) -> list[str]:
         """Matched functions open again: their matching C becomes their best attempt, scored with the compiler they're
         built with now, so the next agent starts from it. Returns the ones it opened."""

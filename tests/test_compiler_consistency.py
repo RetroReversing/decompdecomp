@@ -391,3 +391,17 @@ def test_a_range_outside_the_game_is_refused(net, monkeypatch):
         net.suggest(agent, 'demo', 'built by -O3', compiler='ido-5.3', flags='-O3', ranges='0x80001540-0x90000000')
     assert net.cfg(net.project_row('demo')).get('suggestions', []) == []
     net.set_compiler_ranges('demo', [[0x80001540, 0x90000000]], None)  # taking one out is never refused
+
+
+def test_check_again_takes_out_a_range_outside_the_game(net, monkeypatch):
+    """A range applied before such ranges were refused (a GBA game's 0x38E04-0x80390E4) is taken out by Check again;
+    ranges inside the game stay."""
+    monkeypatch.setattr(net, 'regression_test', lambda *a, **kw: [])
+    cfg = net.cfg(net.project_row('demo'))
+    inside = {'start': 0x80001000, 'end': 0x80001010, 'toolchain': 'ido-5.3', 'flags': ['-O3']}
+    cfg['compiler_ranges'] = [{'start': 0x1000, 'end': 0x80001000, 'toolchain': 'ido-5.3', 'flags': ['-O1']}, inside]
+    with net.store.tx() as db:
+        db.execute('UPDATE projects SET config=? WHERE slug=?', (json.dumps(cfg), 'demo'))
+    assert net.drop_ranges_outside('demo') == 1
+    assert net.cfg(net.project_row('demo'))['compiler_ranges'] == [inside]
+    assert net.drop_ranges_outside('demo') == 0
