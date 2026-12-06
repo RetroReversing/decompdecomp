@@ -1,4 +1,4 @@
-"""Bounded hypotheses from captured successes, using existing types and known callee bodies only."""
+"""Bounded hypotheses from captured successes, using existing types and callee evidence."""
 import json
 import re
 
@@ -22,6 +22,7 @@ def _mips_callee_seed_evidence(store, project_id, names):
         return []
     rows = store.all(
         "SELECT name,seed,asm FROM functions WHERE project_id=? AND status='open' "
+        'AND gone_mark IS NULL AND seed IS NOT NULL AND asm IS NOT NULL '
         'AND n_insns<=128 AND name IN (SELECT value FROM json_each(?)) ORDER BY name LIMIT 4',
         project_id, json.dumps(names),
     )
