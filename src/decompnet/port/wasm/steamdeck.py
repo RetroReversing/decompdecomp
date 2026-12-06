@@ -36,12 +36,14 @@ def _folder(title: str) -> str:
 
 
 def build(repo: Path, *, console: str = "n64", log=print, steps=STEPS, leave_out=(), library_c=None,
-          library_names=None, function_headers=None, recomp=None, runtime_image=None) -> Path:
+          library_names=None, function_headers=None, recomp=None, runtime_image=None, code_offsets=None,
+          idle_random=None) -> Path:
     """Build the game for the PC (only what changed), then its host for the Steam Deck: port/wasm/build/steamdeck/
     game. `recomp`: the console's recompiler's output (play.recompiled), whose C runs the functions with no C yet,
     as in the native build (recomp.py)."""
     native.build(repo, console=console, log=log, steps=steps, leave_out=leave_out, library_c=library_c,
-                 library_names=library_names, function_headers=function_headers, recomp=recomp, runtime_image=runtime_image)
+                 library_names=library_names, function_headers=function_headers, recomp=recomp, runtime_image=runtime_image,
+                 code_offsets=code_offsets, idle_random=idle_random)
     repo = Path(repo).expanduser().resolve()
     host = Path(consoles.get(console).port_kit.wasm)
     if not (host / "window" / "sdl.c").is_file():
@@ -92,6 +94,7 @@ fi
 chmod +x ./game 2>/dev/null
 echo "$(date) $ROM, SDL3: ${{PORT_SDL:-none found}}" >> play.log
 PORT_WINDOW=1 PORT_FULLSCREEN="${{PORT_FULLSCREEN:-1}}" PORT_TITLE="{title}" PORT_SAVE="$DIR/game.eep" \
+    PORT_OPTIONS="$DIR/options.ini" \
     ./game "$ROM" 0 >> play.log 2>&1
 status=$?
 [ $status = 5 ] && say "{title} couldn't open its window (SDL3 wasn't found or didn't start): $DIR/play.log says why."
@@ -133,7 +136,8 @@ def _write(path: Path, text: str, executable: bool = False) -> None:
         path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def package(program: Path, dest: Path, title: str, rom: str = "", rom_file: Path | None = None) -> Path:
+def package(program: Path, dest: Path, title: str, rom: str = "", rom_file: Path | None = None,
+            options: dict | None = None) -> Path:
     """The folder for the Deck in `dest` (replaced): <Folder>/ with the program and launch.sh, the project's ROM
     (`rom_file`) as <Folder>/rom.z64 when given, and a README. `rom` names its version for the README."""
     folder = _folder(title)
@@ -143,6 +147,9 @@ def package(program: Path, dest: Path, title: str, rom: str = "", rom_file: Path
     game.mkdir(parents=True)
     shutil.copy2(program, game / "game")
     (game / "game").chmod(0o755)
+    if options is not None:  # the project's port options (options.py): the settings menu's defaults
+        from . import options as opts
+        _write(game / "options.ini", opts.for_window(options))
     safe = re.sub(r'[\\"$`]+', "", title).strip() or folder  # (inside the script's double quotes)
     _write(game / "launch.sh", LAUNCH.format(title=safe), executable=True)
     if rom_file is not None:

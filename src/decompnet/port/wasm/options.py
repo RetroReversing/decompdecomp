@@ -1,0 +1,118 @@
+"""Optional features of an N64 port, chosen once per project in the Porting tab's "Port options" card and carried by
+every export (docs/PORTING.md, "Port options").
+
+One list, `SPEC`, says what exists: its key, label, choices, default and a sentence for the card. The card is drawn from
+it (`GET /api/port-options`), the choice is kept in the project's database like the touch layout, and each export
+carries it to the player:
+- the browser build (and the iPhone/iPad project, which holds the same page) gets `options.json` (`for_web`);
+- the window builds (the Mac app, the Steam Deck's and Retroid's folders) get `options.ini` (`for_window`), the same
+  `KEY=VALUE` lines the in-game settings menu keeps (consoles/n64/port_wasm/window/settings.h), read before the
+  player's own `settings.ini`: the project's choice is the default, the player's change wins.
+A player changes any of them in the port's settings menu; nothing here touches what the game computes, so Check
+pictures, Check state and the lockstep runs never read it (tests/test_port_options.py).
+"""
+
+from __future__ import annotations
+
+import json
+
+from ...network import NetworkError
+
+KEY = "port-options:{}"
+# (key, label, choices, default, hint). The choices are the settings menu's own words, uppercase, so the same text goes
+# into options.ini and options.json and the menu rows (settings.h, web/settings.js) can read either unchanged.
+SPEC = [
+    {"key": "fps60", "label": "60 fps", "section": "Video", "values": ["OFF", "ON"], "default": "OFF",
+     "hint": "Show the game at the screen's own refresh rate (60 a second and more) by drawing between the frames the "
+             "game makes. The game's own timing and logic don't change: it still runs at the console's rate. In the "
+             "browser's WebGL renderer the in-between pictures move each vertex between two consecutive frames; "
+             "elsewhere two frames are blended, which can ghost fast motion a little.",
+     "applies": ["web", "ios", "window", "steamdeck", "retroid"]},
+    {"key": "scale", "label": "Internal resolution", "section": "Video", "values": ["1X", "2X", "3X", "4X"], "default": "2X",
+     "hint": "How many times the console's resolution the WebGL renderer draws at (the picture is then scaled to the window). "
+             "Higher is sharper and slower; 2X is the browser build's long-standing default. The software renderer draws "
+             "as the console does, and the SDL window has no GPU renderer yet, so neither uses it.",
+     "applies": ["web", "ios"]},
+    {"key": "aspect", "label": "Aspect ratio", "section": "Video", "values": ["4:3", "16:9", "FILL"], "default": "4:3",
+     "names": {"4:3": "4:3 (the console's, bars at the sides)", "16:9": "16:9 (the picture stretched to a wide shape)",
+               "FILL": "Fill the window (stretched)"},
+     "hint": "How the picture fills the screen. The game draws 4:3, so a wide choice stretches it: nothing more of the "
+             "world is shown, which would need the game's own help.",
+     "applies": ["web", "ios", "window", "steamdeck", "retroid"]},
+    {"key": "texfilter", "label": "Texture filtering", "section": "Video", "values": ["GAME", "SHARP", "SMOOTH"], "default": "GAME",
+     "names": {"GAME": "As the game asks (the console's)", "SHARP": "Sharp (nearest texel everywhere)",
+               "SMOOTH": "Smooth (bilinear everywhere)"},
+     "hint": "How textures are sampled in the WebGL renderer. \"As the game asks\" keeps the console's look; the other two "
+             "override every textured draw. The software renderer and the SDL window always draw as the console does.",
+     "applies": ["web", "ios"]},
+    {"key": "vsync", "label": "Vertical sync", "section": "Video", "values": ["OFF", "ON"], "default": "OFF",
+     "hint": "Wait for the display before showing each picture, which stops tearing. Browsers always sync to the display, so "
+             "this is for the window builds.",
+     "applies": ["window", "steamdeck", "retroid"]},
+    {"key": "fullscreen", "label": "Start in full screen", "section": "Video", "values": ["OFF", "ON"], "default": "OFF",
+     "hint": "Open the window full screen. A browser only goes full screen on a player's click, so the browser build can't "
+             "start that way; its Full screen button is there.",
+     "applies": ["window", "steamdeck", "retroid"]},
+]
+BY_KEY = {row["key"]: row for row in SPEC}
+
+
+def defaults() -> dict:
+    return {row["key"]: row["default"] for row in SPEC}
+
+
+def normalize(value) -> dict:
+    """The record checked: a choice that is not one of its row's values is an error (the card only sends valid ones);
+    keys it doesn't know are dropped, and what's missing takes its default."""
+    out = defaults()
+    if value is None:
+        return out
+    if not isinstance(value, dict):
+        raise NetworkError("Port options are a set of choices from the Porting tab's Port options card.")
+    for key, choice in value.items():
+        row = BY_KEY.get(key)
+        if row is None:
+            continue
+        if choice not in row["values"]:
+            raise NetworkError(f"{row['label']}: choose one of {', '.join(row['values'])}.")
+        out[key] = choice
+    return out
+
+
+def read_saved(net, slug: str) -> dict | None:
+    """What the user saved for the project, or None if they never opened the card."""
+    project = net.project_row(slug, sync=False)
+    row = net.project_store(project["id"]).one("SELECT value FROM settings WHERE key=?", KEY.format(project["id"]))
+    if not row:
+        return None
+    try:
+        return normalize(json.loads(row["value"]))
+    except (ValueError, NetworkError):
+        return None
+
+
+def read(net, slug: str) -> dict:
+    return read_saved(net, slug) or defaults()
+
+
+def save(net, slug: str, value) -> dict:
+    clean = normalize(value)
+    project = net.project_row(slug, sync=False)
+    with net.project_store(project["id"]).tx() as db:
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (KEY.format(project["id"]), json.dumps(clean)))
+    return clean
+
+
+def for_web(options: dict | None) -> dict:
+    """The page's `options.json`: every choice by key (uppercase words), so the page needn't know the defaults."""
+    return {"version": 1, **normalize(options)}
+
+
+def for_window(options: dict | None) -> str:
+    """The window builds' `options.ini`: the settings menu's file format, one `key=VALUE` line for every choice."""
+    return "".join(f"{key}={choice}\n" for key, choice in normalize(options).items())
+
+
+def card() -> list[dict]:
+    """What the Porting card draws: the rows, with their choices and defaults."""
+    return [dict(row) for row in SPEC]

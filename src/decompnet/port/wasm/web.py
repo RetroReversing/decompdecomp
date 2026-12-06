@@ -235,7 +235,8 @@ def merge_for_asyncify(host: Path, game: Path, out: Path, binaryen: Path, log, s
 
 
 def build(repo: Path, *, console: str = "n64", log=print, steps=STEPS, leave_out=(), simd: bool = False,
-          library_c=None, library_names=None, function_headers=None, runtime_image=None) -> Path:
+          library_c=None, library_names=None, function_headers=None, runtime_image=None, code_offsets=None,
+          idle_random=None) -> Path:
     """Build the game in the save repository `repo` for the browser; returns the folder that plays it
     (port/wasm/build/web: index.html and what it loads, without the ROM, which the player chooses). `simd`: also
     the faster build for browsers with WebAssembly SIMD (SIMD), which the page plays where it can."""
@@ -245,7 +246,8 @@ def build(repo: Path, *, console: str = "n64", log=print, steps=STEPS, leave_out
         raise NetworkError(f"{consoles.get(console).name} has no browser build yet (its port kit has no web host)")
     host = Path(kit.wasm)
     native.build(repo, console=console, log=log, steps=steps, leave_out=leave_out, library_c=library_c,
-                 library_names=library_names, function_headers=function_headers, runtime_image=runtime_image)  # its IR, tables and wasm2c header; only what changed
+                 library_names=library_names, function_headers=function_headers, runtime_image=runtime_image, code_offsets=code_offsets,
+                 idle_random=idle_random)  # its IR, tables and wasm2c header; only what changed
     out = repo / "port" / "wasm" / "build"
     web = out / "web"
     for name in ("gen", "obj"):
@@ -291,6 +293,11 @@ def build(repo: Path, *, console: str = "n64", log=print, steps=STEPS, leave_out
                                   [p.read_text(encoding="utf-8") for p in units])
     native._write(web / "gen" / "game.h", header)
     native._write(web / "gen" / "exports.c", exports)
+    # the host's idle draw (host.c) reads the game's guRandom address, which the native build keeps in funcs.c
+    fixed = (out / "fixed.txt").read_text(encoding="utf-8").splitlines() if (out / "fixed.txt").is_file() else []
+    native._write(web / "gen" / "idle_random.c", "const unsigned port_idle_random_address = 0x"
+                  f"{native.idle_random_address(fixed, idle_random):08X}u;\n")
+    units.append(web / "gen" / "idle_random.c")
     units += [web / "gen" / "exports.c", RUNTIME / "co.c", out / "stubs.c"]
     dirs = [RUNTIME / "include", web / "gen"]
     includes = [a for d in dirs for a in ("-I", d)]
@@ -345,11 +352,12 @@ def build(repo: Path, *, console: str = "n64", log=print, steps=STEPS, leave_out
 
 
 def export(web: Path, dest: Path, touch_layout: dict | None = None, *, debug_tools: bool = False,
-           inspector_config: dict | None = None) -> Path:
+           inspector_config: dict | None = None, options: dict | None = None) -> Path:
     """The browser build's files (no ROM, no saves) copied to `dest` (replaced), ready to serve.
     `touch_layout`: when given, written as `touch.json` (touch.py) for phones and tablets (and iOS).
     `debug_tools`: carry the page's inspector (`inspector.js`, with `inspector.json`: `inspector_config`, the project's
-    watch list as inspector.for_web makes it): F3 opens it over the game. A release export leaves it out."""
+    watch list as inspector.for_web makes it): F3 opens it over the game. A release export leaves it out.
+    `options`: the project's port options (options.py), written as `options.json` for the page to read."""
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
@@ -357,7 +365,7 @@ def export(web: Path, dest: Path, touch_layout: dict | None = None, *, debug_too
         simd = json.loads((web / "build.json").read_text(encoding="utf-8")).get("simd")
     except (OSError, ValueError, AttributeError):  # no build.json, or not one this writes: no SIMD modules
         simd = False
-    for name in ("index.html", "play.js", "gl.js", "touch.js", "touch.json", "settings.js", "runtime.js", "build.json",
+    for name in ("index.html", "play.js", "gl.js", "touch.js", "touch.json", "settings.js", "pacing.js", "runtime.js", "build.json",
                  "game-web.wasm", "host-web.wasm", ASYNCIFY, *(SIMD.values() if simd else ())):
         if (web / name).is_file():
             shutil.copyfile(web / name, dest / name)
@@ -366,6 +374,9 @@ def export(web: Path, dest: Path, touch_layout: dict | None = None, *, debug_too
     if touch_layout is not None:
         from . import touch
         native._write(dest / "touch.json", json.dumps(touch.for_web(touch_layout)) + "\n")
+    if options is not None:
+        from . import options as opts
+        native._write(dest / "options.json", json.dumps(opts.for_web(options)) + "\n")
     if debug_tools and (web / "inspector.js").is_file():
         shutil.copyfile(web / "inspector.js", dest / "inspector.js")
         from . import inspector

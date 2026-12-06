@@ -228,7 +228,7 @@ function needsRenamedCalls(link) {
 function portSteps(report) {
   const code = report.code, pc = report.pc, link = report.link, assets = report.assets, calls = report.calls;
   const behaviour = report.behaviour, compared = behaviour ? behaviour.same + behaviour.differs : 0, pictures = report.pictures;
-  const state = report.state, scan = report.render_scan, shift = report.shiftability, order = report.byte_order;
+  const state = report.state, sound = report.sound, scan = report.render_scan, shift = report.shiftability, order = report.byte_order;
   const library = code.replaced + code.native + (code.glue || 0);
   const steps = [
     { title: "The game's code in C", pct: pct(code.c, code.total),
@@ -298,6 +298,15 @@ function portSteps(report) {
         title: "Show every field that differs, first frame first", open: () => openPortState(state)} : null,
       buttons: report.pictures_available ? ["portState", "portStateStop", "portStateSettings"] : [],
       logs: ["portStateLog"] },
+    { title: "Sound matches the console", pct: sound?.sounding ? pct(sound.same, sound.sounding) : sound ? 100 : null,
+      detail: !report.pictures_available ? "needs a reversing emulator for this console"
+        : !sound ? "not checked yet: Check sound logs the sound both sides play through the same controller script and compares them quarter second by quarter second"
+        : sound.first ? sound.sentence + ` (${sound.differences.toLocaleString()} differences in ${sound.sounding.toLocaleString()} quarter seconds that sound)`
+        : `the ${sound.sounding.toLocaleString()} quarter seconds that sound agree (${Math.round(sound.seconds)} seconds compared)`,
+      drawer: sound?.list?.length ? {label: `${sound.differences.toLocaleString()} differ`,
+        title: "Show every moment the sound differs, and listen to the console and the port side by side", open: () => openPortSound(sound)} : null,
+      buttons: report.pictures_available ? ["portSound", "portSoundStop", "portSoundSettings"] : [],
+      logs: ["portSoundLog"] },
     ...(report.mode === "project" ? [] : [{ title: "Survives size changes",
       pct: shift && shift.total ? pct(shift.passed, shift.total) : null,
       detail: !report.shiftability_available ? "needs a rebuildable ROM export and a reversing emulator for this console"
@@ -456,11 +465,11 @@ function renderPortSteps(report, steps = portSteps(report)) {
   if (!list) return;
   const parked = $("portParked");
   for (const id of ["portDrafts", "portCompile", "portRenameCalls", "portFixCalls", "portAssets", "portExtract", "portPlay", "portBeside", "portStop",
-    "portBehaviour", "portBehaviourStop", "portBehaviourSettings", "portScan", "portScanStop", "portScanSettings", "portPictures", "portPicturesStop", "portPicturesSettings", "portByteOrder", "portByteOrderStop", "portByteOrderSettings", "portState", "portStateStop", "portStateSettings", "portShiftability", "portShiftabilityStop", "portShiftabilitySettings", "portRecompile", "portRecompileStop"]) {
+    "portBehaviour", "portBehaviourStop", "portBehaviourSettings", "portScan", "portScanStop", "portScanSettings", "portPictures", "portPicturesStop", "portPicturesSettings", "portByteOrder", "portByteOrderStop", "portByteOrderSettings", "portState", "portStateStop", "portStateSettings", "portSound", "portSoundStop", "portSoundSettings", "portShiftability", "portShiftabilityStop", "portShiftabilitySettings", "portRecompile", "portRecompileStop"]) {
     if (parked && $(id)) parked.append($(id));  // back where they wait, then into their step
   }
   for (const id of ["portDraftLog", "portCompileLog", "portRenameLog", "portFixCallsLog", "portAssetsLog", "portExtractLog", "portPlayLog",
-    "portBehaviourLog", "portScanLog", "portPicturesLog", "portByteOrderLog", "portStateLog", "portShiftabilityLog", "portRecompileLog", "portDiscoveries"]) {
+    "portBehaviourLog", "portScanLog", "portPicturesLog", "portByteOrderLog", "portStateLog", "portSoundLog", "portShiftabilityLog", "portRecompileLog", "portDiscoveries"]) {
     if (parked && $(id)) parked.append(...withWork($(id)));
   }
   const shown = steps.filter((s) => !s.diagnostic && s.pct != null);
@@ -540,6 +549,7 @@ async function loadPortReadiness() {
   if (!$("portPanel") || S.tab !== "porting" || !S.slug) return;
   const slug = S.slug, epoch = ++portEpoch, log = $("portWork");
   loadDevBoot();
+  loadInspectorEditor();
   if (portBuild.slug !== slug) {
     portBuild = {slug, mode: "compatibility", runtime: "wasm", exportable: true};
     $("portBuildChoices").hidden = true;
@@ -948,7 +958,7 @@ async function checkPictures(existing = null) {
   if (existing?.progress) updateWorkProgress(log, existing.progress);
   try {
     const body = { slug, tasks: Number($("portPicturesTasks").value) || 6000, input: $("portPicturesInput").value || "",
-                   tolerance: Number($("portPicturesTolerance").value) };
+                   tolerance: Number($("portPicturesTolerance").value), lockstep: !!$("portPicturesLockstep")?.checked };
     const result = existing ? { job: existing.id } : await api("/api/picture-check", { method: "POST", body });
     if (result.job) { picturesJob = result.job; await followJob(result.job, log, null, () => S.slug === slug); }
   } catch (error) {
@@ -1081,6 +1091,85 @@ function openPortState(state) {
   };
   drawer.querySelectorAll("[data-sort]").forEach((b) => { b.onclick = () => { sort = [b.dataset.sort, sort[0] === b.dataset.sort ? -sort[1] : 1]; draw(); }; });
   draw();
+}
+
+/* Check sound (app/sound_check.py): the first moment where the port's sound differs from the console's, and a clip of each to hear. */
+let soundJob = null;
+
+async function checkSound(existing = null) {
+  if (soundJob) return;
+  const slug = S.slug, log = $("portSoundLog"), stop = $("portSoundStop");
+  soundJob = existing ? existing.id : "starting";
+  log.hidden = false; log._showJobProgress = true;
+  showJobError(log, "");
+  stop.hidden = false; stop.disabled = false; stop.textContent = "Stop checking";
+  const finish = beginWork(log, "Comparing the port's sound with the console's", [$("portSound")], "Compared.");
+  if (existing?.progress) updateWorkProgress(log, existing.progress);
+  try {
+    const body = { slug, tasks: Number($("portSoundTasks").value) || 6000, input: $("portSoundInput").value || "",
+                   align: $("portSoundAlign").checked };
+    const result = existing ? { job: existing.id } : await api("/api/sound-check", { method: "POST", body });
+    if (result.job) { soundJob = result.job; await followJob(result.job, log, null, () => S.slug === slug); }
+  } catch (error) {
+    showJobError(log, error.message);
+  } finally {
+    soundJob = null; finish();
+    stop.hidden = true;
+  }
+  if (S.slug === slug) loadPortReadiness();
+}
+
+async function stopSound() {
+  const stop = $("portSoundStop");
+  if (!soundJob || soundJob === "starting") return;
+  stop.disabled = true; stop.textContent = "Stopping…";
+  try { await api("/api/job/cancel", { method: "POST", body: { id: soundJob } }); }
+  catch (error) { showJobError($("portSoundLog"), error.message); stop.disabled = false; stop.textContent = "Stop checking"; }
+}
+
+const SOUND_KINDS = { missing: "Port silent", extra: "Port plays, console silent", loudness: "Loudness", spectrum: "Spectrum",
+  clipping: "Clipping", late: "Starts late", early: "Starts early", rate: "Sample rate" };
+
+/* The moments the sound differs in the side drawer, sortable: the first leads. Listen loads the console's clip and the port's. */
+function openPortSound(sound) {
+  const cols = [["at", "At (s)"], ["kind", "Kind"], ["console_db", "Console (dBFS)"], ["port_db", "Port (dBFS)"], ["detail", "What differs"]];
+  let sort = ["at", 1];
+  const slug = S.slug;
+  const kinds = Object.entries(sound.by_kind).map(([k, v]) => `<li>${esc(SOUND_KINDS[k] || k)}: ${v.count.toLocaleString()}, first at ${v.first_at.toFixed(2)} s</li>`).join("");
+  const drawer = dialog("Sound that differs",
+    `<p class="small muted">${esc(sound.sentence || "")} ${sound.list.length < sound.differences ? `The first ${sound.list.length} of ${sound.differences.toLocaleString()} are listed. ` : ""}`
+    + `Listen plays the console's clip and the port's of the same moment, a second either side.</p>`
+    + `<table class="data-table"><thead><tr>${cols.map(([k, t]) => `<th scope="col" aria-sort="none"><button class="ghost small-btn" type="button" data-sort="${k}">${t}</button></th>`).join("")}<th scope="col">Listen</th></tr></thead><tbody></tbody></table>`
+    + `<h3>By kind</h3><ul>${kinds}</ul>`);
+  const draw = () => {
+    const rows = [...sound.list].sort((a, b) => {
+      const x = a[sort[0]], y = b[sort[0]];
+      if (x == null) return 1; if (y == null) return -1;
+      return (typeof x === "number" ? x - y : String(x).localeCompare(String(y), undefined, {numeric: true})) * sort[1];
+    });
+    drawer.querySelector("tbody").innerHTML = rows.map((d, i) => `<tr><td>${d.at.toFixed(2)}</td><td>${esc(SOUND_KINDS[d.kind] || d.kind)}</td>`
+      + `<td>${d.console_db ?? ""}</td><td>${d.port_db ?? ""}</td><td>${esc(d.detail)}</td>`
+      + `<td>${d.clip ? `<button class="ghost small-btn" type="button" data-listen="${d.clip}">Listen</button><span class="sound-clips"></span>` : ""}</td></tr>`).join("");
+    drawer.querySelectorAll("th").forEach((th) => { const b = th.querySelector("[data-sort]"); if (b) th.setAttribute("aria-sort", b.dataset.sort === sort[0] ? (sort[1] > 0 ? "ascending" : "descending") : "none"); });
+    drawer.querySelectorAll("[data-listen]").forEach((b) => { b.onclick = () => listenSound(slug, b); });
+  };
+  drawer.querySelectorAll("[data-sort]").forEach((b) => { b.onclick = () => { sort = [b.dataset.sort, sort[0] === b.dataset.sort ? -sort[1] : 1]; draw(); }; });
+  draw();
+}
+
+async function listenSound(slug, button) {
+  button.disabled = true; button.textContent = "Loading…";
+  const holder = button.nextElementSibling;
+  try {
+    const urls = await Promise.all(["console", "port"].map((side) =>
+      api(`/api/sound-check/clip?slug=${encodeURIComponent(slug)}&clip=${encodeURIComponent(button.dataset.listen)}&side=${side}`)));
+    holder.replaceChildren(...urls.flatMap((u, i) => {
+      const label = document.createElement("span"); label.textContent = i ? "Port " : "Console ";
+      const audio = document.createElement("audio"); audio.controls = true; audio.src = u.url;
+      return [label, audio];
+    }));
+    button.remove();
+  } catch (error) { button.disabled = false; button.textContent = "Listen"; toast(error.message); }
 }
 
 /* Check shiftability (app/shiftability_check.py): rebuild with padded sections and compare emulator frames. */
@@ -1314,6 +1403,7 @@ async function loadPortExportOptions(slug) {
     state.mac = options.mac;
     panel.hidden = !options.available;
     if (typeof loadTouchControls === "function") loadTouchControls(slug, options.available);  // touch.js
+    if (typeof loadPortOptions === "function") loadPortOptions(slug, options.available);  // port-options.js
     renderExportControls(state);
     if (options.job && !state.job) exportGame(options.job);
   } catch (error) {
@@ -1455,17 +1545,163 @@ function attachPlay(play) {
   if (play.pictures_job && !picturesJob) checkPictures(play.pictures_job);
   if (play.byte_order_job && !byteOrderJob) checkByteOrder(play.byte_order_job);
   if (play.state_job && !stateJob) checkState(play.state_job);
+  if (play.sound_job && !soundJob) checkSound(play.sound_job);
   if (play.shiftability_job && !shiftabilityJob) checkShiftability(play.shiftability_job);
   if (playJob) return;
   if (play.job) { playGame(play.job); return; }
   $("portStop").hidden = !play.url; playStopLabel();
 }
 
+/* Inspector watch list (docs/PORTING.md, "The inspector"): what the browser build's F3 overlay watches, edited here and
+   kept per project (/api/port-inspector). Every change is saved at once; a struct's fields can be read from the code. */
+const inspectorEdit = {slug: null, config: null, sort: "name", descending: false, busy: false, fields: null, types: []};
+function inspectorHex(n) { return "0x" + (n >>> 0).toString(16).toUpperCase().padStart(8, "0"); }
+function inspectorAddress(a) { return typeof a === "number" ? inspectorHex(a) : String(a); }
+function inspectorStatus(text, bad = false) {
+  const box = $("inspectorStatus"); if (!box) return;
+  box.textContent = text; box.classList.toggle("error", !!bad);
+}
+function inspectorBusy(busy) {
+  inspectorEdit.busy = busy;
+  for (const id of ["inspectorAdd", "inspectorGuess"]) if ($(id)) $(id).disabled = busy;
+  for (const b of document.querySelectorAll ? document.querySelectorAll("#inspectorRows button") : []) b.disabled = busy;
+}
+function inspectorSorted(watch) {
+  const key = inspectorEdit.sort, dir = inspectorEdit.descending ? -1 : 1;
+  const value = (w) => key === "name" ? w.name.toLowerCase() : key === "type" ? w.type
+    : key === "address" ? (typeof w.address === "number" ? w.address : null)
+    : key === "count" ? (w.count || 1) : (w.fields || []).length;
+  return watch.map((w, index) => ({w, index})).sort((a, b) => {
+    const x = value(a.w), y = value(b.w);
+    if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;  // a symbol not yet resolved goes last
+    return (x < y ? -1 : x > y ? 1 : 0) * dir;
+  });
+}
+function drawInspectorEditor() {
+  const config = inspectorEdit.config; if (!config || !$("inspectorRows")) return;
+  const watch = config.watch || [];
+  $("inspectorContext").textContent = watch.length ? `${watch.length} watched` : "Variables and structs the browser build shows live";
+  $("inspectorTable").hidden = !watch.length; $("inspectorEmpty").hidden = !!watch.length;
+  $("inspectorEnabled").checked = config.enabled !== false;
+  const th = (key) => document.querySelector ? document.querySelector(`#inspectorTable [data-sort="${key}"]`) : null;
+  for (const key of ["name", "address", "type", "count", "fields"]) {
+    const button = th(key); if (!button) continue;
+    const head = button.parentElement || button;
+    head.setAttribute("aria-sort", inspectorEdit.sort === key ? (inspectorEdit.descending ? "descending" : "ascending") : "none");
+    button.textContent = {name: "Name", address: "Address", type: "Type", count: "Items", fields: "Fields"}[key]
+      + (inspectorEdit.sort === key ? (inspectorEdit.descending ? " ↓" : " ↑") : "");
+  }
+  const rows = inspectorSorted(watch).map(({w, index}) => {
+    const row = document.createElement("tr");
+    const cell = (text) => { const td = document.createElement("td"); td.textContent = text; return td; };
+    row.append(cell(w.name), cell(inspectorAddress(w.address)), cell(w.type), cell(String(w.count || 1)),
+      cell((w.fields || []).length ? String(w.fields.length) : ""));
+    const act = document.createElement("td"), remove = document.createElement("button");
+    remove.type = "button"; remove.className = "ghost small-btn"; remove.textContent = "Remove";
+    remove.setAttribute("aria-label", `Remove ${w.name} from the watch list`);
+    remove.onclick = () => removeWatched(index);
+    act.append(remove); row.append(act);
+    return row;
+  });
+  $("inspectorRows").replaceChildren(...rows);
+}
+async function loadInspectorEditor() {
+  if (!$("inspectorPanel") || S.tab !== "porting" || !S.slug) return;
+  const slug = S.slug;
+  let reply;
+  try { reply = await api("/api/port-inspector?slug=" + encodeURIComponent(slug)); } catch (error) { reply = null; }
+  if (S.slug !== slug || !reply || !reply.config) { if (S.slug === slug) $("inspectorPanel").hidden = !reply || !reply.config; return; }
+  if (inspectorEdit.busy && inspectorEdit.slug === slug) return;  // a save is in flight: its answer is the newer list
+  if (inspectorEdit.slug !== slug) inspectorEdit.fields = null;
+  inspectorEdit.slug = slug; inspectorEdit.config = reply.config;
+  $("inspectorPanel").hidden = false;
+  if (reply.types && $("inspectorType") && !$("inspectorType").children.length) {
+    inspectorEdit.types = reply.types;
+    $("inspectorType").replaceChildren(...reply.types.map((t) => { const o = document.createElement("option"); o.value = o.textContent = t; return o; }));
+    $("inspectorType").value = "u32";
+  }
+  drawInspectorEditor();
+}
+async function saveInspector(config, done) {
+  const slug = S.slug;
+  inspectorBusy(true); inspectorStatus("Saving the watch list…");
+  let saved = false;
+  try {
+    const reply = await api("/api/port-inspector", {method: "POST", body: {slug, config}});
+    if (S.slug !== slug) return;
+    inspectorEdit.config = reply.config; inspectorStatus(done || "Saved. The next browser build carries it."); saved = true;
+  } catch (error) { if (S.slug === slug) inspectorStatus(error.message, true); }
+  finally { inspectorBusy(false); drawInspectorEditor(); }
+  return saved;
+}
+function removeWatched(index) {
+  const config = inspectorEdit.config; if (!config || inspectorEdit.busy) return;
+  const gone = config.watch[index];
+  saveInspector({...config, watch: config.watch.filter((_, i) => i !== index)}, `Removed ${gone.name}.`);
+}
+function addWatched() {
+  const config = inspectorEdit.config; if (!config || inspectorEdit.busy) return;
+  const text = $("inspectorAddress").value.trim();
+  if (!text) { inspectorStatus("Type a symbol's name or an address like 0x80123450.", true); $("inspectorAddress").focus(); return; }
+  const entry = {name: text, address: text, type: $("inspectorType").value || "u32"};
+  const count = parseInt($("inspectorCount").value, 10), stride = parseInt($("inspectorStride").value, 10);
+  if (count > 1) entry.count = count;
+  if (stride > 0) entry.stride = stride;
+  if (inspectorEdit.fields && inspectorEdit.fields.length) entry.fields = inspectorEdit.fields;
+  return saveInspector({...config, watch: [...config.watch, entry]}, `Added ${text}.`).then((saved) => {
+    if (saved) {  // an error keeps the box so it can be corrected
+      $("inspectorAddress").value = ""; inspectorEdit.fields = null; $("inspectorFields").textContent = "";
+    }
+  });
+}
+async function guessInspectorFields() {
+  const slug = S.slug, button = $("inspectorGuess");
+  const argument = $("inspectorArgument").value.trim() || ($("inspectorFunction").value.trim() ? "arg0" : $("inspectorAddress").value.trim());
+  if (!argument) { $("inspectorFields").textContent = "Name a global in the box above, or a function and which pointer."; return; }
+  button.disabled = true; $("inspectorFields").textContent = "Reading the game's code…";
+  try {
+    const reply = await api("/api/port-inspector-layout", {method: "POST", body: {slug, function: $("inspectorFunction").value.trim(), argument}});
+    if (S.slug !== slug) return;
+    inspectorEdit.fields = reply.layout.fields; $("inspectorFields").classList.remove("error");
+    $("inspectorFields").textContent = `${reply.layout.fields.length} fields of ${reply.layout.what} (${reply.layout.size} bytes seen): `
+      + reply.layout.fields.map((f) => `+0x${f.offset.toString(16).toUpperCase()} ${f.type}`).join(", ") + ". They go with the next entry added.";
+  } catch (error) { inspectorEdit.fields = null; if (S.slug === slug) { $("inspectorFields").textContent = error.message; $("inspectorFields").classList.add("error"); } }
+  finally { button.disabled = inspectorEdit.busy; }
+}
+let inspectorSearchTimer = null;
+function searchInspectorSymbols() {
+  clearTimeout(inspectorSearchTimer);
+  inspectorSearchTimer = setTimeout(async () => {
+    const slug = S.slug, text = $("inspectorAddress").value.trim();
+    if (text.length < 2 || /^0x/i.test(text)) return;
+    try {
+      const reply = await api(`/api/port-inspector?slug=${encodeURIComponent(slug)}&symbols=${encodeURIComponent(text)}`);
+      if (S.slug !== slug || !reply.symbols) return;
+      $("inspectorSymbols").replaceChildren(...reply.symbols.map(([name, address]) => {
+        const o = document.createElement("option"); o.value = name; o.label = inspectorHex(address); return o;
+      }));
+    } catch (error) { /* the box still takes a typed name or address */ }
+  }, 200);
+}
+function wireInspectorEditor() {
+  $("inspectorAdd").onclick = addWatched;
+  $("inspectorGuess").onclick = guessInspectorFields;
+  $("inspectorAddress").oninput = searchInspectorSymbols;
+  $("inspectorEnabled").onchange = () => { if (inspectorEdit.config && !inspectorEdit.busy) saveInspector({...inspectorEdit.config, enabled: $("inspectorEnabled").checked}); };
+  for (const button of document.querySelectorAll ? document.querySelectorAll("#inspectorTable [data-sort]") : []) {
+    button.onclick = () => {
+      const key = button.dataset.sort;
+      inspectorEdit.descending = inspectorEdit.sort === key ? !inspectorEdit.descending : false; inspectorEdit.sort = key;
+      drawInspectorEditor();
+    };
+  }
+}
+
 /* Dev boot (docs/PORTING.md): start the port in a recorded state. The panel shows what is recorded, starts the agent
    that finds it (the header's launcher, task "boot"), tests it again as a background job and plays with it. */
 let devBootJob = null;
 function devBootBusy(busy) {
-  for (const id of ["devBootFind", "devBootTest", "devBootPlay", "devBootForget"]) if ($(id)) $(id).disabled = busy || $(id).dataset.off === "1";
+  for (const id of ["devBootFind", "devBootTest", "devBootPlay", "devBootBeside", "devBootForget"]) if ($(id)) $(id).disabled = busy || $(id).dataset.off === "1";
   $("devBootStop").hidden = !busy; $("devBootStop").disabled = false;
 }
 
@@ -1481,7 +1717,7 @@ async function loadDevBoot(existing = null) {
   $("devBootState").textContent = recipe
     ? `Recorded: ${recipe.redirect ? `calls to ${recipe.redirect.from} go to ${recipe.redirect.to}; ` : ""}${recipe.writes.length} setting${recipe.writes.length === 1 ? "" : "s"} written; ${recipe.reach.checks.length} word${recipe.reach.checks.length === 1 ? "" : "s"} of RAM show ${recipe.state}.${recipe.note ? " " + recipe.note : ""}`
     : "No dev boot is recorded for this game. Find the dev boot starts an agent that looks for one.";
-  for (const [id, off] of [["devBootTest", !recipe], ["devBootPlay", !recipe], ["devBootForget", !recipe], ["devBootFind", !!recipe]]) {
+  for (const [id, off] of [["devBootTest", !recipe], ["devBootPlay", !recipe], ["devBootBeside", !recipe], ["devBootForget", !recipe], ["devBootFind", !!recipe]]) {
     $(id).dataset.off = off ? "1" : "0"; $(id).disabled = off || !!devBootJob;
   }
   const tries = saved.tries || [];
@@ -1533,9 +1769,9 @@ function findDevBoot() {
   showLaunch();
 }
 
-async function playWithDevBoot() {
+async function playWithDevBoot(beside = false) {  // beside: the reversing emulator gets the same start
   if (playJob || !portBuildAvailable()) return;
-  const slug = S.slug, log = $("portPlayLog"), button = $("devBootPlay");
+  const slug = S.slug, log = $("portPlayLog"), button = $(beside ? "devBootBeside" : "devBootPlay");
   playJob = "starting";
   log.hidden = false; log._showJobProgress = true;
   showJobError(log, "");
@@ -1543,7 +1779,7 @@ async function playWithDevBoot() {
   $("portStop").hidden = false; $("portStop").disabled = false; playStopLabel();
   let playing = false;
   try {
-    let result = await api("/api/play", { method: "POST", body: { slug, ...portBuildRequest(), dev_boot: true } });
+    let result = await api("/api/play", { method: "POST", body: { slug, ...portBuildRequest(), dev_boot: true, ...(beside ? { compare: true } : {}) } });
     if (result.job) { playJob = result.job; result = await followJob(result.job, log, null, () => S.slug === slug); }
     if (result?.url) {
       if (result.window) log.append("\nThe game opened in its own window, in the dev boot's state; closing it stops the game.");
@@ -1594,6 +1830,8 @@ if ($("portPanel")) {
   if ($("portByteOrderStop")) $("portByteOrderStop").onclick = stopByteOrder;
   if ($("portState")) $("portState").onclick = () => checkState();
   if ($("portStateStop")) $("portStateStop").onclick = stopState;
+  if ($("portSound")) $("portSound").onclick = () => checkSound();
+  if ($("portSoundStop")) $("portSoundStop").onclick = stopSound;
   if ($("portShiftability")) $("portShiftability").onclick = () => checkShiftability();
   if ($("portShiftabilityStop")) $("portShiftabilityStop").onclick = stopShiftability;
   $("portAssets").onclick = writeAssetMap;
@@ -1604,5 +1842,7 @@ if ($("portPanel")) {
   $("devBootTest").onclick = () => testDevBoot();
   $("devBootStop").onclick = stopDevBoot;
   $("devBootForget").onclick = forgetDevBoot;
-  $("devBootPlay").onclick = playWithDevBoot;
+  $("devBootPlay").onclick = () => playWithDevBoot();
+  if ($("devBootBeside")) $("devBootBeside").onclick = () => playWithDevBoot(true);
+  if ($("inspectorAdd")) wireInspectorEditor();
 }

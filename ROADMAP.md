@@ -1024,7 +1024,9 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Audio browser, filters, sortable samples and explicit WAV preparation | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — original image adapter | — original image adapter | — | — | — original image adapter | — original image adapter |
 | Indexed dialogue scripts with scene and speaker browsing, verified voice playback and related cutscene scripts | ✓ ROM | — | — | — | — | — | — | — | — | — | — | — | — |
 | Port settings menu (Tab or F1 in the game's window; recomp-ui's menu model when built: docs/PORTING.md) | ✓ SDL3 window; RT64 window (adapter ABI 4; drawn over a real game, key presses there not yet tried); browser build (web/settings.js); — Miyoo build | — | — | — | — | — | — | — | — | — | — | — | — |
-| Port inspector (F3 in the browser build: live watch of project symbols and struct fields, and the newest frame's display list; a release export leaves it out: docs/PORTING.md) | ✓ browser build (web/inspector.js; built and run in a browser: not yet) — window builds, Miyoo, Android, iOS | — | — | — | — | — | — | — | — | — | — | — | — |
+| Port option: 60 fps (chosen in Porting > Port options; drawn between the game's frames at the screen's rate: docs/PORTING.md) | ✓ browser build (WebGL: vertices interpolated between two frames; software: frames blended) and SDL3 window (frames blended; Mac app, Steam Deck, Retroid); interpolating vertices in the window build and RT64 window, the browser-view app, Miyoo and Android: not yet. Built and tested with stubs; not yet run in a window or browser against a real game | — | — | — | — | — | — | — | — | — | — | — | — |
+| Port options, graphics: internal resolution, aspect ratio, texture filtering, vsync, start in full screen (chosen in Porting > Port options; docs/PORTING.md) | ✓ browser build (resolution and texture filter in the WebGL renderer, aspect by CSS) and SDL3 window (aspect, vsync, full screen; Mac app, Steam Deck, Retroid); — resolution and texture filtering in the window (software renderer only), the browser-view app, Miyoo, Android. Built and tested with stubs and node; not yet run in a window or browser against a real game | — | — | — | — | — | — | — | — | — | — | — | — |
+| Port inspector (F3 in the browser build: live watch of project symbols and struct fields, and the newest frame's display list; a release export leaves it out: docs/PORTING.md) | ✓ browser build (web/inspector.js; built and run in a browser: not yet); watch list edited in the Porting tab (struct fields from guess_struct) — window builds, Miyoo, Android, iOS | — | — | — | — | — | — | — | — | — | — | — | — |
 | ELv9 sector extents, PATH keyframes and NCS command inspection | ✓ ROM | — | — | — | — | — | — | — | — | — | — | — | — |
 | Texture gallery, filters and distinct address / loader reference links | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — original image adapter | — original image adapter | — | — | — original image adapter | ✓ forks with the game file (N64 checked) |
 | Native directory roles: animation, collision, placements, grid, sequences and demos | ✓ validated schema / linked records | — native formats planned | — native formats planned | — | — | — native formats planned | — | — original image adapter | — original image adapter | — | — | — original image adapter | — original image adapter |
@@ -1070,7 +1072,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Initial callback, forwarded-argument and overlapping-frame recovery | ✓ bounded MIPS | ✓ bounded MIPS | ✓ bounded MIPS | — | — | ✓ bounded MIPS | — | — processor reader planned | — processor reader planned | — | — | — processor reader planned | ✓ MIPS C; other readers planned |
 | Autopilot: free matches from drafts | ✓ | ✓ | ✓ | twins only | — | ✓ | ✓ (demo: 34 matches) | ✓ | ✓ exact drafts of tiny shapes (32-bit); Ghidra's made compilable | ✓ as PC | ✓ Ghidra drafts, not run on a game | twins only (no drafts yet) | — |
 | SDK source repair candidates | ✓ N64 candidate judged; exact match pending | — console check pending | — console check pending | — console check pending | — object-judge adapter planned | — console check pending | — console check pending | — object-judge adapter planned | — object-judge adapter planned | — object-judge adapter planned | — object-judge adapter planned | — object-judge adapter planned | — object-judge adapter planned |
-| Drafts follow the header (and, in ROM mode, matched callees' own prototypes), made in the background; `redraft` | ✓ | ✓ | ✓ | — | — | ✓ | ✓ (m2c and `redraft`) | — | ✓ Ghidra's | ✓ Ghidra's | — Ghidra drafts fit the declaration; `redraft` not checked | — | ✓ ROM-backed MIPS; — other public builds |
+| Drafts follow the header (and, in ROM mode, matched callees' own prototypes), made in the background; `redraft` | ✓ | ✓ | ✓ | — | — | ✓ | ✓ (m2c and `redraft`) | — | ✓ Ghidra's; Ghidra reads the project's own types for the globals declared with them, not run on a game yet | ✓ Ghidra's, with the project's types as PC's, not run on a game yet | — Ghidra drafts fit the declaration; `redraft` not checked | — | ✓ ROM-backed MIPS; — other public builds |
 | C++ methods drafted as `Class::method` | ✓ | ✓ | ✓ | — | — | ✓ | — | — | ✓ (RTTI, and classes from the vtables constructors store) | ✓ (RTTI, vtables) | — no RTTI reader for PPC64 yet | — | — |
 | Twins: free matches from identical code | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (ran; no pairs in demo) | ✓ | ✓ | ✓ | ✓ shared, not run on a game | ✓ | ✓ |
 | Resumable source/profile queue and explicit assembly reconsideration | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
@@ -1166,6 +1168,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Pictures checked against the console (Check pictures, Porting tab: both sides drawn from RAM by the port's renderer) | ✓ (mupenRE writes the console's RAM at each graphics task; the port starts from the console's save and replays its pacing) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
 | Dev boot: the port starts in gameplay, skipping menus (Porting tab, Dev boot: an agent records a recipe judged by a run)  | ✓ (recipe in port/dev-boot.json, read by the host; accepted only when a run reaches gameplay and one without it does not) | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet |
 | State checked against the console (Check state, Porting tab: the first frame, struct and field that differ, `port/state_log.py`) | ✓ (the structs you name read from the console's and the port's RAM at the same frames, fields from the recovered layouts) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
+| Sound checked against the console (Check sound, Porting tab: the first quarter second where loudness, silence, spectrum, clipping, sample rate or start differs, with both clips to hear, `port/sound_compare.py`) | ✓ (mupenRE's audio plugin and the port host's `PORT_AUDIO_LOG` log each buffer with its retrace) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
 | Open-candidate behavior checks (`compare_candidate_behaviour`) | ✓ (sampled emulator calls against a disposable candidate port) | — no recorded-call harness | — no recorded-call harness | — | — | — no recorded-call harness | — | — no recorded-call harness | — no recorded-call harness | — no recorded-call harness | — no recorded-call harness | — no ROM to run |
 |Scan for rendering faults (Porting tab, `port/render_scan.py`: the port's frames searched for static, flat colour, streaked textures and half-drawn frames)| ✓ (the native port run headless with a scripted controller; its findings name the graphics task for `n64_frame_compare.py`)| — no native port yet| — no native port yet| — no native port yet| — no native port yet| — no native port yet| — no native port yet| — no native port yet| — no native port yet| — no native port yet| — | — no ROM to run |
 | Port readiness report (docs/PORTING.md, phase 0) | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared, not run on a game | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available |
@@ -1915,14 +1918,18 @@ Timing moved a port's random numbers and its uninitialised locals, so lockstep a
 bug. On the console an idle thread calls libultra's `guRandom` whenever the CPU idles; the glue
 (`port_glue/threads.c`) and the WebAssembly host (`port_wasm/host.c`, the table's `port_idle_random_address`) draw
 exactly one number per retrace instead, paid by a game thread, and `PORT_IDLE_RANDOM=0` turns it off (for an emulator
-whose idle call is patched out). The game's C is compiled with `-ftrivial-auto-var-init=zero` (`IR_FLAGS`). Left: nothing registers the game's `guRandom` with the libultraship glue yet (`port_idle_random_function`, tested by the driver only), the
-browser build's host has no idle draw yet, and a game whose `guRandom` has no project name is not found (the table
-looks it up by name only). Neither has been run on a real game here.
+whose idle call is patched out). The game's C is compiled with `-ftrivial-auto-var-init=zero` (`IR_FLAGS`). The browser build's host draws the same way
+(through the page's table; `web.py` gives it `port_idle_random_address`), a game whose `guRandom` has no project name is
+found by library detection (a full-size signature match or a person's confirmation: `port/idle_random.py`, passed to
+every build as `idle_random`), and the native export's `port/src` gets a registration file that hands the function to
+the thread glue (`port_idle_random_function`) before `main`. Left: the libultraship export that compiles
+`port_glue/threads.c` with `port/src` doesn't exist yet, so the registration is tested by linking it against the glue and
+not by a game; none of it has been run on a real game here, and the browser host was not rebuilt.
 
 Lockstep with the reference emulator (`--lockstep` in `tools/n64_frame_compare.py`, `--idle-random` in the side-by-side
 viewer): the emulator's idle thread's `guRandom` call is found in a short run's RAM and patched to a nop (`EMU_PATCH`, pure
 interpreter), the port runs with `PORT_IDLE_RANDOM=0`, and frames pair by count. Left: not run against a built emulator or
-a real game yet, the Check pictures panel (`app/picture_check.py`) doesn't offer it, and a game whose idle thread doesn't
+a real game yet (Check pictures offers it as a checkbox, `app/picture_check.py`), and a game whose idle thread doesn't
 loop on a bare `guRandom` call isn't recognised (it says so and compares as before).
 
 ### Library functions a person confirms, for the port
@@ -2747,6 +2754,14 @@ game hands over each task, not a dump at chosen ones), regions the port places a
   table with a shared destination, which `switch_tables.read` reads only for MIPS ROM games: read PowerPC, ARM, x86
   and project-mode tables so every console gets them.
 
+### Check sound beyond the first run
+
+Check sound (`port/sound_compare.py`, docs/PORTING.md "Comparing sound") compares the two sides' sound in quarter-second windows
+from where each first sounds. Still to do: other consoles once they have an emulator (the table's "—" cells; the port side's log
+is the same `PORT_AUDIO_LOG` in each host's audio code), a comparison of the game's own audio events (which sound started at
+which retrace, read from the sound player's state, so a missing effect is named rather than found by its silence), the
+browser build's sound (it has no log), and a spectrogram in the drawer.
+
 ### Matched callees' prototypes in project-mode drafts
 
 ROM drafts take the prototype of each matched callee the shared header does not declare (`app/callee_prototypes.py`).
@@ -3344,16 +3359,13 @@ console. The project-build port adapters remain planned: preserve each project's
 units when compiling/linking for a PC, map its own asset rules, then build Play/Export against the console's runtime.
 The report exposes these gaps and never marks unavailable steps complete.
 
-### A dev boot for the console side of a lockstep comparison
+### A dev boot for the console side: Check pictures, a real game
 
-The Porting tab's Dev boot (docs/PORTING.md) starts the port in gameplay from a recipe an agent finds and a run
-proves. Play beside the console and Check pictures don't take it yet, because the console would still be at its
-title: give the emulator the same start (the recipe's writes at the same retraces and the redirect as a breakpoint
-patch in mupenRE) so both sides leave the menus together, then compare gameplay from its first frame. Also open: the
-recipe's redirect reaches only calls through function pointers and thread entries (a direct call in the game's C is
-not intercepted); a game whose menu overlay is entered by a direct call needs the build to route that call through
-the table, or the recipe to write the state alone. Verified so far: the host's script reader and the judge on a
-stand-in port; not on a real game.
+Play beside the console now gives the emulator the dev boot's start (settings written at their retraces, the redirect as
+a `j` patch; docs/PORTING.md). Still open: Check pictures (`app/picture_check.py`) doesn't pass the recipe to its emulator
+run yet; the redirect catches direct calls on the console but only pointer calls in the port (a game that enters the
+overlay by a direct call needs the build to route it through the table, or the recipe to write the state alone); and nothing has run on a
+real game: the emulator's writer is tested compiled alone against a RAM array, not inside a built mupenRE.
 
 ### The Miyoo Mini export at full speed
 

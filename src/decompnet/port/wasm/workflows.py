@@ -48,6 +48,7 @@ def manifest(net, slug: str, cfg: dict, inputs: dict, simd: bool) -> dict:
            "rom": {k: rom.get(k) for k in ("title", "region", "sha1") if rom.get(k)},
            "leave_out": sorted(inputs.get("leave_out") or ()), "library_names": dict(sorted((inputs.get("library_names")
                                                                                          or {}).items())),
+           "idle_random": inputs.get("idle_random") or None,
            "ultralib": {name: list(found) for name, found in sorted(ultralib_set_aside(net, proj).items())},
            "simd": bool(simd)}
     try:
@@ -56,6 +57,11 @@ def manifest(net, slug: str, cfg: dict, inputs: dict, simd: bool) -> dict:
         saved_touch = None
     if saved_touch is not None:
         out["touch"] = touch.for_web(saved_touch)
+    try:
+        from . import options
+        out["options"] = options.read(net, slug)  # the port options (options.py): a release's runner exports the same
+    except Exception:  # noqa: BLE001  tests or stores without a settings table
+        pass
     config = export._inspector_config(net, slug)  # the browser build's watch list, so a release's runner makes the same one
     if config is not None:
         out["inspector"] = config

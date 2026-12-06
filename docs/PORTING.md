@@ -663,6 +663,63 @@ Found on the first game, all things the judge can't see:
 - C that reached locals through the console's stack layout;
 - functions the split had left as data.
 
+### Port options (optional features of an export)
+
+Features a port can offer on top of what the console did are chosen once per project, in the Porting tab's **Port
+options** card (a collapsed card beside Export; each choice saves the moment it is made), and every export carries
+them. The rows are one list in `port/wasm/options.py` (`SPEC`: key, label, choices, default, a sentence, where it
+reaches), so the card, the saved record, the files an export writes and the players' menus are one set of names:
+- the browser build and the iPhone/iPad project get `options.json` (`options.for_web`), read by `web/play.js` before
+  the first frame;
+- the window builds (the Mac window app, the Steam Deck's and Retroid's folders) get `options.ini` (`for_window`), in
+  the settings menu's own `KEY=VALUE` format; `settings.h`'s `ps_options` reads it first (`PORT_OPTIONS`, set by the
+  launchers and by `port_live_app` for the Mac app), so it is what each row starts as and a player's own `settings.ini`
+  still wins;
+- the release workflow's `export.json` keeps them (`options`), so a GitHub runner makes the same export.
+Every option is off until chosen, and a player changes it in the game's settings menu. None of them changes what the
+game computes: Check pictures, Check state and the lockstep runs drive the host through `PORT_` variables and never
+read the export's files (`tests/test_port_options.py` checks that the host and those tools name none of them).
+Not reached yet: the native app that plays in the browser through `live.c` (`app`), the Miyoo Mini and the Android APK
+carry no options (ROADMAP.md says so for each option).
+
+#### 60 fps
+
+Shows the game at the screen's refresh rate by drawing between the frames the game makes. The game's logic and its
+retrace stay at the console's rate; a picture is always one game frame behind, so nothing is guessed about what the
+game will do next. What differs is how the in-between picture is made:
+- **WebGL renderer (browser build)**: each vertex of a triangle is sent twice, as this frame and the previous one have
+  it (`render_gpu.h`, "In-between frames"), and the page draws the frame again between the two on every refresh. This
+  is the interpolation of positions; it was in the browser build before as "Smooth motion", on by default.
+- **Software renderer (browser build, with an export's options)** and **the SDL window**: the last two frames are
+  blended by how far the next is due (`web/pacing.js`, `window/present.h`: one rule, tested in both). Fast motion can
+  ghost a little. The window shows the picture again from the host's wait for the next retrace (`port_live_tick`,
+  `window/sdl.c`), at 60 pictures a second (`PORT_PRESENT_HZ` for another rate), without moving the retrace.
+Plain Play from the Porting tab keeps the browser build's earlier defaults (WebGL's Smooth motion on, the software
+renderer unblended); an export with `options.json` is off until the project asks for it.
+Not done: interpolating vertices in the window build (it has only the software renderer), and in the RT64 window.
+
+#### Graphics options
+
+Chosen in the same card (Video), carried as `options.json` / `options.ini` like 60 fps, and rows of the settings menu:
+- **Internal resolution** (`scale`: 1X to 4X, default 2X): how many times the console's resolution the browser build's
+  WebGL renderer draws at. Browser build and iPhone/iPad only (the software renderer draws as the console does, and the
+  SDL window has no GPU renderer yet).
+- **Aspect ratio** (`aspect`): `4:3` (the console's; bars at the sides of a wider screen), `16:9` (the picture stretched
+  to that shape, bars only where the screen is not 16:9) or `FILL` (stretched over the whole window). The game draws 4:3,
+  so a wide choice stretches the picture: showing more of the world needs the game's own help (a widescreen patch), which
+  an option cannot do. The window sets SDL's logical presentation (`window/view.h`; the menu stays 4:3 inside it); the
+  browser lays the canvas out with CSS (`#play[data-aspect]`).
+- **Texture filtering** (`texfilter`): `GAME` as the game asks the RDP to filter, `SHARP` nearest texel everywhere,
+  `SMOOTH` the RDP's bilinear filter on every textured draw (`GpuRenderer.filtered`, which makes another shader program
+  per setting; copy and fill modes never filter). WebGL renderer only: the software renderer and the window always draw as
+  the console does.
+- **Vertical sync** (`vsync`): the window's present waits for the display (`SDL_SetRenderVSync`; SDL3 presents without it
+  unless asked). A browser always syncs.
+- **Start in full screen** (`fullscreen`): the window opens full screen (the Deck's and Retroid's launchers already do). A
+  browser goes full screen only on a player's click, so the page keeps its button.
+The scaling row (`smooth`: sharp or smooth pixels when the picture is scaled to the window) is the older, separate choice
+of how the finished picture is stretched.
+
 ### The settings menu (window ports)
 
 The game in its own window (`PORT_WINDOW=1`, `window/sdl.c`) has a standard settings menu: Tab or F1 (a gamepad's Back
@@ -671,7 +728,8 @@ while it is open. Its rows are declared once in `window/settings.h`, header-only
 CHOICE and ACTION rows, the shape recomp-ui's runtime overlay takes (`RecompRuntimeUiItem`: sectioned rows with read,
 apply and persist steps), so that overlay can show the same rows. Choices are kept as `KEY=VALUE` lines in
 `PORT_SETTINGS` (`settings.ini` in the app's own folder, beside the saves); a value that isn't one of a row's choices is
-ignored. Today: full screen, scaling (sharp or smooth), the FPS in the title, and volume.
+ignored. Today: full screen, scaling (sharp or smooth), aspect, 60 fps and vsync (port options, above), the FPS in the title, and volume;
+the browser build adds resolution and texture filter (WebGL only: `tests/test_n64_port_web_settings.py` lists the rows only one has).
 
 recomp-ui (MIT, Dear ImGui, github.com/RetroPortingToolKit/recomp-ui) is the community's launcher and in-game overlay for
 static recompilation ports. It is not linked in yet: it needs a C++17 toolchain and an ImGui renderer, which the window
@@ -723,9 +781,12 @@ project:
 - **Where it is used.** The Porting tab's **Dev boot** card shows the recipe, starts the agent (the header's
   launcher, "Find the dev boot"), tests it again as a background job, and plays with it (`/api/play` with
   `dev_boot`: `play.play(..., dev_boot=True)` sets `PORT_DEV_BOOT`). `dev_boot.environment()` gives any other run
-  (`frame_compare.run_port(..., extra_env=...)`) the same start. Playing beside the console doesn't take it: the
-  console would still be at its title, and giving the emulator the same start (writing the same words at the same
-  retrace) is not done yet (ROADMAP.md, Ports).
+  (`frame_compare.run_port(..., extra_env=...)`) the same start. Playing beside the console takes it too (**Play beside the console** in the Dev boot card, or `/api/play` with `dev_boot` and
+  `compare`): the emulator is given the same start (`dev_boot.emulator_start`): the recipe's writes at the same retrace numbers
+  (`EMU_WRITES`, `frontend.c apply_writes`) and its redirect as a held code patch (`EMU_PATCH`: `j to; nop` at the entry, so
+  the pure interpreter runs). The patch also catches direct calls to the entry, which the port's pointer redirect does not;
+  a game that calls it directly leaves the menus in the emulator and not in the port. The two sides' retrace counts can
+  differ by the lockstep offset, which moves the settings by as much.
 
 Not yet run on a real game: the host's script reader is compiled and run against a RAM image by
 `tests/test_dev_boot.py`, and the judge against a stand-in port, but no agent has found a recipe for a real game
@@ -741,7 +802,11 @@ input while it is open, Escape or Close shuts it):
   (`u8 s8 u16 s16 u32 s32 f32 ptr`), a `count` and `stride` for an array, and, for a struct, its `fields` (offset, type). A
   `guess_struct` layout (structs.py) turns into fields with `inspector.fields_from_layout`. A name or address typed into the
   panel's box adds one (kept in the browser; the project's symbols complete it), and **Copy list** gives the list as JSON for
-  the project's settings. Export writes it, with the project's symbols, as `inspector.json`; the release workflow's manifest
+  the project's settings. The Porting tab's **Inspector watch list** card edits the same list (every change is saved at
+  once): add a symbol (the box completes the project's names) or an address, a type, an array's items and stride, and take a
+  struct's fields from the code with **Read the fields** (a global, or a function's `arg0`..`arg3`/`return` with `+0x14` to
+  follow a pointer: `engine.struct_fields` over `guess_struct`'s layout, `/api/port-inspector-layout`); remove entries and sort
+  the table by any column. Export writes it, with the project's symbols, as `inspector.json`; the release workflow's manifest
   (`export.json`, `inspector`) carries it too.
 - **Display list**: the newest graphics task's commands decoded by name (F3DEX2 and the GBI 1 microcodes, picked from the task's
   microcode data as render.c does; S2DEX and F3DDKR commands show as raw opcodes), the display lists they call indented under
@@ -826,6 +891,34 @@ with every field that differs (sortable) and where each region first goes wrong.
 in the project's `build/state/`; `tools/n64_state_diff.py CONSOLE PORT` diffs two of them from the command line.
 Not yet: logging every frame (a dump is taken at the chosen frames, not at each one), a port that lays out RAM at other
 addresses than the console (the regions are read at the same address on both sides), and other consoles (ROADMAP.md).
+
+### Comparing sound (Check sound)
+
+**Check sound** (Porting tab, next to Check state; N64 games with the reversing emulator) compares what the port plays with
+what the console plays. It runs the same controller script through the same runner as Check pictures and Check state
+(`frame_compare.run_both`, with its `sound` option: the port starts from the console's save and replays its pacing), and
+each side logs every buffer the game hands its audio interface, with the retrace it was queued at: mupenRE's audio plugin
+(`emulator/audio.c`, `EMU_AUDIO_LOG`, attached to a headless run) and the port host (`port_wasm/audio.c`, `PORT_AUDIO_LOG`).
+A log is records of three little-endian words (retrace, sample rate, byte count) and that many bytes of 16-bit stereo.
+
+`port/sound_compare.py` lays each log on a timeline (a buffer sounds at its retrace, or after the one before it if that is
+still playing, so audio the game starved leaves silence), moves the port's to start where the console's first sounds when they
+are within two seconds of each other (a start more than 0.1 s apart is still reported, as `late` or `early`; the setting
+"Line the two up where the sound starts" turns the shift off), and compares quarter-second windows over the shorter run.
+Nothing compares samples: mixing differs by a rounding and timing by a retrace, so it measures each window: loudness (RMS in
+dBFS, 3 dB apart is a difference), silence against sound (`missing`: the console plays and the port is silent; `extra`: the
+other way), spectrum (the energy in ten log-spaced bands from 60 Hz to 3.6 kHz, Welch-averaged; the cosine of the two must be
+0.85, so two noises with other samples still agree), clipping (one side clips in 1% of its samples and the other in a tenth of
+that) and the sample rate (reported once, for the run). The Porting tab shows the first difference as a sentence ("At 12.50 s:
+the console plays sound where the port is silent (the console plays at -22 dBFS, the port is silent)."), the count as a button
+opening the side drawer with every window that differs (sortable) and, for the first thirty, **Listen**: the console's clip
+and the port's of the same moment, a second either side, as two audio players. Both sides' whole run as WAV files, the clips
+and `results.json` stay in the project's `build/sound/` (git ignores it; nothing of a game's sound is committed).
+The port's sample rate comes from a fixed video clock (the NTSC rate for every game), so a PAL game, or one whose console
+rate differs from it, shows `rate` and a small pitch difference: that is a real difference, not noise in the check.
+Not yet: other consoles, which sound the game started (its player's own state rather than the audio found by its silence), the
+browser build's sound and a spectrogram (ROADMAP.md). Unit tests use synthetic PCM (`tests/test_sound_compare.py`); the
+emulator plugin and the port's log compile, but a run on a real game was not part of the change that added them.
 
 `tools/n64_vi_compare.py ROM --port BUILD --input @script` checks the VI's blanking against the console's: the
 emulator's video plugin logs the VI's registers (`EMU_VI_LOG`; osViBlack blanks by writing 0 to the horizontal video
@@ -920,8 +1013,11 @@ Two things made runs differ with the same input, and both are now fixed. The con
 glue, `port_glue/threads.c`, once a port registers the game's `guRandom` with `port_idle_random_function`) draws exactly one number per retrace in its place, paid by a game thread at its next
 safe point, whatever the machine's load. `PORT_IDLE_RANDOM=0` turns it off, for comparing with an emulator whose idle
 call is patched to a no-op (the generator then moves only when the game calls it); `PORT_SEED_LOG` reports the draws.
-The game is found by the project's name `guRandom` (the function table's `port_idle_random_address`); the browser build
-doesn't draw yet. And the game's C is compiled with `-ftrivial-auto-var-init=zero`, so a local read before it is set
+The game's function is found by the project's name `guRandom`, else by library detection (a full-size signature match, or a
+person's confirmation for the port; never a familiar name: `port/idle_random.py`, given to the builds as `idle_random`),
+and the function table's `port_idle_random_address` holds it. The browser build draws the same way (host.c, through the
+page's table; web.py writes the address beside its host), and the native export's `port/src` carries
+`port_idle_random.c`, a constructor that registers the function with the thread glue. And the game's C is compiled with `-ftrivial-auto-var-init=zero`, so a local read before it is set
 starts at zero in every run instead of holding what the stack had.
 Lockstep with the emulator: `tools/n64_frame_compare.py --lockstep [GURANDOM]` (and `side_by_side --program ... --idle-random [GURANDOM]`)
 makes the reference emulator draw only where the game asks too. A short unpatched run of the emulator is dumped (retrace 300)
@@ -1144,6 +1240,12 @@ G_MODIFYVTX fields, wraps by mask in the RDP's order, and has no texture cache. 
 gSPForceMatrix (G_MOVEMEM index 14), which now replaces the combined matrix until the next G_MTX (GBI 1's form was
 already handled). The renderer tests (`tests/test_n64_port_render_gbi.py`) cover it, shade alpha and G_MODIFYVTX's
 colour and screen place.
+
+Our own `hello --check`: `tests/n64_render_selftest.py` builds one homemade display list (no game data) that draws a grid
+of 40x40 cells through `render.c`: gSPForceMatrix, G_MODIFYVTX's colour and screen place, CI4 and CI8 through RGBA16 and IA16
+palettes, and IA4 and IA8 with the palette on and off, each with its expected colours beside it
+(`tests/test_n64_port_render_selftest.py` runs it). `uv run python tools/n64_render_selftest.py --out picture.png` draws it,
+writes the picture and names the cells that are wrong, for a change to the renderer that the unit tests don't reach.
 
 ### What a per-task picture can't tell (a second route's car-selection screen)
 
