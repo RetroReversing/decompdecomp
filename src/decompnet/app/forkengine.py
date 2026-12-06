@@ -3713,19 +3713,14 @@ class ForkEngine:
             return hit[1]
         argv: list[str] | None = None
         try:
-            res = subprocess.run(
-                ["ninja", "-t", "commands", rel_base],
-                cwd=fp.root,
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-            if res.returncode == 0:
-                mwcc_lines = [ln.strip() for ln in res.stdout.splitlines() if "mwcceppc.exe" in ln]
+            code, lines, _ = fp._execute(["ninja", "-t", "commands", rel_base], lambda *_: None, 15, None)
+            if code == 0:
+                mwcc_lines = [ln.strip() for ln in lines if "mwcceppc.exe" in ln]
                 if mwcc_lines:
                     compile_part = mwcc_lines[-1].split("&&")[0].strip()
                     parsed = shlex.split(compile_part)
-                    if "-c" in parsed and "-o" in parsed:
+                    if ("-c" in parsed and "-o" in parsed
+                            and parsed[parsed.index("-c") + 1:parsed.index("-c") + 2] == [unit.source]):
                         argv = parsed
         except (OSError, subprocess.SubprocessError, ValueError):
             argv = None
@@ -3733,18 +3728,14 @@ class ForkEngine:
             self._direct_cmds[cache_key] = (mtime, argv)
         return argv
 
-    def _direct_trial_attempt(self, agent: Agent, proj, fp: ForkProject, cfg: dict, unit, fn: dict, symbol: str,
-                              source: str, names: list[str], comment: bool, prelude: str, quiet: int | None,
-                              diagnostic: bool) -> dict | None:
-        """Compile a non-kept trial directly in a private temp directory without touching the working tree or ninja.
-        Returns None when direct compilation isn't supported for this unit or when a 100% match needs the normal
-        locked verification and commit path."""
+    def _direct_trial_attempt(self, agent, fp, console, unit, fn, symbol, source, names, code, after, path,
+                              protected, quiet, diagnostic):
+        """Try a private object under the ordinary source and unit locks, without changing the project files."""
+        from ..compiler import _slot
+
         template = self._direct_compile_cmd(fp, unit)
         if template is None or unit.target is None:
             return None
-        if not diagnostic and fn["status"] == "matched":
-            return {"text": f"{fn['name']} is already matched.", "matched": False, "score": None}
-        code, after, path, _ = self._place(proj, fp, unit, fn, source, names, comment, prelude)
         with tempfile.TemporaryDirectory(prefix="decomp-trial-") as td:
             td_path = Path(td)
             tmp_src = td_path / path.name
@@ -3764,33 +3755,30 @@ class ForkEngine:
                 else:
                     argv.append(tok)
                     i += 1
-            try:
-                res = subprocess.run(argv, cwd=fp.root, capture_output=True, text=True, errors="replace", timeout=120)
-            except (OSError, subprocess.SubprocessError):
-                return None
             tmp_obj = td_path / f"{path.stem}.o"
-            if res.returncode != 0 or not tmp_obj.exists():
-                log = (res.stdout or "") + (res.stderr or "")
-                if quiet is None:
-                    self.net._record(fn, agent, None, code, 0)
-                return {"text": f"❌ BUILD ERROR (your change was undone)\n{log[-3000:]}", "score": None,
-                        "matched": False}
+            with _slot():
+                ok, _ = fp.run(argv, log=lambda *_: None, timeout=120)
+            if not ok or not tmp_obj.is_file():
+                return None  # Only the normal project build can report a definitive failure.
             try:
                 d = objdiff.diff(unit.target, tmp_obj, symbol, cwd=fp.root, options=fp.diff_options(unit))
-            except (ObjdiffError, ForkError) as e:
-                return {"text": f"❌ objdiff couldn't compare (your change was undone): {e}", "score": None,
-                        "matched": False}
-            if d.matched and not diagnostic:
-                return None  # 100% match: fall through to locked path for protected checks + git commit
+            except (ObjdiffError, ForkError):
+                return None
+            if (d.matched and not diagnostic) or any((d.unit_scores.get(n) or 0) < 100 for n in protected if n):
+                return None  # Repeat through the normal judge for commits or protected-function failures.
             if quiet is None:
-                d.rows = with_constant_values(d.rows, consoles.get(cfg.get("platform")), fp)
+                d.rows = with_constant_values(d.rows, console, fp)
                 self.net.keep_diff(agent.id, fn["id"], d.rows, objdiff.LEGEND)
             from decomprepair import repair_localisation
 
-            from ..source_lines import render_candidate
+            from ..source_lines import annotate, mismatches, render_candidate
             from . import imported_output
 
-            mapped, mapped_source = self._source_mismatches(fp, unit, fn, d.rows)
+            _, span = self._find(after, names)
+            mapped_source = after[span[0]:span[1]] if span else ''
+            mapped = (mismatches(tmp_obj.read_bytes(), symbol, d.rows, mapped_source, filename=tmp_src.name,
+                                 first_line=after[:span[0]].count('\n') + 1)
+                      if span else annotate(d.rows, [], [], mapped_source))
             line_note = render_candidate(mapped, mapped_source, source)
             compiled_output = imported_output.read(tmp_obj, symbol)
             evidence = {"compiled_output": compiled_output, "exact": bool(d.matched), "new_match": False,
@@ -3806,7 +3794,8 @@ class ForkEngine:
                                 + "; source restored.",
                         "score": score, "matched": d.matched, "percent": pct, "rows": d.rows, "line_note": line_note}
             if quiet is None or score < quiet:
-                self.net._record(fn, agent, score, code, 0, compiled=True, mismatch_rows=d.rows)
+                handoff = agent_notes.project_inputs(fp, unit, fn) if quiet is None else None
+                self.net._record(fn, agent, score, code, 0, compiled=True, mismatch_rows=d.rows, handoff_inputs=handoff)
             return {**evidence, "text": f"{percent_text(pct)} match (score {score}); not kept in {unit.source}",
                     "score": score, "matched": False, "percent": pct}
 
@@ -3884,6 +3873,11 @@ class ForkEngine:
                 was_matched = fn["status"] == "matched"
             if was_matched and not keep and not diagnostic:
                 return {"text": f"{fn['name']} is already matched.", "matched": False, "score": None}
+            if not keep and not linked and not structor and not exact_only:
+                direct = self._direct_trial_attempt(agent, fp, console, unit, fn, symbol, source, names, code, after, path,
+                                                    protected, quiet, diagnostic)
+                if direct is not None:
+                    return direct
             # the same file as an earlier compile of this function made, nothing it depends on changed since: that
             # compile's result, not another build
             agents_try = keep and quiet is None and not was_matched and not structor
