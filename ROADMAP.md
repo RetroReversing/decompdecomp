@@ -3043,7 +3043,7 @@ functions as C. What's left:
 
 - **Compilers.** `agbcc`, `old_agbcc`, `agbcc_arm` and `agbcp` (agbcc's C++ frontend with STLport; Linux build, run in WSL 2 or the Mac's VM runner) are selectable, per function or address range, with the
   compiler map, the survey, range checks, flag search and the installed-compiler comparison; no real game has been run
-  through them yet. Still missing: C++ (`agbcp`), Camelot's patched GCC 2.96, and import-time detection of which parts
+  through them yet. Still missing: a real C++ game run through `agbcp`, Camelot's patched GCC 2.96, and import-time detection of which parts
   used `old_agbcc` (today a function has to be tried or surveyed). pret's Linux and Windows release of `agbcc_arm`
   writes wrong `float` and `double` constants in a function's literal pool
   (docs/learnings/finding/agbcc-arm-float-pool-words.md); only the Mac build, made from source, is fixed.
