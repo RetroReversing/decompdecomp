@@ -3830,11 +3830,6 @@ class ForkEngine:
             raise NetworkError(f"unit {unit.name} has no source file, so there's nowhere to write it")
         symbol = meta.get("symbol") or fn["name"]
         linked = fp.source_is_linked(unit)  # the game is built from this file: changes must keep it identical
-        if not keep and not linked and not structor and not exact_only:
-            direct = self._direct_trial_attempt(agent, proj, fp, cfg, unit, fn, symbol, source, names, comment,
-                                                prelude, quiet, diagnostic)
-            if direct is not None:
-                return direct
         with self._tree(proj).exclusive() if linked else self._tree(proj).shared(), self._unit_lock(proj, unit.name):
             fn = self._fn(slug, function)
             previous = self._current_source(fp, fn, comment=True) if fn['status'] == 'matched' else None
