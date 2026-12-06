@@ -705,6 +705,31 @@ project:
 Not yet run on a real game: the host's script reader is compiled and run against a RAM image by
 `tests/test_dev_boot.py`, and the judge against a stand-in port, but no agent has found a recipe for a real game
 and no recipe has been through a rebuilt port in this change.
+### The inspector (debug tools in the browser build)
+
+A community port found that a live table of the game's key objects and a viewer of its graphics commands, inside the port
+itself, made fixing its bugs far quicker than guessing from the picture. Every browser export therefore carries both
+(`web/inspector.js`, `port/wasm/inspector.py`), closed until **F3 or the backquote** opens a panel over the game (the game gets no
+input while it is open, Escape or Close shuts it):
+- **Watch**: a live table read from the game's RAM (big-endian, at the game's own addresses, ten times a second). The project
+  keeps the list (`/api/port-inspector`, one saved setting per project): each entry is a symbol's name or an address, a type
+  (`u8 s8 u16 s16 u32 s32 f32 ptr`), a `count` and `stride` for an array, and, for a struct, its `fields` (offset, type). A
+  `guess_struct` layout (structs.py) turns into fields with `inspector.fields_from_layout`. A name or address typed into the
+  panel's box adds one (kept in the browser; the project's symbols complete it), and **Copy list** gives the list as JSON for
+  the project's settings. Export writes it, with the project's symbols, as `inspector.json`; the release workflow's manifest
+  (`export.json`, `inspector`) carries it too.
+- **Display list**: the newest graphics task's commands decoded by name (F3DEX2 and the GBI 1 microcodes, picked from the task's
+  microcode data as render.c does; S2DEX and F3DDKR commands show as raw opcodes), the display lists they call indented under
+  the call, segment registers followed, and the counts a frame is read by (commands, triangles, vertices, calls, texture
+  loads, rectangles). **Freeze** keeps what is shown. The host exports the task's address (`port_web_last_task`,
+  `port_web_task_count` in host.c); the page reads the list from RAM when it draws the panel, so a game that reuses its list
+  buffer within the frame shows what is there now, not what the renderer drew.
+
+A release leaves the tools out: `release` in the export call (`/api/play-export`, `export.export(..., release=True)`) copies no
+`inspector.js` or `inspector.json`, and `play.js` loads the file only if it is there. iOS and Android packages never carry it
+(no keyboard). Not done: a Porting tab editor for the list (the API takes it), the same overlay in the window and handheld
+builds, and a command-by-command view of what the renderer did with each command (`render.c`, `render_gpu.h`) rather than
+the list's own commands.
 
 ### 5. Play, and check that it runs
 
@@ -759,6 +784,24 @@ viewer serves it in the format the port's own live view uses). The console's fra
 (`Renderer.draw_picture`, planes instead of pixels): about 23 a second where it was 16, the rest being the software renderer
 itself. Not yet checked: that both sides number retraces alike on more than one game (`--emulator-offset` corrects it)
 (ROADMAP.md).
+### Comparing state (Check state)
+
+A picture that differs says a frame is wrong, not why. **Check state** (Porting tab, next to Check pictures; N64 games with
+the reversing emulator) names the first frame, object and field where the port's game state goes another way than the
+console's, the way a community port was debugged: log the game's key structs each frame and diff the two logs. It runs the
+ROM in mupenRE and the port through the same controller script as Check pictures (`frame_compare.run_both`: the port starts
+from the console's save and replays its pacing), takes both sides' RAM at forty graphics tasks spread over the run and reads
+the regions you name from each (`port/state_log.py`). A region is a line `name symbol-or-address size [count]` (`player
+gPlayer 0x80 4`: four structs in a row); size `-` takes the recovered layout's. A global the code reads as a struct is read
+field by field with the project's own layout (`guess_struct`, `structs.py`: sign, float or pointer per field, named by
+offset), anything else as words. Values are compared as raw bits. Pointer fields are skipped unless asked for, because
+where the port allocates is not where the console does. The Porting tab shows the first difference as a sentence ("Frame
+601: enemy[1].+0x4 (0x8010000C) is 4 on the console and 9 in the port") and the count as a button opening the side drawer
+with every field that differs (sortable) and where each region first goes wrong. The logs (`console.json`, `port.json`) stay
+in the project's `build/state/`; `tools/n64_state_diff.py CONSOLE PORT` diffs two of them from the command line.
+Not yet: logging every frame (a dump is taken at the chosen frames, not at each one), a port that lays out RAM at other
+addresses than the console (the regions are read at the same address on both sides), and other consoles (ROADMAP.md).
+
 `tools/n64_vi_compare.py ROM --port BUILD --input @script` checks the VI's blanking against the console's: the
 emulator's video plugin logs the VI's registers (`EMU_VI_LOG`; osViBlack blanks by writing 0 to the horizontal video
 register, the status stays), the port's `PORT_SWAP_LOG` says when it blanked, and the two lists of blanks must agree in
@@ -855,6 +898,15 @@ call is patched to a no-op (the generator then moves only when the game calls it
 The game is found by the project's name `guRandom` (the function table's `port_idle_random_address`); the browser build
 doesn't draw yet. And the game's C is compiled with `-ftrivial-auto-var-init=zero`, so a local read before it is set
 starts at zero in every run instead of holding what the stack had.
+Lockstep with the emulator: `tools/n64_frame_compare.py --lockstep [GURANDOM]` (and `side_by_side --program ... --idle-random [GURANDOM]`)
+makes the reference emulator draw only where the game asks too. A short unpatched run of the emulator is dumped (retrace 300)
+and every `jal guRandom` in it is tested for being the idle thread's (`emulator.find_idle_random_calls`: the call sits in a
+loop that never exits, with no other call and no return in its body; the game's own uses of the generator end or do other
+things, so they stay). Each is held as a nop in RDRAM (`EMU_PATCH`, `emulator.run(patches=...)`, re-written each retrace in
+case an overlay is loaded over it; a run with patches uses the pure interpreter, so a patch is never run from a stale
+cache), and the port runs with `PORT_IDLE_RANDOM=0`. The address is the port's `port_idle_random_address` (funcs.c beside
+the program) unless given. Both sides then spend the generator only on the game's own calls, so frame n of one is frame n
+of the other whatever the retrace counts. Not yet run on a real game or against a built emulator here.
 `PORT_VTIME_TRACE=file` replays the console's own pacing: the emulator's `EMU_TASK_LOG=file` writes the retrace the console was at when
 it started each graphics task, and the port, as each of those tasks starts, moves its virtual clock to that retrace and fires the
 retraces it is short of when the game next goes idle (they queue for it as they did while the console was busy). On a racing
@@ -958,6 +1010,29 @@ behaved (`port/wasm/adapt.py`) and records it (`port/wasm/calls.py`: `build/call
 them by kind, worst first, under **Calls agree with what they call**. On a racing game, 794 calls in 505 functions;
 the 19 worst take a result from a void function, and the backwards start was one of them. Putting their declarations
 right while the function still matches makes the C say what the console does.
+
+## Which functions run in each scene (Function trace)
+
+Porting a game, or choosing what to match next, starts with the code that shows: what runs at boot, in the title
+screen, in a menu, in the first minute of play. **Function trace** (Porting tab; N64 games with the reversing
+emulator) runs the user's ROM in mupenRE with an execution break on every function of the project
+(`app/function_trace.py`, `consoles/n64/emulator`). Each break reports once and switches itself off, so thousands of
+them cost little (15,000 breaks over 700 VIs of a retail game: 8 seconds), and at the VI where a scene starts they
+all switch on again, so a function is reported at its first call in each scene.
+
+- Scenes are named by the user, `boot:0,title:300,menu:900` (VIs, 60 a second), with the same controller script as the
+  other emulator checks to reach them; without names the boot, the title or intro and a scene at each press at least
+  five seconds on.
+- The trace is kept per project (`function_trace`, `function_trace_runs` in the project's database): the first VI of each
+  function in each scene. A new run replaces it; Stop keeps nothing, since half a run would say the rest never ran.
+- The function list gets a **Runs at** column (the first scene a function runs in, all of them on hover) and a scene
+  filter (any scene, one scene, never reached). The card in Porting counts each scene's functions, how many are still
+  to do and how many ran there first; each count opens the list in the side drawer.
+- Agents: a function's brief says which scenes it runs in, and `get_function_trace` lists the scenes, or a scene's
+  functions earliest first (open ones by default), to pick what to match or port next.
+- A function the run never reaches is not dead: only this input did not get there. Functions that share an address
+  (overlays) share a trace. Over 15,000 functions the first by address are watched (the core holds 16,384
+  breakpoints).
 
 ## Where it lives in the code
 

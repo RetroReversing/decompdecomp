@@ -106,7 +106,7 @@ def register(app: App) -> None:
                         return response(perform, started, JSONResponse, request.url.path)
                     finally:current_project.reset(token)
                 execute=(reader or call) if request.method=="GET" else call
-                if request.url.path in ('/api/cross-game/run', '/api/port-export-options', '/api/port-touch') or (
+                if request.url.path in ('/api/cross-game/run', '/api/port-export-options', '/api/port-touch', '/api/port-inspector') or (
                     request.url.path == '/api/recompile' and 'preview' not in request.query_params
                 ) or (request.url.path == '/api/play-export' and not data.get('show')):
                     execute=app.control
@@ -449,6 +449,14 @@ def register(app: App) -> None:
             return {"layout": touch.save(net, slug, data.get("layout")), "buttons": touch.BUTTONS}
         return {"layout": touch.read(net, slug), "buttons": touch.BUTTONS, "shapes": touch.SHAPES}
 
+    def port_inspector(slug, request, data):
+        """The browser port's inspector watch list (port/wasm/inspector.py): read, or saved (a symbol's name or an address, a type)."""
+        from ...port.wasm import inspector
+
+        if request.method == "POST":
+            return {"config": inspector.save(net, slug, data.get("config") or inspector.default_config()), "types": list(inspector.TYPES)}
+        return {"config": inspector.read(net, slug), "types": list(inspector.TYPES)}
+
     def p_play_export(slug, request, data):
         """Build the selected targets in one cancellable job, or open an existing export's folder."""
         from ...port.wasm import export, play
@@ -472,12 +480,13 @@ def register(app: App) -> None:
             if not any(target in export.KINDS for target in targets):
                 raise ValueError("Select at least one export target.")
             def run(log):
-                return export.export_selected(net, slug, targets, log)
+                return export.export_selected(net, slug, targets, log, release=bool(data.get("release")))
         else:
             if kind not in export.KINDS:
                 raise ValueError("Choose what to export.")
             def run(log):
-                return export.export(net, slug, kind, log, simd=bool(data.get("simd")) and kind == "web")
+                return export.export(net, slug, kind, log, simd=bool(data.get("simd")) and kind == "web",
+                                     release=bool(data.get("release")))
 
         with jobs._lock:
             if running := jobs.active(("play-export",), project=slug):
@@ -565,6 +574,32 @@ def register(app: App) -> None:
             return {"job": jobs.start("render-scan", lambda log: render_scan.scan(
                 net, slug, seconds=seconds, every=every, input=text, log=log), project=slug)}
 
+    def p_function_trace(slug, request, data):
+        """The function trace (app/function_trace.py): GET the saved one (each scene's counts, and each traced
+        function's scenes) with the running job; POST runs the game with a break on every function in the
+        background (Stop keeps nothing of the run); `clear` forgets the saved one."""
+        from .. import function_trace
+        if request.method == "GET":
+            with net.progress.view():
+                saved = function_trace.view(net, slug)
+            return {**saved, "job": jobs.active(("function-trace",), project=slug)}
+        if data.get("clear"):
+            with net.progress.view():
+                function_trace.clear(net, slug)
+            return {"ok": True}
+        try:
+            vis = int(data.get("vis") or 3600)
+        except (TypeError, ValueError):
+            raise NetworkError("How far to run is a number of VIs (60 a second)") from None
+        text, scenes = str(data.get("input") or "")[:20000], str(data.get("scenes") or "")[:2000]
+        function_trace.parse_scenes(scenes, vis, text)  # (a mistake in them is said now, not by the job)
+        with jobs._lock:
+            if (running := jobs.active(("function-trace",), project=slug)):  # a second click follows the run
+                return {"job": running["id"]}
+            return {"job": jobs.start("function-trace", lambda log: function_trace.run_trace(
+                net, slug, vis, text, scenes, bool(data.get("expansion_pak")), log), project=slug,
+                cancel_message="Tracing stopped; nothing was kept.")}
+
     def p_picture_check(slug, request, data):
         """Check pictures: the port's pictures against the console's at chosen graphics tasks (app/picture_check.py),
         in the background; Stop keeps nothing of the run."""
@@ -584,6 +619,25 @@ def register(app: App) -> None:
             if (running := jobs.active(("picture-check",), project=slug)):  # a second click follows the run: two would clear each other's folder
                 return {"job": running["id"]}
             return {"job": jobs.start("picture-check", lambda log: picture_check.check(net, slug, tasks, text, tolerance, pace, log=log),
+                                      project=slug)}
+
+    def p_state_check(slug, request, data):
+        """Check state: the first frame, object and field where the port's game state differs from the console's
+        (app/state_check.py), in the background; Stop keeps nothing of the run."""
+        from .. import state_check
+        try:
+            tasks = int(data.get("tasks") or 6000)
+        except (TypeError, ValueError):
+            raise NetworkError("How far to run is a number of frames") from None
+        if not 700 <= tasks <= 60000:
+            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+        text = str(data.get("input") or "")[:20000]
+        regions = str(data.get("regions") or "")[:20000]
+        pointers = bool(data.get("pointers"))
+        with jobs._lock:
+            if (running := jobs.active(("state-check",), project=slug)):
+                return {"job": running["id"]}
+            return {"job": jobs.start("state-check", lambda log: state_check.check(net, slug, tasks, text, regions, pointers, log=log),
                                       project=slug)}
 
     def g_picture_image(slug, request, data):
@@ -656,8 +710,10 @@ def register(app: App) -> None:
         report["play"] = {"job": jobs.active(("play",), project=slug), "url": play.running(slug),
                           "export_job": jobs.active(("play-export",), project=slug),
                           "behaviour_job": jobs.active(("behaviour-check",), project=slug),
+                          "trace_job": jobs.active(("function-trace",), project=slug),
                           "render_scan_job": jobs.active(("render-scan",), project=slug),
                           "pictures_job": jobs.active(("picture-check",), project=slug),
+                          "state_job": jobs.active(("state-check",), project=slug),
                           "shiftability_job": jobs.active(("shiftability-check",), project=slug)}
         return report
 
@@ -1768,6 +1824,7 @@ def register(app: App) -> None:
         "/api/play-export": (p_play_export, ["POST"]),
         "/api/port-export-options": (port_export_options, ["GET", "POST"]),
         "/api/port-touch": (port_touch, ["GET", "POST"]),
+        "/api/port-inspector": (port_inspector, ["GET", "POST"]),
         "/api/rename-calls": (p_rename_calls, ["POST"]),
         "/api/fix-calls": (p_fix_calls, ["POST"]),
         "/api/dev-boot": (p_dev_boot, ["GET", "POST"]),
@@ -1775,9 +1832,11 @@ def register(app: App) -> None:
         "/api/asset-extract": (p_asset_extract, ["POST"]),
         "/api/recompile": (port_recompile, ["GET", "POST"]),
         "/api/behaviour-check": (p_behaviour_check, ["POST"]),
+        "/api/function-trace": (p_function_trace, ["GET", "POST"]),
         "/api/render-scan": (p_render_scan, ["GET", "POST"]),
         "/api/picture-check": (p_picture_check, ["POST"]),
         "/api/picture-check/image": (g_picture_image, ["GET"]),
+        "/api/state-check": (p_state_check, ["POST"]),
         "/api/shiftability-check": (p_shiftability_check, ["POST"]),
         "/api/shiftability-check/image": (g_shiftability_image, ["GET"]),
         "/api/compilermap": (p_compilermap, ["GET", "POST"]),
