@@ -600,28 +600,24 @@ def align_seeds(game: Path, rom: Path, inputs: str, work: Path, pace_log: Path, 
     return shift
 
 
-def compare_run(game: Path, rom: Path, points: list[int], inputs: str, work: Path, out: Path, *, tolerance: int = 3,
-                pace: bool = True, seeds_at: int | None = None, port_shifts: dict[str, int] | None = None, after: int = 0, stop=lambda: False,
-                progress=lambda text, done, total: None, console_rom: Path | None = None) -> list[dict]:
-    """The port's pictures against the console's at the game's graphics tasks `points` (counted from 1), both run with
-    `inputs` (timed in graphics tasks) and drawn by the port's renderer. `console_rom` selects the original cartridge
-    when the port uses a different analysis image. One entry for each task and picture:
-    {"task", "image", "width", "lines", "differ_pct", "beyond_pct", "near_pct", "file"} (the side-by-side PNG in `out`:
-    console, port, their difference x4), or {"task", "missing": "console"|"port"|"size"} when a side drew nothing or another size.
-    What makes the two runs one (found on a racing game, docs/PORTING.md): the port starts from the console's own save
-    (console_save), `port_shifts` (button: tasks, from task `after`) moves the port's presses of a button, and with `pace` its clock replays the retrace the console was at for each task (PORT_VTIME_TRACE)."""
-    out.mkdir(parents=True, exist_ok=True)
+def run_both(game: Path, rom: Path, points: list[int], inputs: str, work: Path, *, pace: bool = True, seeds_at: int | None = None,
+             port_shifts: dict[str, int] | None = None, after: int = 0, stop=lambda: False,
+             progress=lambda text, done, total: None, console_rom: Path | None = None,
+             build_renderer: bool = True) -> tuple[Path | None, dict[int, Path], dict[int, Path]]:
+    """The console's RAM and the port's at the game's graphics tasks `points`, run the same way (the setup both Check
+    pictures and Check state need): (the renderer or None, the console's dumps, the port's dumps) by task. The port starts
+    from the console's own save, with its presses shifted by `port_shifts` and its clock paced by the console's."""
     work.mkdir(parents=True, exist_ok=True)
     early = min(600, max(points))
     pace_log = work / "tasks.log"
     pace_log.unlink(missing_ok=True)
     progress("Building the renderer", 0, 4)
-    program = build(work)
+    program = build(work) if build_renderer else None
     progress("Running the original game in the emulator", 1, 4)
     console = run_console(console_rom or rom, sorted(set(points) | {early}), inputs, work, "frames", stop=stop,
                           extra_env={"EMU_TASK_LOG": str(pace_log)} if pace else None, seeds_at=seeds_at)
     if stop():
-        return []
+        return program, {}, {}
     progress("Giving the port the console's save", 2, 4)
     prime_save(game, rom, inputs, work, "frames", extra_env={"PORT_VTIME": "0"})
     save = work / "game.eep"
@@ -643,6 +639,24 @@ def compare_run(game: Path, rom: Path, points: list[int], inputs: str, work: Pat
         if len(port) * 2 >= len(wanted) or stop():
             break
         progress(f"The port stalled ({len(port)} of {len(wanted)} frames reached): running it again", 3, 4)
+    return program, console, port
+
+
+def compare_run(game: Path, rom: Path, points: list[int], inputs: str, work: Path, out: Path, *, tolerance: int = 3,
+                pace: bool = True, seeds_at: int | None = None, port_shifts: dict[str, int] | None = None, after: int = 0, stop=lambda: False,
+                progress=lambda text, done, total: None, console_rom: Path | None = None) -> list[dict]:
+    """The port's pictures against the console's at the game's graphics tasks `points` (counted from 1), both run with
+    `inputs` (timed in graphics tasks) and drawn by the port's renderer. `console_rom` selects the original cartridge
+    when the port uses a different analysis image. One entry for each task and picture:
+    {"task", "image", "width", "lines", "differ_pct", "beyond_pct", "near_pct", "file"} (the side-by-side PNG in `out`:
+    console, port, their difference x4), or {"task", "missing": "console"|"port"|"size"} when a side drew nothing or another size.
+    What makes the two runs one (found on a racing game, docs/PORTING.md): the port starts from the console's own save
+    (console_save), `port_shifts` (button: tasks, from task `after`) moves the port's presses of a button, and with `pace` its clock replays the retrace the console was at for each task (PORT_VTIME_TRACE)."""
+    out.mkdir(parents=True, exist_ok=True)
+    program, console, port = run_both(game, rom, points, inputs, work, pace=pace, seeds_at=seeds_at, port_shifts=port_shifts,
+                                      after=after, stop=stop, progress=progress, console_rom=console_rom)
+    if stop() and not console:
+        return []
     results: list[dict] = []
     runs: list[list[int]] = []  # the consecutive tasks taken at each moment
     for n in points:
