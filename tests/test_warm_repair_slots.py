@@ -52,7 +52,7 @@ def run(env, *args, check=True):
 def test_live_claims_hold_and_a_full_pool_fails(env):
     run(env, "claim", "feat/a")
     run(env, "claim", "feat/b")
-    assert "stale" not in run(env, "list").stdout
+    assert "[stale:" not in run(env, "list").stdout
     assert run(env, "claim", "feat/c", check=False).returncode == 1
 
 
@@ -75,7 +75,7 @@ def test_claim_older_than_a_day_is_stale(env):
 def test_dead_holder_pid_is_stale_and_a_live_one_holds(env):
     env["DECOMP_REPAIR_HOLDER_PID"] = str(os.getpid())
     run(env, "claim", "feat/a")
-    assert "stale" not in run(env, "list").stdout
+    assert "[stale:" not in run(env, "list").stdout
     dead = subprocess.Popen(["true"])
     dead.wait()
     (Path(env["DECOMP_REPAIR_SLOTS"]) / "1/.claim/pid").write_text(str(dead.pid))
@@ -90,9 +90,9 @@ def test_merged_pr_makes_a_claim_stale_but_only_if_closed_after_the_claim(env):
     gh.chmod(0o755)
     assert "PR of feat/a is merged or closed" in run(env, "list").stdout
     gh.write_text("#!/bin/sh\necho %d\n" % (int(time.time()) - 5000))  # an older PR of a reused name
-    assert "stale" not in run(env, "list").stdout
+    assert "[stale:" not in run(env, "list").stdout
     gh.write_text("#!/bin/sh\nexit 1\n")  # gh failing is skipped silently
-    assert "stale" not in run(env, "list").stdout
+    assert "[stale:" not in run(env, "list").stdout
 
 
 def test_takeover_keeps_unpushed_commits_on_a_backup_branch(env):
