@@ -2,7 +2,7 @@
 title: texture loader gbi tile macros unsigned bias shift
 kind: function
 compiler: gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2 -g
-evidence: match
+evidence: observation
 date: 2026-12-07
 ---
 
