@@ -2,7 +2,7 @@
 title: hand-spilled u64 locals and digit remainders in place
 kind: function
 compiler: sn-n64-272-0001 -G0 -mips3 -O1 -mgas -meb -mhard-float
-evidence: match
+evidence: verified
 date: 2026-12-07
 ---
 
