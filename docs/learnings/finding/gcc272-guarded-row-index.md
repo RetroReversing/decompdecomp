@@ -49,3 +49,17 @@ product reached 40. Widening the initial link temporary to `u32` then reached
 These scores come from the exact local ROM judge for one function. The
 controlled Rust tests check that the source rewrite preserves the original
 index type when the loop body modifies it, and skips loops that can bypass the update or use the index after the loop.
+
+Widening the backedge link temporary to `u32` removed two more differences
+(score 25). The final change used the body's index local for the first
+comparison and as the sentinel at the backedge. A second local held the
+sentinel at entry and the sign-extended index at the backedge. Keeping
+separate temporaries for the first and next link reads gave score 0 across
+all 140 instructions.
+
+At score 25, the allocator assigned the initial shifted index to `$v1`
+and the sentinel to `$v0`. The target used the opposite assignment. Reversing
+the comparison alone did not affect the score. The compiler's local-alloc
+dump places the competing values in the same basic block. The role exchange
+changes which values are simultaneously carried by each local, which may
+explain the result.
