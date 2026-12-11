@@ -28,7 +28,8 @@ if (M2C_FIELD(state, s32 *, 8) != 0) {
 }
 ```
 
-The app's ROM judge scored the default-and-override form at 15 and the
-explicit branches at 0. This is a controlled comparison on one function
-with the same compiler, flags and surrounding C. The compiler pass
-responsible for the changed layout remains unverified.
+The isolated ROM judge replayed the default-and-override form at 15 and
+the Rust-generated explicit branches at 0. The three differing rows used
+`$v1` where the target used `$v0`, in the two additions and the shared
+halfword store. The compiler, flags and surrounding C stayed fixed. The
+compiler pass responsible for the register choice remains unverified.
