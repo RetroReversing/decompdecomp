@@ -26,7 +26,7 @@ shape found a matched loop in the same game. Its C incremented its
 index after a guarded operation, and its linked code scheduled the
 increment in an earlier guard's delay slot. Applying that placement
 to the mask-first form produced the following source structure. The
-names represent the roles rather than any game data.
+names describe each role in the loop.
 
 ```c
 offset = row_stride * (index & 255);
@@ -57,6 +57,5 @@ load. All 3252 linked bytes matched.
 
 Equivalent threshold switches, an inlined timer helper and a direct
 unsigned-byte cast on the final index all retained the copied mask
-in their closest forms. The matched loop guided the source edit.
-The linked replay is evidence for this function and compiler, and
-does not establish a general effect from moving increments.
+in their closest forms. The matched loop guided the source edit. The linked replay
+verifies this particular source change on the pinned compiler.
