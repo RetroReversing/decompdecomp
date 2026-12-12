@@ -34,8 +34,9 @@ The source changes and the scores measured with the isolated fast judge, in orde
 The last step changes which pseudo holds a signed division's quotient. With a user variable, the quotient of
 `dx / 512` is a fresh block-local pseudo, and local-alloc puts it in `$v0` ahead of the loads after the branch.
 Written as the expression, the difference is a cse temporary and the target's registers follow. This reading comes
-from the allocation dumps and was not traced line by line in local-alloc.c. Inlining `dx` alone, `dz` alone, or the
-squares alone left the score at 220, 220 or 50. Only the combination matched.
+from the allocation dumps and was not traced line by line in local-alloc.c. Inlining the locals one at a time left the score between 50 and 290, and only
+the combination matched. Run on the 240 source, the new family's first child scored 0 in one step. `prove_chain`
+with every existing family stopped at 20 from that same source.
 
 The decomp-repair family `pure_value_chain_inline` now proposes this rewrite. It covers a signed 32-bit local that
 holds only a side-effect-free value, plus in-place steps such as `r = r / 16`, written as the expression at every
