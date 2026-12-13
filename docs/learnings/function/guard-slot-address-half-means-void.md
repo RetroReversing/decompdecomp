@@ -2,13 +2,13 @@
 title: guard slot address half means void
 kind: function
 compiler: SN GCC 2.8.1 (sn-n64-281) -G0 -mips3 -O2 -mgas -meb -mcpu=VR4300 -mhard-float -mfp64
-evidence: measured
+evidence: controlled
 date: 2026-12-13
 ---
 
 What the function (or case) looked like and the exact compiler and flags:
 
-A 15-instruction guarded table append in an N64 bowling game: `if (n < 6) { p = base + n * 8; p->a = x; p->b = y;
+A 15-instruction guarded table append in an N64 sports game: `if (n < 6) { p = base + n * 8; p->a = x; p->b = y;
 p->c = z; count = n + 1; }`. The target's `beqz` to the exit has `lui $v0, %hi(base)` in its delay slot and the exit is a
 bare `jr $ra`. m2c's draft was `u32` and ended `return count;`.
 
