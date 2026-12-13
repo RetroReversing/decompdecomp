@@ -18,9 +18,8 @@ All values fit the new type, and arithmetic in the call argument still
 promotes the signed halfword to int. The target includes a signed
 halfword extension at the tail bound and at the next argument setup.
 
-A previous preincrement source advanced a shifted persistent value
-instead of a natural index. Its lower KMC score of 425 described a
-different recurrence, so the controlled comparison is the faithful
-word-counter source versus the signed-halfword source. The Rust
+The earlier source fed the shifted value back into the persistent
+counter. Its KMC score of 425 measured that different recurrence.
+The controlled comparison uses the faithful word-counter source. The Rust
 `bounded_halfword_call_counter` repair starts from the faithful
 loop and requires the literal bound and every index use to be proven.
