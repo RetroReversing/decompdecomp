@@ -2,7 +2,7 @@
 title: Symbol-started pointer cursor beside a loop counter is the indexed symbol
 kind: function
 compiler: SN GCC 2.8.1 (sn-n64-281) -G0 -mips3 -O2 -mgas -meb -mcpu=VR4300 -mhard-float -mfp64
-evidence: one function, judged by the app
+evidence: verified
 families: symbol_cursor_counter_index
 date: 2026-12-14
 ---
