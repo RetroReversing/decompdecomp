@@ -2,7 +2,7 @@
 title: SN 2.8.1 profile moves: goto-loop store ladder, float pool literals, frame arrays split around the used one
 kind: finding
 compiler: sn-n64-281 -G0 -mips3 -O2 (some -mfp32)
-evidence: exact
+evidence: verified
 date: 2026-12-14
 ---
 
