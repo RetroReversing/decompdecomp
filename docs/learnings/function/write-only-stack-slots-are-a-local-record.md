@@ -2,7 +2,7 @@
 title: Write-only stack slots are a local record
 kind: function
 compiler: sn-n64-281 -G0 -mips3 -O2 -mgas -meb -mcpu=VR4300 -mhard-float -mfp64
-evidence: match
+evidence: verified
 date: 2026-12-14
 ---
 
