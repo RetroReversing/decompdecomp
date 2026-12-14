@@ -2,7 +2,7 @@
 title: dot projection shared dot local
 kind: function
 compiler: sn-n64-281 -G0 -mips3 -O2 -mgas -meb -mcpu=VR4300 -mhard-float -mfp32
-evidence: measured
+evidence: verified
 date: 2026-12-14
 ---
 
