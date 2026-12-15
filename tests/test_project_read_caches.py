@@ -259,6 +259,12 @@ def test_automatic_compiler_checks_wait_for_metadata_instead_of_logging_a_crash(
         if len(checks) == 2:done.set()
         raise ReadPending('Synthetic metadata is in flight')
     monkeypatch.setattr(net, 'compiler_answer', answer)
+    # (the module's app may have checked this project already: new inputs make the panel's look check again)
+    project = net.store.one("SELECT id FROM projects WHERE slug='game'")
+    kind = f"inputs:{project['id']}" if project else 'inputs'
+    with net.project_store('game').tx() as db:
+        db.execute('INSERT INTO read_revisions(kind,revision) VALUES(?,1) '
+                   'ON CONFLICT(kind) DO UPDATE SET revision=revision+1', (kind,))
     with caplog.at_level(logging.INFO, logger='decompdecomp'):
         assert client.get('/api/compilermap?slug=game').json() == {'display': True}
         assert done.wait(5)
