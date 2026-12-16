@@ -199,6 +199,33 @@ def test_publish_all_publishes_every_project_and_reports_failures(tmp_path):
     assert tried == ["p1"] and result == {"published": 0, "failed": []}
 
 
+def test_publish_all_reports_which_project_of_how_many(tmp_path, monkeypatch):
+    """Publish all showed only the current project's "117 / 117", never how many projects were done or which one."""
+    from decompnet.app.engine import RomNetwork
+
+    net = RomNetwork(tmp_path / "decomp.db", tmp_path)
+    with net.store.tx() as db:
+        for i, name in enumerate(("B game", "A game")):
+            db.execute("INSERT INTO projects (id,slug,name,description,arch,big_endian,root,config) "
+                       "VALUES (?,?,?,'','mips',1,'','{}')", (i + 1, f"p{i}", name))
+    _signed_in(tmp_path)
+    reports = []
+
+    def log(line):
+        pass
+    log.progress = reports.append
+
+    def publish(net_, home, slug, inner):  # a project's own publish reports its own count through the log it's given
+        public_progress._progress(inner, 1, 2)
+    monkeypatch.setattr(public_progress, "publish", publish)
+    public_progress.publish_all(net, tmp_path, log)
+    project = {"step_name": "Project", "steps": 2}
+    assert reports == [{"phase": "Publishing", "step": 1, "game": "A game", **project},
+                       {"phase": "Publishing matches", "done": 1, "total": 2, "step": 1, "game": "A game", **project},
+                       {"phase": "Publishing", "step": 2, "game": "B game", **project},
+                       {"phase": "Publishing matches", "done": 1, "total": 2, "step": 2, "game": "B game", **project}]
+
+
 def test_a_busy_page_is_waited_out_not_given_up(monkeypatch):
     """Publish all hit the page's rate limit halfway through games, which then showed 0%."""
     import io
@@ -478,9 +505,9 @@ def test_review_judges_each_submission_here_and_sends_the_verdict(monkeypatch, t
 
 def test_the_work_list_has_open_functions_and_symbols_never_bytes(monkeypatch):
     rows = [{"name": "done", "unit": "a", "vram": 0x80001000, "rom_offset": 0x1000, "size": 8, "relocs": None,
-             "status": "matched", "meta": None, "target": b"x"},
+             "status": "matched", "meta": None, "target": b"x", "best_score": 0},
             {"name": "open", "unit": "a", "vram": 0x80001008, "rom_offset": 0x1008, "size": 16,
-             "relocs": "[[4, 4, 2147487744]]", "status": "open", "meta": None, "target": b"x"}]
+             "relocs": "[[4, 4, 2147487744]]", "status": "open", "meta": None, "target": b"x", "best_score": 12}]
     store = types.SimpleNamespace(all=lambda sql, *a: rows)
     cfg = {"platform": "N64", "compiler": {"toolchain": "ido-7.1", "flags": ["-O2"]}}
     net = types.SimpleNamespace(_project=lambda slug: {"id": 1, "arch": "mips", "big_endian": 1}, is_rom=lambda p: True,
@@ -488,7 +515,7 @@ def test_the_work_list_has_open_functions_and_symbols_never_bytes(monkeypatch):
     monkeypatch.setattr(public_progress, "global_rows", lambda net, slug, names: {"rows": [[0x80200000, "gData", "gData", "s32", 4]]})
     work = public_progress.work_rows(net, "g", True)
     assert [r[1] for r in work["rows"]] == ["open"]
-    assert work["rows"][0][3:] == [0x80001008, 0x1008, 16, 0, [[4, 4, 0x80001000]]]
+    assert work["rows"][0][3:] == [0x80001008, 0x1008, 16, 0, [[4, 4, 0x80001000]], 12]
     assert work["compilers"] == [{"toolchain": "ido-7.1", "flags": ["-O2"]}]
     assert work["symbols"] == {"done": [0x80001000, 8], "open": [0x80001008, 16], "gData": [0x80200000, 4]}
     assert "x" not in json.dumps(work["rows"])
