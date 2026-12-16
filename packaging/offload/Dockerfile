@@ -51,7 +51,8 @@ FROM --platform=linux/amd64 python:3.12-slim AS compilers-manifest
 ARG ACCEPT_PROPRIETARY=""
 COPY src/ /build/src/
 COPY packaging/offload/install_free.py /build/
-RUN ACCEPT_PROPRIETARY="$ACCEPT_PROPRIETARY" PYTHONPATH=/build/src python /build/install_free.py --manifest /manifest.json
+RUN ACCEPT_PROPRIETARY="$ACCEPT_PROPRIETARY" PYTHONPATH=/build/src python /build/install_free.py --manifest /manifest.json /installer \
+    && cp /build/install_free.py /installer/
 
 # The Python dependencies, keyed on the lock file.
 FROM --platform=linux/amd64 rust:1-slim-bookworm AS python
@@ -73,12 +74,13 @@ ENV HOME=/data DECOMP_HOME=/data/home DECOMPNET_TOOLCHAINS=/opt/toolchains DECOM
     UV_PYTHON_INSTALL_DIR=/opt/python UV_LINK_MODE=copy PATH=/app/.venv/bin:$PATH
 # Every free compiler and tool (install_free.py), so a new instance starts ready. Proprietary compilers only by name,
 # for a private image of your own: --build-arg ACCEPT_PROPRIETARY=ido. The layer is keyed on the manifest alone
-# (install_free.py's INSTALLER_VERSION included); the code is only mounted for the run, so editing other packs'
-# entries or any code doesn't redo the downloads or re-upload the layer.
+# and the installer's own modules (install_free.py --manifest copies them out), so editing other packs' entries or
+# any other code doesn't redo the downloads or re-upload the layer.
 ARG ACCEPT_PROPRIETARY=""
 COPY --from=compilers-manifest /manifest.json /build/manifest.json
-RUN --mount=type=bind,source=src,target=/build/src --mount=type=bind,source=packaging/offload/install_free.py,target=/build/install_free.py \
-    mkdir -p /data && ACCEPT_PROPRIETARY="$ACCEPT_PROPRIETARY" PYTHONPATH=/build/src python /build/install_free.py
+# the installer's own modules only (copied by content, so another module's change leaves this layer and the next alone)
+COPY --from=compilers-manifest /installer/ /build/installer/
+RUN mkdir -p /data && ACCEPT_PROPRIETARY="$ACCEPT_PROPRIETARY" PYTHONPATH=/build/installer python /build/installer/install_free.py
 # where native_library keeps it (toolchains.data_dir(), under HOME=/data), so the app only copies it in
 COPY --from=repair /out /data/.local/share/decompnet/repair-library
 COPY . /app

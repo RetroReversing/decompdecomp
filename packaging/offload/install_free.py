@@ -41,6 +41,22 @@ if sys.argv[1:2] == ["--manifest"]:
     # gives the same file, so the install layer is reused however much else changed in toolchains.toml.
     data = toolchains._registry_data()
     entries = {tid: data[tid] for tid, _ in chosen()}
+    if len(sys.argv) > 3:
+        # The installer's own code, and only it: the modules install() can load, copied out so the install step's
+        # input changes only when they do. BuildKit counts a bind-mounted folder's whole content as a step's input,
+        # so mounting all of src reinstalled every compiler (and re-uploaded gigabytes) after any code change.
+        import importlib
+        import shutil
+        for name in ("https", "limits", "linuxvm", "wsl", "hostenv", "wine", "kits"):
+            importlib.import_module(f"decompnet.{name}")
+        root, target = Path(toolchains.__file__).parents[1], Path(sys.argv[3])
+        for module in list(sys.modules.values()):
+            file = getattr(module, "__file__", None)
+            if file and Path(file).is_relative_to(root / "decompnet"):
+                (target / Path(file).relative_to(root)).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(file, target / Path(file).relative_to(root))
+        for data in [root / "decompnet" / "toolchains.toml"]:
+            shutil.copy2(data, target / "decompnet" / data.name)
     Path(sys.argv[2]).write_text(json.dumps({"installer": INSTALLER_VERSION, "accepted": sorted(accepted),
                                              "packs": entries}, sort_keys=True, indent=1, default=str))
     sys.exit(0)
