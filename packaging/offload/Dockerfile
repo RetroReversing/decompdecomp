@@ -20,7 +20,7 @@ FROM chef AS gateway-source
 COPY gateway/ /src/gateway/
 # and the files outside its folder that it includes (grep gateway/src for "../../")
 COPY native/ /src/native/
-COPY src/decompnet/hosted_merge.sql /src/src/decompnet/hosted_merge.sql
+COPY src/decompnet/hosted_merge.sql src/decompnet/toolchains.toml /src/src/decompnet/
 COPY tests/golden/ /src/tests/golden/
 RUN cd /src/gateway && cargo chef prepare --recipe-path /recipe.json
 
