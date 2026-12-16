@@ -1204,8 +1204,21 @@ async fn setup(args: &[String]) -> Result<(), String> {
         eprintln!("Signed in as {login}.");
         (config.token, config.login) = (token, login);
     }
-    save_config(&config)?;
     let reg = registry()?;
+    let proprietary: Vec<&String> = work.compilers.iter().map(|(id, _)| id)
+        .filter(|id| supported(&reg, id).is_ok()
+            && reg[id.as_str()].get("license").and_then(toml::Value::as_str) == Some("proprietary")).collect();
+    if !config.accept_license && !proprietary.is_empty() && std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        // (asked here, at the terminal: the one-line install from the game's page passes no flag, and accepting is
+        // the user's own decision, as in the app's Setup)
+        eprint!("This game is built with {}, proprietary software. Installing it is your own licensing decision. \
+            Install it? [y/N] ", proprietary.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        config.accept_license = matches!(answer.trim(), "y" | "Y" | "yes" | "Yes");
+    }
+    let accept = config.accept_license;
+    save_config(&config)?;
     for (id, _) in &work.compilers {
         if let Err(why) = supported(&reg, id) {
             eprintln!("{why}");
