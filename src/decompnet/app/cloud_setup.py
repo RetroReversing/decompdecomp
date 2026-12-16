@@ -165,9 +165,13 @@ def _run(log, args: list[str], what: str, quiet: bool = False, check: bool = Tru
         if process.poll() is None:
             process.kill()
     log.check_cancel()
-    if check and process.returncode:
-        tail = "\n".join(lines[-5:])
-        raise NetworkError(f"Could not {what}: {tail or 'gcloud failed'}")
+    if process.returncode:
+        if check:
+            tail = "\n".join(lines[-5:])
+            raise NetworkError(f"Could not {what}: {tail or 'gcloud failed'}")
+        # stderr is merged into the output, so a failed lookup ("describe" of a VM that isn't there) would otherwise
+        # answer with its error text, and the caller would take the missing VM for one that exists
+        return ""
     return "\n".join(lines)
 
 
@@ -249,6 +253,11 @@ def _proprietary() -> str:
 def target(net) -> str | None:
     """Which worker the last one-click setup made: "run", "spot" or None."""
     return _state(net).get("target")
+
+
+def url(net) -> str | None:
+    """The address the last one-click setup gave its worker, to tell it from one the user entered themselves."""
+    return _state(net).get("url")
 
 
 def _write_state(net, **values) -> None:
@@ -361,7 +370,7 @@ def run(net, log, target: str = "run") -> dict:
         if target == "spot":
             url = _spot(net, log, project, image, source, token)
             cloud_offload.save_settings(net, url, token, SPOT_PARALLEL)
-            _write_state(net, target="spot")
+            _write_state(net, target="spot", url=url.rstrip("/"))
             log.progress({"phase": "Starting the spot VM", "done": 5, "total": 6})
             prepare(net, log)
             log.progress({"phase": "Ready", "done": 6, "total": 6})
@@ -376,7 +385,7 @@ def run(net, log, target: str = "run") -> dict:
     url = _run(log, ["run", "services", "describe", SERVICE, f"--region={REGION}", f"--project={project}",
                      "--format=value(status.url)"], "read the worker's address", quiet=True).strip()
     cloud_offload.save_settings(net, url, token, 8)
-    _write_state(net, target="run")
+    _write_state(net, target="run", url=url.rstrip("/"))
     log.progress({"phase": "Checking the worker", "done": 5, "total": 6})
     health = cloud_offload.Client(url, token).health()
     log.progress({"phase": "Ready", "done": 6, "total": 6})
