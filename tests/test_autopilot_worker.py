@@ -215,3 +215,36 @@ def test_two_processes_making_the_autopilot_agent_at_once_both_get_it(tmp_path, 
     monkeypatch.setattr(net, "register_agent", racing)
     agent, token = net.local_agent("autopilot")
     assert agent.name == "autopilot" and net.authenticate(token).id == agent.id
+
+
+def _fork_run(fork, monkeypatch, process):
+    net, slug, _ = fork
+    monkeypatch.setenv("DECOMP_AUTOPILOT_PROCESS", "1" if process else "0")
+    spawned = []
+    real = autopilot_worker._spawn
+    monkeypatch.setattr(autopilot_worker, "_spawn", lambda n, s: spawned.append(s) or real(n, s))
+    net.start_autopilot(slug, foreground=True)
+    for _ in range(1200):
+        if net.autopilot_status(slug)["state"] != "running":
+            break
+        time.sleep(0.1)
+    st = net.autopilot_status(slug)
+    assert spawned == ([slug] if process else [])
+    keys = ("state", "phase", "total", "tried", "matched", "near", "no_drafts")
+    rows = net.store.all("SELECT name, status FROM functions ORDER BY name")
+    return {k: st.get(k) for k in keys}, [tuple(r) for r in rows]
+
+
+@pytest.mark.skipif(toolchains.installed("gcc-2.7.2-kmc") is None or not shutil.which("ninja"),
+                    reason="needs gcc-2.7.2-kmc and ninja for the homemade fork")
+def test_a_fork_projects_autopilot_in_a_worker_ends_as_it_does_in_the_app(tmp_path, monkeypatch):
+    """Project mode: the same homemade fork's Autopilot, in the app and in a worker, ends with the same status and
+    the same functions matched."""
+    from .test_fork_judge import fork as make_fork
+    runs = []
+    for process in (False, True):
+        work = tmp_path / ("worker" if process else "app")
+        work.mkdir()
+        runs.append(_fork_run(make_fork.__wrapped__(work), monkeypatch, process))
+    assert runs[0] == runs[1], runs
+    assert runs[1][0]["state"] == "done"
