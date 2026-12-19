@@ -67,6 +67,7 @@ def settings(text: str) -> dict:
     """A project's parsed settings, shared by everyone who reads the same version of them: read it, never change it
     (code that edits a copy parses its own, json.loads(proj["config"]))."""
     global _settings_bytes
+    hash(text)  # hashed once per string (a config is up to megabytes), before anything else
     # A hit takes no lock: the dict's get and move_to_end are each atomic under the interpreter lock. Taking ours here
     # made every thread queue behind one that held it while it waited for the interpreter (an overview request was
     # caught waiting on this line in 36 of 213 stalled samples).
