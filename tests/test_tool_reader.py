@@ -220,7 +220,7 @@ def test_the_brief_of_a_function_the_helper_does_not_hold_is_the_apps(demo_reade
 
 
 @pytest.fixture
-def demo_reader(demo, tmp_path):
+def demo_reader(demo, tmp_path):  # noqa: F811
     net, slug, _ = demo
     agent, token = net.local_agent("reader-helper")
     routes = {"assignments": {str(agent.id): slug}, "manual": {}, "app_only": [], "tasks": {}, "busy": []}
