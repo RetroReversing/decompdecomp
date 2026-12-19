@@ -19,7 +19,7 @@ steps:
   - |
     COMPILERS="${_IMAGE}-compilers:$$(cat /workspace/compilers_tag)" &&
     docker buildx create --use --driver docker-container >/dev/null &&
-    if docker manifest inspect "$$COMPILERS" >/dev/null 2>&1; then
+    if docker buildx imagetools inspect "$$COMPILERS" >/dev/null 2>&1; then
       echo "Reusing the compilers image $$COMPILERS"
     else
       echo "Building the compilers image $$COMPILERS (the compiler list changed)" &&

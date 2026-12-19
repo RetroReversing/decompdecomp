@@ -100,8 +100,13 @@ class BuildNarrator:
         return STAGES.get(stage, stage)
 
     def __call__(self, raw: str) -> None:
-        line = raw.strip()
-        if match := STEP.match(line):
+        line = re.sub(r"^Step #\d+(?: - \"[^\"]*\")?: ", "", raw.strip())  # a build of several steps prefixes each line
+        if line.startswith("Reusing the compilers image"):
+            self._say("Reused the compilers image: the compiler list hasn't changed, so nothing to install or upload")
+        elif line.startswith("Building the compilers image"):
+            self.current = "Building the compilers image (the compiler list changed; about 10 minutes, then reused)"
+            self._say(f"{self.current}…")
+        elif match := STEP.match(line):
             number, stage, _, _, text = match.groups()
             if number not in self.steps:
                 self.steps[number] = self._part(stage, text)
