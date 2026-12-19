@@ -43,7 +43,8 @@ the SQLite databases, read-only:
 - `get_context`: the unit's latest header, else the project's, from the compressed header store;
 - `guide`. The app sends every topic's text once per platform (`tool_reader.guides`), plus the tools' extended help.
 - `search_notes`, `resolve_addresses`, `read_data` and some sections of `get_function` (`gateway/src/native/more.rs`):
-  `draft`, `matched` and `history` (pages read from an offset included); `summary` of a function that isn't open; `quality` and `experiment` of a function nothing
+  `draft`, `matched` and `history` (pages read from an offset included); `summary`, an open function's hints included
+  (`gateway/src/native/summary.rs`); `quality` and `experiment` of a function nothing
   was saved for. They read the project's database and the catalog's agent names, and answer exactly as
   `network.py`, `app/address_lookup.py` and `app/agent_tokens.py` do. What each leaves to the reader and the app:
   - `search_notes`: a query that matches nothing and that Python would quote differently (both quote marks, a
@@ -51,8 +52,10 @@ the SQLite databases, read-only:
   - `resolve_addresses`: a name the app's looser lookup finds (a symbol stored as `symbol@unit`, a name kept in a
     function's meta, `Class::method`, a name with parameters or quotes, units), `context_function`, queries that
     aren't printable ASCII or that are outside 1-20 names of 1-200 characters, an address past 64 bits.
-  - `get_function`: every other section; `summary` of an open function (its stub, closer-profile and neighbour-level
-    hints come from the app's analysis); `quality` or `experiment` once anything was saved for the function (a
+  - `get_function`: every other section; `summary` of an open function whose neighbours' level line would be there
+    for a compiler the routes' `levels` don't list (the app sends each registry compiler's levels: `tool_reader._levels`),
+    or whose settings and records Python would read differently (a profile the settings' order picks, a float score,
+    a record only Python's JSON reads, a flag Python's repr would quote another way); `quality` or `experiment` once anything was saved for the function (a
     report, a checkpoint, a planned experiment) or one of its last 20 notes could read as a concern (or isn't ASCII);
     a name that isn't exactly a stored name; arguments of another type. Paging (`start`, `limit`) is the app's own
     arithmetic, by characters.
@@ -94,6 +97,11 @@ Each reply is exactly what the app's handler gives: the same SQL, Python's numbe
   - the helpers with app-only state;
   - the projects it is rechecking or sharing;
   - each active project's database, and the saved parts of its project_info.
+
+  What it holds in memory is read as each routes message is sent; the parts that need the databases (pairings,
+  projects, hidden tools, releases) are rebuilt on a thread of their own at most once a second and sent as last
+  built (`tool_reader._cached_parts`). Built on the sending thread, they made a busy app's routes older than 5 s, and
+  the gateway then left every call to the app. A helper or project newer than the last parts waits for the next.
 - Each call it answers goes back to the app on standard output, so the app keeps the transcript, session budget,
   tool usage and activity (`apply_report`). It doesn't update the helper's advisory last-seen time.
 - Whatever it isn't sure of goes on to the reader and then the app:
@@ -132,7 +140,7 @@ memory stays with the app.
 | `search_code` | native | `ForkEngine.search`: the project's C/C++ sources and headers |
 | `list_functions` | native, the fork's own form (`ForkEngine.list_functions`: name, unit, size, best score, by size) | database |
 | `get_claims`, compact `project_info`, `search_notes`, `guide` | native, as for a ROM project | the handlers don't branch on the kind |
-| `get_function` | `draft`, `matched`, `history`, `summary` of a function that isn't open, `quality` and `experiment` of a function nothing was saved for: native | the same database sections; the brief and the rest need the build |
+| `get_function` | `draft`, `matched`, `history`, `summary` (an open function's stub and kept closer-attempt lines included), `quality` and `experiment` of a function nothing was saved for: native | the same database sections; the brief and the rest need the build |
 | `add_note`, `upvote_repair_example` | native (`writes.rs`) | the same rows as for a ROM project |
 | `get_assembly` | app | `objdiff` reads the unit's target object |
 | `read_data` | app | the target objects' data symbols |
@@ -374,6 +382,9 @@ its CPU, all of it under the interpreter lock the background work holds, so busy
   ends too. If the gateway ends while the app runs, the app starts it again on the same port.
 - Its log is `.decomp/logs/mcp-gateway.log`; `GET /health` on the gateway's port reports counters, and under
   `tools` how long helpers waited for each tool's replies (calls, mean and longest, over 10 s, "still running").
+  `declined` says why the gateway left calls of its own tools to the app: `by_reason`, counted by tool and reason
+  ("get_claims: routes too old", "project_info: the tool's answer needs the app", ...), and `routes_age_s`, how old
+  its routes are now.
 - Where a slow call's time went in the app: every call of a second or more is kept with its phases (the wait for a
   thread in its lane, SQL and the writer's lock, the build, the candidate lock, saved progress) in
   `.decomp/logs/slow-tool-calls.log`; `python -m decompnet.app.tool_latency <that file>` sums it up per tool

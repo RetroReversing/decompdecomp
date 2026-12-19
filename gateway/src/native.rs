@@ -39,6 +39,7 @@ pub const TOOLS: [&str; 12] = [
 
 mod fork;
 mod more;
+mod summary;
 
 #[derive(Clone, Debug, Default)]
 pub struct Project {
@@ -107,6 +108,8 @@ pub struct Routes {
     pub writers: HashSet<i64>,
     /// (helper, function) -> the claim's progress as the release rules judge it (app/gateway_writes.py releases).
     pub releases: HashMap<(i64, i64), Held>,
+    /// compiler -> its optimisation levels (app/opt_levels.py levels), for get_function's neighbours' level line.
+    pub levels: HashMap<String, Vec<String>>,
 }
 
 /// A held claim as the app judged it when it published the routes: the gateway releases it only if the database still
@@ -221,6 +224,18 @@ impl Routes {
                 .map(|a| a.iter().filter_map(|pair| Some((pair.get(0)?.as_i64()?, pair.get(1)?.as_i64()?))).collect())
                 .unwrap_or_default(),
             writers: numbers("writers"),
+            levels: value
+                .get("levels")
+                .and_then(Value::as_object)
+                .map(|all| {
+                    all.iter()
+                        .filter_map(|(toolchain, levels)| {
+                            let levels = levels.as_array()?.iter().map(|l| l.as_str().map(str::to_string)).collect::<Option<_>>()?;
+                            Some((toolchain.clone(), levels))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             releases: value
                 .get("releases")
                 .and_then(Value::as_object)
@@ -323,6 +338,9 @@ pub struct Native {
     connections: Mutex<HashMap<String, Arc<Mutex<Connection>>>>,
     /// Prepared claims already handed over, (helper, function, prepared at): each is given once.
     given: Mutex<HashSet<(i64, i64, u64)>>,
+    /// The calls of its tools it left to the app, by tool and why (`/health` "declined"): routes too old say the app
+    /// is too busy to send them, and then every call lands on it.
+    declines: Mutex<HashMap<String, u64>>,
 }
 
 impl Native {
@@ -332,6 +350,7 @@ impl Native {
             guides: Mutex::new(None),
             connections: Mutex::new(HashMap::new()),
             given: Mutex::new(HashSet::new()),
+            declines: Mutex::new(HashMap::new()),
         }
     }
 
@@ -475,19 +494,44 @@ impl Native {
         if !TOOLS.contains(&tool) {
             return None;
         }
+        let mut why = "";
+        let served = self.answer_or_why(auth, tool, arguments, &mut why);
+        if served.is_none() {
+            // (no reason: the tool's own answer needs the app, such as get_function of an open function)
+            let why = if why.is_empty() { "the tool's answer needs the app" } else { why };
+            *self.declines.lock().unwrap().entry(format!("{tool}: {why}")).or_default() += 1;
+        }
+        served
+    }
+
+    /// How many calls it left to the app, by tool and why, and how old its routes are (`/health`).
+    pub fn declines(&self) -> Value {
+        let age = self.routes.lock().unwrap().as_ref().map(|(_, at)| (at.elapsed().as_secs_f64() * 10.0).round() / 10.0);
+        let counts: serde_json::Map<String, Value> =
+            self.declines.lock().unwrap().iter().map(|(why, n)| (why.clone(), Value::from(*n))).collect();
+        serde_json::json!({"routes_age_s": age, "by_reason": counts})
+    }
+
+    fn answer_or_why(&self, auth: &str, tool: &str, arguments: &Value, why: &mut &'static str) -> Option<Served> {
         let routes = {
             let held = self.routes.lock().unwrap();
-            let (routes, at) = held.as_ref()?;
+            let Some((routes, at)) = held.as_ref() else {
+                *why = "no routes yet";
+                return None;
+            };
             if at.elapsed() > STALE {
+                *why = "routes too old";
                 return None;
             }
             routes.clone()
         };
         let token = auth.strip_prefix("Bearer ").unwrap_or(auth).trim();
         if token.is_empty() {
+            *why = "no token";
             return None;
         }
         let token_hash = hex(&Sha256::digest(token.as_bytes()));
+        *why = "unknown helper";
         let (agent_id, agent_name) = {
             let catalog = self.connection(&routes.catalog)?;
             let catalog = catalog.lock().unwrap();
@@ -498,18 +542,29 @@ impl Native {
                 .optional()
                 .ok()??
         };
-        if routes.app_only.contains(&agent_id) || routes.hidden.get(&agent_id).is_some_and(|h| h.contains(tool)) {
+        if routes.app_only.contains(&agent_id) {
+            *why = "helper's state is the app's";
             return None;
         }
+        if routes.hidden.get(&agent_id).is_some_and(|h| h.contains(tool)) {
+            *why = "tool hidden for the helper";
+            return None;
+        }
+        *why = "helper has no project in the routes";
         let slug = routes.project_of(agent_id)?.clone();
         if routes.busy.contains(&slug) {
+            *why = "project busy";
             return None;
         }
+        *why = "project not in the routes";
         let project = routes.projects.get(&slug)?;
         if !project.serves(tool) {
+            *why = "not served for this project";
             return None; // (a fork's other tools answer from its build tree: forkengine.py)
         }
+        *why = "database unavailable";
         let db = self.connection(&project.db)?;
+        *why = "";
         let db = db.lock().unwrap();
         let text = match tool {
             "get_claims" => get_claims(&db, agent_id, &slug)?,
@@ -520,7 +575,12 @@ impl Native {
             "project_info" => project_info(&db, project, arguments)?,
             "get_context" => get_context(&db, agent_id, &slug, project, arguments)?,
             "get_assembly" => get_assembly(&db, agent_id, &agent_name, &slug, project, &routes, arguments)?,
-            "get_function" => more::get_function(&db, &slug, arguments)?,
+            "get_function" => {
+                // (compiler_experiments' records, kept beside the project's database: app/compiler_trial_storage.py)
+                let trials = format!("{}.compiler-trials.sqlite3", project.db);
+                let sidecar = || std::path::Path::new(&trials).is_file().then(|| self.connection(&trials)).flatten();
+                more::get_function(&db, &slug, arguments, &sidecar, &routes.levels)?
+            }
             "read_data" => more::read_data(&db, project, arguments)?,
             "resolve_addresses" => more::resolve_addresses(&db, agent_id, project, arguments)?,
             "search_notes" if routes.catalog == project.db => more::search_notes(&db, &db, project, arguments)?,
