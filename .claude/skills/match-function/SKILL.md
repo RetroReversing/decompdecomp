@@ -49,6 +49,8 @@ Most matches in a 1,000-function session came from this order, not from clever s
    jal; li $a1` in the target, the other way round in ours) or an epilogue that restores `$ra` after the result's load.
    No spelling gives them; a dozen near-misses of 20-180 were exact with no C change
    (docs/learnings/finding/ido-g3-keeps-codegen-order.md). `-g` is not `-g3`: it turns the `-O` level off.
+   A target with a `nop` right after a load (`lw $t0; nop; ...`, outside a branch's slot) is `-mips1`, whatever its flags say: swap `-mips2`
+   too, or no level and no spelling is exact (docs/learnings/finding/ido-load-delay-nop-tells-mips1-from-mips2.md).
 5. **Then hand edits** from the fix catalog below.
 
 Rules for the trials:
@@ -125,6 +127,9 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   (`predecessor_context`). The Deep Permuter's `predecessor_units` lane
   offers it; frame homes from m2c's `spXX` names with pads for the holes are decomp-repair `ido_sp_frame_gaps` (8888 -> 0,
   docs/learnings/function/ido-fault-thread-frame-pads-and-predecessor-context.md).
+- **IDO `-O1`, only stack rows left and the target's frame larger:** the hole is unused locals: a pad between two `spXX` homes, or
+  above the first one up to the frame's top (`s32 pad[10]; s16 sp1E;`), with the draft's never-read scalars dropped (16 -> 0
+  twice, 27 -> 0; decomp-repair `ido_sp_frame_gaps`, docs/learnings/function/ido-frame-top-gap-and-unread-scalars.md).
 - **Scaffolding in a saved best** (`if (0)` goto ladders, loop-weight wrappers, phantom locals, `do { } while (0)` fences):
   strip it (`plain_best.py`). An unused `buf[N]` sometimes really sizes the frame: test before deleting.
 - **A branch slot filled from the target where the target fills it from the fallthrough** (GCC 2.7.2 reorg): a slot copy

@@ -16,6 +16,8 @@ does it where the permuter and the autopilot already are, with no model:
    level of its compiler, on any processor.
    A function that left an IDO project's compiler is judged under the project's flags with `-g3` too
    (`project_default_twins`).
+   An IDO function whose code shows the other instruction set than its flags name (`-mips1` puts a `nop` after a load
+   that is used next, `-mips2` never does) gets its levels with that one instead (`level_probes`).
 2. judge (`run`): each profile through deep_profiles.probe, the same call the permuter's profile sweep uses, so a result
    is cached durably per (function, saved C, build inputs, profile) and never compiled twice, and an EXACT pair is
    rechecked and applied for that function only through `suggest`, with the project's own rule for automatic compiler
@@ -36,6 +38,9 @@ for the saved C, 4 for the draft and 1 for the draft under its own settings (IDO
 saved C with scaffolding adds one per profile of another compiler. A verdict the sweep or an earlier pass
 kept is not compiled again. The search under a closer level comes out of the pass's own allowance (at most a quarter of
 what is left, profile_climb).
+
+A static helper of a library SGI built at -O3 is judged in one unit with its callers first (library_units.py): no profile
+of the function alone reaches it.
 
 A pass's record also names the profile its matched neighbours had settled on (`neighbour_lead`), so a function probed
 before its neighbours matched is probed again, once, when they all turn out to share a profile it lacks.
@@ -92,7 +97,8 @@ RESERVE = 3  # compiles left in a search's allowance before one more profile: it
 # v14: the saved C's plain form is judged under other compilers' profiles too (plain_form)
 # v15: a KMC function that releases its frame before `jr ra; nop` is probed under SN 2.7.2's builds (profile_probes.py)
 # v16: IDO's -g3 is judged like a level (opt_levels.py), and an IDO function built -g gets its -O levels without the -g
-SIGNATURE = 'profile-probe-v16:'
+# v17: a library function of an IDO game is probed under libultra's own flags (profile_probes.py)
+SIGNATURE = 'profile-probe-v17:'
 FP_FLAGS = ('-mfp32', '-mfp64')
 # libultra's own names: osXxx, __osXxx, __rmon*, __sc*, the routines whose compiler was the library's, not the game's
 LIBRARY_NAME = re.compile(r'^_{0,2}(?:os[A-Z]|rmon|sc[A-Z])')
@@ -212,6 +218,23 @@ def unoptimised_hint(arch, own, code, big_endian=True) -> str:
             f"{unoptimised}; an exact result there is applied for this function only.")
 
 
+def ido_isa_hint(arch, own, code, big_endian=True) -> str:
+    """One line for an open function's brief when its target was built for the other MIPS instruction set than its IDO
+    flags name, or ''. In a game whose default is `-O2 -mips2`, 565 of 852 open functions had `-mips1` code: no C written
+    under the default can be exact there, and the brief said nothing."""
+    from . import opt_levels
+    if arch != 'mips' or own.get('cmd') or not own.get('toolchain'):
+        return ''
+    flags = opt_levels.ido_isa(own['toolchain'], own.get('flags') or (), words_of(bytes(code or b''), big_endian))
+    if flags is None:
+        return ''
+    tell = ('it has a nop after a load, which IDO writes only for MIPS I' if '-mips1' in flags else
+            'it uses loaded values at once or has MIPS II instructions')
+    return (f"Compiler check (do this before rewriting source): the target was built {'-mips1' if '-mips1' in flags else '-mips2'} "
+            f"({tell}), not with this function's flags. Judge your C with compiler_experiments under {' '.join(flags)}, and "
+            f"with -O1, -O2 and -g3 there; an exact result is applied for this function only.")
+
+
 def unscheduled_hint(arch, own, code, big_endian=True) -> str:
     """One line for an open function's brief when its target's prologue was not scheduled and its profile schedules
     it, or ''. The probe judges -O1 by itself, but only in a pass over C that exists: a saved C at 5112 under the
@@ -292,9 +315,19 @@ def project_default_twins(own, default) -> list[list[str]]:
 
 
 def project_default(facts) -> list[dict]:
+    default = _shown_isa(facts.default, facts.words)
     return [probe({'toolchain': facts.default['toolchain'], 'flags': flags}, 'project_default',
                   "the project's own compiler with -g3: this function was moved to another compiler, whose levels leave it out")
-            for flags in project_default_twins(facts.own, facts.default)]
+            for flags in project_default_twins(facts.own, default)]
+
+
+def _shown_isa(profile, words):
+    """`profile` with the instruction set the target's code shows, when it is IDO's and names the other (opt_levels.ido_isa)."""
+    from . import opt_levels
+    if not profile or profile.get('cmd') or not profile.get('toolchain'):
+        return profile
+    flags = opt_levels.ido_isa(profile['toolchain'], profile.get('flags') or (), words)
+    return {**profile, 'flags': flags} if flags else profile
 
 
 def plan(console, facts) -> list[dict]:
@@ -317,13 +350,21 @@ def plan(console, facts) -> list[dict]:
 
 
 def level_probes(facts) -> list[dict]:
-    """The function's own flags at each other -O level of its compiler: no evidence needed, and on every processor."""
+    """The function's own flags at each other -O level of its compiler: no evidence needed, and on every processor.
+
+    An IDO function whose code shows the other instruction set is judged under that one, at its own level first: with the
+    one its flags name nothing is exact. Five near-misses of 160 and 200 in one game were `-mips1` functions on a `-mips2` profile,
+    a `nop` short whatever the level, and exact as they stood under `-mips1 -g3`."""
     from . import opt_levels
     own = facts.own
     if own.get('cmd') or not own.get('toolchain') or not facts.ready(own['toolchain']):
         return []
-    return [probe({'toolchain': own['toolchain'], 'flags': flags}, 'level', 'another optimisation level of its compiler')
-            for flags in opt_levels.variants(own['toolchain'], own['flags'])]
+    shown = _shown_isa(own, facts.words) if facts.arch == 'mips' else own
+    flag_sets = opt_levels.variants(shown['toolchain'], shown['flags'])
+    why = 'another optimisation level of its compiler'
+    if shown is not own:
+        flag_sets, why = [shown['flags'], *flag_sets], "the target's loads show the other MIPS instruction set"
+    return [probe({'toolchain': own['toolchain'], 'flags': flags}, 'level', why) for flags in flag_sets]
 
 
 def with_levels(planned, levels) -> list[dict]:
@@ -386,6 +427,20 @@ def supported(net, proj) -> bool:
     return profile_detection.supported(net, proj)
 
 
+def library_function(net, proj, fn) -> bool:
+    """Library code by its name (libultra's own) or by library detection's finding."""
+    row = dict(fn)
+    if LIBRARY_NAME.match(row['name']):
+        return True
+    if json.loads(row.get('meta') or '{}').get('sdk_display'):
+        return True
+    try:
+        from . import sdk_assembly
+        return row['id'] in sdk_assembly.detected(net, proj)
+    except Exception:  # noqa: BLE001 - library identity only adds trials
+        return False
+
+
 def gather(net, proj, fn, source, own=None) -> Facts | None:
     """The facts of one open function: its target, the diff of `source` under its own profile (one judge compile when
     no diff was kept), its library identity and its matched neighbours. None when it has no profile to compare with.
@@ -403,13 +458,7 @@ def gather(net, proj, fn, source, own=None) -> Facts | None:
     big = bool(proj['big_endian']) if 'big_endian' in proj.keys() else True
     votes, read = profile_detection.neighbours(net, proj, cfg, fn)
     common = Counter(key(p) for p in (cfg.get('function_compilers') or {}).values() if p.get('toolchain'))
-    sdk = bool(LIBRARY_NAME.match(row['name']))
-    if not sdk:
-        try:
-            from . import sdk_assembly
-            sdk = row['id'] in sdk_assembly.detected(net, proj)
-        except Exception:  # noqa: BLE001 - library identity only orders the probes
-            sdk = False
+    sdk = library_function(net, proj, row)
     context = net._context(proj['id'], row['unit']) if hasattr(net, '_context') else None
     return Facts(own=own, words=words_of(bytes(row.get('target') or b''), big), arch=arch, big_endian=big,
                  rows=profile_detection.saved_rows(net, proj, fn, own) if arch == 'mips' else [],
@@ -439,14 +488,21 @@ def neighbour_lead(net, proj, fn, own) -> tuple | None:
 
 
 def marker_lead(net, proj, fn, own):
-    """What a pass's marker says besides its inputs: the neighbours' profile, and that the project's `-g3` was planned
-    (project_default_twins). Only functions it applies to are probed again for it, so no new SIGNATURE is needed."""
+    """What a pass's marker says besides its inputs: the neighbours' profile, that the project's `-g3` was planned
+    (project_default_twins), and that the target shows another instruction set (opt_levels.ido_isa). Only functions it applies to are probed again for it, so no new SIGNATURE is needed."""
     lead = neighbour_lead(net, proj, fn, own)
     try:
         twins = project_default_twins(own, net.cfg(proj).get('compiler'))
     except Exception:  # noqa: BLE001 - it only decides whether to look again
         twins = []
-    return (lead, 'project -g3') if twins else lead
+    lead = (lead, 'project -g3') if twins else lead
+    try:
+        row = dict(fn)
+        words = words_of(bytes(row.get('target') or b''), bool(dict(proj).get('big_endian', True)))
+        shown = [_shown_isa(p, words) is not p for p in ([own, net.cfg(proj).get('compiler')] if twins else [own])]
+    except Exception:  # noqa: BLE001 - as above
+        shown = []
+    return (lead, 'isa') if any(shown) else lead
 
 
 def marker_key(net, fn, source, own, lead=None) -> str:
@@ -652,7 +708,7 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
     -O level. True when one was exact (applied, or the exact pair is waiting on the project page: the search says
     which). Compiles count against the search's own allowance and stop with its Stop."""
     from .. import consoles
-    from . import deep_profiles, project_activity
+    from . import deep_profiles, library_units, project_activity
     from .function_names import canonical_source
     net = search.net
     if not (supported(net, proj) and source and fn['status'] == 'open' and project_activity.active(net, proj['slug'])):
@@ -660,8 +716,16 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
     console = consoles.of(net.cfg(proj))
     try:
         facts = gather(net, proj, fn, source)
-        if facts is None:
-            return False
+    except Exception:  # noqa: BLE001 - a planning fault must never stand between a function and its search
+        import logging
+        logging.getLogger('decompdecomp').exception('profile probe planning failed for %s', fn['name'])
+        return False
+    if facts is None:
+        return False
+    # (before the finished mark: a unit's verdicts are cached on their own, and nearly every function has none)
+    if library_units.run(search, agent, proj, fn, source, facts.header, facts.own):
+        return True
+    try:
         before = finished(net, proj, fn, source, facts.own)
         if before is not None and not (climb and before.get('lead') and not before.get('searched')):
             return False
