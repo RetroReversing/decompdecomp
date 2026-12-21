@@ -16,7 +16,7 @@ so three such reads also shift every later temporary: 25 register rows, all from
 
 The source change, and the measured result before and after (scores, the judge used):
 
-`= *(f32 *)0x8014D250;` became `= 0.2f;` at the three sites (the words are 0x3E4CCCCD). Judged by the app:
+`= *(f32 *)0x8014D250;` became `= 0.2f;` at the three sites (the words are 0x3E4CCCCD). 285 is the app's record, 125 the app's judge run standalone, 0 both:
 - 285 as saved, under the profile they had before;
 - 125 with only the profile changed to `-g3 -O1 -mips1`;
 - 0 with the profile and the three reads. Both functions the same.
