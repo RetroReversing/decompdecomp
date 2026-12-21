@@ -1,5 +1,7 @@
 """A function's own overlay is read up to where the game's table says it ends, whatever other overlays share its RAM."""
 
+import hashlib
+import json
 import struct
 import subprocess
 from pathlib import Path
@@ -7,10 +9,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from decompnet import toolchains
+from decompnet import consoles, toolchains
 from decompnet.app.engine import RomNetwork
 from decompnet.network import NetworkError
-from decompnet.rom import match, split
+from decompnet.rom import Picked, match, split
 from decompnet.rom.split import AsmLine, RomFunction
 from decompnet.rom.symbols import Symbol, SymbolTable
 from decompnet.rom.verifier_link import PackReader
@@ -164,3 +166,93 @@ record:
     assert result.exact is exact, result.problems
     if not exact:
         assert any('differs from the ROM' in problem for problem in result.problems), result.problems
+
+
+@pytest.fixture
+def reimported(project, tmp_path, monkeypatch):
+    """(engine, a second engine on the same database, reimport): the split first puts the overlay elsewhere."""
+    image, config, _ = project
+    root = tmp_path / 'game'
+    root.mkdir()
+    old = [dict(s) if isinstance(s, dict) else s for s in config['segments']]
+    old[2]['vram'] = BASE+0x40000
+    rows = {'old': old, 'new': config['segments']}
+
+    def written(folder, which):
+        (folder / 'rom.z64').write_bytes(image)
+        (folder / 'game.yaml').write_text(yaml.safe_dump({'segments': rows[which]}))
+        return split.segments_from_config_data({'segments': rows[which]})
+
+    segments = [vars(s) for s in written(root, 'old')]
+    cfg = {'kind': 'rom', 'platform': 'n64', 'big_endian': True, 'segments': segments,
+           'rom': {'file': 'rom.z64', 'sha1': 'game', 'analysis_sha1': hashlib.sha1(image).hexdigest()},
+           'compiler': {'toolchain': 'ido-7.1', 'flags': ['-O2']}}
+    net = RomNetwork(tmp_path / 'app.db', tmp_path)
+    with net.store.tx() as db:
+        pid = db.execute('INSERT INTO projects(slug,name,root,arch,config) VALUES(?,?,?,?,?)',
+                         ('game', 'Game', str(root), 'mips', json.dumps(cfg))).lastrowid
+        db.execute('INSERT INTO functions(project_id,name,size,n_insns,target,relocs,status,vram,rom_offset) '
+                   'VALUES(?,?,?,?,?,?,?,?,?)', (pid, 'pick', 16, 4, bytes(image[0x2000+PICK:0x2010+PICK]), '[]', 'open',
+                                                 BASE+0x40000+PICK, 0x2000+PICK))
+    real = consoles.get('n64')
+
+    class Console(type(real)):
+        def read_game(self, file, name):
+            return Picked('n64', bytes(image), 'rom.z64', {'title': 'Game', 'size': len(image), 'game_code': 'DEMO',
+                          'region': 'Test', 'compiler_guess': 'IDO', 'sha1': 'game'}, True)
+
+        def debug_info(self, program, known):
+            return None
+
+        def after_import(self, net, slug, chosen, log):
+            pass
+
+    console = Console.__new__(Console)
+    console.__dict__.update(real.__dict__)
+    monkeypatch.setattr('decompnet.app.engine.importing.consoles.identify', lambda _: console)
+    net.console = lambda _: console
+    words = struct.unpack_from('>4I', image, 0x2000+PICK)
+    lines = [AsmLine(0x2000+PICK+4*i, BASE+PICK+4*i, words[i], ('lui', 'lw', 'jr', 'nop')[i], '') for i in range(4)]
+
+    def split_rom(work, *args, **kwargs):
+        return split.SplitResult([RomFunction('pick', BASE+PICK, 0x2000+PICK, 'one', lines, root / 'f.s')], [],
+                                 written(Path(work), 'new'), {}, Path(work) / 'game.yaml', '', '',
+                                 image='rom.z64')
+    monkeypatch.setattr(split, 'split_rom', split_rom)
+    other = RomNetwork(tmp_path / 'app.db', tmp_path)
+    return net, other, lambda: net.reimport_rom('game', root / 'rom.z64', confirmed=True, log=lambda _: None)
+
+
+def test_a_reimport_reaches_the_judge_without_a_restart(reimported):
+    """The app that reimports, and a worker with an engine of its own (Autopilot, the permuter), both of which have
+    judged with the old split, read the function's data by the new one."""
+    net, other, reimport = reimported
+    own = {'rom_offset': 0x2000+PICK}
+    before = net._project('game')
+    for engine in (net, other):
+        with pytest.raises(NetworkError, match='multiple ROM overlays'):
+            engine.reader(engine._project('game'), own)(BASE+END-4, 4)
+        assert PackReader(engine, engine._project('game'), own).slot_images() == []
+    reimport()
+    for engine in (net, other):
+        proj = engine._project('game')
+        assert engine.reader(proj, own)(AT, 4) == WORD.to_bytes(4, 'big')
+        assert PackReader(engine, proj, own).slot_images() == [(0x2000, BASE, BASE+END)]
+        # a compile that started before the reimport finishes with the row it has, and leaves nothing of it behind
+        engine.reader(before, own)
+        assert [s.vram for s in engine._rom(proj)[1] if s.name == 'one'] == [BASE]
+        assert engine.reader(proj, own)(AT, 4) == WORD.to_bytes(4, 'big')
+
+
+def test_a_dropped_entrys_reused_id_never_vouches_for_the_old_banks(project):
+    """Python gives a freed entry's id to the next one, so an entry's id can't say that a cache is current."""
+    _, config, build = project
+    rows = [dict(s) if isinstance(s, dict) else s for s in config['segments']]
+    rows[2]['vram'] = BASE+0x40000
+    engine, proj = build(rows)
+    own = {'rom_offset': 0x2000+PICK}
+    assert PackReader(engine, proj, own).slot_images() == []
+    fresh, _ = build()
+    engine._roms.clear()
+    engine.config = fresh.config
+    assert PackReader(engine, proj, own).slot_images() == [(0x2000, BASE, BASE+END)]
