@@ -242,14 +242,15 @@ def test_the_indexed_load_probe_tells_sn64_272_from_kmc():
 
 
 def test_an_ido_near_match_is_scored_with_and_without_debug_level_3(monkeypatch):
-    """An IDO N64 game's saved C sat at 20 to 120 and was exact under the same flags with -g3."""
+    """An IDO N64 game's saved C sat at 20 to 250 and was exact under the same flags with -g3."""
     from decompnet.app.engine.compilers import CompilerMixin
     variants = CompilerMixin.debug_flag_variants
     o1 = ['-O1', '-mips1']
     assert variants('ido-7.1', o1) == [o1, [*o1, '-g3']]
     assert variants('ido-7.1-ncc', [*o1, '-g3']) == [[*o1, '-g3'], o1]
     assert variants('ido-7.1', ['-g0', *o1]) == [['-g0', *o1], [*o1, '-g3']]
-    assert variants('ido-5.3', ['-g', '-mips1']) == [['-g', '-mips1']]  # (an optimisation level of its own)
+    # (-g is IDO without its optimiser; the same game's code that looked like it was -O1 -g3)
+    assert variants('ido-5.3', ['-g', '-mips1']) == [['-g', '-mips1'], ['-mips1', '-O1', '-g3']]
     assert variants('mwcc_233_163e', ['-O4']) == [['-O4']]
     assert [*o1, '-g3'] in CompilerMixin().flag_variants('ido-7.1', o1)
 

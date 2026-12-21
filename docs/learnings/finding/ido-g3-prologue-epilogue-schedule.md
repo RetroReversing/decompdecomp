@@ -24,9 +24,11 @@ A small program under IDO 5.3 and 7.1, `-O1` and `-O2`, shows what `-g3` changes
 - with it the scheduler leaves those where the code generator wrote them: `sw $ra` comes right after `addiu $sp, $sp, -N`, and the end reads `lw $ra; addiu $sp; jr $ra; nop`. Call
   delay slots are still filled, and `-O2` still allocates registers.
 
-The rest of the same game: of its 28 open IDO functions with the lowest saved scores (15 to 120), the saved C of 13 was
-exact under its own flags plus `-g3` and one went 53 -> 7; the others stayed or got worse. Those 13 are `-O1` and `-O2`,
-IDO 5.3 and 7.1, so the debug level is tried on whatever profile the function has.
+The rest of the same game: of its 87 open IDO functions with the lowest saved scores (15 to 250), the saved C of 56 was
+exact with `-g3`: 50 of 78 under their own `-O` flags plus `-g3`, and 6 of 9 whose profile was `-g`, judged with `-O1 -g3`
+in its place (all nine came closer). Of the other 28 `-O` functions 9 came closer, 9 stayed and 10 got worse. They are
+`-O1` and `-O2`, IDO 5.3 and 7.1, so the debug level is tried on whatever profile the function has, and code that looks
+like `-g` may be `-O1 -g3`.
 
 The app now tries it by itself: `debug_flag_variants` gives IDO's `-g3` (the flag preflight, the autopilot's flag probes,
 `search_flags`, the compiler comparison), and compiler detection scores an IDO near-match under it first.
