@@ -28,5 +28,5 @@ What m2c's draft had wrong, each measured in the isolated judge at that profile:
 
 The compiler version is not settled by these: `ido-5.3` with the same flags was also exact on the four tried.
 
-Failed: writing the draft's halfword test other ways under `-O2`, zero locals and `volatile` spellings, all recorded
-in the functions' notes, were work at the wrong level.
+Failed: `volatile` locals and the condition's other spellings without `-g3` (530-1163 on the first case) were work at the
+wrong flags.
