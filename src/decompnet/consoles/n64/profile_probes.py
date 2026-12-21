@@ -12,6 +12,9 @@ game needed a profile of its own, and each had a tell in the target:
 - an integer load from a symbol plus a register whose address the assembler built in `$at` with the destination free,
   on a function whose own pack assembles with GNU as (KMC GCC 2.7.2, gcc-2.8.1-pm): an SN assembler wrote it, so
   `sn-n64-272-0001-as0004` and `gcc-2.8.1-pm-sn-as` with the function's own flags (a KMC game: 15 -> 0, no source edit);
+- the same empty slot on a function whose own pack is KMC GCC 2.7.2 at -O2 or above: KMC leaves it only with `-g`, so
+  small functions match under `-g` though SN 2.7.2 built the game (one game had 323 such matches; of 516 open functions'
+  saved C, 65 were exact under 0006 and 24 under 0004, none under `-g`). Both builds, with the function's flags less `-g`;
 - register copies written as `daddu rd, rs, $zero` (no `addu`/`or` move), on a function whose own pack is KMC GCC
   2.7.2: its GNU as 2.6 writes addu under `-mgp32`, gcc-2.8.1-pm's assembler writes daddu, so `gcc-2.8.1-pm` with the
   function's own flags (two KMC games had 9,047 such open functions and no match among them; 585 of one game's 2,615
@@ -32,6 +35,7 @@ from .sn64 import NO_DIVIDE_CHECKS
 SN_281 = 'sn-n64-281'
 KMC = 'gcc-2.7.2-kmc'
 SN_272 = ('sn-n64-272-0001', 'sn-n64-272-0004', 'sn-n64-272-0006')
+SN_272_KMC = ('sn-n64-272-0006', 'sn-n64-272-0004')  # for a KMC function, the build that matched most first
 SN_272_FLAGS = (['-G8', '-mips2', '-O2'], ['-G0', '-mips3', '-O2', '-mgas', '-meb', '-mhard-float'])
 KMC_LIBRARY_FLAGS = ['-G0', '-mips3', '-O2', '-mgp32', '-mfp32']
 AS0004 = 'sn-n64-272-0001-as0004'  # 0001's compiler, 0004's assembler: the one that writes `ldc1`
@@ -71,6 +75,12 @@ def probes(facts) -> list[dict]:
         out.append({'toolchain': PM_281, 'flags': list(facts.own.get('flags') or ()), 'family': 'gcc281_assembler',
                     'lead': True, 'why': 'its target copies registers with `daddu rd, rs, $zero`, which KMC GCC 2.7.2\'s '
                                          'assembler never writes (it writes addu) and gcc-2.8.1-pm\'s does'})
+    if own == KMC and rules.ends_jr_ra_nop(facts.words) and not {'-O0', '-O1'} & set(facts.own.get('flags') or ()):
+        flags = [f for f in facts.own.get('flags') or () if f != '-g']  # SN's cc1 writes the same code with it
+        for toolchain in SN_272_KMC:
+            out.append({'toolchain': toolchain, 'flags': list(flags), 'family': 'sn272_epilogue', 'lead': True,
+                        'why': 'its epilogue is `jr ra; nop`, which KMC GCC 2.7.2 leaves only with -g and SN GCC 2.7.2 '
+                               'usually does'})
     if own == SN_281 and rules.ends_jr_ra_nop(facts.words):
         order = list(SN_272)
         for toolchain in order:

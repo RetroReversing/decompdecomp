@@ -133,8 +133,9 @@ def test_only_installed_toolchains_are_planned():
     assert {p['toolchain'] for p in plan} == {'sn-n64-272-0004'}
 
 
-def test_272_builds_are_for_an_sn_2_8_1_function_only():
-    own = {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-O2']}
+def test_272_builds_are_not_for_a_kmc_function_built_o1():
+    # KMC's own -O1 leaves the slot empty (its -O2 fills it: test_a_kmc_function_with_an_empty_epilogue_slot_...)
+    own = {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-O1']}
     assert profile_probe.plan(N64, facts(own=own, words=[0x8FBF0014, ADDIU_SP, JR, NOP])) == []
 
 
@@ -1200,3 +1201,19 @@ def test_a_kmc_function_whose_moves_are_daddu_leads_with_gcc_281_under_its_own_f
                for p in profile_probe.plan(N64, facts(own=KMC_O1, words=[ADDU_S1_A0, JR, NOP])))
     assert all(p['family'] != 'gcc281_assembler'
                for p in profile_probe.plan(N64, facts(own=SN, words=[DADDU_S1_A0, JR, NOP])))
+
+
+def test_a_kmc_function_with_an_empty_epilogue_slot_tries_sn_272_without_debug_flags():
+    """A game matched 323 small functions under KMC -g, which only empties the slot: SN GCC 2.7.2 had built it, and 65 of
+    its 516 open functions' saved C were exact under 0006 as they stood."""
+    kmc = ['-G0', '-mips3', '-mgp32', '-mfp32', '-O2']
+    words = [0x27BDFFE8, 0x27BD0018, JR, NOP]
+    for flags in (kmc, [*kmc, '-g']):
+        plan = profile_probe.plan(N64, facts(own={'toolchain': 'gcc-2.7.2-kmc', 'flags': flags}, words=words))
+        assert [(p['toolchain'], p['flags']) for p in plan if p['family'] == 'sn272_epilogue'] == [
+            ('sn-n64-272-0006', kmc), ('sn-n64-272-0004', kmc)]
+        assert plan[0]['family'] == 'sn272_epilogue'
+    filled = [0x27BDFFE8, JR, 0x27BD0018]
+    for own, code in ((kmc, filled), (['-G0', '-mips3', '-O1'], words)):
+        plan = profile_probe.plan(N64, facts(own={'toolchain': 'gcc-2.7.2-kmc', 'flags': own}, words=code))
+        assert all(p['family'] != 'sn272_epilogue' for p in plan)

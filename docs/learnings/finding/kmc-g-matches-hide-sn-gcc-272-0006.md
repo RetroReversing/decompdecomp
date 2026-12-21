@@ -46,6 +46,9 @@ What to do: when most matches in a project are tiny and need KMC `-g`, judge a f
 `sn-n64-272-0006` and `-0004` before changing any C. Score the machine draft too, not only a saved best that a search
 bent towards the wrong compiler.
 
+The profile probe (`consoles/n64/profile_probes.py`, family `sn272_epilogue`) now judges the saved C of a KMC -O2 function
+whose target leaves that slot empty under both builds.
+
 Failed experiments that would otherwise be repeated:
 
 Under KMC `-g`, sixteen spellings of the constructor's constant (a local, a narrow local, a prototype with `s16`, the
