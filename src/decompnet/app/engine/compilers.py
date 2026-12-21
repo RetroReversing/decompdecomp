@@ -1117,7 +1117,15 @@ class CompilerMixin:
 
     @staticmethod
     def debug_flag_variants(toolchain: str, base: list[str]) -> list[list[str]]:
-        """Old GCC's debug labels affect assembler scheduling: try no debug, -g and -g3 independently."""
+        """Old GCC's debug labels affect assembler scheduling: try no debug, -g and -g3 independently. IDO's -g3
+        too (its -g, -g1 and -g2 turn the optimiser off, a level of FLAG_LEVELS, so they are left alone): the assembler
+        then keeps the prologue's `sw $ra` and the epilogue's `lw $ra` out of the body and `jr $ra`'s slot empty. An N64
+        game built that way had saved C that was exact all along at 20 to 120 (13 of its 28 nearest misses)."""
+        if toolchain.startswith("ido") or toolchains.compiler_family(toolchain) == "ido":
+            if any(f in ("-g", "-g1", "-g2") for f in base):
+                return [base]
+            plain = [f for f in base if f not in ("-g0", "-g3")]
+            return [base, plain if "-g3" in base else [*plain, "-g3"]]
         if not toolchain.startswith(("gcc", "ee-gcc")) and toolchains.compiler_family(toolchain) != "gcc":
             return [base]
         plain = [f for f in base if not re.fullmatch(r"-g[0-3]?", f)]

@@ -239,3 +239,46 @@ def test_the_indexed_load_probe_tells_sn64_272_from_kmc():
             pytest.skip(f'{toolchain} not installed')
         found = cf.profile_traits(toolchain, flags)
         assert found is not None and found.get('indexed loads through $at') is through_at
+
+
+def test_an_ido_near_match_is_scored_with_and_without_debug_level_3(monkeypatch):
+    """An IDO N64 game's saved C sat at 20 to 120 and was exact under the same flags with -g3."""
+    from decompnet.app.engine.compilers import CompilerMixin
+    variants = CompilerMixin.debug_flag_variants
+    o1 = ['-O1', '-mips1']
+    assert variants('ido-7.1', o1) == [o1, [*o1, '-g3']]
+    assert variants('ido-7.1-ncc', [*o1, '-g3']) == [[*o1, '-g3'], o1]
+    assert variants('ido-7.1', ['-g0', *o1]) == [['-g0', *o1], [*o1, '-g3']]
+    assert variants('ido-5.3', ['-g', '-mips1']) == [['-g', '-mips1']]  # (an optimisation level of its own)
+    assert variants('mwcc_233_163e', ['-O4']) == [['-O4']]
+    assert [*o1, '-g3'] in CompilerMixin().flag_variants('ido-7.1', o1)
+
+    net = _game(monkeypatch, best=20)
+    own = {'toolchain': 'ido-7.1', 'flags': o1}
+    proj, fn = net.project_row('game'), net.function()
+    ordered, reasons, _, _ = profile_detection.evidence(net, proj, net.cfg(proj), fn, own)
+    g3 = {'toolchain': 'ido-7.1', 'flags': [*o1, '-g3']}
+    assert g3 in ordered and '-g3' in reasons[profile_detection._key(g3)][0]
+    assert profile_detection.debug_variants({**dict(fn), 'best_score': 5000}, own) == []  # (not a near-match)
+    assert profile_detection.debug_variants(fn, KMC) == []
+
+
+@pytest.mark.skipif(not toolchains.installed('ido-7.1'), reason='needs IDO 7.1 installed')
+def test_ido_debug_level_3_stores_the_return_address_before_the_argument_home(tmp_path):
+    import io
+
+    from elftools.elf.elffile import ELFFile
+
+    from decompnet.compiler import compile_source
+    from decompnet.project import compiler_config
+    source = 'void g(void *);\nvoid f(void *a) {\n    g(a);\n}\n'
+
+    def code(*flags):
+        cfg = compiler_config(tmp_path, {'compiler': {'toolchain': 'ido-7.1', 'flags': [
+            '-O1', '-mips1', '-G', '0', '-non_shared', *flags]}})
+        built = compile_source(cfg, '', source)
+        assert built.ok, built
+        text = ELFFile(io.BytesIO(built.obj)).get_section_by_name('.text').data()
+        return struct.unpack(f'>{len(text) // 4}I', text)[1:3]
+    ra, home = 0xAFBF0014, 0xAFA40018  # sw $ra, 0x14($sp); sw $a0, 0x18($sp)
+    assert code() == (home, ra) and code('-g3') == (ra, home)

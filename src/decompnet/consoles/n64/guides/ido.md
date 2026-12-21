@@ -3,6 +3,12 @@
 Usual flags: `-O2 -mips2` (some files `-O1`, `-g`, or `-mips1`). If almost nothing matches, the project
 may need a different version (5.3 vs 7.1) or flags: tell the user, they can switch it in the app.
 
+**Only the prologue's or the epilogue's order differs** (the target has `sw $ra` right after `addiu $sp` and before the
+`sw $a0` home, `lw $ra; addiu $sp; jr $ra; nop` at the end; ours moves `$ra`'s store down, its load up, or fills the
+slot): judge the same C with `-g3` added before any respelling (`compiler_experiments`, then `suggest`). It keeps the
+optimiser on, unlike `-g`, and only the assembler's scheduling changes. It holds for `-O1` and `-O2`, IDO 5.3 and 7.1
+(docs/learnings/finding/ido-g3-prologue-epilogue-schedule.md).
+
 **A four-entry jump table** (`sltiu $at, $t6, 4` then `jr` through a table): no released IDO tables fewer than five
 cases, so no C spelling makes it. Write the plain four-case `switch` (no extra labels) and ask for the per-function
 profile `ido-6.0-tables4`, an IDO 6.0 whose `cfe` tables four (docs/learnings/finding/ido-four-case-switch-never-a-jump-table.md).

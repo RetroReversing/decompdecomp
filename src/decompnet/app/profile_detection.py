@@ -183,6 +183,9 @@ def evidence(net, proj, cfg, fn, own) -> tuple[list[dict], dict, Counter, int]:
                     add(profile, f'its code habits agree with that compiler better ({agree:+d} against {floor:+d})')
         except Exception:  # noqa: BLE001 - habits only order the profiles; the judge decides
             pass
+    for flags in debug_variants(fn, own):
+        add({'toolchain': own['toolchain'], 'flags': flags},
+            'IDO\'s -g3 changes only how its assembler schedules the prologue, the epilogue and delay slots, which no C reaches')
     if 'arch' in proj.keys() and proj['arch'] == 'mips':
         try:
             # (the same compiler with another scheduling setting, when only the order of the saved C's instructions differs)
@@ -221,6 +224,16 @@ def saved_rows(net, proj, fn, own) -> list:
         _ROWS.clear()
     _ROWS[key] = rows
     return rows
+
+
+def debug_variants(fn, own) -> list[list[str]]:
+    """An IDO near-match's own flags with -g3 added (or dropped): engine.debug_flag_variants. The other compilers' are
+    in the Deep Permuter's flag preflight already; this puts IDO's one variant first in the profile sweep too."""
+    if not str(own.get('toolchain') or '').startswith('ido') or own.get('cmd') or not near_match(fn):
+        return []
+    from .engine.compilers import CompilerMixin
+    flags = _flags(own['flags'])
+    return [v for v in CompilerMixin.debug_flag_variants(own['toolchain'], flags) if v != flags]
 
 
 def scheduling_variants(net, proj, fn, own) -> list[list[str]]:
