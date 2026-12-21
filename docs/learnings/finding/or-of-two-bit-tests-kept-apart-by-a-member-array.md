@@ -1,8 +1,10 @@
+---
 title: Two bit tests of one word stay apart when the word is a member array element
 kind: finding
 compiler: SN GCC 2.7.2 (sn-n64-272-0006) -G0 -mips3 -O2
 evidence: verified
 date: 2026-12-21
+---
 
 A 97-instruction N64 options-menu function (`sn-n64-272-0006 -G0 -mips3 -O2 -mgas -meb -mhard-float`, saved as a machine draft at 1155): it tests
 two buttons of the active slot, then either loads a float from a byte table or stores it back, and formats two labels. Its matched neighbour has
