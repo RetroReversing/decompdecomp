@@ -8,9 +8,9 @@ date: 2026-12-21
 
 What the function (or case) looked like and the exact compiler and flags:
 
-A 28-instruction N64 leaf caller: it clears a selection index, works out the entry of a table with 5 columns of 8-byte
+A 28-instruction N64 function: it clears a selection index, works out the entry of a table with 5 columns of 8-byte
 records, stores the entry's address in a global and passes two fields of what the entry points to on to a helper. Its
-saved profile was `gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2` and the saved best 360: m2c's staged byte sum
+saved profile was the sibling build, `sn-n64-272-0004` at `-O2`, and the saved best 360: m2c's staged byte sum
 (`temp = row + (row << 2); p = (temp << 3) + ((column * 8) + TABLE); v = *p; G = p;`) with the call in a one-shot fence.
 In the target the entry's first word is loaded before the global is stored (`lw $v0, 0($v1); lui $a1; sw $v1, %lo(G)($a1)`).
 
@@ -34,9 +34,9 @@ the m2c draft (1000 -> 0 as one child).
 
 Failed experiments that would otherwise be repeated:
 
-- The matching C scores 755 under `sn-n64-272-0004 -O2` and under the saved KMC profile, and 1255 at `-O1` with either SN
-  build, while the m2c draft scores 430 under the KMC profile and 1000 under the right one. The draft's score ranks the
-  profiles backwards.
+- The matching C scores 755 under `sn-n64-272-0004 -O2`, 1255 at `-O1` with either SN build and 1950 under KMC GCC 2.7.2
+  (`-G0 -mips3 -mgp32 -mfp32 -O2`), while the m2c draft scores 430 under `0004 -O2` and 1000 under the right profile. The
+  draft's score ranks the two builds backwards.
 - The right subscript and record read with the address kept in a local first: 550.
 
 What is controlled evidence and what is one function:
