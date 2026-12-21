@@ -34,8 +34,8 @@ The source change, and the measured result before and after (scores, the judge u
   every home by 4.
 - Seven-row copy, 102 insns: the lift's best (4310) was exact once its two `fenceN:;` labels were dropped; the lift took
   them early and never offered them back (a lift needs an `unfence` step that offers each fence gone).
-- IDO keeps a `switch` value in `$s0` at -O1 even with nothing live across a call: a saved register in a
-  dispatcher is the switch, not a `register` local.
+- IDO -O1 kept both functions' `switch` values in `$s0` (a dispatcher and a menu loop): a saved register that only
+  feeds the compare chain or the table index is the switch itself, not a `register` local.
 
 Failed experiments that would otherwise be repeated:
 
