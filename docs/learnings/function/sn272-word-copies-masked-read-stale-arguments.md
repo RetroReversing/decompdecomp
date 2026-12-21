@@ -70,7 +70,7 @@ whose zero ours copies has another width in the source.
 
 ## Automation and scope
 
-decomp-repair family `masked_copy_web_narrow` retypes locals joined by plain copies together and drops the call arguments
+decomp-repair family `masked_copy_web_narrow` (#3839) retypes locals joined by plain copies together and drops the call arguments
 whose registers the target never sets, in one child: 10 -> 0. None of the 984 children the pinned library offered for
 the 10 improved it: `masked_reads_narrow` and `masked_read_local_narrow` take one local at a time and decline a plain
 copy and an unmasked argument. Evidence is one function.
