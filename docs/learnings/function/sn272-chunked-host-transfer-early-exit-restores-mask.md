@@ -28,8 +28,9 @@ osRestoreInt(mask);
 return done;
 ```
 
-- The early exit repeats the function's end instead of `break`. The two copies are merged after register allocation, so
-  the total and the mask get the extra references that put them before the buffer. With `break`: 90.
+- The early exit repeats the function's end instead of `break`. With `break`: 90. Hypothesis (the dump of
+  the exact source was not read): the two copies are merged after register allocation, so the total and the mask get
+  extra references that put them before the buffer.
 - The one-shot scope gives the file argument the weight to be allocated before the hoisted 0x8000. Without it: 40. That
   the source had a macro there is a hypothesis; the scope is scaffolding until something shows it.
 
