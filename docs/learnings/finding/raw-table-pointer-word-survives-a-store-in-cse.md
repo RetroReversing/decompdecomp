@@ -41,8 +41,8 @@ decomp-repair's `global_array_member_read` does it since #3901 (it wanted the sy
 
 Failed experiments that would otherwise be repeated:
 
-- Under the saved profile the exact source scores 2380, worse than the saved best's 1575: eleven sessions of rewrites
-  there (2630 to 5506) were judged by the wrong build. Build 0006 at `-O1`: 4540.
+- Under the saved profile the exact source scores 2380, worse than the saved best's 1575: the earlier
+  notes' flat rewrites (2720 to 5506) were judged by the wrong build. Build 0006 at `-O1`: 4540.
 - Only the value a record member (`(*(OptValue **)(base + 0x30))->value`), the pointer still a raw read: 705.
 - The two products written into the stores instead of `t1`/`t2`, the raw reads kept: 1230 (865 with the pointer reads as
   members and the value as a record's): with raw pointer reads the locals hide the difference.
