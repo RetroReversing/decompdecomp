@@ -1060,6 +1060,16 @@ def test_function_drawer_groups_secondary_actions_in_one_menu():
                    capture_output=True, text=True, encoding='utf-8', timeout=GUI_TIMEOUT_SECONDS)
 
 
+def test_function_editor_marks_compiler_errors_and_handles_indent_keys():
+    """The editor showed a failed compile only as text under it, coloured `*p = 3;` as a comment and had no way
+    to outdent. Errors are marked on their lines now, for the source that was compiled
+    (tests/gui_function_editor.js)."""
+    if NODE is None:
+        pytest.skip("needs node to run the GUI's scripts")
+    subprocess.run([NODE, str(Path(__file__).with_name('gui_function_editor.js'))], check=True,
+                   capture_output=True, text=True, encoding='utf-8', timeout=GUI_TIMEOUT_SECONDS)
+
+
 def test_overview_next_step_counts_what_waits_for_the_user():
     """Once agents ran, the Overview's next step hid, and what they left for the user to decide was only at the
     foot of the Agents view and in Settings (tests/gui_overview_next.js)."""
