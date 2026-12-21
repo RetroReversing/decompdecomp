@@ -5,6 +5,8 @@ consecutive words: {ROM start, ROM end, load address, end of the loaded bytes, e
 their shape, wherever they lie in the memory that is always loaded: a racing game keeps other words between them, at
 no fixed distance. The shape alone is strong (as many bytes in the ROM as in RAM), but a table is believed only when
 the overlays' own calls agree with it: at the address a record gives, they land on the overlay's function starts.
+The same table can hold records with both ends zero, {ROM start, ROM end, load address, 0, 0}, for its textures as for
+a small overlay. Nothing in that shape checks itself, so each one counts only by its own calls.
 One field order only: with several, the same words could be read as two different records.
 """
 from __future__ import annotations
@@ -30,10 +32,11 @@ class Record:
         return self.vram + self.end - self.start
 
 
-def shaped(image: bytes, resident) -> list[Record]:
-    """Every record-shaped run of words in the `resident` ranges (rom_start, rom_end, vram). None when two of them
-    share a ROM byte, or one names bytes that are always loaded: then the words aren't a table of overlays."""
-    found = set()
+def shaped(image: bytes, resident) -> tuple[list[Record], list[Record]]:
+    """The record-shaped runs of words in the `resident` ranges (rom_start, rom_end, vram): those whose ROM and RAM
+    sizes agree, and those that give no RAM end. The first are none at all when two of them share a ROM byte, or one
+    names bytes or addresses that are always loaded: then the words aren't a table of overlays."""
+    sized, bare = set(), set()
     for lo, hi, _ in resident:
         lo, hi = (lo + 3) & ~3, min(hi, len(image)) & ~3
         words = struct.unpack_from(f'>{max(0, hi-lo)//4}I', image, lo)
@@ -42,14 +45,25 @@ def shaped(image: bytes, resident) -> list[Record]:
             if not 0x80000400 <= vram < 0x80800000 or vram % 4:
                 continue
             start, end, _, loaded, bss = words[i:i+5]
-            if (0x1000 <= start < end <= len(image) and not (start | end) % 4 and loaded-vram == end-start
-                    and loaded <= bss <= 0x80800000):
-                found.add(Record(start, end, vram, bss))
-    rows = sorted(found, key=lambda row: (row.start, row.end, row.vram))
-    if (any(a.end > b.start for a, b in zip(rows, rows[1:]))
-            or any(row.start < hi and lo < row.end for row in rows for lo, hi, _ in resident)):
-        return []
-    return rows
+            if not 0x1000 <= start < end <= len(image) or (start | end) % 4 or vram+end-start > 0x80800000:
+                continue
+            if loaded-vram == end-start and loaded <= bss <= 0x80800000:
+                sized.add(Record(start, end, vram, bss))
+            elif not loaded and not bss:
+                bare.add(Record(start, end, vram, vram+end-start))
+
+    def loaded_already(row):
+        return any(row.start < hi and lo < row.end or row.vram < vram+hi-lo and vram < row.vram_end
+                   for lo, hi, vram in resident)
+
+    def order(row):
+        return row.start, row.end, row.vram
+
+    rows = sorted(sized, key=order)
+    if any(a.end > b.start for a, b in zip(rows, rows[1:])) or any(map(loaded_already, rows)):
+        return [], []
+    return rows, [row for row in sorted(bare, key=order) if not loaded_already(row)
+                  and not any(row.start < other.end and other.start < row.end for other in rows)]
 
 
 def calls(image: bytes, row: Record) -> tuple[int, int]:
@@ -66,15 +80,22 @@ def calls(image: bytes, row: Record) -> tuple[int, int]:
 
 def read(image: bytes, resident) -> list[Record]:
     """The overlays of a table the code itself corroborates, or none. An overlay without calls of its own (one screen,
-    or data only) is covered by the others' evidence; one whose calls contradict its record discredits the table."""
-    rows = shaped(image, resident)
+    or data only) is covered by the others' evidence; one whose calls contradict its record discredits the table. A
+    record that gives no RAM end is added to such a table only when its own calls prove it."""
+    rows, bare = shaped(image, resident)
     if len(rows) < 2:
         return []
     counts = [calls(image, row) for row in rows]
     if any(inside >= _MIN_RECORD and 4*landed < 3*inside for inside, landed in counts):
         return []
     proven = [landed for _, landed in counts if landed >= _MIN_RECORD]
-    return rows if len(proven) >= 2 and sum(proven) >= _MIN_CALLS else []
+    if len(proven) < 2 or sum(proven) < _MIN_CALLS:
+        return []
+    extra = [row for row in bare for inside, landed in (calls(image, row),)
+             if landed >= _MIN_RECORD and 8*landed >= 7*inside]
+    extra = [row for row in extra
+             if not any(row != other and row.start < other.end and other.start < row.end for other in extra)]
+    return sorted(rows + extra, key=lambda row: row.start)
 
 
 def rebase(found, records) -> tuple[list[tuple[int, int, int]], set[int]]:

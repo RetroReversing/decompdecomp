@@ -87,19 +87,34 @@ def test_a_table_the_calls_do_not_support_is_not_believed():
     # one overlay's calls miss its functions at the recorded address
     struct.pack_into('>3I', image, 0x1100, 0x2000, 0x3000, 0x80100010)
     struct.pack_into('>2I', image, 0x110C, 0x80101010, 0x80101100)
-    assert overlay_records.shaped(bytes(image), RESIDENT) and not overlay_records.read(bytes(image), RESIDENT)
+    assert overlay_records.shaped(bytes(image), RESIDENT)[0] and not overlay_records.read(bytes(image), RESIDENT)
     # the shape alone, with nothing calling, says nothing
     empty = bytearray(0x6000)
     table(empty, records)
-    assert len(overlay_records.shaped(bytes(empty), RESIDENT)) == 3
+    assert len(overlay_records.shaped(bytes(empty), RESIDENT)[0]) == 3
     assert overlay_records.read(bytes(empty), RESIDENT) == []
 
 
-@pytest.mark.parametrize('extra', [(0x2800, 0x3400, 0x80200000), (0x1200, 0x1300, 0x80200000)])
+@pytest.mark.parametrize('extra', [(0x2800, 0x3400, 0x80200000), (0x1200, 0x1300, 0x80200000),
+                                   (0x5000, 0x5800, 0x80000600)])
 def test_records_that_overlap_each_other_or_resident_code_are_not_a_table(extra):
     image, records = game()
     table(image, [*records, extra])
-    assert overlay_records.shaped(bytes(image), RESIDENT) == []
+    assert overlay_records.shaped(bytes(image), RESIDENT) == ([], [])
+
+
+def test_a_record_without_ram_ends_joins_a_believed_table_only_by_its_own_calls():
+    image, records = game()
+    bank(image, 0x5000, 0x80140000, OFFSETS, (1, 2, 3))
+    struct.pack_into('>5I', image, 0x1200, 0x5000, 0x6000, 0x80140000, 0, 0)   # a small overlay
+    struct.pack_into('>5I', image, 0x1220, 0x4800, 0x4C00, 0x80140000, 0, 0)   # textures: no calls
+    assert [(r.start, r.end, r.vram) for r in overlay_records.read(bytes(image), RESIDENT)] == [
+        *records, (0x5000, 0x6000, 0x80140000)]
+    struct.pack_into('>I', image, 0x1208, 0x80140010)                          # its calls land elsewhere
+    assert len(overlay_records.read(bytes(image), RESIDENT)) == 3
+    image[0x1100:0x1200] = bytes(0x100)                                        # and never a table by itself
+    struct.pack_into('>I', image, 0x1208, 0x80140000)
+    assert overlay_records.read(bytes(image), RESIDENT) == []
 
 
 def test_a_range_the_table_places_is_not_moved_by_its_calls():
