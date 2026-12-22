@@ -39,7 +39,7 @@ Failed experiments that would otherwise be repeated:
 
 - All 1540, same instructions: `temp[i] | *status`, `i != 32`, the locals in the other order, `struct { u8 b[32]; }` with `temp.b[i]`.
 - `*status = 0;` and the loop from 0: 2740. A copy of the pointer parameter: 1687.
-- `*(&temp[0] + i)` inside the draft's own unrolled loop: 432 at best; the loop has to be rolled up too.
+- `*(&temp[0] + i)` on the searched attempt's own unrolled loop (extra argument dropped too): 432; the loop has to be rolled up too.
 
 What is controlled evidence and what is one function:
 
