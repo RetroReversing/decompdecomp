@@ -209,7 +209,8 @@ def repair(net, slug: str, log_line=lambda line: None) -> dict:
     """Re-apply (or, where that isn't safe, release) every stuck boundary decision in a project."""
     from .boundary_repairs import _digest, _image, _invalidate
     check_cancel = getattr(log_line, "check_cancel", lambda: None)
-    proj = net.project_row(slug)
+    # (as stored: syncing saved progress first would queue behind its verification, and can need compilers)
+    proj = net.project_row(slug, sync=False)
     found = candidates(net, proj)
     if not found:
         return {"repaired": [], "released": []}
