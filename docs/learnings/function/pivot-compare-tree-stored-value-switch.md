@@ -2,7 +2,7 @@
 title: An m2c pivot compare tree that only picks a stored value is a four-case switch (KMC GCC 2.7.2)
 kind: function
 compiler: KMC GCC 2.7.2
-evidence: exact
+evidence: verified
 date: 2026-12-22
 ---
 
