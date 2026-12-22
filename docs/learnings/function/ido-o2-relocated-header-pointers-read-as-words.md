@@ -31,7 +31,7 @@ Failed:
 - One type for test and sum with the loop written out as a `for`: 2960.
 - A `volatile` read in each test (what a matched neighbour used): 85. It reloads, but the parameter's copy `move $a2, $a0` goes
   before the first load and that block reads through `$a2`.
-- The same C under `-O2 -mips3 -32`, the profile most neighbours have: 1460.
+- The exact C under `-O2 -mips3 -32`, the profile most neighbours have: 1375.
 
 decomp-repair rules: `ido_countdown_remainder_unrolled_for`, `pointer_null_test_word_reread`, `stored_relocated_pointer_reread`,
 `stepped_cursor_temp_store_before_step`. One function: that two access types stop uopt sharing a load is seen on its seven fields,
