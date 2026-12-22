@@ -29,7 +29,7 @@ filled `jal` slots say `-O2 -mips2`.
 - **The literal's digits.** `3f91df46aa91ed06` is `0.017453293`, not pi/180 to full precision; the longer literal scores 1,
   with only the pool bytes wrong. Take the shortest decimal that gives the ROM's bytes.
 - **The pointer's `spXX` name is not a home.** m2c's `sp30` is the compiler's own spill of the pointer over the first call.
-  Declared as `sp30`, below the others, it leaves a hole above and the order repair stops at 10; under a plain name it fills
+  Declared as `sp30`, below the others, it leaves a hole above and the order repair stays at 8; under a plain name it fills
   one of the holes and the same repair is exact. The holes at 0x4C, 0x44 and 0x40 take the three register locals in any order.
 
 **Did not help:** the declarations in home order with the `f64` local kept (8 -> 13).
