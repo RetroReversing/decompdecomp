@@ -160,6 +160,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   (755 -> 5). An `addu` with the scaled index before the base in a loop test that steps the counter: a subscript, `p[++i].flags`,
   not a byte sum (5 -> 0; decomp-repair `goto_loop_else_return_do_while`, `preincrement_offset_record_index`,
   docs/learnings/function/ido-o1-goto-loop-returning-else-and-preincrement-element.md).
+- **IDO `-O1`, the same misplaced arm where the loop's exit is `if (i < 0) { return e; } goto loop;`:** `do { ..; if (c) { .. } else { f();
+  return i; } i -= 1; } while (i >= 0);` and one `return e;` (580 -> 20). `addu` with the product first for `((char *) (&p[i * K])) + off`
+  on a byte pointer: a record element or `(&p[0])[i * K]` (20 -> 0; decomp-repair `goto_loop_else_return_do_while`,
+  `char_cast_row_subscript_base_first`, docs/learnings/function/ido-o1-goto-loop-exit-return-and-cast-row-base.md).
 - **IDO, every instruction right but nops before the dead epilogue after a `while (1)`:** the epilogue is 32-byte aligned in
   the object; put the function's matched contiguous predecessors' C in front, back to the nearest one at 0 mod 32 (up
   to seven: a thread entry's was six back), prototypes and data types reconciled; the judge accepts the unit
