@@ -19,7 +19,7 @@ The source change, and the measured result before and after (scores, the judge u
   `for (;;) { if (D[k].text == 0) break; draw(&D[k]); k++; }`. Written `while (D[k].text != 0) { ...; k++; }` IDO -O1
   rotates it: a test before the loop, the body, the test again at the foot with `bnez` back. A 978-instruction menu
   slide-in with five such loops: 7682 -> 2 (fast_judge, ido-7.1); a 1067-instruction HUD routine: its only
-  difference. `for (k = 0; D[k].text; k++)`, `goto` loops and `&D[k++]` are worse (9077, 7917). Now the decomp-repair
+  difference. A `goto` loop (9077) and `draw(&D[k++])` (7917) are worse. Now the decomp-repair
   rule `ido_while_step_tail_for_break` (RetroReversing/decomp-repair#4432).
 - IDO keeps some tests of an `&&` chain whose `if` body is empty: five terms keep three `beqz` tests (four keep two,
   three keep one). The target's three dead byte tests before a store were `if (a[0] && a[1] && a[2] && a[3] && m->f) {}`.
