@@ -329,7 +329,7 @@ def _continuations(segments, functions, symbols, assets, size):
         # names: past it, the addresses are its .bss, which takes no ROM bytes.
         after = bisect.bisect_right(asset_starts, lo)
         limit = min(hi, asset_starts[after] if after < len(asset_starts) else hi)
-        def named_at(base):
+        def named_at(base, lo=lo, limit=limit):
             named, reach = [], base+lo
             for a in addresses[bisect.bisect_left(addresses, base+lo):bisect.bisect_left(addresses, base+limit)]:
                 if any(v <= a < w for v, w in vram_ranges):
