@@ -9,7 +9,7 @@ date: 2026-12-22
 What the function (or case) looked like and the exact compiler and flags:
 
 libultra's EEPROM read-packet builder (35 instructions) in an N64 puzzle game whose default profile is `-O1 -mips1`. After
-99 attempts the saved best was 3906 under that default. The target fills a small record on the stack, clears four bytes of a
+50 attempts the saved best was 3906 under that default. The target fills a small record on the stack, clears four bytes of a
 global buffer and copies the record in behind them:
 
 ```
