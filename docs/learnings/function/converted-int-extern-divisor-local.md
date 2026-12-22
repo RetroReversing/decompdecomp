@@ -2,7 +2,7 @@
 title: an int extern divided by a wide literal held in a local (lwc1; cvt.s.w, then mtc1 $sN; cvt.s.w)
 kind: function
 compiler: gcc-2.7.2-kmc
-evidence: exact
+evidence: verified
 date: 2026-12-22
 ---
 
