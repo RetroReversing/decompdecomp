@@ -40,7 +40,7 @@ What to reuse:
 - `lui $t7, %hi(REG)` with the `sw` through `$t7` is a store to a literal address; a store to a plain symbol goes
   through `$at`. At `-O2` the two can be ten instructions apart.
 - m2c's `spXX = var_aN;` before a call is the compiler saving a register. The slot is that variable's home: here seven
-  locals (two of them kept in registers) filled the frame from 0x44 down to 0x2c in declaration order.
+  locals (some kept only in registers) filled the frame from 0x44 down to 0x2c in declaration order.
 
 Failed or misleading:
 
@@ -48,6 +48,6 @@ Failed or misleading:
   the float is loaded after the conversion and the temporaries after it all move.
 - A row pointer kept as a declared local costs 9 at the end: it takes a frame word, so its spill moves from 0x24 to 0x20,
   and its `addu` has the operands the other way round.
-- Eight earlier sessions tuned byte-pointer C under `-O1` and `-O3 -mips2` and stopped at 12497 and 6964.
+- Earlier sessions tuned byte-pointer C under `-O1` and `-O3 -mips2` and stopped at 12497 and 6964.
 
 This is one function. The steps' scores are measured, and the reasons given for them were not tested on others.
