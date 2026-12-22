@@ -2,7 +2,7 @@
 title: m2c's entry-tested goto walk with a stepped offset is a for loop holding a while (KMC GCC 2.7.2 -g)
 kind: function
 compiler: KMC GCC 2.7.2 -G0 -mips3 -mgp32 -mfp32 -O2 -g
-evidence: matched
+evidence: verified
 date: 2026-12-22
 ---
 
