@@ -38,7 +38,7 @@ What each shows at -O1:
 
 - `sll 24; sra 24; or` back into the same `$sN` is a `register s8` local; `andi 0xFFFF; or` is a `register u16`.
 - A call's result compared with a cast subscript written second is stored to the frame and loaded back; with the byte
-  first, or with a record member on either side, the branch reads `$v0` itself (865 -> 5 in one of the test states).
+  first, or read as a record member, the branch reads `$v0` itself (865 -> 5 in one of the test states).
 - `p + i * 0x14 + 0x34` adds the scaled index first; `(p + 0x34) + i * 0x14` or an element of a record array keeps the
   pointer first (5 -> 0).
 - Homes run down from the frame's top in declaration order, register locals included, each of its own width, so the
