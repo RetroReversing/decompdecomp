@@ -2,7 +2,7 @@
 title: A top-stepped guarded do/while is a for loop, and its call buffer is 8 bytes smaller (KMC GCC 2.7.2 -g)
 kind: function
 compiler: gcc-2.7.2-kmc
-evidence: exact
+evidence: verified
 date: 2026-12-22
 ---
 
