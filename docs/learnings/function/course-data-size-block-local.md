@@ -2,7 +2,7 @@
 title: A size plus a constant added to a base is a block-local sum in each arm (KMC GCC 2.7.2 -g)
 kind: function
 compiler: gcc-2.7.2-kmc
-evidence: matched
+evidence: verified
 date: 2026-12-22
 ---
 
