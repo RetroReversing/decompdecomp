@@ -44,14 +44,14 @@ draft; the existing `inferred_record_layout` then gives 0 from both.
 
 Failed experiments that would otherwise be repeated:
 
-- All nine elements in locals under `-O2`, about 700 orders and spellings of sums, roots and reciprocals: 3301 at best. uopt gives
+- Six or all nine elements in locals under `-O2`, several hundred orders and spellings of sums, roots and reciprocals: 3301 at best. uopt gives
   the locals registers, and `1.0` too.
 - Rows one and two in one array local: 1607. Their homes then match by hand-reversed subscripts only.
 - `register` locals under `-O1 -mips2`: 800, every row right but the register numbers. A dead end: `-O1` never hands out `$f2`
   for a `register` float in a leaf (`$f12`, `$f14`, `$f16`, `$f18` only), so a target that keeps values in `$f2` is `-O2`.
 - Dead address-of statements (`p = &x1;`) that keep the locals out of registers: 275, and unfaithful. That it came so close
   is the sign that the frame words are not variables.
-- The reciprocal in the row's own statement (`s1 = 1.0 / sqrtf(sum);`) in the member form: 3475.
+- In the member form, each reciprocal right after its own row's sum instead of after all three sums: 3475.
 
 What is controlled evidence and what is one function:
 
