@@ -30,7 +30,7 @@ Failed experiments that would otherwise be repeated (all 165 or worse under ido-
 
 - Struct copy spelled twelve ways, `Blk7` as `f32[7]`, `s32[8]`, `s16[14]`, `u8[28]`, a union, locals for the source or the
   destination pointer, index through a local, casts on the index (196 spellings), both arrays in one frame struct (755),
-  `part`/`slot` locals reassigned per role (all 243 assignments of five call arguments to three locals), parameter copies,
+  `part`/`slot` locals reassigned per role (every assignment of five call arguments to three locals), parameter copies,
   `register`, empty tests of every local at every statement, ido-5.3 `-O1`/`-O3`/`-g3`/`-mips1`, ido-7.1 and ido-7.1-ncc
   (225), 1,321 library children with `prove_chain --families all` (no child improves), 3,900 random statement insertions.
 - Unused declared locals take no frame word (only used ones do), so every probe with an extra used local changed the frame by 8
