@@ -16,7 +16,7 @@ copied back into `u16` locals after it; `u32 word = (u32)&base; u16 *entry = *sl
 reused for the first member pointer and `entry` for the second; `return h`. Judge: the app's `compiler_experiments`
 and `compile_and_diff`, 0.
 
-Failed: a `static inline` setter at -O2 (445-15), stores without reusing `word`/`entry` (430-590 at -O1), widening
+Failed: `static inline` setter spellings at -O2 (stopped at 15), stores without reusing `word`/`entry` (430-590 at -O1), widening
 skipped (625), no `return` (590). The matched sibling on the same project (one constant store) has the same `word`
 reuse (`resolve_entry_store_and_return`). Library rule: `thumb_resolve_store_pair_return_handle`.
 
