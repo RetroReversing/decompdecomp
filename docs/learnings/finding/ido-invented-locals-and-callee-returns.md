@@ -7,8 +7,8 @@ date: 2026-12-23
 ---
 
 What the function (or case) looked like and the exact compiler and flags:
-Eight functions of one N64 game (51 to 389 instructions), `-O2 -mips2 -G 0 -non_shared -Xcpluscomm -Wab,-r4300_mul`,
-five of them exact under ido-5.3 and three under ido-7.1. Each had every
+Nine functions of one N64 game (51 to 389 instructions), `-O2 -mips2 -G 0 -non_shared -Xcpluscomm -Wab,-r4300_mul`,
+six of them exact under ido-5.3 and three under ido-7.1. Each had every
 instruction right and only register, stack or order rows left, after hundreds of declaration orders and types. The
 causes below were read off `ido-5.3-listing/cc -c -O2 .. -Wo,-zdbug:5 -Wo,-l,order.L` (each live range's priority,
 forbidden registers and blocks; the `isvar M` rows are the frame homes, compiler temporaries included).
