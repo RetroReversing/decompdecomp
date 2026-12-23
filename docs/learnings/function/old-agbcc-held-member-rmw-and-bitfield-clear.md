@@ -2,7 +2,7 @@
 title: A held member pointer for a read-modify-write and a -5 byte clear as a bit-field (old_agbcc, GBA)
 kind: function
 compiler: old_agbcc -mthumb-interwork -O2
-evidence: measured
+evidence: observation
 date: 2026-12-23
 ---
 
