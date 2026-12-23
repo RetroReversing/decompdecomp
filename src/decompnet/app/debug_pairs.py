@@ -30,11 +30,16 @@ PACKAGE = ('reload_temp_inline', 'join_tail_arm_inline', 'debug_assembler_layout
 PER_FAMILY = 8
 MAX_PAIRS = 32
 _INSTRUCTION = re.compile(r'^[ \t]*(?:/\*.*?\*/[ \t]*)?([a-z][a-z0-9.]*)(?:[ \t]+([^\n#]*))?$', re.M)
+_FLOAT_REGISTER = re.compile(r'\$f\w+')
 
 
 def wants_g(asm) -> bool:
     """Whether the target shows what `-g` leaves behind: a `nop` in front of a floating multiply that does not follow one
-    (the assembler's after a line entry), or a stack release with the return's delay slot left empty after it."""
+    (the assembler's after a line entry), a stack release with the return's delay slot left empty after it, a store left
+    in front of a jump whose own slot is empty, or a `nop` after an `mtc1` whose register the next instruction doesn't read.
+
+    Counted over the matched KMC GCC functions of three N64 games (1,594 built with -g, 2,376 without): the `mtc1` mark is
+    in 346 of the first and 76 of the second, the store in 59 and 27. A mark is a reason to spend compiles, not a proof."""
     code = [(name, (args or '').replace(' ', '')) for name, args in _INSTRUCTION.findall(asm or '')
             if name not in ('glabel', 'endlabel', 'nonmatching', 'jlabel', 'dlabel', 'alabel')]
     for (first, a), (second, _), (third, _) in zip(code, code[1:], code[2:]):
@@ -42,7 +47,29 @@ def wants_g(asm) -> bool:
             return True
         if first == 'addiu' and a.startswith('$sp,$sp,') and second == 'jr' and third == 'nop':
             return True
+        if first in ('sb', 'sh', 'sw', 'swc1') and second in ('j', 'b') and third == 'nop':
+            return True
+    for (first, a), (second, _), (_, read) in zip(code, code[1:], code[2:]):
+        if first == 'mtc1' and second == 'nop' and ',' in a:
+            # (`$fv0f` is the other half of the double `$fv0`: a compare of the double reads both)
+            loaded = a.split(',')[1].rstrip('f')
+            if loaded not in {name.rstrip('f') for name in _FLOAT_REGISTER.findall(read)}:
+                return True
     return False
+
+
+def debug_profile(net, fn, own) -> dict | None:
+    """The function's own settings with `-g`, when its target shows a mark of it and the settings leave it out; None for
+    a compiler whose `-g` is not a debug-line switch. The repair chain's profile (profile_climb.explore_usual): three
+    functions of one N64 game were 776, 1380 and 2040 without -g and 776, 730 and 480 with it, then exact there in one to
+    four steps of the ordinary repairs, which only ever ran without it."""
+    flags = own['flags'].split() if isinstance(own['flags'], str) else list(own['flags'])
+    if not hasattr(net, 'debug_flag_variants') or any(re.fullmatch(r'-g[0-3]?', flag) for flag in flags):
+        return None
+    debug = [*flags, '-g']
+    if debug not in [list(item) for item in net.debug_flag_variants(own['toolchain'], flags)]:
+        return None
+    return {'toolchain': own['toolchain'], 'flags': debug} if wants_g(dict(fn).get('asm')) else None
 
 
 def _near_g(net, proj, fn, own):

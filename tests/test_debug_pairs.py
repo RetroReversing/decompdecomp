@@ -55,6 +55,21 @@ def test_the_marks_of_g_in_the_target():
     assert debug_pairs.wants_g(PADDED) and debug_pairs.wants_g(UNFILLED)
     assert not debug_pairs.wants_g('mul.s $f0, $f2, $f4\nnop\nmul.s $f0, $f0, $f6\n')
     assert not debug_pairs.wants_g('jr $ra\n addiu $sp, $sp, 0x18\n')
+    # a store that would fit the empty slot of the jump after it, and a load delay nothing needs
+    assert debug_pairs.wants_g('sw $zero, 0x4($a0)\nj .L80001000\n nop\n')
+    assert not debug_pairs.wants_g('j .L80001000\n sw $zero, 0x4($a0)\n')
+    assert debug_pairs.wants_g('ori $at, $at, 0x6666\nmtc1 $at, $fa0\nnop\nlwc1 $fv0, 0x4($a0)\n')
+    assert not debug_pairs.wants_g('mtc1 $at, $fv0\nnop\nc.lt.s $fv0, $fa0\n')
+    assert not debug_pairs.wants_g('mtc1 $a0, $fv1f\nnop\nc.eq.d $fv1, $fv0\n')  # (the double's other half)
+
+
+def test_the_debug_profile_is_the_functions_own_with_g():
+    net = SimpleNamespace(debug_flag_variants=VARIANTS)
+    fn = function(asm=PADDED)
+    assert debug_pairs.debug_profile(net, fn, OWN) == {'toolchain': 'gcc-example', 'flags': ['-O2', '-g']}
+    assert debug_pairs.debug_profile(net, function(), OWN) is None  # no mark
+    assert debug_pairs.debug_profile(net, fn, {**OWN, 'flags': ['-O2', '-g']}) is None
+    assert debug_pairs.debug_profile(net, fn, {'toolchain': 'ido-7.1', 'flags': ['-O2']}) is None  # its -g is a level
 
 
 def test_library_children_are_judged_under_g(library):
