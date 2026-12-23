@@ -137,12 +137,10 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   group is a pointer the body only reads through, never writing its pointee or handing its value on, as adding `const`
   to it needs), `never_read_after` (`{"never_read_after": "g"}`: the local the group names is not read after the site
   before it is assigned again, so its assignment can go; a site in a loop or before a `goto` or label is refused),
-  `is_parameter` (`{"is_parameter": "g"}`: the named group is a parameter of the function, so a rewrite may store
-  into it without writing a global),
   `group_compares` (`{"group_compares": {"group": "k", "op": ">=", "than": "n"}}`, or `">"`: both groups captured
   integer literals and `k` is at least, or above, `n`, as when a `while (j != k)` left at `j >= n` is a `for` skipping
   `k` only then), `group_lacks` (`{"group_lacks": {"group": "body", "word": "continue"}}`: the captured text never says
-  the word) and `asm_matches`. (Library releases before `group_differs`, `never_written_through`, `never_read_after`, `is_parameter`, `group_compares` or `group_lacks` refuse a rule that
+  the word) and `asm_matches`. (Library releases before `group_differs`, `never_written_through`, `never_read_after`, `group_compares` or `group_lacks` refuse a rule that
   has them.)
 - `{"declared_as": {"group": "v", "type": "f32 \\[3\\]"}}` takes a site only when the name the group captured is declared
   with that type, in the function (its parameters too) or else in the file before it. `type` is a regular expression for
