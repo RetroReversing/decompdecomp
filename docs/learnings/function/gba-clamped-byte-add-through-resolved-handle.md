@@ -2,7 +2,7 @@
 title: gba clamped byte add through resolved handle
 kind: function
 compiler: old_agbcc -mthumb-interwork -O2
-evidence: tested
+evidence: verified
 date: 2026-12-23
 ---
 
