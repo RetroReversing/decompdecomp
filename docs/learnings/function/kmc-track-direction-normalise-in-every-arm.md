@@ -25,7 +25,8 @@ if (c) { ..; rotate(a, K, rec->right); NORMALISE(rec->right); } else { ..; NORMA
 jump2 merges them after the second scheduler has run. The join is then below the last `swc1`, so the scheduler never
 had the stores and the index in one block.
 
-**From the m2c draft**, cumulative: halfword reads typed `f32` 15228; typed records and point tables 14748; the NaN
+**From the m2c draft**, cumulative: halfword reads m2c had typed `f32` 17504, the externs'
+byte offsets as bytes 15228; typed records and point tables 14748; the NaN
 retry folded 12201; the last call made in each leaf 10371; the third component read in each arm 7505; the call behind
 the `goto` written once 5166; the cross products whole in one `f32[3]` 2607; one-use locals in place 1821; the
 normalise in both arms 1561; each vector's stores together 240; one length local for every normalise 0. m2c had
@@ -41,5 +42,5 @@ Failed experiments, from 180:
 - The position copied through a record pointer 1285, as a record assignment 2580, each difference beside its copy 1635.
 - The fence round the statements after the normalise: 385. The racer number as `s32`: 707.
 
-Controlled: each rule was run on the source just before its step and its child had the score above. The compiler's
-reason is one function's evidence.
+Controlled: the four rules, each run on the source just before its step, gave the scores 17504, 5166, 1561 and 240, and
+`float_temp_merge` the last 0. The other steps were edits by hand. The compiler's reason is one function's evidence.
