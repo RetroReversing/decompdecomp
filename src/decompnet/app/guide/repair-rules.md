@@ -178,6 +178,13 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   mentions is taken (`rules/inserted_volatile_read_lhu.json` in the library inserts a discarded volatile read of such a
   global). (Library releases before this refuse a rule that has either.) `{asm:name:f32}` writes a captured word as the
   float it is (`0x41800000` as `16.0f`), and the site is left alone when the word is an infinity or not a number.
+- Arithmetic on captured numbers. A name is a group's text read as an integer (`16`, `-16`, `0x40`), `hex(name)` reads
+  bare hexadecimal digits (the address in `D_800D5348`); `+ - * / %`, parentheses, comparisons and `&&`. A division that
+  does not come out even never holds. `{"number_holds": "k0 - j0 == s / 2 && end > k0"}` is a guard over the site's
+  groups and what its earlier `asm_matches` captured. `"holds": "hex(sym) == hex(base) + off"` beside `asm_matches`
+  takes the first match of the target that makes it true, over the pattern's groups and the site's. `{=2 * n / s}` in
+  `replace` writes the value (`{=n:x}` as `0x...`); a site where one has no value is left alone. (Library releases before
+  these refuse a rule that has a guard of theirs, and write a `{=...}` as it stands.)
 - A body site with `"row_table": {"table": "t", "row": "k", "element": "c"}` (`element` optional: the type of a cast
   the read goes through) is one read of a flat table at `row * K`: the table's `extern T NAME[];` becomes `NAME[][K]`,
   only when every mention of the table is such a read at one stride and the shared header does not name it
