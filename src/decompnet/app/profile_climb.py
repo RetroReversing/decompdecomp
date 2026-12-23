@@ -200,7 +200,7 @@ def explore_usual(search, agent, proj, fn, source, own_score, *, check) -> bool:
     the first the whole budget went on one step (passthrough_argument, 55); from the second that same repair was
     exact on the fourth compile.
 
-    A target with a mark of `-g` (debug_pairs.debug_profile) gets a chain under the function's own settings with -g first,
+    A target with a mark of `-g` (debug_pairs.wants_g) gets a chain under the function's own settings with -g first,
     however far off the C is, unless it scores worse there: -g alone can change nothing (776 with and without it on one
     N64 function) and be what three ordinary repairs need to be exact."""
     from ..project import compiler_for
@@ -214,7 +214,8 @@ def explore_usual(search, agent, proj, fn, source, own_score, *, check) -> bool:
         own = compiler_for(cfg, fn['vram'], fn)
         if own.get('cmd'):
             return False
-        debug = debug_pairs.debug_profile(search.net, fn, own)
+        flags = debug_pairs.debug_flags(search.net, own) if debug_pairs.wants_g(dict(fn).get('asm')) else None
+        debug = {'toolchain': own['toolchain'], 'flags': flags} if flags else None
         profiles = [debug] if debug else []
         if own_score <= NEAR_MAX:
             profiles += [p for p in usual_profiles(search.net, proj, cfg, fn, own) if p != debug]

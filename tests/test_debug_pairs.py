@@ -63,15 +63,6 @@ def test_the_marks_of_g_in_the_target():
     assert not debug_pairs.wants_g('mtc1 $a0, $fv1f\nnop\nc.eq.d $fv1, $fv0\n')  # (the double's other half)
 
 
-def test_the_debug_profile_is_the_functions_own_with_g():
-    net = SimpleNamespace(debug_flag_variants=VARIANTS)
-    fn = function(asm=PADDED)
-    assert debug_pairs.debug_profile(net, fn, OWN) == {'toolchain': 'gcc-example', 'flags': ['-O2', '-g']}
-    assert debug_pairs.debug_profile(net, function(), OWN) is None  # no mark
-    assert debug_pairs.debug_profile(net, fn, {**OWN, 'flags': ['-O2', '-g']}) is None
-    assert debug_pairs.debug_profile(net, fn, {'toolchain': 'ido-7.1', 'flags': ['-O2']}) is None  # its -g is a level
-
-
 def test_library_children_are_judged_under_g(library):
     library[debug_pairs.VOID_RULE] = ['void f(void) {}']
     library['debug_nop_line_layout'] = ['layout one', 'layout two']
@@ -155,3 +146,17 @@ def test_the_compound_operand_split_is_paired_with_g(library):
     net = SimpleNamespace(debug_flag_variants=VARIANTS)
     pairs = debug_pairs.probes(net, {'arch': 'mips'}, function(best_source='short f(void) {}', asm=PADDED), OWN, '')
     assert (['-O2', '-g'], 'split') in pairs
+
+
+def test_a_nop_after_mtc1_is_a_mark_of_g():
+    assert debug_pairs.wants_g('lui $at, 0x3F80\nmtc1 $at, $f0\nnop\nswc1 $f0, 0($a0)\n')
+    assert debug_pairs.wants_g('mtc1 $zero, $f0\n nop\n')
+
+
+def test_the_preflight_judges_a_far_c_with_g_when_the_target_shows_it(library):
+    """A score of 2000 was never `promising`, so -g waited behind every optimisation level."""
+    for asm, first in ((UNFILLED, True), ('', False)):
+        net, proj, fn, calls, _ = stub([], lambda source: False)
+        fn.update(best_score=2000, asm=asm)
+        preflight.run(net, proj, fn, max_profiles=2)
+        assert (['-O2', '-g'] in [flags for flags, _ in calls]) is first
