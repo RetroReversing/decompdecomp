@@ -48,7 +48,8 @@ Failed experiments that would otherwise be repeated:
 
 - A constant local of any width (`s32`, `s16`, `u16`, `s8`, `u8`) with every parameter width, with and without a `do { } while (0)`: 2220 at best.
 - `-funroll-loops` on a counted loop of the four calls: it unrolls by two, and unrolls the function's other loop as well (13787).
-- A loop that runs once around the calls (`for (j = 0; j < 1; j++)`, `while (j)`): loop.c hoists `table + 0x54` whole, or the loop stays.
+- A loop that runs once around the calls: `for (j = 0; j < 1; j++)` stays a loop and loop.c hoists `table + 0x54` whole (8052);
+  `j = 1; while (j) { ..; j = 0; }` dissolves in cse1 and keeps the table's address, but neither the copies nor the shared 4 (3655).
 - `c ? 4 : 4` in the call: folded by the front end. `k = 4;` first and then the choice: 1776.
 - Three real arms (`switch` with two cases and a default, or an `else if` on another value): the jumps survive to the output (4400 and up).
 - A bare `do { } while (0);` before `if (b) { k = 4; } else { k = 4; }`: 82. The chain on one value needs no such fence.
