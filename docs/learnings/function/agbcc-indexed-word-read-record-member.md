@@ -2,7 +2,7 @@
 title: An indexed word read inside a structure is the record's member array (agbcc)
 kind: function
 compiler: old_agbcc -mthumb-interwork -O2
-evidence: exact match
+evidence: verified
 date: 2026-12-23
 ---
 
