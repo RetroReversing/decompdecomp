@@ -2,7 +2,7 @@
 title: A GBA tile map palette stamp: symbol table, named index and subscript loop (old_agbcc)
 kind: function
 compiler: old_agbcc -mthumb-interwork -O2
-evidence: match
+evidence: verified
 date: 2026-12-23
 ---
 
