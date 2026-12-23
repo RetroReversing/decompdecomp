@@ -2,7 +2,7 @@
 title: kmc gcc converted ints packed into a colour go back into the dead parameters
 kind: finding
 compiler: gcc-2.7.2-kmc -O2 -g
-evidence: match
+evidence: verified
 date: 2026-12-23
 ---
 
