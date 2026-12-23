@@ -2,7 +2,7 @@
 title: a call written in each arm of a string pick gives the target's literal order and register
 kind: function
 compiler: gcc-2.7.2-kmc
-evidence: exact
+evidence: verified
 date: 2026-12-23
 ---
 
