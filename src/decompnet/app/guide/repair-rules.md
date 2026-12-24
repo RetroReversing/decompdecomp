@@ -172,6 +172,13 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   record the local or global `p` is or points at declares `m` with that type. It is false when the record's definition is
   in neither the file nor its header. (Library releases before `nearest`, `member_offset` or `member_declared_as` refuse a
   rule that has them.)
+  A bit-field reads `u8 : 1 at 0x28 bit 5 mask 0x20`: its unit's type, its width, then the byte that holds it, its lowest
+  bit there and all its bits, counted from the low end as on every little-endian target (not for a big-endian one). The part
+  from ` at` is missing when the members before it can't be placed or compilers differ about it, so a rule that needs only
+  the width ends in `(?: at .*)?`. `"type": "u8 : 1 at (?P<byte>\\w+) bit \\d mask (?P<mask>\\w+)"` lends `{type_of:byte}` and
+  `{type_of:mask}`, and a computed literal takes them too: `{=-1 - mask:x}` is the mask that clears the field
+  (`rules/thumb_bit_field_set_value_first.json`). In a site on `helpers` the base is the helper's own parameter or local.
+  (Library releases before this never match a bit-field.)
 - `{"derives_from": {"group": "class", "base": "(?P<base>\\w+)"}}` is a C++ class or struct the file declares with a base: `base` must
   match the first base's name, and `{type_of:base}` writes it (`rules/derived_pointer_copy_from_base_local.json`). (Library
   releases before this refuse a rule that has it.)
