@@ -14,6 +14,7 @@ from __future__ import annotations
 import bisect
 from collections import defaultdict
 
+from ....arch.arm import arm_b_dest, thumb_bl_dest
 from ..sdk_library import identify
 
 ROM, ROM_END = 0x08000000, 0x0E000000
@@ -138,8 +139,8 @@ class Placement:
             return "address", "the project has no function of this name"
         if f.get("why"):
             return "refused", f["why"]
-        if f.get("library"):
-            return "library", f"{f['library']}: library code with no C"
+        if known := identify(f["code"]) if f["code"] else None:
+            return "library", f"{known['name']}, library code with no C"
         return ("asm", "it is in assembly") if f["status"] == "asm" else ("open", "it isn't matched yet")
 
     # ---- data ----
@@ -250,6 +251,19 @@ class Placement:
                     out.append(int.from_bytes(self.image[at:at + 4], "little"))
         return out
 
+    def reached_from(self, f: dict) -> list[str]:
+        """The functions a function with no C calls, or holds the address of, by its instructions."""
+        code, out = f["code"], set()
+        for i in range(0, len(code) - 3, 2 if f["thumb"] else 4):
+            at = (thumb_bl_dest if f["thumb"] else arm_b_dest)(code, i, f["vram"] + i)
+            if at is not None and at != f["vram"] and at in self.at:
+                out.add(self.at[at]["name"])
+            if (f["vram"] + i) % 4 == 0:
+                word = int.from_bytes(code[i:i + 4], "little")
+                if (g := self.at.get(word & ~1)) and word & 1 == int(g["thumb"]) and g is not f:
+                    out.add(g["name"])
+        return sorted(out)
+
     def needed(self, roots: list[str]) -> set[str]:
         """The files `roots` (functions) can reach by name, through calls, addresses taken and the tables they read. Records what
         they lack in `missing`."""
@@ -259,6 +273,9 @@ class Placement:
             if name not in self.home:
                 if not self.have(name):
                     self._miss(name, *self.why_missing(name), [user])
+                    if name in self.byname and name not in seen:  # what its C will need, as far as its code says
+                        seen.add(name)
+                        todo += [(n, name) for n in self.reached_from(self.byname[name])]
                 continue
             if name in seen:
                 continue

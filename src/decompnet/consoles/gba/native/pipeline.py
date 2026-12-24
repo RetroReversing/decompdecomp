@@ -142,6 +142,22 @@ def _each(items, work, step, phase: str, stop) -> dict:
     return out
 
 
+def entered(image: bytes) -> int | None:
+    """Where the cartridge's start-up code (ARM assembly, the header's branch leads to it) enters the game's C: the address it loads
+    last and jumps to."""
+    word = lambda at: int.from_bytes(image[at:at + 4], "little")  # noqa: E731
+    if word(0) >> 24 != 0xEA:
+        return None
+    at, loaded = ((word(0) & 0xFFFFFF) << 2) + 8, {}
+    for at in range(at, min(at + 0x200, len(image) - 3), 4):
+        op = word(at)
+        if op & 0xFFFF0000 == 0xE59F0000:  # ldr rN, [pc, #n]
+            loaded[op >> 12 & 15] = word(at + 8 + (op & 0xFFF))
+        elif op & 0xFFFFFFF0 == 0xE12FFF10 and ROM <= loaded.get(op & 15, 0) < ROM + len(image):  # bx rN
+            return loaded[op & 15]
+    return None
+
+
 def _environment(out: Path) -> dict:
     cache = Path(os.environ.get("DECOMPNET_ZIG_CACHE") or out / "zig-cache")
     return {**os.environ, "ZIG_GLOBAL_CACHE_DIR": str(cache), "ZIG_LOCAL_CACHE_DIR": str(cache)}
@@ -185,11 +201,13 @@ def check(project: Project, out: Path, *, log=print, stop=lambda: False, step=la
         raise BuildError(f"{OWN_C}/{broken[0]} doesn't compile: {failed[broken[0]]['why']}")
     place = Placement(facts, functions, project.address, project.next_after, project.image)
     starts = next((n for n in STARTS if n in place.byname or n in place.home), None)
+    if starts is None and (at := entered(project.image)) and (main := place.at.get(at & ~1)):
+        starts = main["name"]
     begins = place.byname.get(starts) if starts else None
     roots = [starts] if starts else []
     if begins and emulator.installed() is not None and (handler := first_handler(start_file(project, begins, Path(out), use), project)):
         roots.append(handler)
-    needed = place.needed(roots) if roots else set()
+    needed = place.needed(roots or sorted(place.home))  # (no start: all of the C there is)
     return {"files": files, "failed": failed, "own": sorted(own), "start": starts}, place, needed, use, env
 
 
@@ -217,16 +235,12 @@ def report(project: Project, found: dict, place: Placement, needed: set[str]) ->
                         for n, m in sorted(wanted.items(), key=lambda x: (-len(x[1]["users"]), x[0]))]}
     if not found["start"]:
         link["missing"].insert(0, {"name": STARTS[0], "kind": "address", "users": 0, "example": "",
-                                   "why": f"no function is named {', '.join(STARTS[:-1])} or {STARTS[-1]}, so where the game's C starts isn't known"})
+                                   "why": "where the game's C starts isn't known: name that function AgbMain or main"})
     return {"pc": pc, "link": link,
             "data": {"console": sum(v.startswith("inttoptr") for v in place.values.values()), "moved": len(place.moved), "own": len(place.free)}}
 
 
 # ---- the tables the hardware layer reads ----
-
-def _c_bytes(data: bytes) -> str:
-    return ",".join(map(str, data))
-
 
 def tables(place: Placement, linked: set[str], project: Project, start: str) -> str:
     """tables.c: the functions by address, the data the port moved, and what it supplies itself."""

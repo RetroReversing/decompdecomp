@@ -10,6 +10,7 @@ which C doesn't compile for 64-bit, and what is still missing, by kind (pipeline
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from pathlib import Path
 
@@ -22,7 +23,7 @@ RUNTIME_SUMMARY = "Graphics, sound, saves and controllers in a window of its own
 MODE_SUMMARY = ("Compiles your C for this computer's processor, with nothing emulating the console's. Everything the game's code reaches "
                 "needs C first.")
 
-__all__ = ["OWN_C", "STEPS", "BuildError", "Project", "build", "folder", "load", "play_command", "program", "refusal"]
+__all__ = ["OWN_C", "STEPS", "BuildError", "Project", "build", "folder", "load", "play_command", "program", "refusal", "save"]
 
 
 def folder(root: Path) -> Path:
@@ -49,5 +50,13 @@ def build(project: Project, out: Path, **how) -> dict:
     return result
 
 
+def save(out: Path, rom: Path) -> Path:
+    """This mode's own save, so no build can spoil another's; the first time, a copy of the ROM-only mode's (beside the ROM)."""
+    kept, old = Path(out) / "game.sav", Path(rom).with_suffix(".sav")
+    if not kept.exists() and old.is_file():
+        shutil.copyfile(old, kept)
+    return kept
+
+
 def play_command(out: Path, rom: Path) -> list[str]:
-    return [str(program(out, True)), str(rom), "--save", str(Path(rom).with_suffix(".sav"))]
+    return [str(program(out, True)), str(rom), "--save", str(save(out, rom))]

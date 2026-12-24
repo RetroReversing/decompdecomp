@@ -107,7 +107,7 @@ def play(net, slug: str, log=print) -> dict:
                 games.end(proc)
             raise
         games.adopt(slug, proc)
-    log(f"Playing. The game's save is {rom.with_suffix('.sav')}")
+    log(f"Playing. The game's save is {kit.save(folder, rom)}")
     return {"native": True, "message": "The game opened in its own window, running as a program of this computer. Closing it stops the game."}
 
 

@@ -25,7 +25,19 @@ import re
 
 from ....port.wasm import beir
 from ..matched import lower as shared
-from ..matched.lower import _ARITH, _CALL, _DEFINE, _GLOBAL, _KEPT_INTRINSICS, _LABEL, _REF, Refused, _arguments, _bare, parameter
+from ..matched.lower import (
+    _ARITH,
+    _CALL,
+    _DEFINE,
+    _GLOBAL,
+    _KEPT_INTRINSICS,
+    _LABEL,
+    _REF,
+    Refused,
+    _arguments,
+    _bare,
+    parameter,
+)
 
 SCALARS = {"i8": 1, "i16": 2, "i32": 4, "i64": 8, "float": 4, "double": 8, "ptr": 8}
 _NUMBER = {"float": "i32", "double": "i64"}

@@ -7,7 +7,6 @@ import time
 
 import pytest
 from starlette.testclient import TestClient
-from tests.test_gba_matched import DEMO, FRAMES, INPUT, change_c, demo_builder, make_project, quiet
 
 from decompnet import toolchains
 from decompnet.app import matched_play, native_port, window
@@ -18,6 +17,7 @@ from decompnet.consoles.gba.native.place import Placement, bios_call
 from decompnet.network import NetworkError
 from decompnet.port.readiness import readiness
 from decompnet.port.wasm import play as games
+from tests.test_gba_matched import DEMO, FRAMES, INPUT, change_c, demo_builder, make_project, quiet
 
 # ---- with no tool ----
 
@@ -46,6 +46,22 @@ def test_a_bios_stub_is_read_from_its_bytes():
     assert bios_call(bytes.fromhex("06df 081c 7047"), True) == [("swi", 6), ("result",)]
     assert bios_call(bytes.fromhex("0121 7047"), True) is None, "it calls nothing"
     assert bios_call(bytes.fromhex("05df 0168 7047"), True) is None
+
+
+def test_the_games_start_is_where_the_start_up_code_jumps():
+    word = lambda v: v.to_bytes(4, "little")  # noqa: E731
+    image = word(0xEA00002E) + bytes(0xBC) + word(0xE59F1008) + word(0xE1A0E00F) + word(0xE12FFF11) + word(0) + word(0x08000201) + bytes(0x200)
+    assert pipeline.entered(image) == 0x08000201
+    assert pipeline.entered(bytes(64)) is None
+
+
+def test_the_save_is_this_modes_own(tmp_path):
+    rom, out = tmp_path / "rom.gba", tmp_path / "build"
+    out.mkdir()
+    rom.with_suffix(".sav").write_bytes(b"first")
+    assert native.save(out, rom).read_bytes() == b"first"
+    rom.with_suffix(".sav").write_bytes(b"later")
+    assert native.save(out, rom).read_bytes() == b"first"
 
 
 def placed(data, functions=(), addresses=None, image=bytes(0x200)):
@@ -117,6 +133,7 @@ def test_the_mode_is_offered_once_nothing_is_missing(small, monkeypatch):
     report, runtime = direct(net)
     assert report["native_port"] and report["pc"] is None and not runtime["playable"]
     assert runtime["missing"] == ["Compiles for a PC (Compile for PC)"] and not runtime["exportable"]
+    assert not any("kit" in line for line in report["blockers"]), report["blockers"]
     seen = {}
 
     def stand_in(project, out, **how):

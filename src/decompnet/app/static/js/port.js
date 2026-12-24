@@ -98,6 +98,7 @@ function portRow(label, value) {
 function renderPortReadiness(report) {
   const code = report.code;
   $("portKit").textContent = report.kit ? `Kit: ${report.kit.name}. ${report.kit.summary}`
+    : report.native_port ? `${report.console} needs no port kit: its native port has a hardware layer of its own and reads the ROM's data as it plays.`
     : `${report.console} has no port kit yet; the counts below don't depend on one.`;
   const facts = $("portFacts");
   facts.replaceChildren(
@@ -127,7 +128,7 @@ function renderPortReadiness(report) {
   const link = report.link;
   if (link) {
     facts.append(portRow("Linked for a PC", `${link.undefined.toLocaleString()} symbols needed and defined nowhere`
-      + (link.provided ? `, ${link.provided} more the kit provides` : "")
+      + (link.provided ? `, ${link.provided} more ${report.native_port ? "the port supplies" : "the kit provides"}` : "")
       + (link.duplicates.length ? `, ${link.duplicates.length} defined twice` : "")
       + (link.zeroed ? `; ${link.zeroed.toLocaleString()} pieces of zeroed memory defined in port/src` : "")
       + (link.unread ? ` (${link.unread} functions don't compile yet, so what they need isn't known)` : "")));

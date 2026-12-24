@@ -441,6 +441,28 @@ const report={console:'Nintendo 64',recompiler:{name:'N64Recomp',about:'Looks fo
    const failing=button.onclick();assert.equal(button.disabled,true);assert.equal(button.textContent,'Switching…');await failing;
    assert.equal(button.disabled,false);assert.equal(button.textContent,"Use the ROM's code");assert.deepEqual([...t.c.toasts[0]],['No room.','err']);
    fail=false;await button.onclick();assert.equal(drawn,1);assert.equal(runs(functions[0]),"The ROM's code (switched)");assert.equal(runs(functions[1]),"The ROM's code");}
+  {const t=setup();t.c.S.tab='porting';  // a native port of the console's own (GBA): its steps, what is missing, Stop, and following a check again
+   const follow=deferred(),cancels=[];t.c.followJob=()=>follow.promise;t.c.updateWorkProgress=()=>{};
+   const link={functions:3,unread:0,zeroed:0,undefined:2,provided:1,groups:[],duplicates:[],missing:[{name:'mixer',kind:'library',why:'library code with no C',users:3,example:'main'},{name:'draw',kind:'open',why:"it isn't matched yet",users:1,example:'main'}]};
+   const gba={...report,console:'Game Boy Advance',kit:null,recomp_available:true,native_port:true,recompiler:{name:'gba-recomp',about:'',eta:'',plays:true},matched_build_available:true,link,
+     build_modes:[{id:'direct',name:'Direct 64-bit C port',summary:'',runtimes:[{id:'gba-native',name:'Native window',summary:'',built:true,missing:['Links for a PC'],playable:false,exportable:false}]}]};
+   t.c.reply=async(url,opts)=>{if(url==='/api/pc-compile')return {job:'c1'};if(url==='/api/job/cancel'){cancels.push(opts.body.id);return {};}return gba;};
+   await t.run('loadPortReadiness()');
+   const step=(name)=>t.c.portSteps(gba).find(s=>s.title===name);
+   assert.equal(step('Assets extracted'),undefined,'the ROM is read as it plays');assert.equal(step('Library code accounted for'),undefined);
+   assert.match(t.c.$('portKit').textContent,/needs no port kit/);assert.equal(t.c.$('portPlay').disabled,true);
+   assert.ok(step('Links for a PC').detail.includes(step('Links for a PC').drawer.label),'the count opens the list');
+   let rows=null;t.c.shown=(r)=>{rows=r;};t.run('openPortTable=(title,intro,rows)=>shown(rows)');step('Links for a PC').drawer.open();assert.equal(rows.length,2);
+   const running=t.run('compileForPc()');for(let i=0;i<6;i++)await Promise.resolve();
+   assert.equal(t.c.$('portCompile').disabled,true);assert.equal(t.c.$('portCompileStop').hidden,false);
+   await t.run('compileForPc()');assert.equal(t.calls.filter(u=>u==='/api/pc-compile').length,1,'one check at a time');
+   await t.run('stopCompileForPc()');assert.deepEqual(cancels,['c1']);
+   follow.resolve({});await running;assert.equal(t.c.$('portCompileStop').hidden,true);
+   gba.play={compile_job:{id:'c2'}};t.c.followed=[];t.c.followJob=async(id)=>{t.c.followed.push(id);gba.play=null;return {};};
+   await t.run('loadPortReadiness()');for(let i=0;i<9;i++)await Promise.resolve();
+   assert.deepEqual([...t.c.followed],['c2'],'a check still running is followed, not started again');
+   gba.link={...link,undefined:0,missing:[]};t.run('portBuild.mode="direct"');
+   assert.equal(t.c.recommendedPortAction(gba).button,gba.pc?'portPlay':'portCompile');assert.equal(step('Links for a PC').detail,'everything the game reaches is there');}
   {const t=setup();t.c.S.tab='porting';const follow=deferred(),cancels=[];t.c.followJob=()=>follow.promise;t.c.updateWorkProgress=()=>{};
    const sheetReport={...report,screenshot_sheet_available:true,
      screenshot_sheet:{at:42,tiles:6,cols:3,rows:2,width:984,height:504,settings:{count:6,interval:3,cols:3,input:'120:A'}}};

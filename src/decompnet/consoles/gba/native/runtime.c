@@ -55,6 +55,7 @@ static struct GBA *gba;
 static struct ARMCore *cpu;
 static struct ARMMemory bus;    /* mGBA's own memory functions */
 static color_t video[256 * HEIGHT];
+static char **arguments;
 static u32 frames, limit, handling, findings;
 static const char *inputs, *audio_path;
 static FILE *audio_file;
@@ -446,7 +447,10 @@ void port_swi(int number, u64 *r) {
     for (int i = 0; i < 4; i++) a[i] = to_bus((u32)r[i]);
     switch (number) {
     case 0x00:
-        printf("error the game restarted itself (SoftReset), which the port doesn't do yet (frame %u)\n", frames);
+#ifdef PORT_WINDOW
+        execv(arguments[0], arguments); /* its variables and the hardware start over, the save stays */
+#endif
+        printf("error the game restarted itself (SoftReset), which only the window does (frame %u)\n", frames);
         finish(3);
     case 0x02: case 0x03: halt(); return;
     case 0x04: interrupt_wait((u32)r[0], (u32)r[1]); return;
@@ -637,6 +641,7 @@ int main(int argc, char **argv) {
     const char *rom = NULL, *save = NULL;
     setvbuf(stdout, NULL, _IOLBF, 0);
     limit = 60;
+    arguments = argv;
     for (int i = 1; i < argc; i++) {
         char *end, *value = i + 1 < argc ? argv[i + 1] : NULL;
         if (strncmp(argv[i], "--", 2)) { rom = argv[i]; continue; }
