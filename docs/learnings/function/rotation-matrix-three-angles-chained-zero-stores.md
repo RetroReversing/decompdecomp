@@ -30,4 +30,7 @@ temporaries with the literal in scheduled order 2725. `extern const f32` and `vo
 
 What is controlled evidence and what is one function:
 
-One function. The chained-zero store form was compared under `-mfp32` and `-mfp64` only.
+Two functions. A second one (95 instructions, the same six calls) written in this form from the start was exact at
+the first compile (the app's judge, 2365 -> 0). The same source scored 318 under `-mfp64`: the frame was 0x48 for
+the target's 0x50 and odd float registers appeared. A target that saves and uses only even float registers is the
+sign to judge `-mfp32`. The chained-zero store form was compared under `-mfp32` and `-mfp64` only.
