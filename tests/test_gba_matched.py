@@ -640,3 +640,15 @@ def test_the_port_build_can_be_the_first_module_loaded():
     """It imports the consoles, and this console's build imports it back: whichever comes first has to load."""
     done = subprocess.run([sys.executable, "-c", "import decompnet.port.wasm.build"], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+def test_stop_ends_a_tool_that_is_already_running(tmp_path):
+    """Stop used to wait for the compiles already begun: minutes each for the ROM's translation on a busy computer."""
+    script = "import pathlib, sys, time; pathlib.Path('began').touch(); time.sleep(60)"
+    began = time.monotonic()
+    with pytest.raises(pipeline.BuildError, match="Stopped"):
+        pipeline._run([sys.executable, "-c", script], tmp_path, stop=(tmp_path / "began").exists)
+    assert time.monotonic() - began < 30
+    # and one that isn't stopped gives back what it printed, more than a pipe holds
+    done = pipeline._run([sys.executable, "-c", "print('x' * 300000); raise SystemExit(3)"], tmp_path, stop=lambda: False)
+    assert done.returncode == 3 and len(done.stdout.strip()) == 300000
