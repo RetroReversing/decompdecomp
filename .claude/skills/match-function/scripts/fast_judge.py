@@ -88,7 +88,8 @@ class Judge:
         self.replaced_flags = list(flags.split() if isinstance(flags, str) else flags) if flags is not None else None
         self.cmd = [find_decomp(decomp), "judge-worker"]
         self.env = dict(os.environ, DECOMP_HOME=home or os.environ.get("DECOMP_HOME") or os.path.expanduser(DEFAULT_HOME),
-                        DECOMP_WINDOW="0", DECOMP_TRAY="0")
+                        DECOMP_WINDOW="0", DECOMP_TRAY="0",
+                        DECOMP_JUDGE_SLUG=slug)  # names the worker's process after the project
         self.proc = None
         self.header, self.arch, self.asm = "", "mips", ""
         self.asm_names = {}  # the assembly's renamed symbols (repair_asm.apply)
