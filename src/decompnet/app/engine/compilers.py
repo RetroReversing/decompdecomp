@@ -45,12 +45,12 @@ def machine_draft(store, fn, source: str | None) -> bool:
 # Flag search (search_flags): the flags of each compiler family worth trying
 FLAG_FAMILIES = (("ido", "ido"), ("mwcps2", "mwcps2"), ("mwccpsp", "mwcps2"), ("ee-gcc", "ee"), ("gcc", "gcc"),
                  ("psp-gcc", "gcc"), ("pspsnc", "snc"), ("agbcc_arm", "agbcc_arm"), ("agbcc", "agbcc"), ("old_agbcc", "old_agbcc"),
-                 ("camelot-gcc", "camelot"))
+                 ("camelot-gcc", "camelot"), ("prodg-gba-", "agbcc-sn"))
 FLAG_LEVELS = {"gcc": ("-O1", "-O2", "-O3", "-Os"), "ee": ("-O1", "-O2", "-O3", "-Os"),
                "ido": ("-O1", "-O2", "-O3", "-g"), "mwcps2": ("-O1", "-O2", "-O3", "-O4"),
                "agbcc": ("-O1", "-O2", "-O3", "-Os"), "old_agbcc": ("-O1", "-O2", "-O3", "-Os"),
                "agbcc_arm": ("-O1", "-O2", "-O3", "-Os"),
-               "camelot": ("-O1", "-O2", "-O3", "-Os"),
+               "camelot": ("-O1", "-O2", "-O3", "-Os"), "agbcc-sn": ("-O1", "-O2", "-O3", "-Os"),
                "snc": ("-O0", "-O1", "-O2", "-O4")}  # SNC: -O3 builds as -O2 and -O5 as -O4; it has no -Os
 # (an entry with a space is one variant of several flags. A library function in an N64 game was built with GCC's
 # scheduling off: -fno-schedule-insns2 took its strcmp from 97.2% to 99.1%, and both passes off matched it once the
@@ -80,6 +80,10 @@ FLAG_EXTRAS = {"gcc": ("-fno-strength-reduce", "-fno-schedule-insns", "-fno-sche
                # ARM code: with or without the APCS frame, and its two instruction schedulers (which it does have)
                "agbcc_arm": ("-fomit-frame-pointer", "-fno-schedule-insns", "-fno-schedule-insns2",
                              "-fno-strength-reduce", "-fno-expensive-optimizations"),
+               # ProDG's GCC 2.95.2: no -fprologue-bugfix; the last two change only its ARM compiler's code
+               "agbcc-sn": ("-fno-strength-reduce", "-fno-expensive-optimizations",
+                            "-fno-cse-follow-jumps -fno-cse-skip-blocks", "-fno-cse-skip-blocks",
+                            "-fno-cse-follow-jumps", "-fomit-frame-pointer", "-fno-schedule-insns2"),
                "camelot": ("-fno-schedule-insns", "-fno-schedule-insns2", "-fno-strength-reduce",
                            "-fno-expensive-optimizations", "-fomit-frame-pointer")}
 SMALL_DATA_SIZES = (0, 8)
@@ -1176,7 +1180,7 @@ class CompilerMixin:
             for g in SMALL_DATA_SIZES:
                 if base[at] != str(g):
                     out.append(base[:at] + [str(g)] + base[at + 1:])
-        elif family in ("agbcc", "old_agbcc", "agbcc_arm"):  # whether the game's Thumb code can be called from ARM code changes every return
+        elif family in ("agbcc", "old_agbcc", "agbcc_arm", "agbcc-sn"):  # whether the game's Thumb code can be called from ARM code changes every return
             interwork = "-mthumb-interwork"
             out.append([f for f in base if f != interwork] if interwork in base else [interwork, *base])
         if toolchain == "agbcc-fe8j":  # its own switches, each on or off
