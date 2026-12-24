@@ -34,6 +34,7 @@ from pathlib import Path
 from .. import limits, permuter_claims
 from ..hostenv import NO_WINDOW
 from ..network import Network, NetworkError
+from ..read_cache import ReadPending
 from . import deep_memory, error_reports, lane_status, process_names
 
 log = logging.getLogger("decompdecomp")
@@ -275,6 +276,9 @@ def _native_judge(exe, net, slug, name):
         if deep_judge_plan.processor_of(net.console(proj), proj) == 'arm' and not _PROBED.get(str(exe) + '#arm'):
             return None  # an older gateway cannot read an ARM plan: the app's judge
         return deep_judge_plan.prepare(net, slug, name)
+    except ReadPending:
+        log.info('The native judge waits for metadata still being prepared for %s; the app judges its candidates.', name)
+        return None
     except Exception:  # noqa: BLE001 - the native judge is an optimisation: whatever stops its plan leaves the app's judge
         log.exception('The native judge could not be planned for %s; the app judges its candidates.', name)
         return None

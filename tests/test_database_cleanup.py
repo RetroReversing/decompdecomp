@@ -206,3 +206,25 @@ def test_automatic_cleanup_rechecks_the_rolling_age(data,monkeypatch):
     now+=timedelta(days=2)
     retention.tick(301)
     assert len(started)==1 and started[0]['foreground'] is False
+
+
+def test_a_cleanup_refused_because_the_app_began_to_quit_during_its_scan_is_no_error(data,monkeypatch):
+    """A crash report: the app began to quit while the retention check read the databases, after its own look at `closing`."""
+    import threading
+    net,_,_=data
+    class Jobs:
+        _lock=threading.RLock()
+        jobs={}
+        closing=False
+    retention=cleanup.Retention(net,Jobs())
+    cleanup.save(net,{'removed':False,'before':'2000-01-01','automatic':True})
+    monkeypatch.setattr(cleanup,'eligible',lambda *a,**k:[{'_sessions':SimpleNamespace(path='a'),'_store':SimpleNamespace(path='b')}])
+    def refuse(*args,**kwargs):
+        retention.jobs.closing=quitting
+        raise ValueError('decompdecomp is shutting down. Reopen the app before starting work.')
+    monkeypatch.setattr(cleanup,'start',refuse)
+    quitting=True
+    retention.tick(100)
+    assert retention.jobs.closing
+    retention.jobs.closing=quitting=False
+    with pytest.raises(ValueError):retention.tick(1000)  # any other refusal is still said

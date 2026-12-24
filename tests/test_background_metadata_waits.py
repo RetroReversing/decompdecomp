@@ -109,7 +109,101 @@ def test_partial_reuse_waits_for_a_donors_prints_or_leaves_it_for_later(monkeypa
     monkeypatch.setattr(native_reuse_judge, 'enabled', lambda: native)
     monkeypatch.setattr(native_reuse_judge, 'eligible_project', lambda net, proj: True)
     with caplog.at_level(logging.ERROR):
-        partial_reuse.run(SimpleNamespace(net=net, prints=prints), {'id': 1, 'slug': 'a'}, {'key': [3]}, {},
+        partial_reuse.run(SimpleNamespace(net=net, prints_of=prints), {'id': 1, 'slug': 'a'}, {'key': [3]}, {},
                           projects=[{'id': 2, 'slug': 'b'}])
     assert len(prints.calls) == min(misses + 1, read_cache.PATIENT_ATTEMPTS)
+    assert not caplog.records
+
+
+def test_every_read_of_a_patient_thread_waits_for_another_threads_build(monkeypatch):
+    """Crash reports: a helper's thread ended in its session's bookkeeping, and an import job failed, on whichever read
+    of shared metadata nobody had wrapped. A thread in patient() waits in all of them; others still fail fast."""
+    from decompnet.read_cache import ReadCache, patient
+    monkeypatch.setattr(read_cache, 'READ_WAIT_SECONDS', 0.05)
+    cache, building, done = ReadCache(), threading.Event(), threading.Event()
+    def build():
+        building.set()
+        done.wait(10)
+        return 'row'
+    owner = threading.Thread(target=cache.get, args=('key', 1, build))
+    owner.start()
+    try:
+        assert building.wait(10)
+        with pytest.raises(ReadPending):
+            cache.get('key', 1, build)
+        waits = []
+        monkeypatch.setattr(read_cache.time, 'sleep', lambda seconds: (waits.append(1), len(waits) == 3 and done.set()))
+        with patient():
+            assert cache.get('key', 1, build) == 'row'
+        assert len(waits) >= 3
+    finally:
+        done.set()
+        owner.join()
+    with patient(), pytest.raises(ReadPending):  # bounded, and a read inside patiently() asks once a round
+        read_cache.patiently(reads := pending_then({}, misses=99))
+    assert len(reads.calls) == read_cache.PATIENT_ATTEMPTS
+
+
+def test_a_job_waits_longer_and_stops_when_asked():
+    from decompnet.app.support import Jobs
+    jobs = Jobs()
+    def finish(jid):
+        for _ in range(500):
+            if jobs.jobs[jid]['state'] != 'running':
+                return jobs.jobs[jid]
+            threading.Event().wait(0.01)
+    slow = pending_then('prints', misses=read_cache.PATIENT_ATTEMPTS + 3)
+    assert finish(jobs.start('Synthetic', lambda log: read_cache.patiently(slow)))['result'] == 'prints'
+    started = threading.Event()
+    def never():
+        started.set()
+        jobs.cancel(next(reversed(jobs.jobs)))
+        raise ReadPending('Synthetic metadata is in flight')
+    assert finish(jobs.start('Synthetic', lambda log: read_cache.patiently(never)))['state'] == 'cancelled'
+
+
+def test_automatic_push_leaves_a_pending_project_for_the_next_round(caplog):
+    autosave = saves.Autosave.__new__(saves.Autosave)
+    stop = threading.Event()
+    autosave.stop = SimpleNamespace(is_set=stop.is_set, wait=lambda seconds: stop.set())
+    autosave.lock, autosave.git_work, autosave.sync_started = threading.Lock(), {}, {}
+    autosave._projects = lambda **kwargs: [{'slug': 'a'}, {'slug': 'b'}]
+    asked = []
+    def start(row):
+        asked.append(row['slug'])
+        raise ReadPending('Synthetic metadata is in flight')
+    autosave._start_git = start
+    with caplog.at_level(logging.ERROR):
+        autosave._push_loop()
+    assert asked == ['a', 'b'] and not caplog.records
+
+
+def test_the_stale_file_watch_survives_a_pending_project(caplog):
+    from decompnet.app.forkengine import ForkEngine
+    looked = []
+    def fork_slug(slug):
+        looked.append(slug)
+        raise ReadPending('Synthetic metadata is in flight')
+    engine = ForkEngine.__new__(ForkEngine)
+    engine.net = SimpleNamespace(store=SimpleNamespace(all=lambda *a: [{'slug': 'a'}, {'slug': 'b'}]), fork_slug=fork_slug)
+    with caplog.at_level(logging.ERROR):
+        engine.check_stale_projects()
+    assert looked == ['a', 'b'] and not caplog.records
+
+
+def test_a_native_plan_whose_metadata_is_pending_leaves_the_apps_judge(monkeypatch, caplog):
+    from decompnet.app import deep_judge_plan, native_draft_judge, rust_permuter
+    def pending(*args, **kwargs):
+        raise ReadPending('Synthetic metadata is in flight')
+    net = SimpleNamespace(fork_slug=lambda slug: None, is_rom=lambda proj: True, links={}, project_row=pending)
+    monkeypatch.delenv('DECOMP_RUST_JUDGE', raising=False)
+    monkeypatch.setattr(native_draft_judge, 'enabled', lambda: True)
+    monkeypatch.setattr(rust_permuter, 'program', lambda: 'gateway')
+    monkeypatch.setattr(rust_permuter, 'judge_server', lambda program: object())
+    monkeypatch.setattr(rust_permuter, '_supports', lambda exe: True)
+    monkeypatch.setitem(rust_permuter._PROBED, 'gateway#native', True)
+    monkeypatch.setattr(deep_judge_plan, 'prepare', pending)
+    with caplog.at_level(logging.ERROR):
+        assert native_draft_judge._prepare_server_and_plan(net, {'slug': 'game'}, {'name': 'f'}) is None
+        assert rust_permuter._native_judge('gateway', net, 'game', 'f') is None
     assert not caplog.records

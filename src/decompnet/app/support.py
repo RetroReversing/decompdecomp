@@ -228,9 +228,11 @@ class Jobs:
                     check_cancel()
                     from ..compiler import background_thread
                     if not interactive.is_set():background_thread()
+                    from ..read_cache import JOB_ATTEMPTS, patient
                     from . import maintenance
                     from .purpose_work import owner
-                    with maintenance.foreground(interactive), owner(job.get('activity_project'), lambda:self.cancel(jid), check_cancel):
+                    with (maintenance.foreground(interactive), patient(attempts=JOB_ATTEMPTS, check_cancel=check_cancel),
+                          owner(job.get('activity_project'), lambda:self.cancel(jid), check_cancel)):
                         result = fn(log)
                 finally:
                     if cleanup is not None:

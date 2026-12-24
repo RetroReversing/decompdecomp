@@ -184,3 +184,36 @@ def test_a_closed_terminal_is_not_a_crash_report():
     writer = "/v/site-packages/textual/drivers/_writer_thread.py"
     assert logged(errno.EIO, writer) is None
     assert logged(errno.EBADF, writer) and logged(errno.EIO, "/v/decompnet/app/x.py")
+
+
+def test_a_name_missing_after_the_code_on_disk_changed_is_no_crash_report(tmp_path, caplog):
+    """Six reports: a pull or an update under the running app, whose later imports were the new version's and met the
+    old one's modules ("cannot import name address_name"). The app needs its restart; no version has that fault."""
+    sent, disk = [], ["old"]
+    reporter = error_reports.Reporter(tmp_path, url="u", send=lambda url, data: sent.append(data), on_disk=lambda: disk[0])
+    reporter.choose(True)
+    _logged(reporter, AttributeError("'Twins' object has no attribute 'a'"))
+    assert len(sent) == 1  # nothing changed: a real fault
+    disk[0] = "new"
+    _logged(reporter, ImportError("cannot import name 'b' from 'decomprepair.symbols'"))
+    try:
+        raise RuntimeError("tool failed") from ImportError("cannot import name 'c' from 'decomprepair.symbols'")
+    except RuntimeError as error:
+        _logged(reporter, error)
+    assert len(sent) == 1 and "restart decompdecomp" in caplog.text
+    _logged(reporter, ZeroDivisionError("division by zero"))  # not what a mix of versions makes
+    assert [r["type"] for r in sent] == ["AttributeError", "ZeroDivisionError"]
+
+
+def test_the_code_on_disk_is_named_by_its_commit_and_its_installed_files(monkeypatch):
+    from importlib import metadata
+
+    from decompnet.app import code_watch
+    before = error_reports.code_on_disk()
+    assert before == error_reports.code_on_disk()
+    monkeypatch.setattr(metadata.PathDistribution, "read_text", lambda self, name: "another build")
+    rebuilt = error_reports.code_on_disk()
+    assert rebuilt != before
+    monkeypatch.setattr(code_watch, "commit", lambda root: "moved")
+    monkeypatch.setattr("decompnet.app.edition.DEV", True)
+    assert error_reports.code_on_disk() not in (before, rebuilt)

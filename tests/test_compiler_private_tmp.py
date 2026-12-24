@@ -84,3 +84,24 @@ def test_scratch_parent_falls_back_to_the_home_then_the_system(tmp_path, monkeyp
     assert compiler.scratch_parent() == (tmp_path / '.decomp' / 'compiler-tmp').resolve()
     monkeypatch.delenv('DECOMP_HOME')
     assert compiler.scratch_parent() is None
+
+
+def test_a_scratch_folder_that_is_gone_is_said_in_words(tmp_path, monkeypatch):
+    """Crash reports: the compiler RAM disk was ejected, and every compile ended with "Permission denied"."""
+    import errno
+
+    import pytest
+
+    from decompnet.toolchains import ToolchainError
+    monkeypatch.setenv('DECOMP_COMPILER_TMPDIR', str(tmp_path / 'ram' / 'compiler'))
+    def refuse(code):
+        def mkdir(self, *args, **kwargs):
+            raise OSError(code, 'refused', str(self))
+        monkeypatch.setattr(compiler.Path, 'mkdir', mkdir)
+    refuse(errno.EACCES)
+    with pytest.raises(ToolchainError, match="scratch folder .*restart decompdecomp"):
+        compiler.scratch_parent()
+    refuse(errno.ENOSPC)
+    with pytest.raises(OSError) as full:  # a full disk keeps its own message (app/storage_errors.py)
+        compiler.scratch_parent()
+    assert full.value.errno == errno.ENOSPC

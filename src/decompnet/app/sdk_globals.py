@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..network import NetworkError
+from ..read_cache import patiently
 from ..rom.symbols import address_name
 
 log = logging.getLogger(__name__)
@@ -134,7 +135,8 @@ def _votes_from_reloc_table(net, proj, catalog: Catalog, reloc_table: dict, vali
         return []
     from .sdk_identity import naming_prints
 
-    prints = naming_prints(net, proj)
+    # (a reimport and startup run this: wait out another task's build of the fingerprints, an error report)
+    prints = patiently(lambda: naming_prints(net, proj), what='the twin fingerprints')
     if not prints:
         return []
     store = net.project_store(proj["id"])

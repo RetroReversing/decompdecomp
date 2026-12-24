@@ -398,6 +398,8 @@ def routes(net, manager, settings, jobs=None, *, cached=False) -> dict:
         if (entry := prepared.get(str(agent))) and entry.get("automatic"):
             continuing[str(agent)] = {"next": entry, "ttl": net.claim_ttl, "escalate": ESCALATE_AFTER,
                                       "pending": claim_ahead.PENDING_TOKEN}
+    # Helpers come and go while this runs: a live set or dict is copied (in one step) before it is walked, as a walk of
+    # one that changes raises (a crash report: "Set changed size during iteration").
     return {
         "at": time.time(),
         "catalog": str(net.store.path),
@@ -405,10 +407,10 @@ def routes(net, manager, settings, jobs=None, *, cached=False) -> dict:
         "pairings": pairings,
         "manual": manual,
         "projects": {slug: project for slug, project in parts["projects"].items() if slug in set(helpers.values())},
-        "app_only": sorted({agent for agent, _slug in getattr(net, "_pending_tool_handshakes", set())}
+        "app_only": sorted({agent for agent, _slug in list(getattr(net, "_pending_tool_handshakes", ()))}
                            | set(getattr(net, "_asset_investigators", {}))
                            | set(getattr(net, "_boundary_investigators", {})) | set(spent)),
-        "tasks": {str(agent): task for agent, task in getattr(net, "_agent_tool_tasks", {}).items()},
+        "tasks": {str(agent): task for agent, task in list(getattr(net, "_agent_tool_tasks", {}).items())},
         "busy": sorted(busy),
         "hidden": {agent: hidden for agent, hidden in parts["hidden"].items() if agent in helpers},
         # Each compiler's optimisation levels, for get_function's neighbours' level line (gateway/src/native/summary.rs).

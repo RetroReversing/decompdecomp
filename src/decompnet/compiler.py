@@ -7,6 +7,7 @@ every match is produced here, on the coordinator, with the project's pinned tool
 from __future__ import annotations
 
 import contextvars
+import errno
 import functools
 import hashlib
 import importlib
@@ -462,7 +463,17 @@ def scratch_parent() -> Path | None:
     if not parent:
         return None
     parent = Path(parent).expanduser().resolve()
-    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as error:
+        if error.errno in (errno.ENOSPC, getattr(errno, 'EDQUOT', errno.ENOSPC)):
+            raise  # (a full disk has its own message: app/storage_errors.py)
+        # An ejected RAM disk or drive: every compile failed with a bare "Permission denied" (macOS's answer to a new
+        # folder in /Volumes), in twenty places at once (crash reports). It is never replaced by another drive.
+        from .toolchains import ToolchainError
+        raise ToolchainError(
+            f"The compiler's scratch folder {parent} can't be used ({error.strerror or error}). If it was on a RAM disk "
+            "or a drive that was ejected, reconnect the drive, or restart decompdecomp to make a new one.") from error
     return parent
 
 
