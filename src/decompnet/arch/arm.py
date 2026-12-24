@@ -288,8 +288,12 @@ def _defined(sym) -> bool:
 
 def link(obj: bytes, name: str, target: ArmTarget, symbols, read) -> LinkResult:
     """Link a compiled ARM/Thumb function at the target's address and compare it with the ROM, byte for byte."""
-    from ..elfobj import FunctionObj, Reloc, _function_symbols
+    from ..elfobj import FunctionObj, Reloc, _function_symbols, unmangle
+    from ..rom.symbols import AUTO_NAME
 
+    # C++ names: the game's, as rom.match does. agbcp writes `int f(int)` as f__Fi, so until this no function it built
+    # was ever found in its object, except an `extern "C"` one.
+    obj = unmangle(obj, lambda n: n == name or n in symbols.by_name or bool(AUTO_NAME.match(n)))
     elf = ELFFile(BytesIO(obj))
     found = _function_symbols(elf).get(name)
     if found is None:

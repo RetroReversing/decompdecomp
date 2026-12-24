@@ -348,6 +348,8 @@ def prepare(net, slug, name, profile=None):
     reason = _unnative_invocation(mode, invocation)
     if reason:
         return _declined(reason)
+    if processor == 'arm' and invocation.source_extension != 'c':
+        return _declined("the gateway's ARM link reads C names only")  # (deep_arm.rs doesn't turn C++ names back)
     ctx = net._context(proj['id'], fn['unit'])
     header = ctx['header']
     if header.startswith(compiler.DONOR_UNIT_HEADER):
