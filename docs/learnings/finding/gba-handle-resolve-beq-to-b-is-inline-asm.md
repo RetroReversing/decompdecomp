@@ -72,3 +72,20 @@ What is controlled evidence and what is one function:
 The pass order and the three rules are from the source. The asm form was compared on one function in full and on a
 second of the same game (its resolve matched; two saved registers were still swapped). That the original was written
 this way is an inference. A compiler that differs from this reconstruction of agbcc would also explain it.
+
+Third attempt: a "static inline helper makes it" claim does not hold:
+
+- The claim: a `static inline` resolve (`h = *slot; do { base = *anchor; } while (0);`, a never-true
+  `(u16)(u32)h & 0x10000` test, `if (h) h = *h + base; return h;`) gives the repeated test and the lone `b`. It gives
+  the repeated test and a `b`, but the inner `beq` lands on the helper's return copy (`adds rN, rM`) one instruction
+  before that `b`. A `beq` and a `b` in the right places are not the shape: read where the `beq` goes.
+- Measured with the judge (old_agbcc -O2), saved best then helper: twelve open functions at 10 went to 230 or worse
+  (240, 465, 980; one, already using a helper with a second inner test, went to 20 with the claim's exact body). About
+  6,300 spellings of the helper (return type, fence, copies, argument form, caller form) on the smallest one gave no
+  `beq` onto a `b`.
+- "Only the handle copy before the re-test is missing" does not follow either: with that copy present and no return
+  copy, `follow_jumps` sends the `beq` to the join (the score-10 row).
+- What the same work did give, for a handle resolve stuck in the hundreds with the helper: write it in place in the
+  `if` arm with the result variable itself (`other = (Actor *)a->partner; do { base = *bank; } while (0);` dead test,
+  then `*(u16 *)other` + base into `other`). Two functions went 230 -> 10 and 460 -> 105; in the second,
+  `fence_solver.py` then fixed the registers (20: two of these branch targets).
