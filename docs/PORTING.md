@@ -1291,9 +1291,20 @@ A short experiment decided for (b):
   function that has no C, to take an interrupt, at a frame's end), so each runs on a small stack of its own.
 - A first library of 31 functions played the homemade game's first 600 frames to the interpreted ROM's picture.
 
-What it costs: the hardware is as exact as gba-core is. It charges ROM code about half the time a console with the default wait
-states takes (a loop that never waits for the screen ran 364 rounds in 300 frames, 172 in mGBA), and it starts at line 0
-with the screen on, where the BIOS leaves a console near the vertical blank with it off.
+What it costs: the hardware is as exact as gba-core is. Its processor takes a fixed time for each instruction, the one a
+game gets after setting the cartridge's wait states as retail games do (`WAITCNT` 0x4317), and it has no model of that
+register, so nothing here can set it. It also starts at line 0 with the screen on, where the BIOS leaves a console near the
+vertical blank with it off. Measured against mGBA with homemade loops that never wait for the screen (rounds in 400 frames,
+gba-core over mGBA):
+
+| Loop | wait states as at power on | `WAITCNT` 0x4317 |
+|---|---|---|
+| counting frames by the scanline | 1.91 times as many | 1.14 times |
+| the same with loads from the ROM and multiplications | 1.97 times as many | 1.32 times |
+
+A game that waits for the screen each frame, as the homemade `demo-gba-play` does, is not affected while it finishes in
+time: its pictures and memory match mGBA's (the registers a game can't read aside). A game that is late on the console
+can be on time here.
 
 ### How a function gets there
 
@@ -1339,13 +1350,29 @@ from the next Play: the way to find the one that misbehaves.
 On a real 4 MiB game, all 342 matched functions were built (three of them only since assigned-to casts are read), and
 the picture at frames 300 to 1800 was the ROM-only run's, pixel for pixel.
 
+**The ROM's code translated** (the runtime "gba-recomp, the ROM translated"; `rom_code.py`). The ROM's code under the C is
+interpreted by default. This runtime puts gba-recomp's translation of it there instead, recompiling first when there is
+none (its blocks and the C's go into one library, `matched-translated`; where a function has C, the translation waits under
+it for when the function is switched off or another is loaded at its address). The translation jumps straight from one
+block to another, which would pass the C by, so every jump to a function's start is changed to go back to the machine.
+On a real 4 MiB game, headless: 1,130 frames a second with the ROM interpreted under the C, 1,730 translated; pictures
+and RAM as with the ROM interpreted, and the same sound with some stretches about 2 ms earlier or later. The library
+holds code made from the ROM, so it is only ever in the project's build folder, never in an export, and building it takes
+about a minute more.
+
+**What still runs from the ROM.** Every function of the game without C, and every one switched off, is counted each time
+the ROM's code reaches it (the interpreter is asked one instruction at a time from there, which costs a few percent at
+most). The Porting tab says how many functions the last game ran that way, and the count's list says which and how often;
+none means every function it ran came from your C. Code that is in no function of the split isn't counted, and with the
+ROM's code translated a fragment the translation reaches by its own means can be missed (3 of 92 on one game).
+
 Known limits:
 - Time: a C function takes about the original's cycles (its instructions' cost shared over the C's blocks): on the homemade
   demos most functions were within 20%, and a tight byte loop took 2.3 times as long. A game whose result depends on
   exact timing can differ.
 - The C keeps no saved registers on the stack, so the stack's bytes differ; and a function that reads its caller's registers doesn't work.
 - `float` and `double` use this computer's arithmetic, not the game's own soft-float functions (both are IEEE).
-- The ROM's own code is interpreted here, not translated.
+- The ROM's own code is interpreted unless you choose the translated runtime above.
 
 ### GBA: export and options
 
@@ -1488,7 +1515,8 @@ On an Apple Silicon Mac (macOS 27):
   linked at 0x142000000. In 60 starts macOS moved it by at most 80 MB, so the low half of an address in it is never a console address, and is enough to find the whole
   one again. The program checks this at each start.
 - **Data with pointers in it** is bigger here. Data without any stays at its console address, in the console's memory or the ROM. Data with pointers becomes a variable
-  of the program, filled at start from where the console has it, each pointer made this computer's. A field's place comes from the C's own types, with agbcc's rules: structs rounded to four bytes, eight-byte numbers aligned to four.
+  of the program, filled at start from where the console has it, each pointer made this computer's. Its `sizeof` is this computer's too, so a checksum over its raw bytes
+  gives another number than on the console (the demo's `g_sum`). A field's place comes from the C's own types, with agbcc's rules: structs rounded to four bytes, eight-byte numbers aligned to four.
 - **Function pointers** are the console's addresses (bit 0 set for Thumb), as the C compares and stores them. A call through one looks the function up. Code the game copies to RAM is known by its bytes.
 - **Register side effects and DMA**: every register access goes to the hardware model at once, so a DMA starts when its control register is written. Its source and destination may be the program's own memory, the stack included.
 - **Interrupts and waiting with no processor**: each basic block says how many cycles the original spends in it (the matched build's counts). When the hardware's next event is

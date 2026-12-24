@@ -40,6 +40,15 @@ typedef struct {
 } RtApi;
 typedef uint32_t (*Block)(const RtApi *, void *);
 typedef struct { uint32_t key; Block fn; } RcgBlock;
+#ifdef DECOMP_ROM_BLOCKS
+/* The ROM's own code translated by gba-recomp (rom_code.py): derived from the user's ROM, so only ever in their own build */
+extern const RcgBlock rom_blocks[];
+extern const uint64_t rom_block_count;
+#else
+#define DECOMP_ROM_BLOCKS 0
+static const RcgBlock rom_blocks[1];
+static const uint64_t rom_block_count = 0;
+#endif
 
 #ifdef _WIN32
 #define EXPORT __declspec(dllexport)
@@ -54,6 +63,15 @@ static const Function functions[] = {
 #include "functions.inc"
 };
 #define COUNT ((int)(sizeof functions / sizeof *functions))
+/* every other function of the game (and the matched ones too, for when they're switched off): counted as the ROM's code
+   runs it, to say what a game still needs from the ROM. RAM ones are told apart by their code, as above */
+typedef struct { uint32_t key, length; uint64_t hash; const char *name; } Rest;
+static const Rest rest[] = {
+#include "rest.inc"
+    {0, 0, 0, 0}
+};
+#define REST ((int)(sizeof rest / sizeof *rest) - 1)
+static uint64_t ran[REST + 1];
 static uint64_t counts[COUNT];
 static uint8_t off[COUNT];
 
@@ -185,6 +203,17 @@ static uint32_t recorded;
 
 static uint32_t slot_of(uint32_t address) { return (address >> 1) * 2654435761u >> 16; }
 
+/* The addresses counted: the functions of `rest` there, and the translated block standing there, if any. */
+typedef struct { uint32_t key; int first; Block block; } Spot;
+static Spot spots[SLOTS];
+static int next_rest[REST + 1];
+
+static Spot *spot(uint32_t key) {
+    uint32_t s = slot_of(key & ~1u);
+    while (spots[s].key && spots[s].key != key) s = (s + 1) & (SLOTS - 1);
+    return &spots[s];
+}
+
 /* The function whose C runs at this address now; -1: the ROM's own code does. */
 static int function_at(uint32_t key) {
     for (uint32_t s = slot_of(key & ~1u); slots[s]; s = (s + 1) & (SLOTS - 1)) {
@@ -270,15 +299,6 @@ wasm_rt_memory_t *w2c_env_memory(struct w2c_env *env) { (void)env; return &memor
 
 /* ---- what the machine runs ---- */
 
-static const char *counts_file;
-
-static void write_counts(void) {
-    FILE *out = counts_file && *counts_file ? fopen(counts_file, "w") : NULL;
-    if (!out) return;
-    for (int i = 0; i < COUNT; i++) fprintf(out, "%08x %llu %s\n", functions[i].key, (unsigned long long)counts[i], functions[i].name);
-    fclose(out);
-}
-
 static void fiber_main(void) {
     for (;;) {
         Fiber *self = current;
@@ -300,18 +320,53 @@ static uint32_t enter(Fiber *f) {
     return next_key;
 }
 
+static const char *counts_file;
+
+static void write_counts(void) {
+    FILE *out = counts_file && *counts_file ? fopen(counts_file, "w") : NULL;
+    if (!out) return;
+    for (int i = 0; i < COUNT; i++) fprintf(out, "%08x %llu %s\n", functions[i].key, (unsigned long long)counts[i], functions[i].name);
+    fclose(out);
+    char path[4096];
+    if (snprintf(path, sizeof path, "%s.rom", counts_file) >= (int)sizeof path || !(out = fopen(path, "w"))) return;
+    for (int i = 0; i < REST; i++) if (ran[i]) fprintf(out, "%08x %llu %s\n", rest[i].key, (unsigned long long)ran[i], rest[i].name);
+    fclose(out);
+}
+
+/* Stop ends the game at once, so the counts are written as it plays */
+static void write_counts_soon(void) {
+    static time_t written;
+    static uint32_t calls;
+    if (counts_file && !(calls++ & 1023) && time(NULL) - written >= 5) written = time(NULL), write_counts();
+}
+
+/* The ROM's code at an address this library looks at: its translation, or one instruction of it. */
+static uint32_t rom_code(const RtApi *a, void *m) {
+    api = a, machine = m, cpu = m;
+    uint32_t key = PC | (CPSR & THUMB ? 1 : 0);
+    const Spot *at = spot(key);
+    if (at->key == key)
+        for (int i = at->first; i; i = next_rest[i - 1]) {
+            const Rest *f = &rest[i - 1];
+            if (f->length && !api->guard(machine, key & ~1u, f->length, f->hash)) continue;
+            ran[i - 1]++;
+            write_counts_soon();
+            break;
+        }
+    return at->key == key && at->block ? at->block(a, m) : api->interp_one(machine);
+}
+
 static uint32_t run_function(const RtApi *a, void *m) {
     api = a, machine = m, cpu = m;
     int function = function_at(PC | (CPSR & THUMB ? 1 : 0));
-    if (function < 0) return api->interp_one(machine); /* other code is loaded there now */
+    if (function < 0) return rom_code(a, m); /* other code is loaded there now */
     Fiber *f = NULL, *oldest = &fibers[0];
     for (int i = 0; i < FIBERS; i++) {
         if (fibers[i].state == FREE) { f = &fibers[i]; break; }
         if (fibers[i].since < oldest->since) oldest = &fibers[i];
     }
     if (!f) f = oldest; /* a function the game left for good (a restart, a longjmp) keeps its fiber waiting: the oldest goes */
-    static time_t written;
-    if (counts_file && !(started & 1023) && time(NULL) - written >= 5) written = time(NULL), write_counts(); /* Stop ends the game at once */
+    write_counts_soon();
     make_stack(f);
     f->state = RUNNING, f->function = function, f->since = ++started;
     return enter(f);
@@ -324,8 +379,15 @@ static uint32_t resume(const RtApi *a, void *m) {
     return enter(f);
 }
 
-EXPORT RcgBlock rcg_blocks[COUNT + 2 * FIBERS + 1];
+EXPORT RcgBlock rcg_blocks[COUNT + 2 * FIBERS + DECOMP_ROM_BLOCKS + REST + 1];
 EXPORT uint64_t rcg_block_count;
+
+/* whether a function at this address runs from C */
+static int covered(uint32_t key) {
+    for (uint32_t s = slot_of(key & ~1u); slots[s]; s = (s + 1) & (SLOTS - 1))
+        if (functions[slots[s] - 1].key == key && !off[slots[s] - 1]) return 1;
+    return 0;
+}
 
 __attribute__((constructor)) static void load(void) {
     const char *names = getenv("DECOMP_GBA_ORIGINAL"), *record = getenv("DECOMP_GBA_RECORD"), *only = getenv("DECOMP_GBA_ONLY");
@@ -354,6 +416,25 @@ __attribute__((constructor)) static void load(void) {
         used++;
         for (int j = 0; j < i; j++) listed |= !off[j] && functions[j].key == functions[i].key;
         if (!listed) rcg_blocks[rcg_block_count++] = (RcgBlock){functions[i].key, run_function};
+    }
+    /* Without a counts file (an export) nothing is counted, and nothing stands where there is no C to stand */
+    for (int i = REST - 1; counts_file && *counts_file && i >= 0; i--) {
+        Spot *at = spot(rest[i].key);
+        at->key = rest[i].key;
+        next_rest[i] = at->first;
+        at->first = i + 1;
+    }
+    /* The translated blocks stand in everywhere C doesn't: where a function runs from C, or is counted, its block waits
+       at its spot */
+    for (uint64_t b = 0; b < rom_block_count; b++) {
+        uint32_t key = rom_blocks[b].key;
+        Spot *at = spot(key);
+        if (at->key == key || covered(key)) at->key = key, at->block = rom_blocks[b].fn;
+        else rcg_blocks[rcg_block_count++] = rom_blocks[b];
+    }
+    for (int i = 0; counts_file && *counts_file && i < REST; i++) {
+        const Spot *at = spot(rest[i].key);
+        if (at->first == i + 1 && !covered(rest[i].key)) rcg_blocks[rcg_block_count++] = (RcgBlock){rest[i].key, rom_code};
     }
     for (uint32_t i = 0; i < 2 * FIBERS; i++) rcg_blocks[rcg_block_count++] = (RcgBlock){RESUME + 4 * (i / 2) + (i & 1), resume};
     memory.size = 1ull << 32;

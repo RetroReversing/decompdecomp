@@ -8,6 +8,7 @@ runtime.c. The ROM is read when the game plays, and is in no file built here.
 - `build` makes the library in the project's build/gba-matched folder and says which functions run from C, and why
   each of the others doesn't.
 - `offer_library`, `play_command` and `environment` open the game in gba-recomp's window with it.
+- rom_code.py puts gba-recomp's translation of the ROM under the C, in the user's own build only.
 - headless.py runs it with no window, for checks: memory, pictures, sound and calls, with the C and without.
 - export.py makes the Mac app and the folder that play it without decompdecomp, with options.py's choices.
 """
@@ -34,6 +35,12 @@ MODE_NAME = "Your matched C, the ROM for the rest"
 MODE_SUMMARY = ("Compiles your matched functions for this computer and plays the game with them. The ROM's own code runs "
                 "for every function without C, and for any you switch off.")
 RUNTIME_SUMMARY = "Graphics, sound, saves and controllers in gba-recomp's window. No BIOS file needed."
+# the same with the ROM's code translated instead of interpreted (rom_code.py). Play only: it is made from the ROM
+TRANSLATED_RUNTIME = "gba-matched-translated"
+TRANSLATED_NAME = "gba-recomp, the ROM translated"
+TRANSLATED_SUMMARY = ("Faster: the ROM's code for functions without C is translated to compiled code instead of interpreted. "
+                      "The first time takes a few minutes more. Play here only: the result holds code made from your ROM, "
+                      "so it isn't exported.")
 READY = "decompdecomp: "  # runtime.c's line when the library is loaded, before the count
 
 __all__ = ["BuildError", "STEPS", "TOOLS", "abi", "build", "export", "folder", "library", "load", "lower", "options"]
@@ -43,8 +50,9 @@ def folder(root: Path) -> Path:
     return Path(root) / "build" / "gba-matched"
 
 
-def library(out: Path) -> Path:
-    return Path(out) / f"matched.{ {'darwin': 'dylib', 'win32': 'dll'}.get(sys.platform, 'so')}"
+def library(out: Path, translated: bool = False) -> Path:
+    """The last build's library; `translated`: the one with the ROM's translation under the C (never exported)."""
+    return Path(out) / f"matched{'-translated' if translated else ''}.{ {'darwin': 'dylib', 'win32': 'dll'}.get(sys.platform, 'so')}"
 
 
 def load(root: Path) -> dict | None:
@@ -56,7 +64,8 @@ def load(root: Path) -> dict | None:
 
 
 def build(functions: list[dict], total: int, address, thumb, image: bytes, out: Path, log=print, stop=lambda: False,
-          step=lambda phase, done=None, total=None: None, *, target: Path | None = None, universal: bool = False) -> dict:
+          step=lambda phase, done=None, total=None: None, *, target: Path | None = None, universal: bool = False,
+          translated: Path | None = None, every: list[dict] = ()) -> dict:
     """Build the library from the matched functions (each {name, vram, size, thumb, code, c}, or {..., "why"} when its C is
     already known not to do) of a game with `total` functions; returns, and writes to matched.json, its summary. `target`:
     the library's file, else `library(out)`; `universal`: for both kinds of Mac (the export's)."""
@@ -64,12 +73,12 @@ def build(functions: list[dict], total: int, address, thumb, image: bytes, out: 
     out.mkdir(parents=True, exist_ok=True)
     (out / "matched.json").unlink(missing_ok=True)  # an interrupted build leaves no summary
     usable = [f for f in functions if "why" not in f]
-    made = _build(usable, address, thumb, image, out, target or library(out), log=log, stop=stop, step=step,
-                  universal=universal)
+    made = _build(usable, address, thumb, image, out, target or library(out, translated is not None), log=log, stop=stop, step=step,
+                  universal=universal, translated=translated, every=every)
     why = {**{f["name"]: f["why"] for f in functions if "why" in f}, **made["why"]}
     (out / "calls.json").write_text(json.dumps(disagreements(usable, made["results"]), indent=1, sort_keys=True), encoding="utf-8")
     at = {f["name"]: f["vram"] for f in functions}
-    summary = {"at": time.time(), "functions": total, "matched": len(functions),
+    summary = {"at": time.time(), "functions": total, "matched": len(functions), "translated": translated is not None,
                "built": [{"name": n, "vram": at[n]} for n in made["built"]],
                "refused": [{"name": n, "vram": at[n], "why": w} for n, w in sorted(why.items())]}
     pending = out / "matched.json.pending"
@@ -89,6 +98,15 @@ def calls(out: Path) -> dict[int, int]:
         return out_counts
     except (OSError, ValueError):
         return {}
+
+
+def interpreted(out: Path) -> dict[str, int] | None:
+    """{function's name: how often the last game ran it as the ROM's own code}; None before a game has run."""
+    try:
+        lines = (Path(out) / "counts.txt.rom").read_text(encoding="utf-8").splitlines()
+        return {name: int(count) for _, count, name in (line.split(" ", 2) for line in lines)}
+    except (OSError, ValueError):
+        return None
 
 
 def environment(out: Path, original=()) -> dict[str, str]:
@@ -122,11 +140,11 @@ def play_rom(rom: Path, out: Path) -> Path:
     return link
 
 
-def offer_library(rom: Path, out: Path, log=print) -> None:
+def offer_library(rom: Path, out: Path, log=print, translated: bool = False) -> None:
     """Put the library where gba-recomp's Play looks for one, a link (a copy on Windows, where links need rights)."""
     cache = recomp.cache_folder()
     cache.mkdir(parents=True, exist_ok=True)
-    built = library(out).resolve()
+    built = library(out, translated).resolve()
     place = cache / f"{hashlib.sha256(Path(rom).read_bytes()).hexdigest()}-e{built.suffix}"
     if place.exists() and not place.is_symlink() and not place.with_name(place.name + ".decompdecomp").exists():
         raise BuildError(f"gba-recomp already has a translation of its own at {place}, which it would play instead of "

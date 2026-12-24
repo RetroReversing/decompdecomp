@@ -3262,7 +3262,7 @@ functions as C. What's left:
 - **Porting.** gba-recomp recompiles and plays the ROM (docs/PORTING.md, "GBA: gba-recomp"), and the project's matched C
   plays inside its machine, function by function (docs/PORTING.md, "GBA: your matched C"; `consoles/gba/matched`). Not yet for
   the matched build: Windows and Linux; playthrough scripts through its windowless player (today they run in mGBA);
-  the ROM's part translated instead of interpreted; C++ (GCC 2.95's C++ ABI isn't clang's); small structs returned by value
+  C++ (GCC 2.95's C++ ABI isn't clang's); small structs returned by value
   by a compiler other than agbcc's family; soft-float functions kept as the game's own. The
   functions gba-recomp's analysis or run reaches that the split lacks are offered, as N64Recomp's discoveries are
   (`consoles/gba/discover.py`); not offered yet: ones that never return, ARM ones reached only through a pointer, and

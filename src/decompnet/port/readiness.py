@@ -467,7 +467,9 @@ def matched_mode(kit, report: dict) -> list[dict]:
     ready = report["code"]["c"] > 0
     return [{"id": kit.MODE, "name": kit.MODE_NAME, "summary": kit.MODE_SUMMARY, "runtimes": [
         {"id": kit.RUNTIME, "name": kit.NAME, "summary": kit.RUNTIME_SUMMARY, "built": True,
-         "missing": [] if ready else ["a matched function"], "playable": ready, "exportable": ready}]}]
+         "missing": [] if ready else ["a matched function"], "playable": ready, "exportable": ready},
+        {"id": kit.TRANSLATED_RUNTIME, "name": kit.TRANSLATED_NAME, "summary": kit.TRANSLATED_SUMMARY, "built": True,
+         "missing": [] if ready else ["a matched function"], "playable": ready, "exportable": False}]}]
 
 
 def native_mode(kit, report: dict) -> list[dict]:
