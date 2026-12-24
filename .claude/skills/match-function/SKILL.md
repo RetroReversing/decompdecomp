@@ -328,6 +328,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
 - **IDO, a store's address built `lui $v0; addiu $v0` (uopt's `$v0`/`$v1`) in an `-O1` function, each value stored
   twice:** the function is `-O2` and the stores are chained, `G2 = G1 = arg0;` (each alone worse; one trial: 90 -> 0;
   decomp-repair `same_value_store_chain`, docs/learnings/function/ido-o2-chained-store-setter.md).
+- **IDO `-O2`, a variadic reader (`if (mask & K) *va_arg(ap, T *) = field;` arms, m2c's `cur = &arg2;`) whose last arm rounds `$v0` above its
+  test and ends in a dead `addiu $v0, $v0, 4`:** the function is `void` and every arm is alike, in `va_arg`'s comma form; under `s32` as1 can't
+  lift the rounding and no spelling of the arm closes it (120 -> 0; decomp-repair `ido_vararg_out_pointer_reader`, `valueless_return_void`,
+  docs/learnings/function/ido-o2-variadic-out-pointer-reader.md).
 - **IDO `-O2`, a display-list builder that returns its cursor, order rows around each `jal` (the target steps the cursor in the delay
   slot):** each packet is one macro on ONE source line, `Gfx *g = gfx++; g->w0 = A; g->w1 = f(x);`, on the parameter itself, and a
   list pointer steps in the `for` header after the counter (`count--, s++`). The same statements on separate lines gave 360, on one
