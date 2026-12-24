@@ -731,7 +731,7 @@ def test_a_gba_project_takes_prodg_and_its_arm_functions_get_the_arm_compiler(tm
     functions = [SimpleNamespace(vram=0x08000100 + i * 16, size=16, thumb=t) for i, t in enumerate((True, False, False))]
     assert gba.initial_compiler_ranges(functions, {"toolchain": "prodg-gba-1.02"}) == []  # (not set up)
     _add("prodg-gba", make_prodg(tmp_path / "AGB"))
-    thumb, arm = (c.id for c in gba.compilers if c.id.startswith("prodg-gba-"))
+    thumb, arm = (c.id for c in gba.compilers if c.id.startswith("prodg-gba-1.02"))
     # (reported unsupported, the project's page said it couldn't run here and comparisons left it out)
     assert toolchains.get(thumb).supported and toolchains.installed(thumb)
     flags = gba.default_flags(thumb, 0)
@@ -802,3 +802,34 @@ def test_prodg_builds_c_plus_plus_and_its_own_headers(real_prodg, tmp_path):
         cxx = compile_source(cfg, "class A { public: int v; int m(int); };", "int A::m(int q) { return v + q; }")
         assert cxx.ok, cxx.log
         assert not compile_source(cfg, "", "int f(void) { return }").ok
+
+
+def test_the_prodg_pack_builds_what_a_copy_of_it_does_and_gives_arm_functions_their_compiler(tmp_path, monkeypatch):
+    """The pinned pack and the kit run the same compilers by one command: a copy of the pack, set up as the user's
+    own, builds the same code in C and in C++."""
+    from types import SimpleNamespace
+
+    from decompnet.compiler import compile_source
+    from decompnet.project import compiler_config
+
+    pack, gba = "prodg-gba-2.95.2", consoles.get("gba")
+    thumb, arm = toolchains.get(pack), toolchains.get(f"{pack}-arm")
+    assert not thumb.proprietary and thumb.parts == arm.parts and arm.runtime_from == pack
+    assert "cc1thm.exe" in thumb.cmd[2] and "cc1arm.exe" in arm.cmd[2] and thumb.cplusplus and arm.cplusplus
+    ranges = gba.initial_compiler_ranges([SimpleNamespace(vram=0x100, size=8, thumb=False)], {"toolchain": pack})
+    assert [r["toolchain"] for r in ranges] == [f"{pack}-arm"]
+    if any(toolchains.installed(t) is None for t in (pack, "arm-gnu", "wibo")):
+        pytest.skip("needs the ProDG for GBA pack, the Arm GNU toolchain and wibo")
+    real, scratch = toolchains.root(), tmp_path / "toolchains"
+    scratch.mkdir()
+    for tool in (pack, "arm-gnu", "wibo"):
+        (scratch / tool).symlink_to(real / tool)
+    monkeypatch.setenv("DECOMPNET_TOOLCHAINS", str(scratch))
+    _add("prodg-gba", scratch / pack)
+    assert "verified" in kits.get("prodg-gba").verify(kits.folder("prodg-gba"))
+    for suffix in ("", "-arm"):
+        for header, body in (("", PRODG_C), ("class A { public: int v; int m(int); };", "int A::m(int q) { return v + q; }")):
+            built = [compile_source(compiler_config(tmp_path, {"compiler": {"toolchain": t + suffix, "flags": thumb.flags}}),
+                                    header, body) for t in (pack, "prodg-gba-1.02")]
+            assert all(r.ok for r in built), [r.log for r in built]
+            assert _code(built[0].obj) == _code(built[1].obj)

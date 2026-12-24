@@ -1536,6 +1536,27 @@ subdir = "camelot-gcc-1197a543c49b70d6a9935498b233c2adb1f242d5"
 build = "camelot-gcc"
 platforms = ["macos-arm64", "linux-x86_64"]
 
+["prodg-gba-2.95.2"]
+compiler_source = "gcc-2.95.2-source"
+name = "ProDG GCC 2.95.2"
+kind = "compiler"
+platform = "Game Boy Advance"
+arch = "arm"
+license = "GPL-2.0"
+source = "SN Systems' ProDG for Game Boy Advance 1.10 (August 2001), its GNU compilers and headers only"
+description = "SN Systems' GCC 2.95.2 for Game Boy Advance, from ProDG: C and C++, Thumb and (prodg-gba-2.95.2-arm) ARM code. Windows programs, run through wibo."
+binary_name = "bin/cc1thm.exe"
+flags = ["-mthumb-interwork", "-O2"]
+requires = ["arm-gnu", "wibo"]
+cplusplus = true
+own_copy = false  # a user's own ProDG is a kit of its own (kits/prodggba.py), which has this pack's command too
+# (cmd: toolchains._registry_data, from kits/prodggba.py)
+[["prodg-gba-2.95.2".parts]]
+url = "https://github.com/RetroReversing/decompdecomp/releases/download/compilers/prodg-gba-1.10.tar.gz"
+sha256 = "ecf3f6fce812712754ce8ac3b21988887005c29dfd494e6c0c034fb09d6fa135"
+subdir = "prodg-gba-1.10"
+platforms = ["linux-x86_64", "macos-arm64"]  # (arm-gnu, which it needs, has no Intel Mac build)
+
 [agbcp]
 name = "agbcp (GBA C++ with STLport 4.1)"
 kind = "compiler"
