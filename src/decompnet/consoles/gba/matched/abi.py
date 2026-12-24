@@ -10,8 +10,8 @@ from __future__ import annotations
 import re
 
 # the compilers whose sources' rule for this is known (agbcc and what it is built from); another one's is not guessed
-THUMB_COMPILERS = frozenset(("agbcc", "old_agbcc", "agbcc-fe8j", "gcc-arm-000512"))
-ARM_COMPILERS = frozenset(("agbcc_arm",))
+THUMB_COMPILERS = frozenset(("agbcc", "old_agbcc", "agbcc-2003", "agbcc-fe8j", "gcc-arm-000512"))
+ARM_COMPILERS = frozenset(("agbcc_arm", "agbcc_arm_patched"))
 _HEAD = re.compile(r"^\s*(\d+) \| (\S.*)$")
 _MEMBER = re.compile(r"^\s*(\d+(?::\d+-\d+)?) \| ((?:  )+)(.*?)\s*$")
 

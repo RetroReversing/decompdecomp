@@ -1319,8 +1319,8 @@ What the C needs that the two compilers disagree about is taken from agbcc, neve
   ROM's code, DMA and interrupt handlers see the same one. A function whose C no longer matches shows nothing.
 - **A struct or union of at most a word** returned by value comes back in r0 or through a pointer as agbcc's source
   says (`abi.py`): in r0 when no member after a struct's first is anything but a bit-field, or when every member of a
-  union would itself come back in r0. Known for agbcc, old_agbcc, agbcc_arm and gcc-arm-000512 only; another
-  compiler's (Camelot's, ProDG's) isn't assumed.
+  union would itself come back in r0. Known for agbcc and the builds of it (old_agbcc, agbcc_arm, the patched ones,
+  gcc-arm-000512); another compiler's (Camelot's, ProDG's) isn't assumed.
 - **8-byte fields** are aligned to 4, as agbcc does (`-fpack-struct=4`), unless a struct of the function's also has
   bit-fields, which clang would then pack differently.
 - **A cast that is assigned to** (`*((u16 *)p)++ = v`), which compilers of the time took and clang refuses, is the
