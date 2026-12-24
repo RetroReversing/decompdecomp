@@ -6,11 +6,17 @@ import json
 from pathlib import Path
 
 from ..network import IN_BUILD, NetworkError
+from ..project import compiler_for
 from ..rom import split
 from ..rom.symbols import Symbol
 from . import recompile
 
 PROVENANCE = "reviewed_recompile"
+
+
+def _report(net, proj) -> str:
+    """The name of the recompiler whose report this is."""
+    return net.console(proj).recompiler.NAME
 
 
 def findings(net, proj, summary):
@@ -25,12 +31,16 @@ def findings(net, proj, summary):
         configs = sorted(root.glob("*.yaml"))
         config = configs[0] if len(configs) == 1 else config
     ranges = split.code_ranges(config) if config.is_file() else []
+    # (a console that isn't split by splat declares none: nothing is "outside" them)
+    declares = config.is_file() or any(root.glob("*.yaml"))
+    console = net.console(proj)
     rows = net.project_store(proj["id"]).all(
         f"SELECT name, vram, rom_offset, size FROM functions WHERE project_id=? AND {IN_BUILD}", proj["id"])
     room = proj["slug"] in net.rooms or proj["slug"] in net.links
     expected = cfg["rom"].get("analysis_sha1") or cfg["rom"].get("sha1")
     result = []
     for entry in found:
+        align = console.discovery_alignment(entry)
         vram, size = entry["vram"], entry["size"]
         # Older summaries omitted the image offset. A single unchanged mapping can recover it.
         owners = [(s, s.rom_start + vram - s.vram) for s in segments
@@ -47,9 +57,9 @@ def findings(net, proj, summary):
         elif room:
             reason = "Leave the shared room to change this split."
         elif summary.get("image_sha1") and expected and summary["image_sha1"] != expected:
-            reason = "The ROM image changed. Run N64Recomp again."
-        elif owner is None or len({start for _, start in owners}) != 1 or size <= 0 or (vram | offset | size) & 3:
-            reason = "This range has no unambiguous aligned ROM mapping. Run N64Recomp again."
+            reason = f"The ROM image changed. Run {_report(net, proj)} again."
+        elif owner is None or len({start for _, start in owners}) != 1 or size <= 0 or (vram | offset | size) % align:
+            reason = f"This range has no unambiguous aligned ROM mapping. Run {_report(net, proj)} again."
         elif any((row["rom_offset"] is not None and row["rom_offset"] < offset + size
                   and offset < row["rom_offset"] + row["size"])
                  or (row["vram"] is not None and row["vram"] < vram + size
@@ -58,7 +68,7 @@ def findings(net, proj, summary):
         # Not a block (a user of a game whose code splat filed as data could never add what the scan found):
         # the range was found by decoding code at a real call site, and picking the function is the user's
         # confirmation that these bytes are code. The row says so, and the split keeps it on a reimport.
-        outside = not reason and not any(lo <= offset and offset + size <= hi and base + offset - lo == vram
+        outside = declares and not reason and not any(lo <= offset and offset + size <= hi and base + offset - lo == vram
                                          for lo, hi, base in ranges)
         result.append({**entry, "rom": offset, "unit": owner.name if owner else None,
                        "blocked": reason, "added": exact["name"] if exact else None,
@@ -70,33 +80,25 @@ def preview(net, proj, revision, address):
     """Show a bounded disassembly of the reported bytes without registering a function."""
     summary = recompile.summary(net, proj)
     if not summary or summary["at"] != revision:
-        raise NetworkError("The N64Recomp report changed. Refresh Porting to review the latest findings.")
+        raise NetworkError(f"The {_report(net, proj)} report changed. Refresh Porting to review the latest findings.")
     selected = [entry for entry in summary["found"] if entry["vram"] == address]
     if not selected:
         raise NetworkError("This function is absent from the latest report.")
     row = findings(net, proj, {**summary, "found": selected})[0]
     cfg = net.cfg(proj)["rom"]
+    console = net.console(proj)
     if summary.get("image_sha1") and summary["image_sha1"] != (cfg.get("analysis_sha1") or cfg.get("sha1")):
-        raise NetworkError("The analysis image changed. Run N64Recomp again.")
-    if row["unit"] is None or row["rom"] is None or (address | row["rom"] | row["size"]) & 3:
+        raise NetworkError(f"The analysis image changed. Run {_report(net, proj)} again.")
+    if row["unit"] is None or row["rom"] is None or (address | row["rom"] | row["size"]) % console.discovery_alignment(row):
         raise NetworkError("This range has no aligned mapping in the analysis image.")
     image, _ = net._rom(proj)
     lo, size = row["rom"], row["size"]
     if not 0 <= lo < lo + size <= len(image):
-        raise NetworkError("This range falls outside the analysis image. Run N64Recomp again.")
-    # For long guesses, show the entry and return boundary without disassembling a whole segment.
-    first = min(size, 4 * 96)
-    tail = min(size - first, 4 * 16)
-    def disassemble(start, length):
-        fn = split.function_from_bytes(row["name"], image[lo + start:lo + start + length], lo + start,
-                                       address + start, row["unit"], bool(proj["big_endian"]))
-        return [f"{line.vram:08X}  {line.mnemonic} {line.operands}".rstrip() for line in fn.lines]
-
-    lines = disassemble(0, first)
-    if tail:
-        if first + tail < size:
-            lines.append("…")
-        lines.extend(disassemble(size - tail, tail))
+        raise NetworkError(f"This range falls outside the analysis image. Run {_report(net, proj)} again.")
+    lines = console.discovered_listing(image, lo, size, address, row["name"], row["unit"], row)
+    # For long guesses, show the entry and return boundary without listing a whole segment.
+    if len(lines) > 112:
+        lines = lines[:96] + ["…"] + lines[-16:]
     return {"assembly": "\n".join(lines)}
 
 
@@ -105,7 +107,7 @@ def add(net, slug, revision, addresses, log):
     if type(revision) not in (float, int) or not isinstance(addresses, list) or not addresses or any(
         type(address) is not int for address in addresses
     ):
-        raise NetworkError("Select at least one function from the latest N64Recomp report.")
+        raise NetworkError("Select at least one function from the latest recompiler report.")
     proj = net.project_row(slug, sync=False)
     console = net.console(proj)
     if not net.is_rom(proj) or console.recompiler is None:
@@ -122,13 +124,13 @@ def add(net, slug, revision, addresses, log):
             proj = net.project_row(slug, sync=False)
             summary = recompile.summary(net, proj)
             if not summary or summary["at"] != revision:
-                raise NetworkError("The N64Recomp report changed. Refresh Porting and review the latest findings.")
+                raise NetworkError(f"The {_report(net, proj)} report changed. Refresh Porting and review the latest findings.")
             cfg = net.cfg(proj)
             image = (Path(proj["root"]) / cfg["rom"]["file"]).read_bytes()
             sha1 = hashlib.sha1(image).hexdigest()
             expected = summary.get("image_sha1") or cfg["rom"].get("analysis_sha1") or cfg["rom"].get("sha1")
             if sha1 != expected:
-                raise NetworkError("The analysis image changed. Run N64Recomp again before adding functions.")
+                raise NetworkError(f"The analysis image changed. Run {_report(net, proj)} again before adding functions.")
             log.progress({"phase": "Validating selected ROM ranges"})
             added = _publish(net, proj, summary, addresses, image, sha1, log)
         finally:
@@ -159,12 +161,17 @@ def _publish(net, proj, summary, addresses, image, sha1, log):
             if not 0 <= lo < hi <= len(image) or any(fn.rom < hi and lo < fn.rom + fn.size for fn, _ in plans):
                 raise NetworkError("Selected functions cross each other or the end of the ROM. Review their ranges.")
             name = row["name"]
-            if name in names or name in symbols.by_name:
+            def taken(name, address=address):  # (a symbol already at this address is this function's own)
+                known = symbols.by_name.get(name)
+                return name in names or known is not None and known.address != address
+
+            if taken(name):
                 name = f"func_{address:08X}_{lo:X}"
-            if name in names or name in symbols.by_name:
+            if taken(name):
                 raise NetworkError(f"{name} is already used. Resolve the symbol conflict before adding this function.")
+            fn = console.discovered_function(image, lo, size, address, name, row["unit"], row)
+            name = fn.name
             names.add(name)
-            fn = split.function_from_bytes(name, image[lo:hi], lo, address, row["unit"], bool(proj["big_endian"]))
             symbols.add(Symbol(name, address, size, "func"), reindex=False, alias=True)
             plans.append((fn, row["why"]))
         symbols.reindex_symbols()
@@ -180,12 +187,18 @@ def _publish(net, proj, summary, addresses, image, sha1, log):
                        (pid, fn.name, fn.size, console.function_insns(fn), target.code, json.dumps(target.to_json()),
                         console.function_asm(fn), fn.segment, fn.vram, fn.rom, console.function_status(fn),
                         json.dumps(meta)))
-            db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(?,?,?,?,?)",
+            db.execute("INSERT OR REPLACE INTO symbols(project_id,name,address,size,kind) VALUES(?,?,?,?,?)",
                        (pid, fn.name, fn.vram, fn.size, "func"))
         log.check_cancel()
         if plans:
-            net._event(db, pid, None, "boundary", f"Added {len(plans)} reviewed N64Recomp discoveries to the split.")
+            net._event(db, pid, None, "boundary",
+                       f"Added {len(plans)} reviewed {console.recompiler.NAME} discoveries to the split.")
     if plans:
+        # a console whose compiler builds one mode only gives these their own (GBA: agbcc_arm for ARM functions)
+        for fn, _ in plans:
+            if ranges := console.initial_compiler_ranges([fn], compiler_for(net.cfg(proj), fn.vram)):
+                net._update_cfg(proj["slug"], lambda cfg, ranges=ranges: cfg.__setitem__("compiler_ranges", sorted(
+                    [*cfg.get("compiler_ranges", []), *ranges], key=lambda r: r["start"])))
         for cache in (net._syms, net._sym_override, net._xrefs, net._asm_names, net._ops, net._warmed, net._cmaps):
             cache.pop(pid, None)
         net._headers = {key: value for key, value in net._headers.items() if key[0] != pid}
@@ -218,10 +231,11 @@ def keep_reviewed_on_reimport(net, proj, result, image, sha1, log):
         if any((fn.rom < hi and lo < fn.rom + fn.size)
                or (fn.vram < address + size and address < fn.vram + fn.size) for fn in functions):
             continue
-        fn = split.function_from_bytes(row["name"], image[lo:hi], lo, address, owner.name, bool(proj["big_endian"]))
+        fn = net.console(proj).discovered_function(image, lo, size, address, row["name"], owner.name,
+                                                   json.loads(row["meta"]))
         names.add(fn.name)
         functions.append(fn)
         added.append(fn)
     if added:
         result.functions.extend(added)
-        log(f"Kept {len(added)} previously reviewed N64Recomp functions in the new split.")
+        log(f"Kept {len(added)} previously reviewed recompiler discoveries in the new split.")

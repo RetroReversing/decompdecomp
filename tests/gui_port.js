@@ -468,7 +468,8 @@ const report={console:'Nintendo 64',recompiler:{name:'N64Recomp',about:'Looks fo
    assert.match(html,/id="portRecompile"[^>]*>Run N64Recomp/);}
   {const t=setup();t.c.S.tab='porting';
    const discoveries=Array.from({length:13},(_,i)=>({name:`func_${i}`,vram:0x80001000+i*16,rom:0x1000+i*16,
-     size:12,unit:'main',why:'called from entry',blocked:i===1?'Overlaps the current split.':''}));
+     size:12,unit:'main',why:'called from entry',blocked:i===1?'Overlaps the current split.':'',...(i===2?{thumb:true}:{})}));
+
    const result={...report,recomp_available:true,recomp:{at:42,functions:7,found:13,files:1,stubs:0,runtime:0,errors:0,
      stub_examples:[],found_examples:[],discoveries}};
    const pending=deferred();
@@ -485,6 +486,8 @@ const report={console:'Nintendo 64',recompiler:{name:'N64Recomp',about:'Looks fo
    preview.open=true;preview.ontoggle();
    for(let i=0;i<8;i++)await Promise.resolve();
    assert.match(preview.children[1].textContent,/jr \$ra/);
+   assert.match(list.children[0].children[2].children[1].textContent,/bytes · Thumb$/,'a GBA row says its mode');
+   assert.match(first.children[1].textContent,/bytes$/);
    assert.equal(second.children[0].children[0].disabled,true);
    assert.match(second.children[2].textContent,/Overlaps/);
    check.checked=true;check.onchange();

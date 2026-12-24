@@ -764,6 +764,19 @@ def function_at(rom: bytes, addr: int, limit: int, name: str) -> GbaFunction | N
                        max(1, len(code) // 2), True, _refs(code, addr, literals, off, True), helper is not None, "rom")
 
 
+def discovered_function(rom: bytes, off: int, size: int, name: str, segment: str, thumb: bool) -> GbaFunction:
+    """A function of known bounds and mode (discover.py's), as the split would have written it."""
+    if not thumb:
+        return _arm_function(rom, off, off + size, name, segment)
+    from ...arch import arm_flow
+
+    addr, code = BASE + off, rom[off:off + size]
+    literals = {off + at - addr for at in arm_flow.read(code, addr, True).pool}
+    helper = call_via(code)
+    return GbaFunction(helper or name, addr, off, code, thumb_asm(code, addr, helper or name),
+                       max(1, len(code) // 2), True, _refs(code, addr, literals, off, True), helper is not None, segment)
+
+
 MAX_SAVED_GAP = 512
 
 

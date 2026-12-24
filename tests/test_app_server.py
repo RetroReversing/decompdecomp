@@ -344,7 +344,7 @@ def test_port_recompile_discovery_reuses_the_project_job(app, tmp_path, monkeypa
     monkeypatch.setattr(recompile, "run", run)
     path, headers = "/api/recompile", {"X-Decomp": "1"}
     source = client.get(path, params={"slug": "recompile-source"}).json()
-    assert source == {"mode": "project", "recomp_available": False, "job": None}
+    assert source == {"mode": "project", "recomp_available": False, "job": None, "recompiler": None}
     assert client.post(path, headers=headers, json={"slug": "recompile-source"}).status_code == 400
     payload = {"slug": "recompile-rom"}
     try:
