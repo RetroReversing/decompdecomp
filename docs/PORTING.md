@@ -1243,6 +1243,33 @@ reach (a table in data it never ran through), and code copied to IWRAM or EWRAM 
 gba-recomp compiles with `cc`, `clang` or `gcc`, and falls back to a TinyCC it carries. On Apple Silicon that TinyCC
 crashes (SIGBUS, v0.4), so a Mac needs the Xcode Command Line Tools. The release has no build for Linux on Arm.
 
+## Survives size changes
+
+**Check shiftability** (Porting tab) asks whether the game still runs once something in it changes size, as any mod or
+port makes it. It exports the rebuildable tree to a temporary folder, rebuilds it once per section with padding
+(`python build.py shift text=0x1000 out.rom info.json`), runs each shifted ROM in the reference emulator beside the
+original with the same buttons, and reports the sections that still run the same. The addresses written as plain numbers
+don't move with what they point at; they're listed as **pinned**, and they are what to turn into names.
+
+What is run and compared is the console's part (`Console.shiftability`; `app/shiftability_check.py` has the rest):
+
+- **N64** (`consoles/n64/shiftability.py`): `.text`, `.data`, `.rodata`, `.bss` and the ROM offsets between segments.
+  The graphics tasks both ROMs submit at the same moments are drawn by the port's renderer and compared.
+- **GBA** (`consoles/gba/shiftability.py`): `text` (everything after the start-up code), `rodata` (what follows the
+  last function) and `bss` (the RAM variables the project names, in EWRAM and IWRAM). At twelve frames the 240x160
+  screen and both RAMs are compared: a RAM word may differ only as an address into what moved, and a moved variable is
+  read where it went. A screen that stays one flat colour says nothing, so RAM decides then. A section where nothing
+  moved (no name refers to it) is reported as not tested, never as passed. There is no `.data` probe: the export can't
+  tell the RAM data's ROM copy from the read-only data, and `rodata` moves both.
+
+The GBA's padding is filled with an undefined instruction (0xDE), not zeros: zeros are a Thumb no-op, and a jump left
+pointing at a function's old place slid along them into the moved function and seemed to work.
+
+A GBA export is luvdis's assembly, which writes literal pools and data tables as numbers, and the start-up code as
+bytes. So today's check of a GBA game finds where it breaks and lists what's pinned rather than passing: padding the
+code leaves the start-up code calling `main`'s old address. The matched C's own references, and calls between
+functions, do move.
+
 ## GBA: your matched C
 
 The build mode **Your matched C, the ROM for the rest** plays a GBA project with its own C (`consoles/gba/matched`,
@@ -1309,33 +1336,6 @@ pixel, and the same memory at frame 601 as the C at frame 600, but for the stack
 read back: mGBA starts nearer the vertical blank, so its first one comes a frame earlier. That start can matter: in an earlier
 version of the demo it decided on which side of one wait a line's interrupt fell, and one variable stayed different. Changing one constant in one function's C changes picture and
 RAM, and switching that function to the ROM puts both back (`tests/test_gba_matched.py`).
-
-## Survives size changes
-
-**Check shiftability** (Porting tab) asks whether the game still runs once something in it changes size, as any mod or
-port makes it. It exports the rebuildable tree to a temporary folder, rebuilds it once per section with padding
-(`python build.py shift text=0x1000 out.rom info.json`), runs each shifted ROM in the reference emulator beside the
-original with the same buttons, and reports the sections that still run the same. The addresses written as plain numbers
-don't move with what they point at; they're listed as **pinned**, and they are what to turn into names.
-
-What is run and compared is the console's part (`Console.shiftability`; `app/shiftability_check.py` has the rest):
-
-- **N64** (`consoles/n64/shiftability.py`): `.text`, `.data`, `.rodata`, `.bss` and the ROM offsets between segments.
-  The graphics tasks both ROMs submit at the same moments are drawn by the port's renderer and compared.
-- **GBA** (`consoles/gba/shiftability.py`): `text` (everything after the start-up code), `rodata` (what follows the
-  last function) and `bss` (the RAM variables the project names, in EWRAM and IWRAM). At twelve frames the 240x160
-  screen and both RAMs are compared: a RAM word may differ only as an address into what moved, and a moved variable is
-  read where it went. A screen that stays one flat colour says nothing, so RAM decides then. A section where nothing
-  moved (no name refers to it) is reported as not tested, never as passed. There is no `.data` probe: the export can't
-  tell the RAM data's ROM copy from the read-only data, and `rodata` moves both.
-
-The GBA's padding is filled with an undefined instruction (0xDE), not zeros: zeros are a Thumb no-op, and a jump left
-pointing at a function's old place slid along them into the moved function and seemed to work.
-
-A GBA export is luvdis's assembly, which writes literal pools and data tables as numbers, and the start-up code as
-bytes. So today's check of a GBA game finds where it breaks and lists what's pinned rather than passing: padding the
-code leaves the start-up code calling `main`'s old address. The matched C's own references, and calls between
-functions, do move.
 
 ## Which functions run in each scene (Function trace)
 

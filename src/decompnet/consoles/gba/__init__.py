@@ -106,6 +106,7 @@ class GameBoyAdvance(Console):
         fixed = bytearray(image)
         fixed[header.CHECKSUM] = header.checksum(image)
         return bytes(fixed)
+
     packs = (("mgba", "runs your GBA game headless to watch what it does; built from pinned source"),)
     as_flags = ("-mcpu=arm7tdmi",)
     image_ext = ".gba"
