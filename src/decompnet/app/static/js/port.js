@@ -254,6 +254,20 @@ const PORT_STAGES = [
   { id: "direct", title: "4. Direct 64-bit Native Port", note: "Required for a native 64-bit C port (libultraship / Torch); optional for compatibility mode" },
 ];
 
+// What this console's check can shift (app/shiftability_check.py): its sections go in the step's text and, unless
+// you changed them, its Settings.
+const SHIFT_SECTIONS = ["text", "data", "rodata", "bss", "rom"];
+function shiftSections(report) {
+  const all = report.shiftability_sections?.length ? report.shiftability_sections : [...SHIFT_SECTIONS, "port_data"];
+  const sections = all.filter((s) => s !== "port_data");
+  const input = $("portShiftabilitySections"), portData = $("portShiftabilityPortData"), field = $("portShiftabilityPortDataField");
+  if (input && (!input.value || input.value === (input.dataset.auto || SHIFT_SECTIONS.join(",")))) input.value = input.dataset.auto = sections.join(",");
+  if (field) field.hidden = !all.includes("port_data");
+  if (portData && !all.includes("port_data")) portData.checked = false;
+  const names = sections.map((s) => s === "rom" ? "ROM offsets" : `.${s}`);
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join("");
+}
+
 function portSteps(report) {
   const code = report.code, pc = report.pc, link = report.link, assets = report.assets, calls = report.calls;
   const behaviour = report.behaviour, compared = behaviour ? behaviour.same + behaviour.differs : 0, pictures = report.pictures;
@@ -263,6 +277,7 @@ function portSteps(report) {
   const remainingLabel = code.game_asm && code.open ? `${code.game_asm} still in assembly, ${code.open} not matched yet`
     : code.game_asm ? `${code.game_asm} still in assembly` : code.open ? `${code.open} not matched yet` : "";
   const hasRemainingNames = !!((report.names?.open?.length || 0) + (report.names?.game_asm?.length || 0));
+  if (report.shiftability_available) shiftSections(report);
   const romStale = !!report.rom_data?.stale;
   // A console whose recompiler plays the game (GBA) has no WebAssembly build, which these steps read or run.
   const wasm = !recompilerOf(report).plays;
@@ -352,7 +367,7 @@ function portSteps(report) {
     ...(report.mode === "project" ? [] : [{ title: "Survives size changes", stage: "shift", eta: "~1–3 min",
       pct: shift && shift.total ? pct(shift.passed, shift.total) : null,
       detail: !report.shiftability_available ? "needs a rebuildable ROM export and a reversing emulator for this console"
-        : !shift || !shift.total ? "not checked yet: Check shiftability pads .text, .data, .rodata, .bss and ROM offsets one at a time and checks whether the ROM still runs and draws the same frames"
+        : !shift || !shift.total ? `not checked yet: Check shiftability pads ${shiftSections(report)} one at a time and checks whether the ROM still runs the same in the emulator`
         : `${shift.passed} of ${shift.total} shifted builds pass`
           + (shift.failed ? ` (${shift.probes.filter((p) => !p.passed).map((p) => `${p.section === "port_data" ? "port data" : "." + p.section}: ${p.status.replace("_", " ")}`).join(", ")})` : "")
           + ` (+0x${(shift.settings?.delta || 0).toString(16).toUpperCase()} bytes)`,

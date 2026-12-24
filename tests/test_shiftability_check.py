@@ -262,3 +262,170 @@ def test_wasm_port_data_shift_helpers_and_classification():
     )
     assert stalled["status"] == "stalled" and stalled["passed"] is False
     assert "Shifted port build" in stalled["detail"]
+
+
+# ------------------------------------------------------------------------------------- the console's part, and the GBA's
+
+class _Gba:
+    """A console whose emulator is a stand-in: `Console.emulator` as consoles/n64/emulator has it."""
+
+    name = "Game Boy Advance"
+    REGIONS = ((0x02000000, 0x40000, 0), (0x03000000, 0x8000, 0x40000))
+
+    def __init__(self, frames):
+        self.frames, self.emulator, self.calls = frames, self, []
+
+    def installed(self):
+        return Path(".")
+
+    def run(self, rom, vis, *, inputs="", dumps=None, pictures=None, stop=lambda: False):
+        ram, frame = self.frames(Path(rom))
+        self.calls.append((Path(rom).name, vis, inputs, sorted(dumps)))
+        for path in dumps.values():
+            path.write_bytes(ram)
+        for path in pictures.values():
+            path.write_bytes(frame)
+        return type("Run", (), {"vis": vis, "timed_out": False, "errors": []})()
+
+
+def _ram(words: dict[int, int]) -> bytes:
+    ram = bytearray(0x48000)
+    for address, value in words.items():
+        at = address - (0x02000000 if address < 0x03000000 else 0x03000000 - 0x40000)
+        struct.pack_into("<I", ram, at, value)
+    return bytes(ram)
+
+
+def _frame(pixel: int = 0x7FFF, dot: int | None = None) -> bytes:
+    pixels = [pixel] * (240 * 160)
+    if dot is not None:
+        pixels[1000] = dot
+    return struct.pack(f"<{len(pixels)}H", *pixels)
+
+
+def test_each_console_brings_its_own_check():
+    n64, gba = get_console("n64"), get_console("gba")
+    assert n64.shiftability.SECTIONS == shiftability_check.ROM_SECTIONS and n64.shiftability.SUFFIX == ".z64"
+    assert gba.shiftability.SECTIONS == ("text", "rodata", "bss") and gba.shiftability.SUFFIX == ".gba"
+    assert n64.shiftability.available(n64)
+    assert not gba.shiftability.available(type("No", (), {"emulator": None})())
+    assert not gba.shiftability.available(type("No", (), {"emulator": type("E", (), {"installed": lambda s: None})()})())
+    assert gba.shiftability.available(_Gba(None))
+    frames = gba.shiftability.points(2000)
+    assert frames[0] == 60 and frames[-1] == 2000 and len(frames) == 12
+    assert gba.shiftability.fault_addresses(["jumped at PC=08001234", "0x03000010 bad"]) == [0x08001234, 0x03000010]
+    image = bytearray(0x200)
+    image[0xA0:0xA4] = b"TEST"
+    fixed = gba.fix_rom_checksum(bytes(image))
+    assert fixed[0xBD] == (-(sum(fixed[0xA0:0xBD]) + 0x19)) & 0xFF
+
+
+def test_gba_ram_is_the_same_when_only_addresses_and_variables_moved():
+    part = get_console("gba").shiftability
+    regions = _Gba.REGIONS
+    text = [(0x08000100, 0x08010000, 0x1000)]
+    # a pointer into the code, moved with it; a number that isn't one; a pointer left behind that reads unchanged
+    original = _ram({0x02000000: 0x08000201, 0x02000004: 7, 0x03000000: 0x08000300})
+    moved = _ram({0x02000000: 0x08001201, 0x02000004: 7, 0x03000000: 0x08000300})
+    assert part.ram_differences(original, moved, regions, text) == (0, None)
+    wrong = _ram({0x02000000: 0x08001201, 0x02000004: 8, 0x03000000: 0x08000300})
+    assert part.ram_differences(original, wrong, regions, text) == (1, 0x02000004)
+    # variables moved by the padding are read where they went, and pointers to them may follow
+    bss = [(0x02000010, 0x02040000, 0x1000)]
+    original = _ram({0x02000000: 0x02000014, 0x02000010: 5, 0x02000014: 9})
+    moved = _ram({0x02000000: 0x02001014, 0x02001010: 5, 0x02001014: 9})
+    assert part.ram_differences(original, moved, regions, bss) == (0, None)
+    stayed = _ram({0x02000000: 0x02000014, 0x02000010: 5, 0x02000014: 9})  # the game still uses the old place
+    assert part.ram_differences(original, stayed, regions, bss)[0] == 2
+
+
+def test_gba_runs_are_compared_by_screen_and_ram(tmp_path):
+    original, same, other = tmp_path / "a.gba", tmp_path / "same.gba", tmp_path / "other.gba"
+    for path in (original, same, other):
+        path.write_bytes(b"rom")
+    frames = {"a.gba": (_ram({0x02000000: 1}), _frame()), "same.gba": (_ram({0x02000000: 1}), _frame()),
+              "other.gba": (_ram({0x02000000: 2}), _frame(dot=0))}
+    console = _Gba(lambda rom: frames[rom.name])
+    part = get_console("gba").shiftability
+    session = part.Session(console, tmp_path, inputs="30:START", tolerance=0, stop=lambda: False, log=lambda *_: None)
+    chosen = [60, 120]
+    runs = {}
+    for rom in (original, same, other):
+        folder = tmp_path / rom.stem
+        folder.mkdir()
+        info: dict = {}
+        runs[rom.stem] = session.run(rom, chosen, folder, info)
+        assert info == {"vis": 121, "timed_out": False, "errors": []}
+    assert console.calls[0] == ("a.gba", 121, "30:START", chosen)
+
+    out = tmp_path / "out"
+    matching = session.compare(runs["a"], runs["same"], chosen, tmp_path, out, prefix="text_", info={})
+    probe = shiftability_check.classify_probe("text", 16, matching, info={"moved": 3})
+    assert probe["status"] == "passed" and "one flat colour" in probe["detail"]
+    pictures = session.compare(runs["a"], runs["other"], chosen, tmp_path, out, prefix="text_", info={})
+    probe = shiftability_check.classify_probe("text", 16, pictures, info={"moved": 3})
+    assert probe["status"] == "differs" and "2 on screen, 2 in RAM (first at 0x02000000)" in probe["detail"]
+    assert probe["differing"][0]["ram_differ"] == 1 and (out / probe["differing"][0]["file"]).is_file()
+    # a run that stopped early has no dump for the later frames
+    del runs["other"][60], runs["other"][120]
+    pictures = session.compare(runs["a"], runs["other"], chosen, tmp_path, out, prefix="", info={})
+    assert shiftability_check.classify_probe("text", 16, pictures)["status"] == "stalled"
+
+
+def test_a_build_where_nothing_moved_or_nothing_was_seen_does_not_pass():
+    blank = [{"task": 60, "image": 0, "differ_pct": 0.0, "near_pct": None, "blank": True}]
+    nothing = shiftability_check.classify_probe("bss", 16, blank, info={"moved": 0, "note": "no name"})
+    assert nothing["status"] == "not_shifted" and not nothing["passed"] and "no name" in nothing["detail"]
+    unseen = shiftability_check.classify_probe("text", 16, blank, info={"moved": 3})
+    assert unseen["status"] == "inconclusive" and not unseen["passed"]
+    ram_only = shiftability_check.classify_probe("text", 16, [{**blank[0], "ram_differ": 4, "ram_at": "0x02000008"}])
+    assert ram_only["status"] == "differs" and ram_only["same"] == 0 and ram_only["differ"] == 1
+
+
+def test_the_n64_check_still_runs_frames_and_compares_graphics_tasks(tmp_path, monkeypatch):
+    """check() through the N64's part: every section exported, built with `shift`, checksummed, run for the game's
+    frames and drawn beside the original by the port's renderer."""
+    import contextlib
+    import subprocess
+
+    from decompnet.app import analysis_image
+    from decompnet.port import frame_compare
+
+    console = get_console("n64")
+    rom = tmp_path / "rom.z64"
+    rom.write_bytes(b"rom")
+    ran, compared, fixed = [], [], []
+
+    def build(cmd, **_):
+        assert cmd[2] == "shift"
+        Path(cmd[4]).write_bytes(b"shifted")
+        Path(cmd[5]).write_text(json.dumps({"pinned_count": 0}))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def run_console(image, points, inputs, folder, clock="vi", *, stop, run_info=None, **_):
+        ran.append((Path(image).name, clock, inputs))
+        return {n: folder / f"{n}.bin" for n in points}
+
+    def compare(program, baseline, shifted, points, work, out, *, prefix, tolerance, stop):
+        compared.append((program.name, prefix, tolerance))
+        return [{"task": points[-1], "image": 1, "differ_pct": 0.0, "near_pct": None}]
+
+    net = type("Net", (), {})()
+    net.progress = type("P", (), {"view": staticmethod(contextlib.nullcontext)})()
+    net.project_row = lambda slug: {"id": 1, "config": "{}", "root": str(tmp_path)}
+    net.console = lambda proj: console
+    net.is_rom = lambda proj: True
+    monkeypatch.setattr(console.emulator, "installed", lambda: Path("."))
+    monkeypatch.setattr(analysis_image, "original_path", lambda proj, cfg: rom)
+    monkeypatch.setattr(rom_export, "export_rom", lambda *a, **k: None)
+    monkeypatch.setattr(subprocess, "run", build)
+    monkeypatch.setattr(type(console), "fix_rom_checksum", lambda self, image: fixed.append(image) or image)
+    monkeypatch.setattr(frame_compare, "build", lambda work: work / "renderer")
+    monkeypatch.setattr(frame_compare, "run_console", run_console)
+    monkeypatch.setattr(frame_compare, "compare_rom_dumps", compare)
+
+    counts = shiftability_check.check(net, "game", tasks=700, inputs=" 300:START ", log=lambda *_: None)
+    assert [p["section"] for p in counts["probes"]] == list(shiftability_check.ROM_SECTIONS)
+    assert counts["passed"] == 5 and counts["probes"][0]["detail"] == "All 1 pictures match the original ROM."
+    assert ran[0] == ("rom.z64", "frames", "300:START") and ran[1] == ("shifted_text.z64", "frames", "300:START")
+    assert compared[0] == ("renderer", "text_", 3) and len(fixed) == 5

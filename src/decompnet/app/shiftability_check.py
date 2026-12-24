@@ -1,11 +1,13 @@
 """Does the game still run when code or data changes size? (Survives size changes, Porting tab)
 
-Exports a temporary rebuildable tree, relinks the image with padding injected into each chosen section (.text, .data,
-.rodata, .bss, or ROM offsets between segments) via `build.py shift`, updates the console's boot checksum, and runs
-each shifted image in the reversing emulator against the original image's frames (port/frame_compare.py). When a probe
-fails, emulator fault addresses are mapped back to project functions and optional binary-search bisection narrows down
-the boundary where shifting stops breaking the game. Results and side-by-side PNGs of any differing frames are saved in
-the project's build folder (derived from the ROM: git ignores it)."""
+Exports a temporary rebuildable tree, relinks the image with padding injected into each chosen section via
+`build.py shift`, updates the console's boot checksum, and runs each shifted image in the reversing emulator against
+the original image's run. Which sections there are, how two images are run and compared, the frames, and what counts
+as the same are the console's part (`Console.shiftability`: consoles/n64/shiftability.py draws the graphics tasks,
+consoles/gba/shiftability.py compares the screen and RAM). When a probe fails, emulator fault addresses are mapped back
+to project functions and optional binary-search bisection narrows down the boundary where shifting stops breaking the
+game. Results and side-by-side PNGs of any differing frames are saved in the project's build folder (derived from the
+ROM: git ignores it)."""
 from __future__ import annotations
 
 import json
@@ -145,8 +147,12 @@ def _worst(picture: dict) -> float:
 
 def classify_probe(section: str, delta: int, pictures: list[dict], *, build_error: str | None = None,
                    run_error: str | None = None, info: dict | None = None,
-                   emulator_info: dict | None = None, functions: list[tuple[int, int, str]] | None = None) -> dict:
-    """Summarize one shifted-build probe into a status, counts, and diagnostics for results.json and the UI."""
+                   emulator_info: dict | None = None, functions: list[tuple[int, int, str]] | None = None,
+                   fault_addresses=extract_fault_addresses) -> dict:
+    """Summarize one shifted-build probe into a status, counts, and diagnostics for results.json and the UI.
+
+    A picture may also carry `ram_differ` (words of RAM that differ, `ram_at` the first) and `blank` (both screens one
+    flat colour); `info` is what `build.py shift` reported, where `moved` 0 means the padding moved nothing."""
     info = info or {}
     functions = functions or []
     fn_names = {name for _, _, name in functions}
@@ -161,7 +167,7 @@ def classify_probe(section: str, delta: int, pictures: list[dict], *, build_erro
     if emulator_info:
         faults = []
         text_delta = delta if section == "text" else 0
-        for addr in extract_fault_addresses(emulator_info.get("errors", [])):
+        for addr in fault_addresses(emulator_info.get("errors", [])):
             resolved = resolve_symbol(addr, functions, delta=text_delta)
             faults.append(resolved or {"raw": f"0x{addr:08X}"})
         base["emulator"] = {
@@ -177,10 +183,18 @@ def classify_probe(section: str, delta: int, pictures: list[dict], *, build_erro
         return {**base, "status": "crashed", "passed": False, "detail": run_error.strip(),
                 "compared": 0, "same": 0, "differ": 0, "missing": 0, "differing": []}
 
+    if info.get("moved") == 0:  # a build the same as the original would "pass" without having been tried
+        why = info.get("note") or "nothing in this section could be moved"
+        return {**base, "status": "not_shifted", "passed": False, "compared": 0, "same": 0, "differ": 0, "missing": 0,
+                "differing": [], "detail": f"Nothing moved, so nothing was tested: {why}."}
+
     compared = [p for p in pictures if "differ_pct" in p]
-    exact = [p for p in compared if p["differ_pct"] == 0]
-    near = [p for p in compared if p["differ_pct"] > 0 and _worst(p) == 0]
-    differing = sorted((p for p in compared if _worst(p) > 0), key=_worst, reverse=True)
+    differing = sorted((p for p in compared if _worst(p) > 0 or p.get("ram_differ")),
+                       key=lambda p: (_worst(p), p.get("ram_differ", 0)), reverse=True)
+    matching = [p for p in compared if _worst(p) == 0 and not p.get("ram_differ")]
+    exact = [p for p in matching if p["differ_pct"] == 0]
+    near = [p for p in matching if p["differ_pct"] > 0]
+    ram = [p for p in compared if "ram_differ" in p]
     missing_shifted = [p for p in pictures if p.get("missing") in ("shifted", "port")]
     moments = {p["task"] for p in pictures}
     missed_tasks = {p["task"] for p in missing_shifted}
@@ -194,7 +208,8 @@ def classify_probe(section: str, delta: int, pictures: list[dict], *, build_erro
         "differ": len(differing),
         "missing": len(missing_shifted),
         "differing": [{"task": p["task"], "image": p["image"], "differ_pct": p["differ_pct"],
-                       "near_pct": p.get("near_pct"), "file": p.get("file")} for p in differing[:20]],
+                       "near_pct": p.get("near_pct"), "file": p.get("file"),
+                       **({"ram_differ": p["ram_differ"]} if "ram_differ" in p else {})} for p in differing[:20]],
     }
     subject = "Shifted port build" if section == "port_data" else "Shifted ROM"
     if moments and (len(missed_tasks) * 2 > len(moments) or (not compared and missed_tasks)):
@@ -211,16 +226,29 @@ def classify_probe(section: str, delta: int, pictures: list[dict], *, build_erro
         return {**counts, "status": "stalled", "passed": False,
                 "detail": f"{subject} stalled or crashed before reaching {len(missed_tasks)} of {len(moments)} frames.{extra}"}
     if differing:
-        return {**counts, "status": "differs", "passed": False,
-                "detail": f"{len(differing)} of {len(compared)} pictures differ from the original ROM."}
+        detail = f"{len(differing)} of {len(compared)} pictures differ from the original ROM."
+        if ram:
+            wrong = [p for p in ram if p["ram_differ"]]
+            detail = (f"{len(differing)} of {len(compared)} moments differ from the original ROM: "
+                      f"{sum(1 for p in compared if _worst(p) > 0)} on screen, {len(wrong)} in RAM"
+                      + (f" (first at {min(wrong, key=lambda p: p['task']).get('ram_at')})." if wrong else "."))
+        return {**counts, "status": "differs", "passed": False, "detail": detail}
+    if compared and not ram and all(p.get("blank") for p in compared):
+        return {**counts, "status": "inconclusive", "passed": False,
+                "detail": "Every compared screen is one flat colour and RAM wasn't compared: nothing to judge by."}
     if compared:
         note = ""
         if section == "rom" and base["rom_segments_shifted"] == 0:
             note = " (no downstream ROM segments after the first code segment)"
         elif section == "port_data":
             note = " (shifted Wasm/PC linear-memory --global-base)"
-        return {**counts, "status": "passed", "passed": True,
-                "detail": f"All {len(compared)} pictures match the original ROM.{note}"}
+        what = f"All {len(compared)} pictures match the original ROM."
+        if ram:
+            what = f"The screen and RAM match the original ROM at all {len(compared)} moments."
+            if all(p.get("blank") for p in compared):
+                what = (f"RAM matches the original ROM at all {len(compared)} moments (the screen stayed one flat "
+                        "colour, so it says nothing).")
+        return {**counts, "status": "passed", "passed": True, "detail": what + note}
     return {**counts, "status": "inconclusive", "passed": False,
             "detail": "No graphics tasks were drawn in the compared windows."}
 
@@ -245,25 +273,26 @@ def _load_functions(net, proj: dict) -> list[tuple[int, int, str]]:
     return [(int(r["vram"]) & 0xFFFFFFFF, int(r["size"] or 0), str(r["name"])) for r in rows]
 
 
-def check(net, slug: str, *, delta: int = DEFAULT_DELTA, sections=DEFAULT_SECTIONS, tasks: int = DEFAULT_TASKS,
+def check(net, slug: str, *, delta: int = DEFAULT_DELTA, sections=None, tasks: int = DEFAULT_TASKS,
           inputs: str = "", tolerance: int = TOLERANCE, bisect: bool = False, log=print) -> dict:
-    """Run shiftability probes (a background job) and save the summary in results_file."""
-    from ..port import frame_compare
-    from ..rom.export import export_rom
-    from . import picture_check
+    """Run shiftability probes (a background job) and save the summary in results_file. `sections`: None for all
+    the console can shift."""
     from .analysis_image import original_path
 
     with net.progress.view():
         proj = net.project_row(slug)
         console = net.console(proj)
         cfg = json.loads(proj["config"])
-    if console.emulator is None or not net.is_rom(proj) or EXPORT not in console.features:
+    part = console.shiftability
+    if part is None or console.emulator is None or not net.is_rom(proj) or EXPORT not in console.features:
         raise NetworkError(f"{console.name} does not support shiftability checks yet: needs a rebuildable ROM export "
                            "and a reversing emulator.")
-    if console.emulator.installed() is None:
-        raise NetworkError("The reversing emulator isn't installed: install mupenRE under Compilers & tools → Tools.")
+    if why := part.missing(console):
+        raise NetworkError(why)
 
-    chosen_sections = normalize_sections(sections)
+    chosen_sections = normalize_sections(sections) if sections else list(part.SECTIONS)
+    if other := [s for s in chosen_sections if s in ROM_SECTIONS and s not in part.SECTIONS]:
+        raise NetworkError(f"{console.name} can't shift {', '.join(other)}: choose from {', '.join(part.SECTIONS)}")
     rom_sections = [s for s in chosen_sections if s in ROM_SECTIONS]
     want_port_data = "port_data" in chosen_sections
     aligned_delta = normalize_delta(delta)
@@ -281,18 +310,18 @@ def check(net, slug: str, *, delta: int = DEFAULT_DELTA, sections=DEFAULT_SECTIO
 
     functions = _load_functions(net, proj)
     console_rom = original_path(proj, cfg)
-    chosen = picture_check.points(int(tasks))
+    chosen = part.points(int(tasks))
     total_steps = (len(rom_sections) + 2 if rom_sections else 0) + (1 if want_port_data else 0)
     work = out / "work"
     export_dir = out / "export"
     probes: list[dict] = []
-    program: Path | None = None
-    baseline_dumps: dict[int, Path] = {}
+    session = None
+    baseline = {}
 
     def _run_one(section: str, *, shift_after: int | None = None, prefix: str = "",
                  save_diffs: bool = True) -> tuple[dict, dict]:
         tag = f"{section}_{shift_after:08X}" if shift_after is not None else section
-        shifted_rom = work / f"shifted_{tag}.z64"
+        shifted_rom = work / f"shifted_{tag}{part.SUFFIX}"
         info_json = work / f"shifted_{tag}.json"
         cmd = [sys.executable, str(export_dir / "build.py"), "shift", f"{section}=0x{aligned_delta:X}",
                str(shifted_rom), str(info_json)]
@@ -304,28 +333,27 @@ def check(net, slug: str, *, delta: int = DEFAULT_DELTA, sections=DEFAULT_SECTIO
             err = _short_error(proc.stderr or proc.stdout)
             return classify_probe(section, aligned_delta, [], build_error=err, info=info, functions=functions), info
 
+        if info.get("moved") == 0:  # the same image as the original: nothing to run
+            shifted_rom.unlink(missing_ok=True)
+            return classify_probe(section, aligned_delta, [], info=info, functions=functions), info
+
         shifted_rom.write_bytes(console.fix_rom_checksum(shifted_rom.read_bytes()))
         probe_work = work / f"probe_{tag}"
         probe_work.mkdir(parents=True, exist_ok=True)
         emu_info: dict = {}
         try:
             try:
-                shifted_dumps = frame_compare.run_console(
-                    shifted_rom, chosen, inputs.strip(), probe_work, "frames",
-                    stop=stop.is_set, run_info=emu_info,
-                )
+                shifted = session.run(shifted_rom, chosen, probe_work, emu_info)
             except Exception as exc:
                 return classify_probe(section, aligned_delta, [], run_error=str(exc), info=info,
-                                      emulator_info=emu_info, functions=functions), info
+                                      emulator_info=emu_info, functions=functions,
+                                      fault_addresses=part.fault_addresses), info
             if stop.is_set():
                 raise NetworkError("Stopped: no shiftability results were kept for this run.")
             diff_out = out if save_diffs else probe_work / "diffs"
-            pictures = frame_compare.compare_rom_dumps(
-                program, baseline_dumps, shifted_dumps, chosen, probe_work, diff_out,
-                prefix=prefix, tolerance=int(tolerance), stop=stop.is_set,
-            )
-            probe = classify_probe(section, aligned_delta, pictures, info=info,
-                                   emulator_info=emu_info, functions=functions)
+            pictures = session.compare(baseline, shifted, chosen, probe_work, diff_out, prefix=prefix, info=info)
+            probe = classify_probe(section, aligned_delta, pictures, info=info, emulator_info=emu_info,
+                                   functions=functions, fault_addresses=part.fault_addresses)
             return probe, info
         finally:
             shutil.rmtree(probe_work, ignore_errors=True)
@@ -335,20 +363,19 @@ def check(net, slug: str, *, delta: int = DEFAULT_DELTA, sections=DEFAULT_SECTIO
         if rom_sections:
             report({"phase": "Exporting rebuildable ROM tree", "step": 1, "steps": total_steps})
             log("Exporting rebuildable tree for shiftability probes...")
-            export_rom(net, slug, export_dir, console, log)
+            part.export(net, slug, export_dir, console, log)
             if stop.is_set():
                 raise NetworkError("Stopped: no shiftability results were kept for this run.")
 
             report({"phase": "Running original ROM baseline in emulator", "step": 2, "steps": total_steps})
-            log("Building renderer and capturing baseline frames from the original ROM...")
-            program = frame_compare.build(work)
+            session = part.Session(console, work, inputs=inputs.strip(), tolerance=int(tolerance), stop=stop.is_set,
+                                   log=log)
             baseline_work = work / "baseline"
             baseline_work.mkdir(parents=True, exist_ok=True)
-            baseline_dumps = frame_compare.run_console(console_rom, chosen, inputs.strip(), baseline_work, "frames",
-                                                       stop=stop.is_set)
+            baseline = session.run(console_rom, chosen, baseline_work)
             if stop.is_set():
                 raise NetworkError("Stopped: no shiftability results were kept for this run.")
-            if not baseline_dumps:
+            if not baseline:
                 raise NetworkError("The original ROM produced no graphics tasks in the emulator: cannot compare shifts.")
 
             for index, section in enumerate(rom_sections, start=1):
@@ -398,6 +425,7 @@ def check(net, slug: str, *, delta: int = DEFAULT_DELTA, sections=DEFAULT_SECTIO
                     functions=functions,
                 ))
             else:
+                from ..port import frame_compare
                 from ..port.wasm import build as wasm_build
                 from ..port.wasm import play as wasm_play
 
@@ -411,6 +439,8 @@ def check(net, slug: str, *, delta: int = DEFAULT_DELTA, sections=DEFAULT_SECTIO
                         repo, console=cfg.get("platform", "n64"), data_shift=aligned_delta, log=log,
                         **wasm_play.inputs(net, slug, log),
                     )
+                    from . import picture_check
+
                     seeds_at = None
                     if (seed_name := picture_check.seeding_function(repo)) is not None:
                         with net.progress.view():

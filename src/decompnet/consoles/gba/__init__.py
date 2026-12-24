@@ -21,6 +21,7 @@ checksum; its built ROM isn't committed).
   a tree whose build rebuilds the cartridge byte for byte. Its objdiff.json (one unit per function, the target object
   made by `build.py targets`) lets a repository sync report progress to ByteMatch like an N64 one; an older export is
   migrated by `export.migrate_export` through app/build_tools.py.
+- shiftability.py: the `Console.shiftability` part: a shifted build of the export beside the original in the emulator.
 - recomp.py: gba-recomp, its `Console.recompiler` part: the game's own instructions as C, compiled and played.
 - The ARM/Thumb judge is arch/arm.py's (`ArmTarget`, `link`): each candidate is linked at its ROM address and compared
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
@@ -41,7 +42,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import recomp, sdk_library
+from . import recomp, sdk_library, shiftability
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -77,6 +78,14 @@ class GameBoyAdvance(Console):
     # the compiler map too: ARM has no code habits to read, so it goes by matches and the judge's survey
     own_features = frozenset({EXPORT, processors.COMPILER_MAP})
     recompiler = recomp
+    shiftability = shiftability
+
+    def fix_rom_checksum(self, image: bytes) -> bytes:
+        from . import header
+
+        fixed = bytearray(image)
+        fixed[header.CHECKSUM] = header.checksum(image)
+        return bytes(fixed)
     as_flags = ("-mcpu=arm7tdmi",)
     image_ext = ".gba"
     asm_preamble = '.syntax unified\n.text\n'

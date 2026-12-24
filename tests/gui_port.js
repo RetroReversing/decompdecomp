@@ -343,6 +343,30 @@ const report={console:'Nintendo 64',recompiler:{name:'N64Recomp',about:'Looks fo
    await t.run('loadPortReadiness()');await Promise.resolve();await Promise.resolve();
    assert.deepEqual(followed,['sh9'],'a shiftability check running elsewhere is followed, not started again');
    assert.ok(!t.calls.includes('/api/shiftability-check'));}
+  {const t=setup();t.c.S.tab='porting';  // a GBA project: its own sections in the step and Settings, no port data, its results in the drawer
+   const gba={...report,console:'Game Boy Advance',shiftability_available:true,shiftability_sections:['text','rodata','bss']};
+   for(const id of ['portShiftabilitySections','portShiftabilityPortData','portShiftabilityPortDataField'])Object.assign(t.c.$(id),{dataset:{},value:'',checked:false});
+   t.c.$('portShiftabilitySections').value='text,data,rodata,bss,rom';t.c.$('portShiftabilityPortData').checked=true;
+   t.c.reply=async()=>gba;
+   const find=()=>t.c.$('portSteps').children.map(c=>c.children[1]).find(c=>c&&c.children[0].children[0].textContent==='Survives size changes');
+   await t.run('loadPortReadiness()');
+   assert.equal(t.c.$('portShiftabilitySections').value,'text,rodata,bss','Settings offers what a GBA build can shift');
+   assert.equal(t.c.$('portShiftabilityPortDataField').hidden,true);assert.equal(t.c.$('portShiftabilityPortData').checked,false,'no port to shift');
+   assert.ok(JSON.stringify(find().children.map(c=>c.textContent)).includes('pads .text, .rodata and .bss one at a time'),'the step names the sections');
+   t.c.$('portShiftabilitySections').value='bss';await t.run('loadPortReadiness()');
+   assert.equal(t.c.$('portShiftabilitySections').value,'bss','your own choice is kept');
+   gba.shiftability={total:3,passed:1,failed:2,at:1,settings:{delta:4096},probes:[
+     {section:'text',delta:4096,status:'differs',passed:false,detail:'2 of 12 moments differ from the original ROM: 0 on screen, 2 in RAM (first at 0x02000010).',
+      pinned_count:94,pinned:[{name:'main',address:'0x08000380',kind:'a number at 0x08000138',is_function:true}],differing:[{task:60,image:0,differ_pct:0,ram_differ:3}]},
+     {section:'rodata',delta:4096,status:'passed',passed:true,detail:'The screen and RAM match the original ROM at all 12 moments.',pinned_count:0,differing:[]},
+     {section:'bss',delta:4096,status:'not_shifted',passed:false,detail:'Nothing moved, so nothing was tested: no name.',pinned_count:0,differing:[]}]};
+   let drawn;t.c.dialog=(title,html)=>{drawn={title,html};return {...element(),querySelectorAll:()=>[],querySelector:()=>element()};};
+   t.c.esc=v=>String(v);
+   await t.run('loadPortReadiness()');
+   assert.equal(find().children[0].children[1].textContent,'33%');
+   t.run('openPortShiftability')(gba.shiftability);
+   for(const text of ['not shifted','94 pinned','a number at 0x08000138','2 in RAM','data-shift-fn="main"'])assert.ok(drawn.html.includes(text),text);
+   assert.ok(!drawn.html.includes('data-shift-picture'),'a RAM-only difference has no picture to show');}
   {const t=setup();t.c.S.tab='porting';
    const rich={...report,
      recomp_available:true,

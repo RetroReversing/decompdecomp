@@ -5,6 +5,9 @@
     python build.py check NAME   check one function's C (src/NAME.c) against the original
     python build.py status       how many functions are C so far
     python build.py targets      each function's original assembly as an object of its own: the targets objdiff.json names
+    python build.py shift SPEC OUTPUT [INFO.json] [--after ADDRESS]
+                                 rebuild with padding in chosen sections ("text=0x1000,rodata=0x1000,bss=0x1000"), to see
+                                 whether the game still runs when things move (it isn't compared with your copy)
 
 The ROM is built from pieces, each at its original address (build/game.ld, generated on every build): luvdis's
 assembly of your copy, split at the functions, and the decompiled functions compiled with agbcc. A function with C
@@ -298,6 +301,53 @@ def _globals(obj: str) -> set[str]:
                 and s["st_shndx"] != "SHN_UNDEF"} if symtab else set()
 
 
+def raw_data(pos: int, end: int, image: bytes) -> str:
+    """An object holding your copy's bytes [pos, end): what no piece covers."""
+    raw = image[pos - B["base"]:end - B["base"]]
+    src = ROOT / "build" / "gaps" / f"{pos:08X}.s"
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_text(".data\n" + "".join(f".byte {', '.join(str(b) for b in raw[i:i + 16])}\n"
+                                       for i in range(0, len(raw), 16)), encoding="utf-8")
+    obj = f"build/gaps/{pos:08X}.o"
+    run([arm("as"), *AS_FLAGS, "-o", obj, src.relative_to(ROOT).as_posix()])
+    return obj
+
+
+def cut_at(items: list[tuple[int, str, str]], at: int, image: bytes) -> list[tuple[int, str, str]]:
+    """The same layout with a boundary at `at`, so padding can go there: the disassembly writes the data after the
+    last function into that function's own piece. That piece's object is cut short (a copy of it) and the rest is
+    your copy's bytes, whose addresses are then plain numbers like the rest of the data's."""
+    import struct
+    from io import BytesIO
+
+    from elftools.elf.elffile import ELFFile
+
+    for i, (addr, obj, sections) in enumerate(items):
+        if sections == ".data" or not addr < at:
+            continue
+        size = _text_size(obj)
+        if at >= addr + size:
+            continue
+        data = bytearray((ROOT / obj).read_bytes())
+        elf = ELFFile(BytesIO(bytes(data)))
+        shoff, shentsize = struct.unpack_from("<I", data, 0x20)[0], struct.unpack_from("<H", data, 0x2E)[0]
+        text = elf.get_section_index(".text")
+        struct.pack_into("<I", data, shoff + text * shentsize + 20, at - addr)
+        for index, sec in enumerate(elf.iter_sections()):  # relocations in the part cut off go with it
+            if sec.header["sh_type"] == "SHT_REL" and sec["sh_info"] == text:
+                width, start = sec["sh_entsize"], sec["sh_offset"]
+                kept = b"".join(bytes(data[start + n:start + n + width]) for n in range(0, sec["sh_size"], width)
+                                if struct.unpack_from("<I", data, start + n)[0] < at - addr)
+                data[start:start + len(kept)] = kept
+                struct.pack_into("<I", data, shoff + index * shentsize + 20, len(kept))
+        short = f"build/cut/{Path(obj).name}"
+        (ROOT / short).parent.mkdir(parents=True, exist_ok=True)
+        (ROOT / short).write_bytes(bytes(data))
+        rest = (at, raw_data(at, addr + size, image), ".data")
+        return [*items[:i], (addr, short, sections), rest, *items[i + 1:]]
+    return items
+
+
 def layout(pieces: list[dict], c_objs: dict[str, str]) -> list[tuple[int, str, str]]:
     """(address, object, sections) of everything in the ROM, with your copy's bytes wherever nothing else is."""
     by_addr = {fn["addr"]: fn for fn in B["functions"]}
@@ -313,14 +363,7 @@ def layout(pieces: list[dict], c_objs: dict[str, str]) -> list[tuple[int, str, s
     pos, end, gaps = B["base"], B["base"] + len(image), []
     for addr, obj, _ in sorted(items) + [(end, None, "")]:
         if addr > pos:
-            raw = image[pos - B["base"]:addr - B["base"]]
-            src = ROOT / "build" / "gaps" / f"{pos:08X}.s"
-            src.parent.mkdir(parents=True, exist_ok=True)
-            src.write_text(".data\n" + "".join(f".byte {', '.join(str(b) for b in raw[i:i + 16])}\n"
-                                               for i in range(0, len(raw), 16)), encoding="utf-8")
-            gobj = f"build/gaps/{pos:08X}.o"
-            run([arm("as"), *AS_FLAGS, "-o", gobj, src.relative_to(ROOT).as_posix()])
-            gaps.append((pos, gobj, ".data"))
+            gaps.append((pos, raw_data(pos, addr, image), ".data"))
         if obj is not None:
             pos = max(pos, addr + _text_size(obj))
     return sorted(items + gaps)
@@ -351,21 +394,103 @@ def _pointed(obj: str, code: bytes) -> dict[str, int]:
     return out
 
 
-def linker_script(items: list[tuple[int, str, str]], c_objs: dict[str, str]) -> tuple[str, str]:
-    """(the linker script, assembly naming the Thumb code that no piece defines)."""
+SHIFT_SECTIONS = ("text", "rodata", "bss")  # the code, the read-only data after it, the game's RAM variables
+# The RAM whose variables can move: EWRAM's 256 KiB, and IWRAM below the stacks the start-up code sets up near its end.
+# (A variable a project names past a region's end, in a mirror, stretches the region to it.)
+RAM_REGIONS = ((0x02000000, 0x02040000), (0x03000000, 0x03007000))
+
+
+def parse_shift_spec(spec: str) -> dict[str, int]:
+    """'text=0x1000,bss=4096' as {section: bytes}, each rounded up to 16 (so nothing's alignment changes)."""
+    out: dict[str, int] = {}
+    for part in (spec or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        section, sep, raw = part.partition("=")
+        section = section.strip().lower()
+        if not sep:
+            raise ValueError(f"Shift entry '{part}' must be section=bytes (e.g. text=0x1000)")
+        if section not in SHIFT_SECTIONS:
+            raise ValueError(f"Unknown shift section '{section}' (expected one of {', '.join(SHIFT_SECTIONS)})")
+        value = int(raw.strip(), 0)
+        if value < 0:
+            raise ValueError(f"Shift for '{section}' must be non-negative")
+        if value:
+            out[section] = (value + 15) & ~15
+    return out
+
+
+class Shift:
+    """Where the padding goes: `ranges` are (from, to, delta), every address in one moving up by delta. Without
+    padding it moves nothing, which is the normal build."""
+
+    def __init__(self, ranges=()):
+        self.ranges = [r for r in ranges if r[2]]
+
+    def at(self, addr: int) -> int:
+        return sum(delta for lo, hi, delta in self.ranges if lo <= addr < hi)
+
+    def merged(self) -> list[tuple[int, int, int]]:
+        """The ranges cut where they overlap, each with its whole delta."""
+        cuts = sorted({c for lo, hi, _ in self.ranges for c in (lo, hi)})
+        return [(lo, hi, self.at(lo)) for lo, hi in zip(cuts, cuts[1:]) if self.at(lo)]
+
+
+def last_code_end() -> int:
+    """Where the last function ends: what follows is data."""
+    return max((f["addr"] + f["size"] for f in B["functions"]), default=B["base"])
+
+
+def startup_address(image: bytes) -> int:
+    """Where the header's ARM branch goes: nothing at or before it may move, as the branch is plain bytes."""
+    offset = int.from_bytes(image[:3], "little")
+    offset -= 0x1000000 if offset & 0x800000 else 0
+    return B["base"] + 8 + (offset << 2)
+
+
+def plan_shift(spec: dict[str, int], items: list[tuple[int, str, str]], names: dict[str, int], image: bytes,
+               after: int | None = None) -> tuple[Shift, list[int], list[str]]:
+    """(the shift, the addresses a bisection can start it at, why a section can't move).
+
+    text: before the first piece past the start-up code. rodata: before the first thing past the last function.
+    bss: before the lowest RAM variable the project names, in EWRAM and in IWRAM."""
+    end = B["base"] + len(image) + 1  # one past the end too: "where the data ends" is a pointer there
+    starts = [addr for addr, _, _ in items]
+    code_end = last_code_end()
+    ranges, candidates, notes = [], [], []
+    for section, delta in spec.items():
+        if section == "bss":
+            found = False
+            for low, high in RAM_REGIONS:
+                here = sorted({a for a in names.values() if low <= a < (low + 0x1000000 if low < 0x03000000 else high)})
+                high = max([high, *(a + 0x100 for a in here)])
+                candidates += here
+                first = next((a for a in here if after is None or a >= after), None)
+                if first is not None:
+                    ranges.append((first, high, delta))
+                    found = True
+            if not found:
+                notes.append("the project names no RAM variable to move")
+            continue
+        floor = startup_address(image) + 1 if section == "text" else code_end
+        here = [a for a in starts if a >= floor]
+        candidates += here
+        first = next((a for a in here if after is None or a >= after), None)
+        if first is None:
+            notes.append("there is no code after the start-up code to move" if section == "text"
+                         else "there is no data after the last function to move")
+        else:
+            ranges.append((first, end, delta))
+    return Shift(ranges), sorted(set(candidates)), notes
+
+
+def linker_script(items: list[tuple[int, str, str]], c_objs: dict[str, str], *, shift=None,
+                  shift_info: dict | None = None, shift_after: int | None = None) -> tuple[str, str]:
+    """(the linker script, assembly naming the Thumb code that no piece defines). With `shift` ({section: bytes}),
+    padding goes into those sections and every name moves with what it names; `shift_info` is told what moved."""
     lines = ["/* Generated by build.py: every piece of the ROM at its original address. */", "SECTIONS", "{",
              f"    .rom 0x{B['base']:08X} : AT(0x{B['base']:08X})", "    {"]
-    lines += [f"        . = 0x{addr - B['base']:X}; {obj}({sections})" for addr, obj, sections in items]
-    lines.append("    }")
-    n = 0
-    for fn in B["functions"]:
-        for section, base in (fn.get("own") or {}).items():
-            if fn["name"] in c_objs:
-                lines.append(f"    .own_{n} 0x{base:08X} (NOLOAD) : {{ {c_objs[fn['name']]}({section}) }}")
-                n += 1
-    # own data of C functions nobody placed yet (`build.py check` places it): kept out of the image
-    lines.append("    .unplaced 0xF0000000 (NOLOAD) : { build/src/*(.rodata .rodata.* .data .data.* .bss .bss.* COMMON) }")
-    lines += ["    /DISCARD/ : { *(.comment) *(.note*) }", "}", ""]
     linked = {obj for _, obj, _ in items}
     defined = set().union(*(_globals(obj) for obj in linked)) | set().union(*(_globals(obj) for obj in c_objs.values()))
     # An absolute function symbol needs its Thumb bit, or GNU ld treats it as ARM and inserts an interworking veneer
@@ -409,7 +534,30 @@ def linker_script(items: list[tuple[int, str, str]], c_objs: dict[str, str]) -> 
                 if name not in arm_names}
         wanted.update(subs)
         code |= called | set(subs)
+    image_bytes = (ROOT / B["image"]).read_bytes()
+    plan, candidates, notes = plan_shift(shift or {}, items, {n: a for n, a in wanted.items() if n not in defined},
+                                         image_bytes, shift_after)
+    if plan.ranges:
+        lines = [f"/* Generated by build.py, shifted: {', '.join(f'{k}=+0x{v:X}' for k, v in sorted(shift.items()))}. */",
+                 *lines[1:]]
+    lines += [f"        . = 0x{addr - B['base'] + plan.at(addr):X}; {obj}({sections})" for addr, obj, sections in items]
+    lines.append("    }")
+    n = 0
+    for fn in B["functions"]:
+        for section, base in (fn.get("own") or {}).items():
+            if fn["name"] in c_objs:
+                lines.append(f"    .own_{n} 0x{base + plan.at(base):08X} (NOLOAD) : {{ {c_objs[fn['name']]}({section}) }}")
+                n += 1
+    # own data of C functions nobody placed yet (`build.py check` places it): kept out of the image
+    lines.append("    .unplaced 0xF0000000 (NOLOAD) : { build/src/*(.rodata .rodata.* .data .data.* .bss .bss.* COMMON) }")
+    lines += ["    /DISCARD/ : { *(.comment) *(.note*) }", "}", ""]
     named = [(name, addr) for name, addr in sorted(wanted.items(), key=lambda kv: kv[1]) if name not in defined]
+    if shift_info is not None:
+        moved_names = {name for name, addr in named if plan.at(addr & ~1)}
+        shift_info.update(shift=dict(shift or {}), shift_after=shift_after, candidates=candidates, note="; ".join(notes),
+                          moved_ranges=plan.merged(), symbols_moved=len(moved_names), moved_names=sorted(moved_names),
+                          rom_growth=max((plan.at(addr) for addr, _, _ in items), default=0), rom_segments_shifted=0)
+    named = [(name, addr + plan.at(addr & ~1)) for name, addr in named]
     lines += [f"{name} = 0x{addr:08X};" for name, addr in named if not (addr & 1 and name in code)]
     # Thumb code needs a symbol's type too, which a linker script can't give: without it GNU ld takes a `bl` there for
     # a call into ARM code and adds a veneer, moving everything after it
@@ -425,16 +573,7 @@ def build() -> bool:
 
     report_build(5, 'Linking and comparing the exported image')
     items = layout(pieces, c_objs)
-    script, thumb = linker_script(items, c_objs)
-    (ROOT / "build" / "game.ld").write_text(script, encoding="utf-8")
-    (ROOT / "build" / "thumb_symbols.s").write_text(thumb, encoding="utf-8")
-    run([arm("as"), *AS_FLAGS, "-o", "build/thumb_symbols.o", "build/thumb_symbols.s"])
-    objs = sorted({obj for _, obj, _ in items} | set(c_objs.values()) | {"build/thumb_symbols.o"})
-    # the objects in a file ld reads (@file): a GBA game's 3,800 of them made a command line longer than Windows takes
-    (ROOT / "build" / "objects.txt").write_text("".join(f'"{obj}"\n' for obj in objs), encoding="utf-8")
-    run([arm("ld"), "-e", f"0x{B['base']:X}", "-T", "build/game.ld", "-o", "build/game.elf", "@build/objects.txt"])
-    run([arm("objcopy"), "-O", "binary", "build/game.elf", B["output"]])
-    out, base = (ROOT / B["output"]).read_bytes(), (ROOT / B["image"]).read_bytes()
+    out, base = _link(items, c_objs), (ROOT / B["image"]).read_bytes()
     if out == base:
         print(f"identical: {B['output']} matches {B['image']} byte for byte "
               f"({len(c_objs)} of {len(B['functions'])} functions in C)")
@@ -444,6 +583,126 @@ def build() -> bool:
                   if fn["addr"] - B["base"] <= at), "the header")
     print(f"differs: first difference at 0x{B['base'] + at:08X} (in or after {where}); sizes {len(out)} vs {len(base)}")
     return False
+
+
+def _data_words(obj: str, sections: str):
+    """(offset, length) of the parts of a linked object that hold data, not instructions: a gap is data throughout,
+    and in code the assembler marks what is data ($d: literal pools, `.byte` rows) and where code resumes."""
+    from elftools.elf.elffile import ELFFile
+
+    with open(ROOT / obj, "rb") as f:
+        elf = ELFFile(f)
+        name = ".data" if sections == ".data" else ".text"
+        section = elf.get_section_by_name(name)
+        if section is None:
+            return
+        size = section["sh_size"]
+        if name == ".data":
+            yield 0, size
+            return
+        index = elf.get_section_index(name)
+        symtab = elf.get_section_by_name(".symtab")
+        marks = sorted((s["st_value"], s.name[:2]) for s in symtab.iter_symbols()
+                       if s["st_shndx"] == index and s.name[:2] in ("$a", "$t", "$d")) if symtab else []
+        for (at, kind), (stop, _) in zip(marks, [*marks[1:], (size, "")]):
+            if kind == "$d" and min(stop, size) > at:
+                yield at, min(stop, size) - at
+
+
+def pinned_numbers(items: list[tuple[int, str, str]], ranges: list, original: bytes, shifted: bytes) -> list[dict]:
+    """The addresses written as plain numbers that the padding left behind: every data word of your copy that points
+    into what moved and reads the same in the shifted build (a word the linker resolved reads higher)."""
+    base, plan = B["base"], Shift(ranges)
+    found: dict[int, list[int]] = {}
+    for addr, obj, sections in items:
+        for off, length in _data_words(obj, sections):
+            for at in range((addr + off + 3) & ~3, addr + off + length - 3, 4):
+                here = at - base
+                value = int.from_bytes(original[here:here + 4], "little")
+                if not plan.at(value & ~1):
+                    continue
+                now = here + plan.at(at)  # (where this word itself went)
+                if int.from_bytes(shifted[now:now + 4], "little") == value:
+                    found.setdefault(value, []).append(at)
+    names = {f["addr"]: f["name"] for f in B["functions"]}
+    other = {a: n for n, a in B["symbols"].items()}
+    out = []
+    for value, places in found.items():
+        name = names.get(value & ~1) or other.get(value)
+        out.append({"name": name or f"0x{value:08X}", "address": f"0x{value & ~1:08X}" if name else f"0x{value:08X}",
+                    "kind": (f"a number at 0x{places[0]:08X}" if len(places) == 1
+                             else f"a number in {len(places)} places, first at 0x{places[0]:08X}")})
+    functions = set(names.values())
+    out.sort(key=lambda p: (p["name"] not in functions, p["name"].startswith("0x"), p["address"]))
+    return out
+
+
+def fix_header_checksum(image: bytes) -> bytes:
+    """The header's complement checksum (0xBD, over 0xA0-0xBC), which the console's boot check reads."""
+    out = bytearray(image)
+    out[0xBD] = (-(sum(out[0xA0:0xBD]) + 0x19)) & 0xFF
+    return bytes(out)
+
+
+def build_shifted(shift: dict[str, int], output: Path, *, info_path: Path | None = None,
+                  shift_after: int | None = None) -> dict:
+    """Link the game with padding in the chosen sections, and report what stayed behind. Nothing is compared with
+    your copy: a shifted image is meant to differ."""
+    setup()
+    pieces, c_objs = build_objects()
+    items = layout(pieces, c_objs)
+    info: dict = {}
+    image = (ROOT / B["image"]).read_bytes()
+    if shift.get("rodata"):
+        items = cut_at(items, last_code_end(), image)
+    out = _link(items, c_objs, "_shifted", shift=shift, shift_info=info, shift_after=shift_after)
+    moved = set(info.pop("moved_names", ()))
+    # what the padding changes: the pieces that move, or (RAM, which isn't in the image) the references to a moved name
+    if info["moved_ranges"]:
+        in_rom = any(lo >= B["base"] for lo, _, _ in info["moved_ranges"])
+        info["moved"] = (sum(1 for addr, _, _ in items if Shift(info["moved_ranges"]).at(addr)) if in_rom else
+                         sum(1 for obj in {obj for _, obj, _ in items} for name in _references(obj) if name in moved))
+    else:
+        info["moved"] = 0
+    pinned = pinned_numbers(items, info["moved_ranges"], image, out)
+    info["pinned_count"], info["pinned"] = len(pinned), pinned[:40]
+    if shift and not info["moved"] and not info["note"]:
+        info["note"] = "nothing refers to what would move by name: every address there is a plain number"
+    output = Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(fix_header_checksum(out))
+    if info_path is not None:
+        Path(info_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(info_path).write_text(json.dumps(info, indent=1), encoding="utf-8")
+    return info
+
+
+def _references(obj: str):
+    """The name of each relocation's symbol in an object, one for every reference."""
+    from elftools.elf.elffile import ELFFile
+
+    with open(ROOT / obj, "rb") as f:
+        elf = ELFFile(f)
+        symtab = elf.get_section_by_name(".symtab")
+        return [symtab.get_symbol(r["r_info_sym"]).name for s in elf.iter_sections() if s.header["sh_type"] == "SHT_REL"
+                for r in s.iter_relocations()]
+
+
+def _link(items, c_objs, suffix: str = "", **shifting) -> bytes:
+    """Link the laid-out pieces (build/game<suffix>.elf) and return the image."""
+    script, thumb = linker_script(items, c_objs, **shifting)
+    (ROOT / "build" / f"game{suffix}.ld").write_text(script, encoding="utf-8")
+    (ROOT / "build" / f"thumb_symbols{suffix}.s").write_text(thumb, encoding="utf-8")
+    symbols = f"build/thumb_symbols{suffix}.o"
+    run([arm("as"), *AS_FLAGS, "-o", symbols, f"build/thumb_symbols{suffix}.s"])
+    objs = sorted({obj for _, obj, _ in items} | set(c_objs.values()) | {symbols})
+    # the objects in a file ld reads (@file): a GBA game's 3,800 of them made a command line longer than Windows takes
+    (ROOT / "build" / f"objects{suffix}.txt").write_text("".join(f'"{obj}"\n' for obj in objs), encoding="utf-8")
+    run([arm("ld"), "-e", f"0x{B['base']:X}", "-T", f"build/game{suffix}.ld", "-o", f"build/game{suffix}.elf",
+         f"@build/objects{suffix}.txt"])
+    binary = f"build/game{suffix}.gba" if suffix else B["output"]
+    run([arm("objcopy"), "-O", "binary", f"build/game{suffix}.elf", binary])
+    return (ROOT / binary).read_bytes()
 
 
 def check(name: str) -> bool:
@@ -503,5 +762,21 @@ if __name__ == "__main__":
         sys.exit(0)
     if args[:1] == ["targets"]:
         targets()
+        sys.exit(0)
+    if args[:1] == ["shift"]:
+        rest, after = args[1:], None
+        if "--after" in rest:
+            at = rest.index("--after")
+            if at + 1 >= len(rest):
+                fail("--after requires an address")
+            after = int(rest[at + 1], 0)
+            del rest[at:at + 2]
+        if len(rest) not in (2, 3):
+            fail("usage: build.py shift <spec> <output_rom> [info_json] [--after <address>]")
+        try:
+            spec = parse_shift_spec(rest[0])
+        except ValueError as error:
+            fail(str(error))
+        build_shifted(spec, Path(rest[1]), info_path=Path(rest[2]) if len(rest) == 3 else None, shift_after=after)
         sys.exit(0)
     sys.exit(0 if build() else 1)
