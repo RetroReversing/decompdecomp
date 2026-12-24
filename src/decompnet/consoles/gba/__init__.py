@@ -51,7 +51,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import emulator, matched, recomp, sdk_library, third_party
+from . import behaviour, emulator, matched, recomp, sdk_library, third_party
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 

@@ -53,7 +53,7 @@ from pathlib import Path
 
 from ...rom import Picked, RomError
 from .. import EXPORT, RECOMMENDED, ROM, Compiler, Console
-from . import emulator, profile_probes, recomp, runtime_textures, sdk_assembly, sdk_linked, sdk_sample, sdk_shapes
+from . import behaviour, emulator, profile_probes, recomp, runtime_textures, sdk_assembly, sdk_linked, sdk_sample, sdk_shapes
 from .port import KIT as PORT_KIT
 from .port import SCHEDULER
 
@@ -117,6 +117,7 @@ class Nintendo64(Console):
     own_features = frozenset({EXPORT})
     port_kit = PORT_KIT
     emulator = emulator
+    behaviour = behaviour
     emulator_checks = frozenset(("behaviour", "call_hints", "pictures", "state", "sound", "shiftability"))
 
     def fix_rom_checksum(self, image: bytes) -> bytes:
