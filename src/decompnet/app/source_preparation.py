@@ -226,7 +226,7 @@ def prepare(reader, cfg, mapping, aliases, fallback):
     if csource.find(original[span[1]:], symbol):
         raise NetworkError(f'More than one definition of {symbol!r} is present. Supply a source subset with the intended version.')
     # Keep the exact body formatting and its original line number, including __LINE__ uses.
-    body = original[span[0]:span[1]]
+    body = csource.plain(original, span)
     # An unused static definition can disappear entirely when compiled alone. Expose only this mapped
     # entry point; retain columns/line breaks and let the normal destination judge settle the result.
     clean = csource._blank(body)

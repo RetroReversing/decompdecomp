@@ -15,7 +15,7 @@ def prototypes(original, source, header, entry):
         if re.search(r'\b'+re.escape(name)+r'\s*\(',csource._blank(header)):continue
         span=csource.find(original,name)
         if not span or csource.is_stub(original[span[0]:span[1]]):continue
-        declaration=original[span[0]:span[1]].split('{',1)[0].strip()
+        declaration=csource.definition(original,span).split('{',1)[0].strip()
         # K&R signatures require their parameter declarations; don't synthesize an ABI.
         if ';' in declaration or not declaration.endswith(')'):continue
         declaration=re.sub(r'\bstatic\b','extern',declaration)

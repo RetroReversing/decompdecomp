@@ -1,7 +1,7 @@
 """Bounded real mapped compiler units; the judge, never this discovery, proves their layout."""
 import re
 
-from ..forks.csource import _blank, find, is_stub
+from ..forks.csource import _blank, find, is_stub, unwrap
 from ..network import NetworkError
 from .source_next_steps import called
 
@@ -21,6 +21,7 @@ def variants(reader, cfg, mapping, aliases, source, header):
     if not cfg.get('_compiler_units'):return []
     _, values = select(header, reader.overrides, reader.overrides)
     original, _ = select(reader.file(reader.root / mapping[2]), values, reader.overrides)
+    original = unwrap(original)  # (a NONMATCH draft as the plain C it is; same offsets)
     names = {symbol for _, symbol, _ in mappings(cfg.get('mappings', ''))}
     names.add(mapping[1])
     names.update(name for name,dest in aliases.items() if dest in cfg.get('_known_functions', ()))
