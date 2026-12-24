@@ -1,7 +1,7 @@
 """The function trace: which of the game's functions run in each scene (boot, title, menu, gameplay).
 
-The user's own ROM runs headless in the console's reversing emulator (Console.emulator, N64: consoles/n64/emulator)
-with an execution breakpoint on every function. Each breakpoint reports once and switches itself off, so the run
+The user's own ROM runs headless in the console's reversing emulator (Console.emulator, N64: consoles/n64/emulator,
+the GBA: consoles/gba/emulator) with an execution breakpoint on every function. Each breakpoint reports once and switches itself off, so the run
 goes on at nearly full speed, and at the VI where a scene starts they all switch on again: each function is
 reported at its first call in each scene. The result is kept per project, in its database:
 
@@ -60,7 +60,7 @@ def _project(net, slug: str):
     console = net.console(proj)
     if console.emulator is None:
         raise NetworkError(f"{console.name} has no reversing emulator in decompdecomp yet (ROADMAP.md, \"The reversing "
-                           "emulator\"): the function trace runs N64 games for now")
+                           "emulator\"): the function trace runs N64 and Game Boy Advance games for now")
     if not net.is_rom(proj):
         raise NetworkError("The function trace runs projects imported from a ROM: this one has no ROM to run")
     return proj, console
@@ -170,12 +170,13 @@ def run_trace(net, slug: str, vis: int = 3600, input: str = "", scenes: str = ""
     addresses = [r["vram"] for r in rows]
     if not addresses:
         raise NetworkError("This project has no functions to trace yet")
-    truncated = len(addresses) > MAX_BREAKS
-    addresses = addresses[:MAX_BREAKS]
+    most = getattr(console.emulator, "MAX_TRACE", MAX_BREAKS)  # (an emulator whose limit is higher says so)
+    truncated = len(addresses) > most
+    addresses = addresses[:most]
     stop = getattr(log, "cancel_event", None) or threading.Event()
     log(f"Running the game for {vis:,} VIs with a break on {len(addresses):,} functions, in {len(plan)} scenes: "
         + ", ".join(f"{s['name']} (VI {s['start']})" for s in plan)
-        + (f". Only the first {MAX_BREAKS:,} by address are watched." if truncated else "."))
+        + (f". Only the first {most:,} by address are watched." if truncated else "."))
     result = console.emulator.run(
         rom, vis, inputs=inputs, breaks=addresses, first_only=True, scenes=[s["start"] for s in plan[1:]],
         max_hits=len(addresses) * len(plan) + 16, expansion_pak=bool(expansion_pak), timeout=3000, stop=stop.is_set)

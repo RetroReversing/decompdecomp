@@ -113,8 +113,8 @@ def check(net, slug: str, tasks: int, inputs: str, regions_text: str, pointers: 
         console = net.console(proj)
         resolve, layout_for = resolver(net, proj)
         descriptions = symbol_descriptions(net, proj["id"])
-    if console.emulator is None or not net.is_rom(proj):
-        raise NetworkError(f"{console.name} has no reversing emulator in decompdecomp yet: state is checked on N64 games for now")
+    if "state" not in console.emulator_checks or not net.is_rom(proj):
+        raise NetworkError(f"{console.name} has no state check in decompdecomp yet: state is checked on N64 games for now")
     if console.emulator.installed() is None:
         raise NetworkError("The reversing emulator isn't installed: install mupenRE under Compilers & tools → Tools.")
     regions = state_log.parse_regions(regions_text, resolve, layout_for, descriptions.get)

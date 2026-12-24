@@ -58,8 +58,10 @@ const vtime = (vi) => { const s = vi / 60; return s < 120 ? `${Math.round(s)} s`
 function renderTraceCard(report) {
   const card = $("traceCard");
   if (!card) return;
-  card.hidden = !report.behaviour_available;  // a ROM project of a console with a reversing emulator
+  card.hidden = !(report.trace_available ?? report.behaviour_available);  // a ROM project of a console with a reversing emulator
   if (card.hidden) return;
+  const help = $("traceInputHelp");
+  if (help && report.pad) help.textContent = `"vi:BUTTON+BUTTON,vi:..." (${report.pad}). Without it the game sits at its title: press through to the scenes you want.`;
   if (S.trace?.slug !== S.slug) traceLoad(S.slug); else renderTraceSummary();
   const running = report.play?.trace_job;
   if (running && !traceJob) runTrace(running);

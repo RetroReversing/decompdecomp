@@ -131,7 +131,7 @@ def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
     see toolchains.toml) plus optional `flags`. With a toolchain, `{tc}` expands to its install directory,
     which is mounted read-only into the sandbox together with any runtime it requires."""
     c = cfg["compiler"]
-    if (own := kits.own_compiler(c.get("toolchain", ""))) is not None and not own.like:
+    if (own := kits.own_compiler(c.get("toolchain", ""))) is not None and not own.like and not own.cmd:
         return _own_config(root, c, own)
     ro_paths = [str((root / p).resolve()) for p in c.get("ro_paths", [])]
     runtime32 = None
@@ -142,15 +142,20 @@ def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
     source_extension = "c"
     if "toolchain" in c:
         try:
-            tc = toolchains.get(own.like if own else c["toolchain"])  # (a copy of the user's runs as its pack does)
+            tc = toolchains.get(own.like if own and own.like else c["toolchain"])  # (a copy of the user's runs as its pack does)
         except toolchains.ToolchainError:
             raise toolchains.ToolchainError(unknown_compiler_message(c["toolchain"])) from None
         prelude, cplusplus, intrinsics = tc.prelude, tc.cplusplus, tc.intrinsics
         source_extension = tc.source_extension
         vm = tc.via_vm
-        linux = tc.via_wsl  # Windows: a Linux toolchain, run inside WSL 2
+        # Windows: a Linux toolchain, run inside WSL 2 (a kit's own command too: it's a shell script)
+        linux = tc.via_wsl or bool(own and own.cmd and wsl.wanted())
         if linux and not (ok := wsl.status())[0]:
             raise toolchains.ToolchainError(f"{tc.name} is a Linux program: on Windows it runs in WSL 2. {ok[1]}")
+        if own and own.cmd:  # (no pack brought its tools when the kit was set up: the free ones install on first use)
+            for d in tc.requires:
+                if toolchains.installed(d, linux) is None and not toolchains.get(d).proprietary:
+                    toolchains.install(d, linux=linux, log=lambda *_: None)
         dirs = ((own.root, *(toolchains.require(d, linux) for d in tc.requires)) if own
                 else toolchains.runtime_dirs(tc.id))
         driver = Path(__file__).parent / tc.driver if tc.driver else None

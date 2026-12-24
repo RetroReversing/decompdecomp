@@ -691,3 +691,145 @@ def test_xextool_v6_6_is_a_known_build(tmp_path):
     (tmp_path / "xextool.exe").write_bytes(b"not the real one")
     said = XEXTOOL.verify(tmp_path)
     assert "doesn't know" in said and hashlib.sha256(b"not the real one").hexdigest() not in XEXTOOL.known
+
+
+# ---- ProDG for Game Boy Advance (kits/prodggba.py)
+
+def make_prodg(top: Path, bin_: str = "bin", include: str = "include", stamp: bytes = b"SN BUILD v1.02") -> Path:
+    """A ProDG-shaped folder: empty stand-ins, the Thumb compiler with only the text it names its build by."""
+    (top / bin_).mkdir(parents=True)
+    for exe in ("cc1thm.exe", "cc1plthm.exe", "cc1arm.exe", "cc1plarm.exe"):
+        (top / bin_ / exe).write_bytes(b"MZ 2.95.2 " + stamp + b" for Gameboy Advance\0" if exe == "cc1thm.exe" else b"MZ")
+    (top / include).mkdir()
+    return top
+
+
+@pytest.mark.parametrize("bin_,include", [("bin", "include"), ("BIN", "Include"),
+                                          ("Build_Tools_Bin", "Build_Tools_Include")])
+def test_prodg_for_gba_is_read_installed_or_unpacked(tmp_path, bin_, include):
+    copy = make_prodg(tmp_path / "SN Systems" / "AGB", bin_, include)
+    kit = kits.get("prodg-gba")
+    assert kit.locate(copy) == kit.locate(tmp_path) == copy.resolve() and kit.locate(tmp_path / "none") is None
+    assert kit.build(copy) == "1.02" and "doesn't know" in kit.verify(copy)
+    thumb, arm = kit.compilers(copy)
+    assert thumb.version.startswith("prodg-gba-1.02-") and arm.version == f"{thumb.version}-arm"
+    assert thumb.cplusplus and f"{{tc}}/{bin_}/$cc" in thumb.cmd[2] and f"{{tc}}/{include}" in thumb.cmd[2]
+    (copy / bin_ / "cc1plthm.exe").unlink()
+    (copy / bin_ / "cc1arm.exe").unlink()
+    [thumb] = kit.compilers(copy)  # (what a copy lacks isn't offered)
+    assert not thumb.cplusplus
+
+
+def test_a_gba_project_takes_prodg_and_its_arm_functions_get_the_arm_compiler(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from decompnet.app.engine.compilers import CompilerMixin
+    from decompnet.app.permute import weight_family
+
+    _setup(monkeypatch, tmp_path)
+    gba = consoles.get("gba")
+    functions = [SimpleNamespace(vram=0x08000100 + i * 16, size=16, thumb=t) for i, t in enumerate((True, False, False))]
+    assert gba.initial_compiler_ranges(functions, {"toolchain": "prodg-gba-1.02"}) == []  # (not set up)
+    _add("prodg-gba", make_prodg(tmp_path / "AGB"))
+    thumb, arm = (c.id for c in gba.compilers if c.id.startswith("prodg-gba-1.02"))
+    # (reported unsupported, the project's page said it couldn't run here and comparisons left it out)
+    assert toolchains.get(thumb).supported and toolchains.installed(thumb)
+    flags = gba.default_flags(thumb, 0)
+    assert flags == ["-mthumb-interwork", "-O2"] and gba.default_compiler({}, "") == "agbcc"
+    assert gba.initial_compiler_ranges(functions, {"toolchain": thumb, "flags": flags}) == [
+        {"start": 0x08000110, "end": 0x08000130, "toolchain": arm, "flags": flags}]
+    assert gba.initial_compiler_ranges(functions, {"toolchain": "agbcc", "flags": flags})[0]["toolchain"] == "agbcc_arm"
+    tried = CompilerMixin().flag_variants(thumb, flags)
+    assert ["-O2"] in tried and not any("-G" in f or f == "-fprologue-bugfix" for v in tried for f in v)
+    assert weight_family({"compiler": {"toolchain": thumb, "flags": flags}}, None, False) == "gcc"
+
+
+@pytest.fixture
+def real_prodg(tmp_path, monkeypatch):
+    """The user's own ProDG for GBA: the folder DECOMPNET_PRODG_GBA_TEST names, else the copy set up in the app."""
+    given = os.environ.get("DECOMPNET_PRODG_GBA_TEST")
+    copy = kits.get("prodg-gba").locate(Path(given)) if given else kits.folder("prodg-gba")
+    if copy is None or any(toolchains.installed(t) is None for t in ("arm-gnu", "wibo")):
+        pytest.skip("needs a copy of ProDG for GBA (DECOMPNET_PRODG_GBA_TEST), the Arm GNU toolchain and wibo")
+    real, scratch = toolchains.root(), tmp_path / "toolchains"
+    scratch.mkdir()
+    for tool in ("arm-gnu", "wibo", "agbcc"):
+        if (real / tool).exists():
+            (scratch / tool).symlink_to(real / tool)
+    monkeypatch.setenv("DECOMPNET_TOOLCHAINS", str(scratch))
+    _add("prodg-gba", copy)
+    return copy
+
+
+# literal pools after an odd number of Thumb instructions, a jump table, a string: where an .align fills bytes
+PRODG_C = """extern int g1, g2; extern void h(int);
+int sw(int x) { switch (x) { case 0: return g1; case 1: return 7; case 2: h(3); return 9; case 3: return g2;
+    case 4: return 11; case 5: return 400; } return 0x12345; }
+int a(void) { return g1; }
+void b(int v) { g1 = v; g2 = v + 1; h(v); }
+int c(int v) { h(v); h(g1); return 1; }
+const char *s(void) { return "abc"; }
+"""
+
+
+@pytest.mark.parametrize("mode,cc", [("", "cc1thm.exe"), ("-arm", "cc1arm.exe")])
+def test_prodg_code_is_byte_for_byte_what_sn_s_own_assembler_makes(real_prodg, tmp_path, mode, cc):
+    from decompnet.compiler import compile_source
+    from decompnet.project import compiler_config
+
+    [own] = [c for c in kits.compilers(["prodg-gba"]) if c.version.endswith("-arm") == bool(mode)]
+    built = compile_source(compiler_config(tmp_path, {"compiler": {"toolchain": own.version, "flags": list(own.flags)}}),
+                           "", PRODG_C)
+    assert built.ok, built.log
+    wibo, bin_ = str(toolchains.path("wibo") / "wibo"), own.exe.parent
+    (tmp_path / "f.i").write_text(PRODG_C)
+    for argv in ([wibo, str(bin_ / cc), "-quiet", *own.flags, "f.i", "-o", "f.s"],
+                 [wibo, str(kits.find(bin_, "AGBAs.exe")), "-o", "f.o", "f.s"]):
+        subprocess.run(argv, cwd=tmp_path, check=True, capture_output=True, timeout=60)
+    assert _code(built.obj)[".text"] == _code((tmp_path / "f.o").read_bytes())[".text"]
+    assert {"sw", "a", "b", "c", "s"} <= set(_code(built.obj)["symbols"])
+
+
+def test_prodg_builds_c_plus_plus_and_its_own_headers(real_prodg, tmp_path):
+    from decompnet.compiler import compile_source
+    from decompnet.project import compiler_config
+
+    for own in kits.compilers(["prodg-gba"]):
+        cfg = compiler_config(tmp_path, {"compiler": {"toolchain": own.version, "flags": list(own.flags)}})
+        c = compile_source(cfg, "#include <stdarg.h>", "int f(int n, ...) { va_list a; int r; va_start(a, n); "
+                                                       "r = va_arg(a, int); va_end(a); return r; }")
+        assert c.ok, c.log
+        cxx = compile_source(cfg, "class A { public: int v; int m(int); };", "int A::m(int q) { return v + q; }")
+        assert cxx.ok, cxx.log
+        assert not compile_source(cfg, "", "int f(void) { return }").ok
+
+
+def test_the_prodg_pack_builds_what_a_copy_of_it_does_and_gives_arm_functions_their_compiler(tmp_path, monkeypatch):
+    """The pinned pack and the kit run the same compilers by one command: a copy of the pack, set up as the user's
+    own, builds the same code in C and in C++."""
+    from types import SimpleNamespace
+
+    from decompnet.compiler import compile_source
+    from decompnet.project import compiler_config
+
+    pack, gba = "prodg-gba-2.95.2", consoles.get("gba")
+    thumb, arm = toolchains.get(pack), toolchains.get(f"{pack}-arm")
+    assert not thumb.proprietary and thumb.parts == arm.parts and arm.runtime_from == pack
+    assert "cc1thm.exe" in thumb.cmd[2] and "cc1arm.exe" in arm.cmd[2] and thumb.cplusplus and arm.cplusplus
+    ranges = gba.initial_compiler_ranges([SimpleNamespace(vram=0x100, size=8, thumb=False)], {"toolchain": pack})
+    assert [r["toolchain"] for r in ranges] == [f"{pack}-arm"]
+    if any(toolchains.installed(t) is None for t in (pack, "arm-gnu", "wibo")):
+        pytest.skip("needs the ProDG for GBA pack, the Arm GNU toolchain and wibo")
+    real, scratch = toolchains.root(), tmp_path / "toolchains"
+    scratch.mkdir()
+    for tool in (pack, "arm-gnu", "wibo"):
+        (scratch / tool).symlink_to(real / tool)
+    monkeypatch.setenv("DECOMPNET_TOOLCHAINS", str(scratch))
+    _add("prodg-gba", scratch / pack)
+    assert "verified" in kits.get("prodg-gba").verify(kits.folder("prodg-gba"))
+    for suffix in ("", "-arm"):
+        for header, body in (("", PRODG_C), ("class A { public: int v; int m(int); };", "int A::m(int q) { return v + q; }")):
+            built = [compile_source(compiler_config(tmp_path, {"compiler": {"toolchain": t + suffix, "flags": thumb.flags}}),
+                                    header, body) for t in (pack, "prodg-gba-1.02")]
+            assert all(r.ok for r in built), [r.log for r in built]
+            assert _code(built[0].obj) == _code(built[1].obj)

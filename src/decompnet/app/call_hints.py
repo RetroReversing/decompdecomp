@@ -54,7 +54,7 @@ def derive(net, proj, fn, bases, *, keep=True) -> dict | None:
     no reader for this processor, or nothing recorded."""
     reader = getattr(architectures.get(proj['arch']), 'call_hints', None)
     console = net.console(proj)
-    if reader is None or not bases or console.emulator is None:
+    if reader is None or not bases or "call_hints" not in console.emulator_checks:
         return None
     asm = net._asm_text(fn, proj)
     recordings = [console.emulator.read_recording(Path(b)) for b in bases]
@@ -146,8 +146,8 @@ def draft_candidates(draft: str, name: str, hints: dict) -> list[tuple[str, str]
 def _check(net, slug):
     proj = net.project_row(slug)
     console = net.console(proj)
-    if console.emulator is None or getattr(architectures.get(proj['arch']), 'call_hints', None) is None:
-        raise NetworkError(f"{console.name} has no reversing emulator in decompdecomp yet: call hints are recorded on N64 "
+    if "call_hints" not in console.emulator_checks or getattr(architectures.get(proj['arch']), 'call_hints', None) is None:
+        raise NetworkError(f"{console.name} records no call hints in decompdecomp yet: they are recorded on N64 "
                            "games for now")
     if not net.is_rom(proj):
         raise NetworkError('Call hints are recorded for projects imported from a ROM')

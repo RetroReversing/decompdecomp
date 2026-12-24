@@ -59,14 +59,15 @@ def accepting(address: str) -> bool:
         return False
 
 
-def own_computers(status: dict) -> list[dict]:
+def own_computers(status: dict, offline: bool = False) -> list[dict]:
     """The online computers signed in to the same Tailscale account as this one, phones left out:
-    [{"name", "address" (its tailnet name), "os"}] from a `tailscale status --json` answer."""
+    [{"name", "address" (its tailnet name), "os"}] from a `tailscale status --json` answer. `offline`: those that
+    aren't online too."""
     mine = (status.get("Self") or {}).get("UserID")
     found = []
     for peer in (status.get("Peer") or {}).values():
         dns = (peer.get("DNSName") or "").rstrip(".")
-        if (not peer.get("Online") or not dns or peer.get("UserID") != mine
+        if (not (peer.get("Online") or offline) or not dns or peer.get("UserID") != mine
                 or str(peer.get("OS", "")).lower() in PHONES):
             continue
         found.append({"name": dns.split(".")[0], "address": dns, "os": peer.get("OS", "")})
