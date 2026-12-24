@@ -1591,20 +1591,73 @@ url = "https://github.com/notyourav/agbcc/releases/download/cp/agbcc.tar.gz"
 file = "agbcp-cp-05a30f03.tar.gz"
 sha256 = "05a30f03ee916563bba29efdc9da64c47909892aa878002cf07e8e7ae5bd32f5"
 platforms = ["linux-x86_64"]
+[[agbcp.parts]]  # the release has no macOS build: the same branch's source, built as an Intel program
+url = "https://codeload.github.com/notyourav/agbcc/tar.gz/1caa6becde5e4676b59c31c74d68f45ced79557c"
+file = "agbcc-cp-1caa6becde5e4676b59c31c74d68f45ced79557c.tar.gz"
+sha256 = "878e02fe001339cc635d7759a6d483bfc7f58440bc53d69d85a474590140cb71"
+subdir = "agbcc-1caa6becde5e4676b59c31c74d68f45ced79557c"
+build = "agbcp"
+platforms = ["macos-arm64"]
 [[agbcp.parts]]
 url = "https://codeload.github.com/LiveMirror/stlport/tar.gz/62133628b143bac118f7c5cc7395c68cc6cd99d1"
 file = "stlport41b4-62133628.tar.gz"
 sha256 = "82570ed66d729ffc8b1a37619c920a6d4422fa1c2212deb840ca507c460a2294"
 subdir = "stlport-62133628b143bac118f7c5cc7395c68cc6cd99d1/stlport"
 into = "stlport"
-platforms = ["linux-x86_64"]
+platforms = ["linux-x86_64", "macos-arm64"]
 [[agbcp.parts]]
 url = "https://codeload.github.com/StanHash/fomt/tar.gz/b8471ae065744869f64283473ed68372f82321c9"
 file = "fomt-cpp-headers-b8471ae0.tar.gz"
 sha256 = "831e68595e5e328d3d2be8158e870b35fb6689f14ba2036540c99b2aace2ed00"
 subdir = "fomt-b8471ae065744869f64283473ed68372f82321c9/tools/libagbc++"
 into = "cpp-include"
-platforms = ["linux-x86_64"]
+platforms = ["linux-x86_64", "macos-arm64"]
+
+[gcc-arm-000512]
+compiler_source = "gcc-arm-000512-source"
+name = "GCC 2.9 (Cygnus arm-000512)"
+kind = "compiler"
+platform = "Game Boy Advance"
+arch = "arm"
+license = "GPL-2.0"
+source = "Cygnus GCC 2.9-arm-000512 source (mid-kid.root.sx)"
+description = "The Cygnus compiler agbcc is rebuilt from: a few early Game Boy Advance games match with it and with neither agbcc nor old_agbcc. Thumb code."
+binary_name = "bin/cc1"
+cc = ["{tc}/bin/cc1"]
+flags = ["-mthumb-interwork", "-O2"]
+requires = ["arm-gnu", "agbcc"]
+native_only = true
+cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-gnu}/bin/arm-none-eabi-cpp\" -nostdinc -undef -I \"{tc:agbcc}/include\" -I \"$inc\" \"$src\" -o \"$obj.i\" && \"{tc}/bin/cc1\" -quiet \"$@\" \"$obj.i\" -o \"$obj.s\" && sed 's/\\(\\.align[[:space:]]*2\\)$/\\1, 0/' \"$obj.s\" > \"$obj.a.s\" && mv \"$obj.a.s\" \"$obj.s\" && printf '.text\\n\\t.align\\t2, 0\\n' >> \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -o \"$obj\" \"$obj.s\"", "gcc-arm-000512", "{src}", "{obj}", "{include}", "{flags}"]
+[[gcc-arm-000512.parts]]
+url = "https://mid-kid.root.sx/stash/arm-000512.tar.xz"
+file = "arm-000512.tar.xz"
+sha256 = "ca415cefca9c079c5d4d7d75d671f3d6ffaab1479305dd174efd5a8ce884ce08"
+subdir = "arm-000512"
+build = "gcc-arm-000512"
+platforms = ["macos-arm64"]
+
+[alchemy-gcc]
+compiler_source = "alchemy-gcc-source"
+name = "GCC 2.96 (Alchemy)"
+kind = "compiler"
+platform = "Game Boy Advance"
+arch = "arm"
+license = "GPL-2.0"
+source = "PascalPixel/alchemy-gcc @ 062e6b0"
+description = "GCC 2.96 with a Game Boy Advance tune (-mtune=gba), as the Alchemy decompilation of Camelot's role-playing games builds with it; Thumb code, with its GCC 2.95.2 for ARM code."
+binary_name = "bin/xgcc"
+cc = ["{tc}/bin/xgcc"]
+flags = ["-O2", "-mthumb", "-mthumb-interwork", "-fcall-used-r4", "-mtune=gba"]
+requires = ["arm-gnu"]
+native_only = true
+cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc}/bin/xgcc\" \"-B{tc}/bin/\" -nostdinc -I \"{tc}/include\" -I \"$inc\" \"$@\" -S \"$src\" -o \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -mthumb-interwork -o \"$obj\" \"$obj.s\"", "alchemy-gcc", "{src}", "{obj}", "{include}", "{flags}"]
+[[alchemy-gcc.parts]]
+url = "https://codeload.github.com/PascalPixel/alchemy-gcc/tar.gz/062e6b06b40f97a43cd70aa0eb70824958138958"
+file = "alchemy-gcc-062e6b06b40f97a43cd70aa0eb70824958138958.tar.gz"
+sha256 = "9305f1a49999a496d2ccd835c491a0312410401b25142e728dd82cf1fe1620cd"
+subdir = "alchemy-gcc-062e6b06b40f97a43cd70aa0eb70824958138958"
+build = "alchemy-gcc"
+platforms = ["macos-arm64"]
 
 [agbcc-fe8j]
 compiler_source = "agbcc-fe8j-source"
@@ -2168,6 +2221,32 @@ url = "https://codeload.github.com/laqieer/agbcc/tar.gz/0d3fb70aabc88bbc910d1199
 sha256 = "d134174552ff387e63ea9c464e6b63bd734f5526a14f072ed08633dd39041d87"
 file = "agbcc-fe8j-0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40.tar.gz"
 subdir = "agbcc-0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40"
+
+["gcc-arm-000512-source"]
+name = "GCC 2.9 source (arm-000512)"
+kind = "tool"
+license = "GPL-2.0"
+source = "Cygnus GCC 2.9-arm-000512"
+description = "Source to read for the arm-000512 compiler: gcc/."
+[["gcc-arm-000512-source".parts]]
+url = "https://mid-kid.root.sx/stash/arm-000512.tar.xz"
+file = "arm-000512.tar.xz"
+sha256 = "ca415cefca9c079c5d4d7d75d671f3d6ffaab1479305dd174efd5a8ce884ce08"
+subdir = "arm-000512"
+keep = { "gcc" = "gcc" }
+
+["alchemy-gcc-source"]
+name = "GCC 2.96 source (alchemy-gcc)"
+kind = "tool"
+license = "GPL-2.0"
+source = "PascalPixel/alchemy-gcc @ 062e6b0"
+description = "Source to read for Alchemy's GCC 2.96: gcc/."
+[["alchemy-gcc-source".parts]]
+url = "https://codeload.github.com/PascalPixel/alchemy-gcc/tar.gz/062e6b06b40f97a43cd70aa0eb70824958138958"
+file = "alchemy-gcc-062e6b06b40f97a43cd70aa0eb70824958138958.tar.gz"
+sha256 = "9305f1a49999a496d2ccd835c491a0312410401b25142e728dd82cf1fe1620cd"
+subdir = "alchemy-gcc-062e6b06b40f97a43cd70aa0eb70824958138958"
+keep = { "gcc" = "gcc" }
 
 ["agbcc-source"]
 name = "agbcc source (pret/agbcc)"

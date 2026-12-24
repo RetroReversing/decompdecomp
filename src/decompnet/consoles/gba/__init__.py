@@ -27,7 +27,9 @@ checksum; its built ROM isn't committed).
 - The ARM/Thumb judge is arch/arm.py's (`ArmTarget`, `link`): each candidate is linked at its ROM address and compared
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
 
-Compilers: camelot-gcc (the patched GCC 2.96 of Camelot's role-playing games, ARM and Thumb), agbcc, old_agbcc for the parts built with the older build (compiler ranges, found by matches and the
+Compilers: camelot-gcc (the patched GCC 2.96 of Camelot's role-playing games, ARM and Thumb), alchemy-gcc (the Alchemy
+decompilation's GCC 2.96, with alchemy-gcc-arm for its ARM code), gcc-arm-000512 (the Cygnus compiler agbcc is rebuilt
+from), agbcp (C++), agbcc, old_agbcc for the parts built with the older build (compiler ranges, found by matches and the
 judge's survey), and agbcc_arm for ARM functions (ranges set when they're split). prodg-gba-2.95.2 and
 prodg-gba-2.95.2-arm are SN Systems' GCC 2.95.2 from ProDG; another version runs from the user's copy (kits/prodggba.py).
 
@@ -68,6 +70,9 @@ class GameBoyAdvance(Console):
         Compiler("agbcc-fe8j", "agbcc (FE8J build)", "one Japanese strategy role-playing game's release"),
         Compiler("prodg-gba-2.95.2", "ProDG GCC 2.95.2", "GBA games built with SN Systems' ProDG, C or C++"),
         Compiler("prodg-gba-2.95.2-arm", "ProDG GCC 2.95.2 (ARM)", "ARM functions of games built with ProDG"),
+        Compiler("gcc-arm-000512", "GCC 2.9 (arm-000512)", "a few early games, where agbcc and old_agbcc don't match"),
+        Compiler("alchemy-gcc", "GCC 2.96 (Alchemy)", "Camelot's role-playing games, with a Game Boy Advance tune"),
+        Compiler("alchemy-gcc-arm", "GCC 2.95.2 ARM (Alchemy)", "the ARM code of the games Alchemy's GCC builds"),
         # a game written partly in C++ gives that code a compiler profile of its own. Not in routine comparisons, like
         # the N64's C++ compilers: it builds every source as C++, and most C drafts aren't valid C++
         Compiler("agbcp", "agbcp (C++)", "GBA games written in C++ (agbcc's C++ frontend with STLport)", automatic=False),
@@ -125,9 +130,11 @@ class GameBoyAdvance(Console):
         their drafts and matches could never succeed. (A user's own compiler may build both: left alone.)"""
         toolchain = compiler.get("toolchain")
         own_arm = f"{toolchain}-arm"  # ProDG's Thumb compiler has its ARM one beside it, by this name (kits/prodggba.py)
-        if any(c.id == own_arm for c in self.compilers):
+        if toolchain == "alchemy-gcc":  # its ARM compiler is an older GCC, which takes its own flags, not the Thumb ones
+            arm, flags = own_arm, self.default_flags(own_arm, 0)
+        elif any(c.id == own_arm for c in self.compilers):
             arm, flags = own_arm, compiler.get("flags") or self.default_flags(own_arm, 0)
-        elif toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc"):
+        elif toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc", "gcc-arm-000512"):
             return []
         # Camelot's GCC builds both: the project's flags without -mthumb. agbcc's ARM compiler is a program of its own
         elif toolchain == "camelot-gcc":
