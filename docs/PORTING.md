@@ -1536,6 +1536,33 @@ third of a thousand functions built) pictures and sound matched over 6,000 frame
 difference and lists 62 fields of that structure. A table address changed on purpose in another function of that game was
 found at the first frame compared, with that function named.
 
+## GBA: playthroughs
+
+A playthrough (`port/playthrough.py`) is a controller script with checkpoints: memory it expects at given frames. Agents
+make them in mGBA, and since the GBA has no port they were only ever run there.
+
+**Check against your C** (Playthrough script panel; `app/playthrough_check.py`) runs the saved script in the build that
+plays your C (`matched/headless.py`) and reads each checkpoint's memory there. mGBA's frame n is the player's n - 1, and a
+checkpoint holds if all its expectations do within three frames. A checkpoint that fails is put down to your C only when
+the ROM alone on the same machine reaches it, what it reads doesn't come from memory the game never filled, and it still
+holds with 8, 64 and 512 idle cycles a frame. Otherwise it is listed as one that can't be judged, with which of those it
+was. The first failed checkpoint is traced to a function by switching matched functions back to the ROM's code, as the
+other checks do. **Use in porting checks** copies the script into Check pictures, state and sound too, timed in their
+frames.
+
+**Recording.** gba-recomp's released program writes the buttons itself when `RECOMP_RECORD_INPUT` names a file
+(`gba-input v1`: a frame and a KEYINPUT mask at each change), so **Record** works with a Play build that opens its window
+(recompiled or your matched C). The recording starts a new game on a blank save (your own save is left alone), is saved
+when the window closes or Stop, and is timed in mGBA's frames. Its window takes no script, so there is no Watch/Replay and
+a recording can't be extended; neither can the native port record. A recording has no checkpoints: a playthrough agent adds
+them (`SAVED` continues from it). What plays live is gba-recomp's translation and what checks it is the interpreter, so
+their timing differs and a long recording may go another way there: a checkpoint then "can't be judged", it doesn't fail.
+
+On the homemade game a playthrough made in mGBA verifies against its C, and a wrong constant fails the second checkpoint
+and names its function. On a real 4 MiB game three checkpoints over 1,700 frames held, and a constant changed in one
+function failed its checkpoint and named it. The recording was run with gba-recomp's window for a few seconds with no
+buttons pressed; the file's reading and saving are tested with a stand-in (`tests/test_gba_playthrough.py`).
+
 ## GBA: a native port
 
 The build mode **Direct 64-bit C port** compiles a GBA project's C for this computer itself, with its 64-bit pointers

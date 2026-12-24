@@ -492,6 +492,19 @@ def register(app: App) -> None:
         if data.get("build_mode", "compatibility") != "compatibility" or data.get("runtime", "wasm") != "wasm":
             raise NetworkError("Choose N64 compatibility and the decompdecomp runtime to play or export today.")
 
+    def new_recording(slug, wanted, module):
+        """The playthrough a game played in a window of its own records into: a new one, since such a window takes no
+        script to replay first."""
+        from ...port import playthrough
+        if module == "native_port":
+            raise NetworkError("The native port's window can't record yet: record with a build that plays in gba-recomp's.")
+        if str(wanted.get("mode") or "") != "create" or wanted.get("start_vi") not in (None, "", 0):
+            raise NetworkError("This window can't replay a script, so it records a new playthrough from the game's start.")
+        name = str(wanted.get("name") or "").strip() or (
+            playthrough.DEFAULT_NAME if not playthrough.list_playthroughs(net, slug) else "Recorded playthrough")
+        created = playthrough.create(net, slug, name)
+        return {"playthrough_id": created["id"], "name": created["name"]}
+
     def p_play(slug, request, data):
         """Build the game for the PC and run it with its live view in the browser (port/wasm/play.py), in the
         background; Stop ends it."""
@@ -516,6 +529,8 @@ def register(app: App) -> None:
             with jobs._lock:
                 if building := jobs.active(("play",), project=slug):
                     return {"job": building["id"]}
+                if request_record := data.get("record_playthrough"):
+                    player = partial(player, record=new_recording(slug, request_record, own_window[runtime]))
                 return {"job": jobs.start("play", lambda log: player(net, slug, log), project=slug)}
         if data.get("build_mode", "compatibility") != "compatibility":
             require_port_build(data)
@@ -1048,13 +1063,14 @@ def register(app: App) -> None:
     def g_port_readiness(slug, request, data):
         """What stands between the game and a port, and its Play build: still building (the job, for the panel to
         follow again after navigating away) or running (its address)."""
-        from ...port.readiness import readiness
+        from ...port.readiness import readiness, refreshed
         from ...port.wasm import play
         from .. import view_cache
         proj = net.project_row(slug)
         # The tab asks for its last saved report first so it opens at once, then for a fresh one (#cache).
         if request.query_params.get("cached"):
-            report = view_cache.load(net, proj, "port-readiness") or {"cache_miss": True}
+            saved = view_cache.load(net, proj, "port-readiness")
+            report = refreshed(net, proj, saved) if saved else {"cache_miss": True}
         else:
             report = readiness(net, slug)
             view_cache.save(net, proj, "port-readiness", report)
@@ -1068,6 +1084,7 @@ def register(app: App) -> None:
                           "behaviour_job": jobs.active(("behaviour-check",), project=slug),
                           "trace_job": jobs.active(("function-trace",), project=slug),
                           "render_scan_job": jobs.active(("render-scan",), project=slug),
+                          "playthrough_check_job": jobs.active(("playthrough-check",), project=slug),
                           "render_selftest_job": jobs.active(("render-selftest",), project=slug),
                           "pictures_job": jobs.active(("picture-check",), project=slug),
                           "byte_order_job": jobs.active(("byte-order-check",), project=slug),
@@ -1108,6 +1125,16 @@ def register(app: App) -> None:
             "has_dev_boot": bool(recipe),
             "dev_boot_state": str(recipe.get("state") or "") if recipe else "",
         }
+
+    def p_playthrough_check(slug, request, data):
+        """Check a saved playthrough's checkpoints against the matched C (app/playthrough_check.py), in the background."""
+        from .. import playthrough_check
+        pid = str(data.get("id") or "default")
+        with jobs._lock:
+            if running := jobs.active(("playthrough-check",), project=slug):
+                return {"job": running["id"]}
+            return {"job": jobs.start("playthrough-check", lambda log: playthrough_check.check(net, slug, pid, log),
+                                      project=slug, cancel_message="The playthrough check stopped: nothing was kept.")}
 
     def p_rom_explorer(slug, request, data):
         with net.progress.view():
@@ -2345,6 +2372,7 @@ def register(app: App) -> None:
         "/api/screenshot-sheet": (p_screenshot_sheet, ["POST"]),
         "/api/screenshot-sheet/image": (g_screenshot_sheet_image, ["GET"]),
         "/api/playthrough": (p_playthrough, ["GET", "POST", "DELETE"]),
+        "/api/playthrough-check": (p_playthrough_check, ["POST"]),
         "/api/compilermap": (p_compilermap, ["GET", "POST"]),
         "/api/verification": (p_verification, ["POST"]),
     }
