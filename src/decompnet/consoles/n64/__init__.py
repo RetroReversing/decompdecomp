@@ -117,6 +117,7 @@ class Nintendo64(Console):
     own_features = frozenset({EXPORT})
     port_kit = PORT_KIT
     emulator = emulator
+    emulator_checks = frozenset(("behaviour", "call_hints", "pictures", "state", "sound", "shiftability"))
 
     def fix_rom_checksum(self, image: bytes) -> bytes:
         from . import crc
