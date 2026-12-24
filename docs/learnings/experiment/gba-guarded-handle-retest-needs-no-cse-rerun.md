@@ -32,3 +32,30 @@ return value did not reach the target (225 at best; where the `beq` lands in tho
 
 How far the flag is established: of the game's 678 matched functions, 1 uses `-fno-rerun-cse-after-loop`; with it
 added, 628 of the other 677 stay exact and 49 do not. A per-function setting at most, never the project's default.
+
+## Second pass (2026-12-24): why `old_agbcc` does not write this branch
+
+Read from the installed source (the nearest public release, so the binary could differ):
+
+- The pass after reload (`jump_optimize`, the `.jump2` dump) sends a conditional branch whose label is followed by a
+  plain jump to that jump's own target (`follow_jumps`). After reload, loop notes no longer stop it.
+- It declines only if an insn that counts as active sits between the label and the `b` (`USE` and `CLOBBER` do not
+  count after reload), or if something other than the `BARRIER` follows the `b` in the RTL.
+- No way to either was found. Register self-moves were already gone by the `.greg` dump (0 self-moves among 7,500
+  register moves in the dumps of 1,500 generated programs). The empty `blockage` insn comes from the Thumb prologue
+  and epilogue code. The places in `cse.c`, `combine.c`, `gcse.c` and `stmt.c`'s loop rotation that add a jump put its
+  barrier next to it.
+- `thumb_reorg` runs later but only adds a jump to make room for a literal pool, and that one would land right after
+  the pool, not past the null arm.
+
+Generated sources, `old_agbcc -mthumb-interwork -O2`, some with the two flags above: nested if/loop/switch/inline
+wrappers round a handle resolve, random control flow, dead tests placed through the resolve, and the same with
+`__builtin_expect`. About 33,000 compiles gave no conditional branch landing on a lone `b`, and about 25,000 `.jump2`
+dumps gave no note between a jump and its barrier. This is a search result, not a proof.
+
+In the ROM's disassembly, the other conditional branches onto a `b` in this game are the long form of far branches
+(`beq L; b far; L: b other`), a different thing; only the handle form has `ldrh; adds` before the label.
+
+So more spellings of the resolve are unlikely to help. Not tested: whether the original compiler differs from
+`old_agbcc` in this pass, and whether the original source had a statement that compiles to an empty insn there (inline
+assembly is not allowed in a match).
