@@ -3,7 +3,7 @@ title: A guarded handle resolve that tests the handle twice (unsolved)
 kind: experiment
 compiler: old_agbcc -mthumb-interwork -O2
 evidence: observation
-date: 2026-12-23
+date: 2026-12-24
 ---
 
 Target shape, seen in about 30 open functions of one GBA game and in none of its matched ones: an outer
@@ -59,3 +59,37 @@ In the ROM's disassembly, the other conditional branches onto a `b` in this game
 So more spellings of the resolve are unlikely to help. Not tested: whether the original compiler differs from
 `old_agbcc` in this pass, and whether the original source had a statement that compiles to an empty insn there (inline
 assembly is not allowed in a match).
+
+## Third pass (2026-12-24): an empty insn gives the shape; other ARM compilers do not
+
+Compiled locally on a reduced case (the 50-instruction form above, cut to the resolve and one call). The installed macOS
+`agbcc`, `old_agbcc` and `agbcc_arm` are built from the same pinned commit as `agbcc-source`, so on this install the
+source read above is the binary's.
+
+**Probe (diagnostic only; inline assembly is never part of a match).** `asm("");` after the inner `if` and still inside
+the outer then-arm, with `old_agbcc -mthumb-interwork -O2 -fno-rerun-cse-after-loop -fno-gcse`, gives the target's
+shape: the inner `beq` lands on a label that holds only the then-arm's `b`. The same statement in the outer else arm,
+or inside the inner `if`, changes nothing. So the position is exact: the insn has to sit between the inner `if`'s end
+label and the jump to the outer join.
+
+**Plain C does not make such an insn here.** An insn has to stay in the RTL through `.jump2` and print nothing. In
+`thumb.md`, `final.c` and `jump.c`:
+
+- an `asm` with an empty string is one;
+- `blockage` is another, and only the prologue and epilogue expanders emit it;
+- register self-moves are deleted by `delete_noop_moves` at the start of the pass, before jumps are followed;
+- there is no redundant-compare case: `NOTICE_UPDATE_CC` in `thumb.h` never records a condition-code value;
+- `USE` and `CLOBBER` do not count after reload.
+
+Tried at the probe's position, none gave the shape: self and identity assignments (`p = p`, `p += 0`, `p |= 0`), casts
+there and back, `(void)p`, empty `do`/`while`/`if`/`switch`, a copy through a block local, `long long`, struct or union,
+labels, empty inline helpers, `__builtin_alloca(0)` and `__builtin_expect(p, 0)`.
+
+**Other compilers, no `asm`.** The reduced case and a `static inline` resolve form left no conditional branch on a lone
+`b` with any of: `agbcc`, `old_agbcc` and `agbcc_arm` (`-O1`, `-O2`, `-O3`, and `-O2` with the two flags), `agbcp`
+(`-O1`, `-O2`, `-O2` with the two flags; run through the app's compiler path), or `arm-none-eabi-gcc` 14.3 (Thumb and
+ARM, the same four levels; installed as agbcc's assembler and preprocessor, not a GBA profile). `mwccarm` was not
+installed.
+
+What is left: a compiler build that differs from these in the second jump pass, or an original source that had inline
+assembly or a macro expanding to it. Neither is established. Until one is, leave these functions unmatched.
