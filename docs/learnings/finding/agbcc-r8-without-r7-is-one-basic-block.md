@@ -60,8 +60,8 @@ five functions of one game. It has not been tried on another game. Plain-C resol
 same game (the one matched sibling checked, which pushes `r7`, is exact with the asm form too, so it does not tell them apart).
 
 What to do with a function like this: if it pushes `r8`/`r9` but not `r7` and has a null-checked `ldrh`/`adds` resolve,
-use the two forms in `agbcc-r8-without-r7-plain-c-forms.md`. The branch onto a lone `b` (below) is another matter: no
-plain C is known for it.
+use the two forms in `agbcc-r8-without-r7-plain-c-forms.md`. The branch onto a lone `b` (below) is another matter:
+`agbcc-dead-noreturn-call-keeps-beq-on-b.md` has its plain C.
 
 ## Follow-up: the same macro explains most of the other long-stuck functions
 

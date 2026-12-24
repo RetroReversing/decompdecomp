@@ -1,10 +1,13 @@
 ---
-title: A guarded handle resolve that tests the handle twice (unsolved)
+title: A guarded handle resolve that tests the handle twice (solved since)
 kind: experiment
 compiler: old_agbcc -mthumb-interwork -O2
 evidence: observation
 date: 2026-12-24
 ---
+
+**Solved since**, in plain C with the stock flags: `agbcc-dead-noreturn-call-keeps-beq-on-b.md`.
+The conclusions below that no C gives the branch are wrong.
 
 Target shape, seen in about 30 open functions of one GBA game and in none of its matched ones: an outer
 `if (self->handle)` around a resolve that tests the handle again, `ldr r3, [r0]; cmp r3, #0; beq; ldr r0, =BASE;
@@ -92,4 +95,4 @@ ARM, the same four levels; installed as agbcc's assembler and preprocessor, not 
 installed.
 
 What is left: a compiler build that differs from these in the second jump pass, or an original source that had inline
-assembly or a macro expanding to it. Neither is established. Until one is, leave these functions unmatched.
+assembly or a macro expanding to it. Neither is established. (The functions match without knowing: see the top.)
