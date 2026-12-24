@@ -29,6 +29,7 @@ checksum; its built ROM isn't committed).
 - discover.py: the functions gba-recomp reached that the split doesn't list, offered only with proof of an entry.
 - matched/: the `Console.matched_build` part: the project's matched C compiled for this computer and played inside
   gba-recomp's machine, which runs the ROM's own code for everything else; and a player with no window for checks.
+- accuracy.py: the `Console.accuracy` part: Check pictures, state and sound, your C against mGBA with the ROM alone as control.
 - The ARM/Thumb judge is arch/arm.py's (`ArmTarget`, `link`): each candidate is linked at its ROM address and compared
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
 
@@ -51,7 +52,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import emulator, matched, recomp, sdk_library, third_party
+from . import accuracy, emulator, matched, recomp, sdk_library, third_party
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -93,7 +94,9 @@ class GameBoyAdvance(Console):
     demo_tools = ("agbcc", "arm-gnu", "luvdis")
     # the compiler map too: ARM has no code habits to read, so it goes by matches and the judge's survey
     own_features = frozenset({EXPORT, processors.COMPILER_MAP})
-    emulator = emulator  # watching, the function trace and playthroughs; no emulator_checks yet (ROADMAP.md)
+    emulator = emulator  # watching, the function trace and playthroughs, and the checks below
+    emulator_checks = frozenset(("pictures", "state", "sound"))
+    accuracy = accuracy
     recompiler = recomp
     matched_build = matched
     packs = (("mgba", "runs your GBA game headless to watch what it does; built from pinned source"),)

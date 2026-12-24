@@ -19,6 +19,7 @@ from pathlib import Path
 from .. import structs
 from ..network import NetworkError
 from ..port import state_log
+from . import accuracy
 
 FRAMES = 40  # moments read, spread from the 600th graphics task (the game has read its save by then)
 FIRST = 600
@@ -105,18 +106,12 @@ def resolver(net, proj):
 
 def check(net, slug: str, tasks: int, inputs: str, regions_text: str, pointers: bool = False, dev_boot: bool = False, log=print) -> dict:
     """Run the comparison (a background job): the summary, saved in results_file."""
-    from ..port import dev_boot as recipe
-    from ..port import frame_compare
-    from ..port.wasm import build, play
     with net.progress.view():
         proj = net.project_row(slug)
         console = net.console(proj)
         resolve, layout_for = resolver(net, proj)
         descriptions = symbol_descriptions(net, proj["id"])
-    if "state" not in console.emulator_checks or not net.is_rom(proj):
-        raise NetworkError(f"{console.name} has no state check in decompdecomp yet: state is checked on N64 games for now")
-    if console.emulator.installed() is None:
-        raise NetworkError("The reversing emulator isn't installed: install mupenRE under Compilers & tools → Tools.")
+    part = accuracy.part(net, proj, console, "state", "state")
     regions = state_log.parse_regions(regions_text, resolve, layout_for, descriptions.get)
     if not regions:
         raise NetworkError("Name at least one region to read: a line `name symbol-or-address size [count]`, e.g. `player gPlayer 0x80 4`")
@@ -126,42 +121,40 @@ def check(net, slug: str, tasks: int, inputs: str, regions_text: str, pointers: 
     out = folder(root)
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    work = out / "work"
-    report({"phase": "Building the port", "step": 1, "steps": 3})
-    repo, cfg, rom = play.game(net, slug)
-    from .analysis_image import original_path
-    console_rom = original_path(proj, cfg)
-    program = build.build(repo, console=cfg.get("platform", "n64"), log=log, **play.inputs(net, slug, log))
-    chosen = points(tasks)
-    started = recipe.for_checks(net, slug, work) if dev_boot else None  # both sides start in the dev boot's state
-
-    def progress(text: str, done: int, total: int) -> None:
-        log(text)
-        report({"phase": text, "step": 2, "steps": 3, "done": done, "total": total})
-
     try:
-        _, theirs, ours = frame_compare.run_both(program, rom, chosen, inputs.strip(), work, stop=stop.is_set, progress=progress,
-                                                 console_rom=console_rom, build_renderer=False, dev_boot=started)
-        frames_console = {n: state_log.capture(p.read_bytes(), regions) for n, p in theirs.items() if n in chosen}
-        frames_port = {n: state_log.capture(p.read_bytes(), regions) for n, p in ours.items()}
+        read = part.state(net, slug, proj, console, out, tasks=tasks, inputs=inputs, regions=regions, dev_boot=dev_boot,
+                          log=log, stop=stop, report=report)
+        frames_console, frames_port = read["console"], read["port"]
+        if stop.is_set():
+            raise NetworkError("Stopped: no state was kept for this run.")
+        if len(frames_port) * 2 < read["moments"]:
+            ours = part.OURS[0].upper() + part.OURS[1:]
+            raise NetworkError(f"{ours} reached {len(frames_port)} of the {read['moments']} frames to read, so no result is kept: "
+                               "it stopped or stalled before them. Run it again, or try a shorter run.")
+        state_log.write(out / "console.json", regions, frames_console)
+        state_log.write(out / "port.json", regions, frames_port)
+        result = state_log.diff(regions, frames_console, frames_port, pointers=pointers)
+        located = read["locate"](result["first"]) if result["first"] and read.get("locate") else None
     finally:
-        shutil.rmtree(work, ignore_errors=True)  # the RAM dumps: 8 MB each
+        shutil.rmtree(out / "work", ignore_errors=True)  # RAM dumps and runs
     if stop.is_set():
         raise NetworkError("Stopped: no state was kept for this run.")
-    if len(frames_port) * 2 < len(chosen):
-        raise NetworkError(f"The port reached {len(frames_port)} of the {len(chosen)} frames to read, so no result is kept: it stopped "
-                           "or stalled before them. Run it again, or try a shorter run.")
-    state_log.write(out / "console.json", regions, frames_console)
-    state_log.write(out / "port.json", regions, frames_port)
-    result = state_log.diff(regions, frames_console, frames_port, pointers=pointers)
     saved = {"at": time.time(), "settings": {"tasks": int(tasks), "input": inputs.strip(), "regions": regions_text,
-                                             "pointers": bool(pointers)}, "result": result}
+                                             "pointers": bool(pointers)}, "side": part.OURS, "located": located,
+             "machine": read.get("machine", 0), "result": result}
     tmp = results_file(root).with_suffix(".tmp")
     tmp.write_text(json.dumps(saved, indent=1), encoding="utf-8")
     os.replace(tmp, results_file(root))
     counts = summary(root) or {}
     log(counts.get("sentence") or "The state matches at every frame read")
     return counts
+
+
+def _sentence(first: dict, saved: dict) -> str:
+    """The first difference in words, and the function a console's part traced it to."""
+    text = state_log.describe(first, saved.get("side", "the port"))
+    found = accuracy.located_sentence(saved.get("located"))
+    return f"{text}. {found}" if found else text
 
 
 def summary(root: Path, descriptions: SymbolDescriptions | None = None) -> dict | None:
@@ -199,6 +192,7 @@ def summary(root: Path, descriptions: SymbolDescriptions | None = None) -> dict 
                     slot["description"] = desc
     return {"at": saved.get("at"), "settings": saved.get("settings"), "frames": r["frames"],
             "differing_frames": r["differing_frames"], "differences": r["differences"], "first": first,
-            "sentence": state_log.describe(first) if first else None, "list": items, "by_region": by_region,
+            "sentence": _sentence(first, saved) if first else None, "list": items, "by_region": by_region,
+            "located": saved.get("located"), "machine": saved.get("machine", 0),
             "only": r.get("only", [])}
 

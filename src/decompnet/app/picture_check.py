@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from ..network import NetworkError
+from . import accuracy
 
 POINTS = 4  # windows compared, spread over the run
 TOLERANCE = 3  # pixels a picture may be shifted before a pixel counts as different (a camera caught a frame earlier)
@@ -104,50 +105,18 @@ def options(net, slug: str, save: dict | None = None) -> dict:
 def check(net, slug: str, tasks: int = 6000, inputs: str = "", tolerance: int = TOLERANCE, pace: bool = True,
           lockstep: bool = False, dev_boot: bool = False, log=print) -> dict:
     """Run the comparison (a background job): the summary, saved in results_file."""
-    from ..port import dev_boot as recipe
-    from ..port import frame_compare
-    from ..port.wasm import build, play
     with net.progress.view():
         proj = net.project_row(slug)
         console = net.console(proj)
-    if "pictures" not in console.emulator_checks or not net.is_rom(proj):
-        raise NetworkError(f"{console.name} has no picture check in decompdecomp yet: pictures are checked on N64 "
-                           "games for now")
-    if console.emulator.installed() is None:
-        raise NetworkError("The reversing emulator isn't installed: install mupenRE under Compilers & tools → Tools.")
+    part = accuracy.part(net, proj, console, "pictures", "picture")
     stop = getattr(log, "cancel_event", None) or threading.Event()
     report = getattr(log, "progress", None) or (lambda value: None)
     root = Path(proj["root"])
     out = folder(root)
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    report({"phase": "Building the port", "step": 1, "steps": 3})
-    repo, cfg, rom = play.game(net, slug)
-    from .analysis_image import original_path
-
-    console_rom = original_path(proj, cfg)
-    program = build.build(repo, console=cfg.get("platform", "n64"), log=log, **play.inputs(net, slug, log))
-    chosen = points(tasks)
-    started = recipe.for_checks(net, slug, out / "work") if dev_boot else None  # (the dev boot: both sides start in its state)
-    seeds_at = None
-    if (name := seeding_function(repo)) is not None:
-        with net.progress.view():
-            row = net.project_store(proj["id"]).one("SELECT vram FROM functions WHERE project_id=? AND name=?", proj["id"], name)
-        if row is not None and row["vram"]:
-            seeds_at = int(row["vram"]) & 0xFFFFFFFF
-            log(f"the console's seeds for {name} (0x{seeds_at:08X}) are replayed in the port")
-    work = out / "work"
-
-    def progress(text: str, done: int, total: int) -> None:
-        log(text)
-        report({"phase": text, "step": 2, "steps": 3, "done": done, "total": total})
-
-    try:
-        results = frame_compare.compare_run(program, rom, chosen, inputs.strip(), work, out, tolerance=int(tolerance),
-                                            pace=pace, seeds_at=seeds_at, stop=stop.is_set, progress=progress,
-                                            console_rom=console_rom, lockstep=bool(lockstep), dev_boot=started)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)  # the RAM dumps: 8 MB each
+    results = part.pictures(net, slug, proj, console, out, tasks=tasks, inputs=inputs, tolerance=int(tolerance), pace=pace,
+                            lockstep=lockstep, dev_boot=dev_boot, log=log, stop=stop, report=report)
     if stop.is_set():
         raise NetworkError("Stopped: no pictures were kept for this run.")
     unreached = stalled(results)
@@ -160,7 +129,7 @@ def check(net, slug: str, tasks: int = 6000, inputs: str = "", tolerance: int = 
     os.replace(tmp, results_file(root))
     counts = summary(root) or {}
     log(f"{counts.get('same', 0)} of {counts.get('compared', 0)} pictures match the console's, "
-        f"{counts.get('differ', 0)} differ")
+        f"{counts.get('differ', 0)} differ" + (f". {counts['sentence']}" if counts.get("sentence") else ""))
     return counts
 
 
@@ -183,10 +152,14 @@ def summary(root: Path) -> dict | None:
     near = [p for p in compared if p["differ_pct"] > 0 and worst(p) == 0]
     differing = sorted((p for p in compared if worst(p) > 0), key=worst, reverse=True)
     missing = [p for p in pictures if "missing" in p]
+    located = next((p["located"] for p in pictures if p.get("located")), None)
     return {"at": saved.get("at"), "settings": saved.get("settings"), "compared": len(compared), "exact": len(exact),
             "shifted": len(near), "same": len(exact) + len(near), "differ": len(differing), "missing": len(missing),
             "differing": [{"task": p["task"], "image": p["image"], "differ_pct": p["differ_pct"],
-                           "near_pct": p.get("near_pct"), "file": p["file"]} for p in differing[:40]],
+                           "near_pct": p.get("near_pct"), "file": p["file"],
+                           "function": (p.get("located") or {}).get("function")} for p in differing[:40]],
+            "located": located, "sentence": accuracy.located_sentence(located),
+            "machine": sum(1 for p in compared if p.get("machine")),
             "examples": [f"frame {p['task']}: {p['differ_pct']:.2f}% of pixels differ"
                          + (f", {p['near_pct']:.2f}% with no match within {saved['settings']['tolerance']} px"
                             if p.get("near_pct") is not None else "") for p in differing[:6]]}

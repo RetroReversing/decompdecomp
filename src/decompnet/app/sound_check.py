@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ..network import NetworkError
 from ..port import sound_compare as sc
+from . import accuracy
 
 FIRST = 600  # graphics tasks the game has run before sound is compared (it has loaded its save and started its music)
 
@@ -36,57 +37,26 @@ def points(tasks: int) -> list[int]:
 
 def check(net, slug: str, tasks: int, inputs: str, align: bool = True, dev_boot: bool = False, log=print) -> dict:
     """Run the comparison (a background job): the summary, saved in results_file."""
-    from ..port import dev_boot as recipe
-    from ..port import frame_compare
-    from ..port.wasm import build, play
     with net.progress.view():
         proj = net.project_row(slug)
         console = net.console(proj)
-    if "sound" not in console.emulator_checks or not net.is_rom(proj):
-        raise NetworkError(f"{console.name} has no sound check in decompdecomp yet: sound is checked on N64 games for now")
-    if console.emulator.installed() is None:
-        raise NetworkError("The reversing emulator isn't installed: install mupenRE under Compilers & tools → Tools.")
+    part = accuracy.part(net, proj, console, "sound", "sound")
     stop = getattr(log, "cancel_event", None) or threading.Event()
     report = getattr(log, "progress", None) or (lambda value: None)
     root = Path(proj["root"])
     out = folder(root)
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
-    work = out / "work"
-    report({"phase": "Building the port", "step": 1, "steps": 3})
-    repo, cfg, rom = play.game(net, slug)
-    from .analysis_image import original_path
-    console_rom = original_path(proj, cfg)
-    program = build.build(repo, console=cfg.get("platform", "n64"), log=log, **play.inputs(net, slug, log))
-    work.mkdir(parents=True, exist_ok=True)
-    logs = (work / "console.snd", work / "port.snd")
-    started = recipe.for_checks(net, slug, work) if dev_boot else None  # both sides start in the dev boot's state
-
-    def progress(text: str, done: int, total: int) -> None:
-        log(text)
-        report({"phase": text, "step": 2, "steps": 3, "done": done, "total": total})
-
     try:
-        frame_compare.run_both(program, rom, points(tasks), inputs.strip(), work, stop=stop.is_set, progress=progress,
-                               console_rom=console_rom, build_renderer=False, sound=logs, dev_boot=started)
-        if stop.is_set():
-            raise NetworkError("Stopped: no sound was kept for this run.")
-        report({"phase": "Comparing the sound", "step": 3, "steps": 3})
-        vi_hz = frame_compare.retraces_per_second(rom)
-        heard = (sc.read_log(logs[0]), sc.read_log(logs[1]))
+        heard = part.sound(net, slug, proj, console, out, tasks=tasks, inputs=inputs, align=align, dev_boot=dev_boot, log=log,
+                           stop=stop, report=report)
+        tracks, result = heard["tracks"], heard["result"]
+        located = heard["locate"](result["first"]) if result["first"] and heard.get("locate") else None
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        shutil.rmtree(out / "work", ignore_errors=True)
+    if stop.is_set():
+        raise NetworkError("Stopped: no sound was kept for this run.")
     names = ("console", "port")
-    if not heard[1]:
-        raise NetworkError("The port played no sound in this run: it never handed its audio interface a buffer. Run it again, "
-                           "or give a controller script that gets the game as far as its sound.")
-    if not heard[0]:
-        raise NetworkError("The console played no sound in this run: run a longer script that reaches the game's sound.")
-    until = min(heard[0][-1].vi, heard[1][-1].vi) / vi_hz  # the shorter run's end: the console is run on past the port's
-    tracks = [sc.timeline(h, vi_hz, until) for h in heard]
-    result = sc.compare(tracks[0], tracks[1], align=align)
-    if result["onset"]["applied"]:  # the port's track as compare lined it up, so a clip matches its window
-        tracks[1] = sc.shifted(tracks[1], -result["onset"]["offset"])
     for name, track in zip(names, tracks):
         sc.write_wav(out / f"{name}.wav", track)
     clips: dict[str, dict] = {}
@@ -103,13 +73,20 @@ def check(net, slug: str, tasks: int, inputs: str, align: bool = True, dev_boot:
             sc.write_wav(out / f"clip_{key}_{name}.wav", track, a, b)
         clips[str(key)] = {"from": a, "to": b}
     saved = {"at": time.time(), "settings": {"tasks": int(tasks), "input": inputs.strip(), "align": bool(align)},
-             "vi_hz": vi_hz, "clips": clips, "result": result}
+             "vi_hz": heard["vi_hz"], "clips": clips, "side": part.OURS, "located": located, "result": result}
     tmp = results_file(root).with_suffix(".tmp")
     tmp.write_text(json.dumps(saved, indent=1), encoding="utf-8")
     os.replace(tmp, results_file(root))
     counts = summary(root) or {}
     log(counts.get("sentence") or f"The sound matches the console's in all {counts.get('sounding', 0)} windows that sound")
     return counts
+
+
+def _sentence(first: dict, saved: dict) -> str:
+    """The first difference in words, and the function a console's part traced it to."""
+    text = sc.describe(first).replace("the port", saved.get("side", "the port"))
+    found = accuracy.located_sentence(saved.get("located"))
+    return f"{text} {found}" if found else text
 
 
 def summary(root: Path) -> dict | None:
@@ -132,7 +109,8 @@ def summary(root: Path) -> dict | None:
         items.append({**d, "clip": key if key in clips else None})
     return {"at": saved.get("at"), "settings": saved.get("settings"), "seconds": r["seconds"], "windows": r["windows"],
             "sounding": r["sounding"], "same": r["same"], "differences": r["differences"], "first": first,
-            "sentence": sc.describe(first) if first else None, "list": items, "by_kind": r["by_kind"], "rates": r["rates"],
+            "sentence": _sentence(first, saved) if first else None, "list": items, "by_kind": r["by_kind"], "rates": r["rates"],
+            "located": saved.get("located"), "machine": r.get("machine", 0),
             "onset": r["onset"]}
 
 
