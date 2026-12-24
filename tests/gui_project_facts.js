@@ -34,6 +34,8 @@ assert.match($('projFacts').innerHTML,/Total program size/);
 ctx.renderProjectFacts({...overview('Expanded', '/expanded'),bytes:2000,rom:{size:1000}});
 assert.match($('projFacts').innerHTML,/Unavailable: detected code exceeds/);
 assert.doesNotMatch($('projFacts').innerHTML,/-1000/);
+ctx.renderProjectFacts({...overview('Library','/library'),third_party:'Krawall (2005-04-21)'});
+assert.match($('projFacts').innerHTML,/Third-party libraries[\s\S]*Krawall \(2005-04-21\)/);
 ctx.renderProjectFacts(overview('Unknown','/unknown'));
 assert.doesNotMatch($('projFacts').innerHTML,/Total ROM size|Estimated non-code data/);
 

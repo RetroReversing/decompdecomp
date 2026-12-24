@@ -15,7 +15,9 @@ checksum; its built ROM isn't committed).
 - libgcc.py: agbcc's division routines, told by their bytes, so a candidate's `/` and `%` link to the game's copies.
 - sdk_library.py: Nintendo's SDK functions and the compiler's runtime, told by their bytes with no SDK on the user's
   computer (sdk_signatures.tsv: hashes and names, made by tools/gba_sdk_signatures.py), or by their place in a whole
-  library object; named and set aside on import and by Check again (app/sdk_assembly.py).
+  library object; named and set aside on import and by Check again (app/sdk_assembly.py). The published third-party
+  libraries' own assembly is told the same way (third_party_signatures.tsv, tools/gba_third_party_signatures.py).
+- third_party.py: how the third-party libraries GBA games license name themselves in the cartridge.
 - jump_tables.py: a switch's arms, which luvdis writes as `.byte` rows, disassembled for drafts and briefs.
 - export.py, export_build.py: luvdis assembly for the functions still in assembly, the matched C built with agbcc, and
   a tree whose build rebuilds the cartridge byte for byte. Its objdiff.json (one unit per function, the target object
@@ -48,7 +50,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import emulator, matched, recomp, sdk_library
+from . import emulator, matched, recomp, sdk_library, third_party
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -166,6 +168,8 @@ class GameBoyAdvance(Console):
 
     def sdk_assembly_identity(self, code: bytes, big_endian: bool = False) -> dict | None:
         return None if big_endian else sdk_library.identify(code)
+
+    third_party_markers = third_party.MARKERS
 
     sdk_names_replace = True
     sdk_former_names = frozenset(("_call_via_r10", "_call_via_r11", "_call_via_r12"))  # libgcc's are _call_via_sl, fp, ip

@@ -21,6 +21,10 @@ What a function's own bytes can't tell, its place can (`placed`). `bx lr` is an 
 Flash libraries share a timer interrupt; but a linker keeps an object whole, so where one function of an object is
 proven and every byte of the whole object lies around it, the others are that object's (the table's `object` lines).
 And the divisions call one routine of a known name, __div0.
+
+Two third-party sound libraries whose source is published are told the same way, by what of them is assembly and so has
+the same bytes in every game: Krawall's mixer and all of Maxmod (third_party_signatures.tsv). Which others a game links
+is known only from their text (third_party.py).
 """
 
 from __future__ import annotations
@@ -35,6 +39,9 @@ from ...arch.arm import arm_b_dest, thumb_bl_dest
 from . import libgcc
 
 TABLE = Path(__file__).with_name("sdk_signatures.tsv")
+# the same for third-party libraries whose source is published (tools/gba_third_party_signatures.py)
+THIRD_PARTY_TABLE = Path(__file__).with_name("third_party_signatures.tsv")
+THIRD_PARTY = ("Krawall", "Maxmod")  # that table's libraries: never called the SDK's
 PADDING = (b"", b"\0\0", b"\xc0\x46")  # what a split may leave after the body, up to the next word
 OBJECT = "object\t"  # how a whole object's line starts
 ABS, THUMB, ARM = "a", "t", "b"  # a linked field: an address, a Thumb `bl`, an ARM `b`/`bl`
@@ -107,21 +114,25 @@ def parse_objects(lines) -> tuple[Whole, ...]:
     return tuple(out)
 
 
+def _lines() -> list[str]:
+    """The app's tables, less any whose file a copy of the app lacks."""
+    out = []
+    for table in (TABLE, THIRD_PARTY_TABLE):
+        try:
+            out += table.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+    return out
+
+
 @cache
 def _table() -> dict:
-    """The app's table, or nothing in a copy of the app without its file."""
-    try:
-        return parse(TABLE.read_text(encoding="utf-8").splitlines())
-    except OSError:
-        return {}
+    return parse(_lines())
 
 
 @cache
 def _objects() -> tuple[Whole, ...]:
-    try:
-        return parse_objects(TABLE.read_text(encoding="utf-8").splitlines())
-    except OSError:
-        return ()
+    return parse_objects(_lines())
 
 
 def sizes() -> tuple[int, ...]:
@@ -207,16 +218,22 @@ def placed(rows, read) -> dict[int, dict]:
         if not (_same_body(code, body) if body else libgcc.returns_at_once(code)):
             continue
         what = "excluded from C matching by the library setting" if from_c else "hand-written, no C coverage"
-        out[fid] = {**_identity(name, RUNTIME if libraries == COMPILER else "AGB SDK library", code,
+        out[fid] = {**_identity(name, _corpus(libraries), code,
                                 f"{evidence}; {what}.", from_c, libraries), "placed": True}
     return out
+
+
+def _corpus(libraries: str) -> str:
+    if libraries in THIRD_PARTY:
+        return f"{libraries} (third-party library)"
+    return RUNTIME if libraries == COMPILER else "AGB SDK library"
 
 
 def _identity(name: str, corpus: str, code: bytes, evidence: str, from_c: bool, variant: str = "") -> dict:
     # linked_exact: the fields a linker writes are part of the proof, so the function's references don't undo it
     return {"name": name, "names": [name], "corpus": corpus, "bytes": len(code), "reference": "", "variant": variant,
             "target_sha256": hashlib.sha256(code).hexdigest(), "linked_exact": True, "evidence": evidence,
-            **({"from_c": True} if from_c else {})}
+            **({"from_c": True} if from_c else {}), **({"third_party": variant} if variant in THIRD_PARTY else {})}
 
 
 def identify(code: bytes) -> dict | None:
@@ -234,15 +251,17 @@ def identify(code: bytes) -> dict | None:
         if len({name for name, *_ in hits}) > 1:
             return None  # one body, two functions: no identity
         for name, made, libraries, fields in hits:
+            other = libraries in THIRD_PARTY
             if made == "asm" and not fields:
-                return _identity(name, "AGB SDK assembly", code, "The complete body is the SDK's own hand-written "
+                return _identity(name, _corpus(libraries) if other else "AGB SDK assembly", code,
+                                 f"The complete body is {libraries if other else 'the SDK'}'s own hand-written "
                                  "routine, byte for byte; no C coverage.", False, libraries)
-            what = "SDK library C" if made == "c" else "SDK library assembly"
+            what = f"{libraries if other else 'SDK'} library {'C' if made == 'c' else 'assembly'}"
             if libraries == COMPILER:
                 what = "The compiler's runtime library"
             how = (f"every byte matches except the {len(fields)} field{'s' if len(fields) > 1 else ''} the linker writes, "
                    "which are consistent" if fields else "every byte matches")
-            return _identity(name, RUNTIME if libraries == COMPILER else "AGB SDK library", code,
+            return _identity(name, _corpus(libraries), code,
                              f"{what}: {how}; excluded from C matching by the library setting.", True, libraries)
     if name := libgcc.identity(code):
         return _identity(name, RUNTIME, code, "The compiler's division routine: every byte matches except its "
@@ -278,7 +297,7 @@ def record(net, proj) -> None:
         hit, target = hits.get(row["id"]), prints.get(row["id"])
         identity = {"names": hit["names"], "corpora": [hit["corpus"]], "fingerprint": target.key, "size": target.size,
                     "evidence": hit["evidence"].split(";")[0], "exact": True,
-                    **({"placed": True} if hit.get("placed") else {})} \
+                    **{key: hit[key] for key in ("placed", "third_party") if hit.get(key)}} \
             if hit and target else None
         if json.loads(row["meta"] or "{}").get("sdk_identity") == identity:
             continue

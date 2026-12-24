@@ -17,10 +17,11 @@ async function run(answers){
  await ctx.renderSdkSelection();
  return {els,calls,slept};
 }
-const ready={selection:null,libraries:[{corpus:'lib / sha256:1',detected:3,enabled:true}],set_aside_c_available:false,set_aside_c:false,set_aside_c_count:0,job:null};
+const ready={selection:null,libraries:[{corpus:'lib / sha256:1',detected:3,enabled:true}],set_aside_c_available:false,set_aside_c:false,set_aside_c_count:0,job:null,third_party:'None recognised'};
 (async()=>{
  let r=await run([busy(),busy(),ready]);
  assert.equal(r.calls,3);assert.equal(r.slept,2);assert.match(r.els.sdkDetected.textContent,/1 SDK signature/);
+ assert.equal(r.els.thirdPartyDetected.textContent,'Third-party libraries: None recognised');
  r=await run([busy()]);
  assert.equal(r.calls,6);assert.match(r.els.sdkDetected.textContent,/still being prepared/);
  // any other refusal (a saved-progress error) is shown in the panel, not thrown out of Settings

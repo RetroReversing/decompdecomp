@@ -1117,6 +1117,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Indexed SDK object assembly proof | ✓ MIPS ROM | ✓ MIPS ROM | ✓ MIPS ROM | — | — | ✓ MIPS ROM | — | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
 | Library C that library detection finds set aside (opt-in, Libraries for this game; linked when your SDK has it) | ✓ MIPS ROM, built-in ultralib table; port glue and replaced, and n_audio (no public source) | ✓ MIPS ROM | ✓ MIPS ROM | — | — | ✓ MIPS ROM | ✓ ROM, built-in AGB SDK 3.0 and compiler runtime table; no archive linking (no `.a` import for ARM yet) | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
 | Built-in exact SDK assembly detection before claims | ✓ exact libultra bodies | — pack planned | — pack planned | — | — | — pack planned | ✓ AGB SDK 3.0 bodies and BIOS stubs, hashes only | — pack planned | — pack planned | — | — | — pack planned | ✓ N64 self-contained ELF references and validated makerom entry relocations; other packs planned |
+| Third-party libraries recognised by their own version text, shown in Settings and briefs | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua, GAX, Krawall, LS_Play and GBAModPlay, Sonix, Maxmod; functions of Krawall's mixer and Maxmod | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua, where the project has its original image |
 | Exact C / verified source assembly / verified SDK assembly / other assembly / open counts | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ counts | ✓ counts | — | — | ✓ counts | ✓ counts |
 | Local mapped source preparation | ✓ | ✓ | ✓ | — | — | ✓ | — | body only¹ | body only¹ | — | — | body only¹ | body only¹ |
 | Verified neighbour context hypotheses and separate body/header bundles | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — own build adapter planned | — own build adapter planned | — | — | — own build adapter planned | — own build adapter planned |
@@ -5444,6 +5445,15 @@ similarity alone is insufficient. Their ordinary assembly classifications still 
   place: where a whole library object lies unbroken around a proven function, or (`__div0`)
   by what every division calls. A recognised function takes the SDK's name even where an
   agent gave it another (`Console.sdk_names_replace`); a name the user chose stays.
+- Done: third-party libraries (`app/third_party.py`) are recognised by the version line they carry, on import
+  and by Check again, on every console: zlib and Lua everywhere, and the GBA's sound engines
+  (`consoles/gba/third_party.py`). That names the library and its version, never its functions. The
+  functions of Krawall's mixer and of Maxmod are told by their bytes, from their published source
+  (`consoles/gba/third_party_signatures.tsv`, `tools/gba_third_party_signatures.py`).
+- Planned for third-party libraries: the lines of those made for the other consoles (each needs one
+  seen in a game or its published source), Krawall's C (its compiler, GCC 3.0.2, isn't among the
+  packs), and the other files on a disc (only the program is read). GAX's source was never published, so its
+  functions can't be told without a copy of the library.
 - Planned for the GBA: other SDK releases, the ARM SDT libraries (`.alf`), functions told
   apart by what they call where their object isn't whole (stop/continue pairs of another
   sound driver), and SDK code no function of the project covers (crt0's `intr_main`).
