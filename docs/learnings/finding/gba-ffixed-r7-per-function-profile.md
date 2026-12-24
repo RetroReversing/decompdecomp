@@ -37,3 +37,7 @@ What is controlled evidence and what is one function:
 
 One function is exact. "Pushes r8/r9 but not r7" is a reason to try `-ffixed-r7`, not a rule that the function was
 built with it.
+
+Follow-up: the animation starter, the two-sprite spawner and the three-parameter sprite spawner above are now exact with
+reserved registers and a re-derived source; the state change is exact under the stock flags. See
+`agbcc-r8-without-r7-plain-c-forms.md`.

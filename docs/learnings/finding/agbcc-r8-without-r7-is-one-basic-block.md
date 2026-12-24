@@ -36,13 +36,17 @@ so nothing was submitted and no function is matched by this. Saved plain-C bests
 struct and the calls written once with the asm resolve.
 
 The likely reading is that the game's own headers had such a macro for dereferencing a handle. That is an inference
-about the original source: what is measured is that the bytes follow from it. No C `if` can do the same, since every
-C condition is a jump in RTL before allocation and `thumb.md` has no instruction pattern with an internal branch.
+about the original source: what is measured is that the bytes follow from it.
+
+**Corrected:** this entry used to say that no C `if` can do the same. All five functions have since matched without
+assembly, one of them under the stock flags and four with registers reserved for that function only:
+`agbcc-r8-without-r7-plain-c-forms.md` and `gba-ffixed-r7-per-function-profile.md`. Every C condition is a jump
+before allocation, but the values can be copied into locals of the block after it.
 
 Failed experiments that would otherwise be repeated:
 
 - `-ffixed-r7` lowers some scores (one function 1290 to 970) by pushing the value out of `r7`, and raises others
-  (another 1905 to 2380). No exact result. A matched sibling in the same address range pushes `r7` and `r8`, so the
+  (another 1905 to 2380). No exact result from the flag alone (with a re-derived source: four). A matched sibling in the same address range pushes `r7` and `r8`, so the
   file was not built with it.
 - `agbcc` instead of `old_agbcc`, `-O1`, `-fno-omit-frame-pointer`: no exact result on the two smallest.
 - A sweep of all 1,093 saved sources of the game under `old_agbcc` with `-dg`: only the four matched single-block
@@ -56,8 +60,8 @@ five functions of one game. It has not been tried on another game. Plain-C resol
 same game (the one matched sibling checked, which pushes `r7`, is exact with the asm form too, so it does not tell them apart).
 
 What to do with a function like this: if it pushes `r8`/`r9` but not `r7` and has a null-checked `ldrh`/`adds` resolve,
-do not keep respelling it. Note this entry and move on until the project decides whether such a macro may appear in
-matched source.
+use the two forms in `agbcc-r8-without-r7-plain-c-forms.md`. The branch onto a lone `b` (below) is another matter: no
+plain C is known for it.
 
 ## Follow-up: the same macro explains most of the other long-stuck functions
 

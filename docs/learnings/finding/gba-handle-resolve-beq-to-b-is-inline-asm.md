@@ -89,3 +89,21 @@ Third attempt: a "static inline helper makes it" claim does not hold:
   `if` arm with the result variable itself (`other = (Actor *)a->partner; do { base = *bank; } while (0);` dead test,
   then `*(u16 *)other` + base into `other`). Two functions went 230 -> 10 and 460 -> 105; in the second,
   `fence_solver.py` then fixed the registers (20: two of these branch targets).
+
+Fourth attempt, by reading the passes again (the claim held; no function was submitted):
+
+- What could stop `follow_jumps` (`jump.c`) is an active insn at L that prints nothing, or a note between the `b` and its
+  BARRIER. For the first: thumb.md's zero-byte insns are `blockage` (prologue and epilogue only), and `consttable_end`
+  and `align_4` (from `thumb_reorg`, after the jump pass); `delete_noop_moves` runs before the loop and takes every
+  same-register SET and PARALLEL; `ASM_INPUT` comes only from `expand_asm` (`stmt.c`).
+- For the second, every place that emits a note late was read. `regmove.c`'s
+  `emit_note_after (NOTE_INSN_DELETED, BLOCK_END)` looks like one, but it skips blocks that end in a jump and is under
+  `#ifdef AUTO_INC_DEC`. `cse.c`, `combine.c`, `gcse.c`, `loop.c`, `stmt.c`, `flow.c` and `jump.c` all put the barrier
+  directly after the jump.
+- agbcc and old_agbcc differ only under `OLD_COMPILER` (`function.c`, `loop.c`, `thumb.c`, `toplev.c`, `unroll.c`), and
+  none of those places touches this. `-O0` is the only level that skips the pass.
+- Reserving registers, which settled the functions that save `r8` without `r7`
+  (`agbcc-r8-without-r7-plain-c-forms.md`), changes the allocator and not this pass.
+
+This is a reading of the source, not a proof: a difference between this reconstruction and the original compiler would
+not show in it.
