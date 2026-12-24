@@ -22,8 +22,9 @@ Why compiled C cannot have it (read from the agbcc source the app installs):
   its BARRIER, and the loop repeats until nothing changes. `next_active_insn` (`emit-rtl.c`) skips notes, labels and,
   after reload, USE and CLOBBER.
 - So something at L must be an active insn that emits no bytes. A same-register move is deleted by
-  `delete_noop_moves` before the loop; the thumb port's `blockage` and pool `unspec_volatile`s are emitted only in the
-  epilogue and in pools; `combine.c`'s leftovers are USEs. No simple jump had a note before its barrier in any dump
+  `delete_noop_moves` before the loop; the thumb port's `blockage` is emitted at the end of the prologue and in the
+  epilogue (an active zero-byte insn, but never between a body branch and its target); pool `unspec_volatile`s come from
+  `thumb_reorg`, after the jump pass; `combine.c`'s leftovers are USEs. No simple jump had a note before its barrier in any dump
   of about 220 structural variants (each at -O1, -O2 and -O3). What remains is `asm` (`ASM_INPUT` / `asm_operands`).
 
 What reproduces it (local compile only: the judge refuses inline assembly):
@@ -48,6 +49,23 @@ Failed experiments that would otherwise be repeated:
 Returning inline functions, ternaries, switch/goto/loop/do-while wrappers, statement expressions, `__builtin_expect`,
 `L:;`, duplicated tails, agbcc and old_agbcc at -O1/-O2/-O3 with common flags. The earlier closest C (a macro with
 `do { base = *bank; } while (0)` to keep the second test, score 10) differs only in the branch target.
+
+Second attempt to disprove it (the claim held for this shape, under `agbcc` and `old_agbcc`):
+
+- The wording matters. Compiled C does have a conditional branch that lands on a lone `b` in two other ways, neither of
+  which makes this shape. A target more than 254 bytes away is printed as `b<!cond> .LCB; b target; .LCB:` (thumb.md
+  `*cond_branch`), so the short branch lands on whatever follows, which can be a `b`: the game's matched `sub_0800F904`
+  has `beq; b; L: b`. And `follow_jumps` gives up on a cycle, so a branch into an endless `b` loop stays on the `b`. Here
+  the branch skips `ldrh; adds`, not a `b`, and the join is real code. Check for these before calling a function
+  inline assembly.
+- Nothing after the jump pass explains it. `thumb_reorg` puts its `b` over a pool before labels and jumps, and the `b`
+  here also skips the null arm. `final` drops only same-register moves (already deleted) and compares already in the
+  condition codes (thumb's `NOTICE_UPDATE_CC` never records any).
+- About 56,000 random programs (nested if/loops/switch/goto/labels/inline helpers/`__builtin_expect`/computed goto,
+  `-O1` to `-O3`, with and without `-g` and several `-fno-` flags) gave no such branch outside an endless loop, and in
+  the 18,000 whose `-dJ` dumps were read no unconditional jump had anything but its barrier after it.
+- A scan of the game's 876 matched functions found only `sub_0800F904` (the long form) with any branch onto a `b`.
+- Not tried: `agbcp`, the C++ compiler (another front end and build, a Linux program that was not installed).
 
 What is controlled evidence and what is one function:
 
