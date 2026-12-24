@@ -26,6 +26,7 @@ from decompnet.network import NetworkError
 from decompnet.port.readiness import readiness
 from decompnet.port.wasm import calls as call_check
 from decompnet.port.wasm import play as games
+from decompnet.rom.symbols import Symbol, SymbolTable
 
 DEMO = Path(__file__).parent.parent / "projects" / "demo-gba-play"
 quiet = lambda *a: None  # noqa: E731
@@ -134,7 +135,7 @@ def make_project(folder: Path, image: bytes, rows: list[dict], symbols: dict[str
     root = folder / "game"
     root.mkdir()
     (root / "rom.gba").write_bytes(image)
-    cfg = dict(kind="rom", platform="gba", rom=dict(file="rom.gba"), segments=[], compiler={"toolchain": "agbcc", "flags": []})
+    cfg = dict(kind="rom", platform="gba", rom=dict(file="rom.gba"), segments=[], compiler={"toolchain": "agbcc", "flags": list(toolchains.get("agbcc").flags)})
     with net.store.tx() as db:
         pid = db.execute("INSERT INTO projects(slug,name,arch,big_endian,root,config) VALUES(?,?,?,?,?,?)",
                          ("game", "game", "arm", 0, str(root), json.dumps(cfg))).lastrowid
@@ -143,7 +144,8 @@ def make_project(folder: Path, image: bytes, rows: list[dict], symbols: dict[str
             db.execute("INSERT INTO functions(project_id,name,size,n_insns,vram,rom_offset,status,meta,matched_source) "
                        "VALUES(?,?,?,?,?,?,?,?,?)", (pid, r["name"], r["size"], r["size"] // 2, r["vram"], r.get("rom", r["vram"] - 0x08000000),
                                                      "matched" if r["c"] else "open", json.dumps({"thumb": r["thumb"]}), r["c"]))
-    table = type("Symbols", (), {"resolve": staticmethod(symbols.get), "by_name": {}})()
+    functions = {r["name"] for r in rows}
+    table = SymbolTable([Symbol(n, a, 0, "func" if n in functions else "data") for n, a in symbols.items()])
     net.symbols = lambda pid: table
     return net, root
 
@@ -275,6 +277,10 @@ def demo(tmp_path_factory):
     original = by_name["checksum"]
     rows.append({**original, "name": "fast_checksum", "vram": 0x03000100, "rom": original["vram"] - 0x08000000,
                  "c": original["c"].replace("checksum", "fast_checksum")})
+    for copy in ("twice", "thrice"):  # two functions that take turns at one address, as overlays do
+        base = by_name[copy]
+        rows.append({**base, "name": f"ram_{copy}", "vram": 0x03000200, "rom": base["vram"] - 0x08000000,
+                     "c": base["c"].replace(f"u32 {copy}(", f"u32 ram_{copy}(")})
     # code for the same address that this game never loads there: its C must not stand in for what is
     rows.append({**by_name["rgb"], "name": "never_loaded", "vram": 0x03000110, "rom": 0, "c": "void never_loaded(void) { for (;;); }"})
     net, root = make_project(folder, image, rows, {s.name: s["st_value"] & ~1 for s in symbols}, header)
@@ -309,7 +315,9 @@ def test_the_demo_plays_from_its_c_as_the_rom_does(demo):
     assert not alone.counts, "the ROM alone ran none of it"
     reached = {f["name"] for f in summary["built"] if run.counts[f["vram"]]}
     # that interrupt is never switched on; and C multiplies 64-bit numbers itself, where agbcc calls a function
-    assert in_c - reached == {"on_hblank", "__muldi3", "never_loaded"}, "every other function ran from its C"
+    # twice and thrice are only ever run where they are copied to
+    assert in_c - reached == {"on_hblank", "__muldi3", "never_loaded", "twice", "thrice"}, "every other function ran from its C"
+    assert run.counts[0x03000200] == 2 * 599, "two functions take turns there, as overlays do"
     assert run.counts[0x03000100] == 599, "a function copied to RAM too, once its own code is there"
     assert run.counts[next(r["vram"] for r in rows if r["name"] == "move_ball")] == 12 * 599
     assert differing(early, early_c) == [] and differing(ram, ram_c) == []

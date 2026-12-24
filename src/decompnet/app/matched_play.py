@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import threading
+from functools import partial
 from pathlib import Path
 
 from .. import toolchains
@@ -46,7 +47,7 @@ def set_original(net, slug: str, name: str, on: bool) -> dict:
     return {"function": name, "original": on}
 
 
-def _inputs(net, proj, console) -> dict:
+def _inputs(net, proj, console, kit) -> dict:
     """What the build is made from: each matched function with the header it compiles with, and the project's names."""
     cfg, pid = net.cfg(proj), proj["id"]
     rom = Path(proj["root"]) / cfg["rom"]["file"]
@@ -57,24 +58,45 @@ def _inputs(net, proj, console) -> dict:
         f"SELECT * FROM functions WHERE project_id=? AND {IN_BUILD} AND vram IS NOT NULL ORDER BY vram, id", pid)
     units = net._unit_contexts(pid)
     headers = net._contexts(pid, {*units, ""})
-    modes = {row["vram"]: bool(console.function_meta(row).get("thumb")) for row in rows}
-    functions, placed = [], set()
+    modes: dict = {}
+    for row in rows:
+        mode = bool(console.function_meta(row).get("thumb"))
+        modes[row["vram"]] = mode if modes.get(row["vram"], mode) == mode else "both"
+    symbols = net.symbols(pid)
+
+    def compiled(header: str, row):
+        """The function as it was matched, for where the game keeps its own data (consoles/gba/matched/placed.py)."""
+        result = net._compile(proj, header, row["matched_source"], row)
+        if not result.ok:
+            raise kit.lower.Refused("its C doesn't compile with its own compiler any more")
+        return result.obj, symbols, net.reader(proj, row)
+
+    functions, placed = [], {}
     for row in rows:
         if row["status"] != "matched" or not row["matched_source"]:
             continue
         at, size = row["rom_offset"], row["size"] or len(row["target"] or b"")
         header = headers[net._effective_unit(row, units)]
-        fn = {"name": row["name"], "vram": row["vram"], "size": size, "thumb": modes[row["vram"]],
+        text = header["header"] if header else ""
+        compiler = compiler_for(cfg, row["vram"], row)
+        fn = {"name": row["name"], "vram": row["vram"], "size": size, "thumb": bool(console.function_meta(row).get("thumb")),
               "code": image[at:at + size] if at is not None else bytes(row["target"] or b""),
-              "c": f"{header['header'] if header else ''}\n{canonical_source(row, row['matched_source'])}\n"}
-        if toolchains.get(compiler_for(cfg, row["vram"], row)["toolchain"]).cplusplus:
+              "c": f"{text}\n{canonical_source(row, row['matched_source'])}\n",
+              "convention": kit.abi.rule(compiler["toolchain"], compiler.get("flags") or []),
+              "matched": partial(compiled, text, row)}
+        others = placed.setdefault(row["vram"], [])
+        if toolchains.get(compiler["toolchain"]).cplusplus:
             fn["why"] = "it is C++, which this build doesn't compile yet"
-        elif row["vram"] in placed:  # overlays: the code loaded there first would answer for both
-            fn["why"] = "another function is loaded at the same address"
-        placed.add(row["vram"])
+        elif others and (8 <= row["vram"] >> 24 < 14 or any(other["code"] == fn["code"] for other in others)):
+            # overlays are told apart in RAM by the code that is there; anything else at one address can't be
+            fn["why"] = "another function has the same code at the same address"
+        if others and "why" not in fn:
+            fn["copy"] = len(others)
+            fn["id"] = f"{row['vram']:08x}_{len(others)}"
+        others.append(fn)
         functions.append(fn)
     return {"rom": rom, "image": image, "functions": functions, "total": len(rows),
-            "address": net.symbols(pid).resolve, "thumb": lambda at: modes.get(at & ~1)}
+            "address": symbols.resolve, "thumb": lambda at: modes.get(at & ~1)}
 
 
 def build(net, slug: str, log=print, stop=lambda: False) -> dict:
@@ -85,7 +107,7 @@ def build(net, slug: str, log=print, stop=lambda: False) -> dict:
         kit = console.matched_build
         if kit is None or not net.is_rom(proj):
             raise NetworkError(f"{console.name} has no build that plays your matched C this way.")
-        inputs = _inputs(net, proj, console)
+        inputs = _inputs(net, proj, console, kit)
     if not inputs["functions"]:
         raise NetworkError("No function is matched yet, so there is no C to play. Choose the build recompiled from the ROM, "
                            "or match a function first.")

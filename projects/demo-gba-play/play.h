@@ -32,6 +32,16 @@ struct Sprite { u16 attr0, attr1, attr2, unused; };
 struct Ball { struct Point at; struct Point speed; struct Color color; u8 kind; u8 hits; u16 age; void (*bounce)(struct Ball *); };
 struct Box { s32 left, top, right, bottom; };
 
+/* structs and unions of at most a word: agbcc returns some in r0 and the others through a pointer */
+struct Pair { u16 lo, hi; };             /* two fields: through a pointer */
+struct Word { s32 value; };              /* one field: in r0 */
+struct Bits { u16 x : 7; u16 y : 9; };   /* bit-fields after the first: in r0 */
+struct Three { u8 r, g, b; };            /* through a pointer */
+union Mix { u32 word; u16 half; };       /* in r0 */
+union Bytes { u32 word; u8 b[4]; };      /* an array member: through a pointer */
+struct Wide { u32 tag; u64 big; };       /* 12 bytes with agbcc, which aligns 8-byte fields to 4 */
+#define OVERLAY 0x03000200               /* twice and thrice take turns here, as overlays do */
+
 extern struct Ball g_balls[BALLS];
 extern struct Sprite g_sprites[128];
 extern struct Point g_player;
@@ -45,6 +55,8 @@ extern u8 g_text[32];
 extern const u8 g_shapes[4][8];
 extern const u16 g_notes[8];
 extern void (*const irq_table[3])(void);
+extern u32 g_small[8], g_tally, g_cast, g_over;
+extern struct Wide g_wide[2];
 
 void vblank_intr_wait(void);
 void cpu_set(const void *from, void *to, u32 control);
@@ -77,4 +89,20 @@ void wait_line(u16 line);
 u32 checksum(const u8 *data, s32 size);
 void setup_video(void);
 void one_frame(void);
+struct Pair make_pair(u32 v);
+struct Word make_word(u32 v);
+struct Bits make_bits(u32 v);
+struct Three make_three(u32 v);
+union Mix make_mix(u32 v);
+union Bytes make_bytes(u32 v);
+void small_results(u32 v);
+void fill_wide(struct Wide *wide, u32 v);
+u32 sum_wide(const struct Wide *wide);
+u32 tally(u32 v);
+const u8 *label_of(u32 v);
+u32 recast(u32 v);
+u32 twice(u32 v);
+u32 thrice(u32 v);
+void run_overlays(u32 v);
+void extras(void);
 int main(void);
