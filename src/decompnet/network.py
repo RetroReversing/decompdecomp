@@ -2727,12 +2727,13 @@ class Network:
 
         if rematch:
             return {"text": f"✅ {fn['name']} was already matched, and this source is byte-identical too: it is the saved "
-                            "source now (the previous matching source stays in the function's history).",
+                            "source now (the previous matching source stays in the function's history)."
+                            + (" It was polished: it goes back to the polishing queue." if fn["readable"] else ""),
                     "score": 0, "matched": True, "exact": True, "new_match": False, "adopted": True,
                     "replaced": True, "checks": checks, "compiled_output": compiled_output}
         if scratch:
             head = f"(scratch — {fn['name']} was already matched) score {d.score}"
-            if d.bytes_match:head += '; EXACT recheck of the saved source'
+            head += '; EXACT recheck of the saved source' if d.bytes_match else '; the saved matching source stays'
         elif d.bytes_match:
             return {"text": f"✅ MATCH! {fn['name']} is byte-identical to the target ({fn['n_insns']} instructions). "
                             f"Credited to {agent.name}; your claim is released. Call claim_function for the next one."

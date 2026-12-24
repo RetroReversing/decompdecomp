@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ... import compile_sessions, compile_timing, consoles, scoring
 from ...candidate_work import trial
-from ...network import MACHINE_AGENTS, Agent, Network, NetworkError, large_plateau, stall_line
+from ...network import MACHINE_AGENTS, Agent, Network, NetworkError, large_plateau, same_source, stall_line
 from ...release_receipts import operation as release_operation
 from ...request_timing import build as timed_build
 from ...request_timing import timed_lock
@@ -425,13 +425,36 @@ class JudgeMixin:
             rows.append(row)
         return rows
 
-    def attempt_many(self, agent: Agent, names: list[str], source: str, project: str | None = None) -> str:
+    def check_matched_submission(self, agent: Agent, function: str, project: str | None, replace_matched: bool) -> None:
+        """Whether an agent's C for `function` may go to the judge when the function is matched already: only when the
+        agent asks to replace the saved source (work that was under way when somebody else matched it must not take
+        the place of their C, or of polished C), and only while nobody else holds the function. An open function
+        passes. The replacement itself is Network._replace_match's: exact sources only, the old one kept."""
+        fn = self._function(function, project)
+        if fn["status"] != "matched":
+            return
+        if replace_matched is not True:
+            raise NetworkError(f"{fn['name']} is already matched. Claim another function, or use the polishing tools. "
+                               "If the matched C is wrong or misleading (a missing argument, a wrong prototype) and "
+                               "yours is byte-identical too, save it with make_readable when it is also named and "
+                               "readable (that marks it polished), else with compile_and_diff or compile_patch and "
+                               "replace_matched=true.")
+        held = self.project_store(fn["project_id"]).one(
+            "SELECT agent_id FROM claims WHERE function_id=? AND agent_id<>? AND expires_at>?",
+            fn["id"], agent.id, time.time())
+        if held is not None:
+            raise NetworkError(f"{fn['name']} is already matched and held by {self._agent_name(held['agent_id'])}, who "
+                               "may be polishing it. Replace its source once they are done.")
+
+    def attempt_many(self, agent: Agent, names: list[str], source: str, project: str | None = None,
+                     replace_matched: bool = False) -> str:
         """compile_and_diff for several functions in one source: each judged on its own (a fork's, with the other
         definitions taken out, as its file gets them one by one), in order."""
         fork = self.fork_slug(project)
         out, matched = [], 0
         for name in names:
             try:
+                self.check_matched_submission(agent, name, project, replace_matched)
                 one = self.forks.one_definition(fork, source, name, [n for n in names if n != name]) if fork else source
                 res = self.attempt(agent, name, one, project)
                 res["text"] += self.attempt_limit_note(agent, name, project)
@@ -526,7 +549,13 @@ class JudgeMixin:
             self._remember_search_output(agent, function, source, project, res)
             return res
         link = self._link(project)
-        before = self._function(function, project)["best_score"] if link else None
+        fn = self._function(function, project) if link else None
+        if fn is not None and fn["status"] == "matched" and not same_source(fn, source):
+            # a room's host answers "matched" for a function it has already, and keeps its own C: replaced only here,
+            # the two copies would differ while this one said the host had confirmed it
+            raise NetworkError(f"{fn['name']} is already matched, and in a team room the host's project keeps each "
+                               "match's source: ask the host to replace it there.")
+        before = fn["best_score"] if fn is not None else None
         res = super().attempt(agent, function, source, project)
         self._remember_search_output(agent, function, source, project, res)
         if link is None or res["score"] is None:

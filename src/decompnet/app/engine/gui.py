@@ -128,7 +128,7 @@ class GuiMixin:
         return found
 
     def _judge_folder_function(self, proj, judge, credit, name: str, source: str) -> tuple[str, bool, bool]:
-        """One function of an edited file, judged: (what the judge said, whether it's a new match, whether it has
+        """One function of an edited file, judged: (what the judge said, whether the project took it, whether it has
         to wait for the next refresh because someone holds it)."""
         pid, store = proj["id"], self.project_store(proj["id"])
         row = store.one("SELECT status FROM functions WHERE project_id=? AND name=?", pid, name)
@@ -146,6 +146,8 @@ class GuiMixin:
             for column in ("matched_agent_id", "best_agent_id"):
                 db.execute(f"UPDATE functions SET {column}=? WHERE project_id=? AND name=? AND {column}=?",
                            (credit.id, pid, name, judge.id))
+        if res.get("replaced"):  # the engine took it as the function's saved C: the export writes this one
+            return "still matches: it's the project's C now", True, False
         if row["status"] == "matched":
             return ("still matches; the project keeps the C it matched with" if res.get("exact") else
                     f"no longer matches (score {res['score']}); the project keeps the C it matched with"), False, False

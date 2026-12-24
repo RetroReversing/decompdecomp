@@ -524,3 +524,35 @@ def test_autopilot_keeps_scored_draft_when_variant_is_rejected(fork, monkeypatch
     assert report['complete'] and report['scored'] and report['trials'] == 2
     assert any('compile_and_diff takes one function definition' in f['reason'] for f in report['failures'])
     assert net._function('scale', slug)['attempts'] >= 1
+
+
+def test_a_matched_functions_source_is_replaced_only_by_an_exact_one(fork):
+    """A project's file takes a matched function's corrected source when the agent asks to replace it: the saved
+    source is the new one (compile_patch starts from it), the old one stays in history, and a miss or a build error
+    leaves the file and the match alone."""
+    from decompnet.app import tools
+    from decompnet.network import NetworkError
+    net, slug, agent = fork
+    path = Path(net.project_row(slug)["root"]) / "src" / "lit.c"
+    better = "double offset(double value) {\n    return value + 2.2;\n}\n"
+
+    def submit(source, **args):
+        return tools._dispatch(net, agent, slug, "compile_and_diff", {"function": "offset", "source": source, **args})
+    original = path.read_text()
+    with pytest.raises(NetworkError, match="already matched"):
+        submit(better)
+    for wrong in (better.replace("value + 2.2", "value - 2.2"), better.replace("return value", "return missing")):
+        said = submit(wrong, replace_matched=True)
+        assert "still matches" not in said and path.read_text() == original
+        assert _status(net, slug, "offset") == "matched"
+    said = submit(better, replace_matched=True)
+    assert "is the saved source now" in said, said
+    assert better in path.read_text() and OFFSET not in path.read_text()
+    now = net._function("offset", slug)
+    assert now["status"] == "matched" and now["matched_source"].strip() == better.strip()
+    kept = [r["source"].strip() for r in net.project_store(slug).all(
+        "SELECT source FROM attempts WHERE function_id=? AND score=0", now["id"])]
+    assert OFFSET.strip() in kept
+    assert "Tidy offset" in subprocess.run(["git", "log", "-1", "--format=%s"], cwd=path.parent, capture_output=True,
+                                           text=True).stdout
+    assert "its own code is unchanged" in submit(better, replace_matched=True)
