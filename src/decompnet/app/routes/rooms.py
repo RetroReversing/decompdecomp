@@ -212,6 +212,8 @@ def register(app: App) -> None:
         except NetworkError as error:
             return fail(error)
 
+    own_seen: dict = {}  # what each of your other computers last listed (room_peers.mine)
+
     @mcp.custom_route("/api/collab/mine", methods=["GET"])
     async def api_collab_mine(request: Request) -> Response:
         """Rooms your other computers on the tailnet are sharing, for the Join dialog's "My computers" list."""
@@ -219,7 +221,7 @@ def register(app: App) -> None:
             return bad
         def look():
             with net.progress.view():
-                return room_peers.mine(net)
+                return room_peers.mine(net, remembered=own_seen)
         found = await call(look)
         for computer in found["computers"]:  # a project being opened shows its progress again after a reload
             for r in computer["rooms"]:

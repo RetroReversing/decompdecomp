@@ -61,9 +61,49 @@ function navAll() {
   const half = (p) => opening.some((r) => p.title === r.title && !r.before.has(p.slug));
   return [...(opening.length ? S.projects.filter((p) => !half(p)) : S.projects), ...S.remote];
 }
+/* The console and the computer chosen above the list ("" is all), remembered between launches like the sort order. Kept
+   here, not read from the dropdowns: another computer's projects arrive after the first draw, and its choice must
+   not be lost because it wasn't an option yet. */
+const NAV_PICK_KEY = "decomp.navPick", NAV_HERE = "here";
+const navPick = { console: "", host: "" };
+try {
+  const saved = JSON.parse(localStorage.getItem(NAV_PICK_KEY) || "{}");
+  for (const key of Object.keys(navPick)) if (typeof saved[key] === "string") navPick[key] = saved[key];
+} catch { /* storage off, or not ours */ }
+const navConsole = (p) => p.platform_short || p.platform_name || "";
+/* The computers a project is on: this one's own, and the one a joined project is kept in step with (computers.js). */
+const navHosts = (p) => p.remote ? [`@${p.computer}`] : [NAV_HERE, ...(S.joinedOn?.get(p.slug) || []).map((name) => `@${name}`)];
+const navPicked = (p) => (!navPick.console || navConsole(p) === navPick.console) && (!navPick.host || navHosts(p).includes(navPick.host));
+function setNavPick(change) {
+  Object.assign(navPick, change);
+  try { localStorage.setItem(NAV_PICK_KEY, JSON.stringify(navPick)); } catch { /* storage off */ }
+  renderNav();
+}
+/* The options follow the list. They are only written when they change: that would close an open dropdown. */
+function drawNavPicks(all) {
+  const consoles = new Map(), hosts = new Set();
+  for (const p of all) {
+    if (navConsole(p)) consoles.set(navConsole(p), p.platform_name || consoles.get(navConsole(p)) || navConsole(p));
+    for (const host of navHosts(p)) if (host !== NAV_HERE) hosts.add(host);
+  }
+  if (navPick.console && !consoles.has(navPick.console)) consoles.set(navPick.console, navPick.console);
+  if (navPick.host.startsWith("@")) hosts.add(navPick.host);
+  const byName = (a, b) => navTitleOrder.compare(a[1], b[1]);
+  const draw = (id, first, options, chosen) => {
+    const el = $(id), html = [["", first], ...options].map(([value, name]) => `<option value="${esc(value)}">${esc(name)}</option>`).join("");
+    el.hidden = options.length < 2 && !chosen;  // nothing to choose between
+    if (el._navOptions !== html) { el.innerHTML = html; el._navOptions = html; }
+    if (el.value !== chosen) el.value = chosen;
+    el.classList.toggle("on", !!chosen);
+    return !el.hidden;
+  };
+  const one = draw("navConsole", "All consoles", [...consoles].sort(byName), navPick.console);
+  const two = draw("navHost", "All hosts", [[NAV_HERE, "This computer"], ...[...hosts].map((h) => [h, h.slice(1)]).sort(byName)], navPick.host);
+  $("navPicks").hidden = !one && !two;
+}
 function navShown() {
   const words = String($("navFilter").value).trim().toLowerCase();
-  const all = navAll();
+  const all = navAll().filter(navPicked);
   const projects = words
     ? all.filter((p) => `${p.title} ${p.slug} ${p.platform_short || ""} ${p.platform_name || ""} ${p.computer || ""}`.toLowerCase().includes(words))
     : all;
@@ -101,12 +141,12 @@ function navRowSpec({p, pct, showPct}) {
     : "";
   const deep = p.deep_permuter ? `<span class="np-deep" title="Deep permuter running">deep</span>` : "";
   const about = p.opening || (p.failed ? "couldn't open: click to try again" : p.progress_error ? "progress needs attention"
-    : p.remote ? [p.platform_short, p.computer].filter(Boolean).join(" · ") : short);
+    : p.remote ? [p.platform_short, p.computer, p.away && "not answering"].filter(Boolean).join(" · ") : short);
   const state = p.opening ? `<span class="dot work" title="Opening"></span>` : p.working ? `<span class="dot on" title="${p.working} agent${p.working === 1 ? "" : "s"} working"></span>`
     : p.autopilot === "running" ? `<span class="dot work" title="${p.autopilot_phase === "queued" ? "autopilot waiting for its turn" : "autopilot running"}"></span>` : "";
   return {
     broken: false,
-    title: p.failed || p.progress_error || (p.remote ? `${p.title}, on ${p.computer}` : p.title),
+    title: p.failed || p.progress_error || (p.remote ? `${p.title}, on ${p.computer}${p.away ? ", which isn't answering right now" : ""}` : p.title),
     inner: `<span class="np-top"><span class="swatch pc-${p.remote ? p.colour : colourOf(p.slug)}" aria-hidden="true"></span><span class="np-name">${esc(p.title)}</span>${state}${deep}${p.room && !p.remote ? `<span class="np-room" title="${p.room === "host" ? "you share this project" : "in a team room"}">●●</span>` : ""}</span>`
       + `<span class="np-meta"><span class="np-about">${esc(about)}</span>${pub}<span class="grow"></span><span>${showPct ? pctNum(pct) + "%" : "set up"}</span></span>`
       + `<span class="np-bar"><i data-w="${pct.toFixed(2)}"></i></span>`,
@@ -114,12 +154,13 @@ function navRowSpec({p, pct, showPct}) {
 }
 function renderNav() {
   const box = $("navProjects"), count = $("navCount");
-  const shown = navShown(), total = navAll().length;
+  const all = navAll(), shown = navShown(), total = all.length;
+  drawNavPicks(all);
   $("navControls").hidden = !total;
   const label = shown.length === total ? ` (${total})` : ` (${shown.length} of ${total})`;
   if (count.textContent !== label) count.textContent = label;
   if (!total || !shown.length) {
-    const empty = !total ? `<p class="nav-empty">None yet: drop in a game.</p>` : `<p class="nav-empty">No project matches.</p>`;
+    const empty = !total ? `<p class="nav-empty">None yet: drop in a game.</p>` : `<p class="nav-empty">No project matches.</p><button class="ghost small-btn" id="navClear" type="button">Clear filters</button>`;
     if (navEmptyState !== empty) { box.innerHTML = empty; navEmptyState = empty; }
     markNav();
     return;
@@ -171,6 +212,14 @@ function renderNav() {
   markNav();
 }
 $("navFilter").addEventListener("input", renderNav);
+$("navConsole").addEventListener("change", () => setNavPick({ console: $("navConsole").value }));
+$("navHost").addEventListener("change", () => setNavPick({ host: $("navHost").value }));
+$("navProjects").addEventListener("click", (event) => {
+  if (!event.target.closest?.("#navClear")) return;
+  $("navFilter").value = "";
+  setNavPick({ console: "", host: "" });
+  $("navFilter").focus();
+});
 /* The chosen sort order is remembered between launches. */
 const NAV_SORT_KEY = "decomp.navSort";
 try {
