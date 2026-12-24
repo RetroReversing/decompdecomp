@@ -448,6 +448,20 @@ This fork of [NDelic's decompdecomp](https://github.com/n-delic/decompdecomp) ad
 The original decomp.wtf and decompdecomp credits and licenses are preserved. Report fork issues to
 [RetroReversing/decompdecomp](https://github.com/RetroReversing/decompdecomp/issues).
 
+## A little inline assembly, where you allow it
+
+Submitted C may have no assembly. Some functions are C except for a few instructions no C makes (a delay of `nop`s
+between two DMA writes, a push and pop around one call); allow a little for one of them under **Inline assembly** on its
+page, or for a whole game in its Settings. It is off by default and only you can turn it on: agents have no tool for it.
+
+- Only short statements of plain instructions inside the function: at most 7 in a statement, 12 in a function, and never
+  more than half of it. Directives (`.incbin`, `.include`, `.word`), data, labels, top-level assembly, whole assembly
+  functions, naked functions and register variables stay refused, also when a macro or the shared header hides them.
+- A match is still byte for byte. It is marked "inline asm" in the function list and on its page, and Settings lists them.
+- The choice stays on this computer. A saved project, a room or another game can bring C with assembly, never the
+  permission: such C is refused, or its function stays open, until you allow it here.
+- An agent working on such a function reads it in its brief, with C first.
+
 ## Independently linked code images
 
 Projects with compressed game code or overlays can export their verified linked functions through

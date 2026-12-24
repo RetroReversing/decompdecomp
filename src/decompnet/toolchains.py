@@ -174,8 +174,8 @@ def _registry_data() -> dict:
     specs["prodg-gba-2.95.2-arm"] = {**prodg, "name": "ProDG GCC 2.95.2 (ARM)", "runtime_from": "prodg-gba-2.95.2",
                                      "description": "ProDG's ARM compiler, installed with its Thumb one: Game Boy "
                                                     "Advance functions built as ARM code.",
-                                     "cmd": list(prodggba.command("bin", "include", "-arm"))}
-    specs["prodg-gba-2.95.2"] = {**prodg, "cmd": list(prodggba.command("bin", "include"))}
+                                     "cmd": list(prodggba.command("bin", "include", "-arm", native=True))}
+    specs["prodg-gba-2.95.2"] = {**prodg, "cmd": list(prodggba.command("bin", "include", native=True))}
     # alchemy-gcc's ARM compiler (GCC 2.95.2's cc1), in the same install, run like agbcc_arm
     alchemy = specs["alchemy-gcc"]
     specs["alchemy-gcc-arm"] = {
@@ -934,6 +934,10 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 sgi_frontend.extract(dest)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 raise ToolchainError(f"Could not extract the MIPSpro frontend: {error}") from None
+        if tc.build == "prodg-native" and not linux and current_platform() == "macos-arm64":
+            from .consoles.gba import prodg_native
+
+            prodg_native.build(dest / "bin", path("wibo") / "wibo", log)  # (never fails the pack: wibo runs it)
         if tc.build == "torch":
             _build_torch(dest, log)
         if tc.build == "n64recomp":

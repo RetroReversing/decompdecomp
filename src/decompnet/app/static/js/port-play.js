@@ -104,11 +104,40 @@ function currentExport(state) {
   return state === exportState && S.slug === state.slug;
 }
 
+// The N64's targets are written in index.html; a console with targets of its own (the GBA's matched build) names them.
+const EXPORT_INPUTS = {app: "portExportApp", window: "portExportWindow"};
+
+// the card's own words, kept from the page before a console's choices replace them (null until one does)
+let exportCardText = null;
+
+function labelExportChoices(state) {
+  if (!state.choices && !exportCardText) return;  // the card is as the page has it
+  const card = $("portExportPanel"), choices = state.choices;
+  for (const input of exportChoices()) {
+    const label = input.closest("label"), text = label.querySelector("span");
+    label.dataset.name ??= text.textContent;
+    label.dataset.hint ??= label.title;
+    const mine = choices?.find((c) => EXPORT_INPUTS[c.id] === input.id);
+    label.hidden = !!choices && !mine;
+    text.textContent = mine ? mine.label : label.dataset.name;
+    label.title = mine ? mine.title : label.dataset.hint;
+  }
+  const intro = card.querySelector("p"), hint = $("portExportBuildHint");
+  exportCardText ??= {intro: intro.textContent, hint: hint.textContent};
+  intro.textContent = state.intro || exportCardText.intro;
+  hint.textContent = state.hint || exportCardText.hint;
+}
+
+function exportLabel(state, kind) {
+  return state.choices?.find((c) => c.id === kind)?.label || EXPORT_LABELS[kind];
+}
+
 function renderExportControls(state) {
+  labelExportChoices(state);
   const unavailable = !portBuildAvailable() || (portBuild.slug === S.slug && !portBuild.exportable);
   const busy = !!state.job || !state.ready || unavailable;
   $("portExportBuildHint").hidden = !unavailable;
-  $("portExportWindowChoice").hidden = !state.mac;
+  if (!state.mac) $("portExportWindowChoice").hidden = true;
   for (const input of exportChoices()) {
     input.checked = state.targets.includes(input.value);
     input.disabled = busy || (input.value === "window" && !state.mac)
@@ -142,8 +171,11 @@ async function loadPortExportOptions(slug) {
     state.targets = options.targets || [];
     state.ready = true;
     state.mac = options.mac;
+    state.choices = options.choices || null;
+    state.intro = options.intro || "";
+    state.hint = options.hint || "";
     panel.hidden = !options.available;
-    if (typeof loadTouchControls === "function") loadTouchControls(slug, options.available);  // touch.js
+    if (typeof loadTouchControls === "function") loadTouchControls(slug, options.available && !options.choices);  // touch.js
     if (typeof loadPortOptions === "function") loadPortOptions(slug, options.available);  // port-options.js
     renderExportControls(state);
     if (options.job && !state.job) exportGame(options.job);
@@ -191,7 +223,7 @@ async function saveExportTargets() {
 function showExportResults(state, results) {
   const box = $("portExportNext"), log = $("portExportLog");
   for (const result of results) {
-    const label = EXPORT_LABELS[result.kind];
+    const label = exportLabel(state, result.kind);
     log.append(`\nExported ${label} to ${result.path}.`);
     const entry = document.createElement("section");
     const head = document.createElement("b"); head.textContent = label;
