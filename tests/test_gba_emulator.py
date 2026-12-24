@@ -1,7 +1,6 @@
 """The GBA reference emulator (consoles/gba/emulator): its pinned source, the frontend's report, a run against a
 stand-in program, which checks the console gets, and real runs of a homemade ROM (tests/gba_probe) where mGBA and
 arm-gnu are installed (CI has neither)."""
-import os
 import stat
 import struct
 import subprocess
@@ -10,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from decompnet import consoles, toolchains
+from decompnet import arch, consoles, toolchains
 from decompnet.app import tools
 from decompnet.consoles.gba import emulator
 from decompnet.network import NetworkError
@@ -186,3 +185,18 @@ def test_a_real_run_is_repeatable_and_sees_buttons_saves_and_writes(probe, tmp_p
         ("cpu", 0x02000000, 1), ("dma", 0x02000100, 0xCAFEF00D), ("bios", 0x02000200, 0xCAFEF00D)]
     got = emulator.run(probe, 3, breaks=[0x08000120], max_hits=3)  # the loop: ARM, a hit each time round
     assert [(h.pc, h.thumb) for h in got.hits] == [(0x08000120, False)] * 3
+
+
+def test_what_a_hit_says_and_stores_is_arms():
+    arm = arch.get("arm").debugger
+    symbols = type("S", (), {"label": lambda self, a: f"f@{a:08X}"})()
+    call = emulator.Hit("break", 1, 0x8000578, 0x800075F, (1, 2, 3, 4), 1, (0, 0, 0, 0))
+    assert arm.call_text(symbols, call).startswith("called from f@0800075A (returns to 0800075E, Thumb caller); r0-r3")
+
+    def stores(word, size, thumb=True, via="cpu"):
+        hit = emulator.Hit("watch", 1, 0x8000000, 0, (0, 0, 0, 0), 0, thumb=thumb, via=via)
+        return arm.store_type(lambda a, n: word.to_bytes(n, "little"), hit, False)
+
+    assert stores(0x6008, 2) == (4, "u32") and stores(0x7008, 2) == (1, "u8") and stores(0x8008, 2) == (2, "u16")
+    assert stores(0xE5810000, 4, thumb=False) == (4, "u32") and stores(0xE1C100B0, 4, thumb=False) == (2, "u16")
+    assert stores(0x6808, 2) is None and stores(0x6008, 2, via="dma") is None  # a load; a DMA write
