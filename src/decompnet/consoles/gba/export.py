@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 from ...arch import arm
+from ...project import compiler_config, compiler_for
 from ...readme_links import DECOMPDECOMP, START_YOUR_OWN
 from ...rom import export_workers
 from ...rom.export_process import progress_step
@@ -148,6 +149,10 @@ def _check_c(net, proj, row, thumb: bool, header: str) -> str | None:
         return "it starts halfway a word, where agbcc never puts a function"
     if re.search(r"\bstatic\b[^;{]*\b" + re.escape(row["name"]) + r"\s*\(", row["matched_source"] or ""):
         return "a static function: kept as assembly so its callers link to its Thumb symbol"
+    settings = compiler_for(net.cfg(proj), row["vram"], row)
+    if compiler_config(Path(proj["root"]), {"compiler": settings}).source_extension != "c":
+        # build.py compiles src/<name>.c files, which agbcp refuses: one such function would stop the whole rebuild
+        return "built as C++, which this tree doesn't compile yet"
     compiled = net._compile(proj, header, row["matched_source"], row)
     if not compiled.ok:
         return "doesn't compile any more"
