@@ -3211,7 +3211,7 @@ The console, its header check, its demo, the luvdis splitter, the ARM/Thumb judg
 merged ones, 107 of the 114 with C match through the engine, and the export rebuilds it byte for byte with 71
 functions as C. What's left:
 
-- **Compilers.** `agbcc`, `old_agbcc`, `agbcc_arm` and `agbcp` (agbcc's C++ frontend with STLport; Linux build, run in WSL 2 or the Mac's VM runner) and `camelot-gcc` (the patched GCC 2.96 of Camelot's games, built from source on Apple Silicon and x86-64 Linux; not on Windows yet) are selectable, per function or address range, with the
+- **Compilers.** `agbcc`, `old_agbcc`, `agbcc_arm` and `agbcp` (agbcc's C++ frontend with STLport; Linux build, run in WSL 2 or the Mac's VM runner), `agbcc-fe8j` (one Japanese release's agbcc) and `camelot-gcc` (the patched GCC 2.96 of Camelot's games, built from source on Apple Silicon and x86-64 Linux; not on Windows yet) are selectable, per function or address range, with the
   compiler map, the survey, range checks, flag search and the installed-compiler comparison; no real game has been run
   through them yet. Still missing: a real C++ game run through `agbcp`, Camelot's patched GCC 2.96, and import-time detection of which parts
   used `old_agbcc` (today a function has to be tried or surveyed). pret's Linux and Windows release of `agbcc_arm`

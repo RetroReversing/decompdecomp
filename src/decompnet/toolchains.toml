@@ -1545,6 +1545,33 @@ subdir = "fomt-b8471ae065744869f64283473ed68372f82321c9/tools/libagbc++"
 into = "cpp-include"
 platforms = ["linux-x86_64"]
 
+[agbcc-fe8j]
+compiler_source = "agbcc-fe8j-source"
+name = "agbcc (FE8J build)"
+kind = "compiler"
+platform = "Game Boy Advance"
+arch = "arm"
+license = "GPL-2.0"
+source = "laqieer/agbcc fe8j-v1 (pret/agbcc with three default-off switches)"
+description = "agbcc with the switches one Japanese GBA release needs: -mjp-promote keeps signed 8 and 16-bit values sign-extended in registers; -mjp-nocrossjump and -mjp-regorder are experimental."
+binary_name = "bin/agbcc"
+cc = ["{tc}/bin/agbcc"]
+flags = ["-mthumb-interwork", "-O2", "-mjp-promote"]
+requires = ["arm-gnu"]
+cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-gnu}/bin/arm-none-eabi-cpp\" -nostdinc -undef -I \"{tc}/include\" -I \"$inc\" \"$src\" -o \"$obj.i\" && \"{tc}/bin/agbcc\" \"$@\" \"$obj.i\" -o \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -o \"$obj\" \"$obj.s\"", "agbcc", "{src}", "{obj}", "{include}", "{flags}"]
+[[agbcc-fe8j.parts]]
+url = "https://github.com/laqieer/agbcc/releases/download/fe8j-v1/agbcc.tar.gz"
+file = "agbcc-fe8j-v1-linux.tar.gz"
+sha256 = "5bdeac906031476a341f09929d303c5834d8adda8dc00bd85934eb4b2463daa7"
+platforms = ["linux-x86_64"]
+[[agbcc-fe8j.parts]]  # the release has no macOS build: the same source, built like agbcc
+url = "https://codeload.github.com/laqieer/agbcc/tar.gz/0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40"
+sha256 = "d134174552ff387e63ea9c464e6b63bd734f5526a14f072ed08633dd39041d87"
+file = "agbcc-fe8j-0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40.tar.gz"
+subdir = "agbcc-0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40"
+build = "agbcc"
+platforms = ["macos-arm64"]
+
 [arm-gnu]
 name = "Arm GNU Toolchain (arm-none-eabi)"
 kind = "tool"
@@ -2068,6 +2095,18 @@ url = "https://codeload.github.com/Coaltergeist/camelot-gcc/tar.gz/1197a543c49b7
 sha256 = "41100c70ff2d52f69f13cb27849a0ea4b6ce6961c7cc6bfa362a20dbff395d09"
 file = "camelot-gcc-1197a543c49b70d6a9935498b233c2adb1f242d5.tar.gz"
 subdir = "camelot-gcc-1197a543c49b70d6a9935498b233c2adb1f242d5"
+
+["agbcc-fe8j-source"]
+name = "agbcc FE8J source (laqieer/agbcc)"
+kind = "tool"
+license = "GPL-2.0-or-later"
+source = "laqieer/agbcc @ 0d3fb70"
+description = "Source to read for agbcc's FE8J build: gcc/ is the Thumb compiler."
+[["agbcc-fe8j-source".parts]]
+url = "https://codeload.github.com/laqieer/agbcc/tar.gz/0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40"
+sha256 = "d134174552ff387e63ea9c464e6b63bd734f5526a14f072ed08633dd39041d87"
+file = "agbcc-fe8j-0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40.tar.gz"
+subdir = "agbcc-0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40"
 
 ["agbcc-source"]
 name = "agbcc source (pret/agbcc)"
