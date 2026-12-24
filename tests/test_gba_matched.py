@@ -15,7 +15,7 @@ from elftools.elf.elffile import ELFFile
 from decompnet import toolchains
 from decompnet.app import matched_play
 from decompnet.app.engine import RomNetwork
-from decompnet.consoles.gba import matched, recomp
+from decompnet.consoles.gba import emulator, matched, recomp
 from decompnet.consoles.gba.matched import headless, lower, pipeline, source
 from decompnet.forks import csource
 from decompnet.network import NetworkError
@@ -65,7 +65,7 @@ declare signext i16 @other(i8 zeroext, i32, i32, i32, i32) #0
 
 def lowered(text=IR, **over):
     addresses = {"g_seed": 0x03001234, "other": 0x08000100, **over}
-    work = lower.Function(text, "game", 0x08000200, 40, addresses.get, lambda at: at >= 0x08000000, pipeline.Rom(
+    work = lower.Function(text, "game", 0x08000200, (10, 40), addresses.get, lambda at: at >= 0x08000000, pipeline.Rom(
         b"\x00\x00\x01\x00\x01\x00\x02\x00").finder(b""))
     return work, work.lower()
 
@@ -289,6 +289,26 @@ def test_the_demo_plays_from_its_c_as_the_rom_does(demo):
         wrong = wrong + 1 if x != y else 0
         longest = max(longest, wrong)
     assert longest <= 256, "the C takes other cycles, so a note may start a moment (at most 2 ms) off, never be another"
+
+
+@needs_tools
+@pytest.mark.skipif(toolchains.installed("mgba") is None, reason="needs the reference emulator")
+def test_the_c_draws_and_remembers_what_the_reference_emulator_does(demo, monkeypatch):
+    """mGBA's own hardware model, not gba-recomp's. Its first vertical blank comes earlier (it starts where the BIOS leaves the
+    screen, gba-core at line 0), so its frame n + 1, given the buttons a frame later, is the other's frame n."""
+    monkeypatch.setenv("DECOMP_EMULATOR", "1")
+    net, root, rows, _, folder = demo
+    matched_play.build(net, "game", quiet)
+    _, _, ram, picture, _ = play_headless(root, folder / "c", matched.library(matched.folder(root)))
+    later = ",".join(f"{int(frame) + 1}:{keys}" for frame, _, keys in (e.partition(":") for e in INPUT.split(",")))
+    emulator.run(root / "rom.gba", FRAMES + 1, inputs=later, dumps={FRAMES + 1: folder / "reference"},
+                 pictures={FRAMES + 1: folder / "reference.picture"})
+    reference = (folder / "reference").read_bytes()
+    assert (folder / "reference.picture").read_bytes() == picture
+    line = net.symbols(None).resolve("g_line")
+    wrong = [at for at in differing(ram, reference) if at >> 24 != 4]  # (each keeps other values in write-only registers)
+    # where the first frame started decides on which side of the wait the line's interrupt falls, from then on
+    assert wrong == [line] and (emulator.read(ram, line, 2), emulator.read(reference, line, 2)) == (b"\0\0", b"\x28\0")
 
 
 @needs_tools

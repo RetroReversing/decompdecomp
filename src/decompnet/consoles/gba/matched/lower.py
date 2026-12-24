@@ -131,7 +131,7 @@ class Function:
     """Lowers one function's module. `address` and `is_thumb` answer for the project's names; `find_data(bytes, align)`
     says where the ROM holds some bytes (None: nowhere)."""
 
-    def __init__(self, text: str, name: str, vram: int, cost: int, address, is_thumb, find_data):
+    def __init__(self, text: str, name: str, vram: int, cost: tuple[int, int], address, is_thumb, find_data):
         self.text, self.name, self.vram, self.cost = text, name, vram, cost
         self.address, self.is_thumb, self.find_data = address, is_thumb, find_data
         self.types = beir.Types(text)
@@ -367,15 +367,16 @@ class Function:
             blocks[-1].append(line)
         return [(b, sum(map(work, b))) for b in blocks]
 
-    def timed(self, lines: list[str], rate: float) -> list[str]:
-        """gba_tick at the start of every basic block, `rate` cycles for each unit of its work."""
+    def timed(self, lines: list[str], once: int, rate: float) -> list[str]:
+        """gba_tick at the start of every basic block: `rate` cycles for each unit of its work, and `once` more in the first."""
         out = []
         for block, work in self.blocks(lines):
             at = 0
             while at < len(block) and (not block[at].strip() or _LABEL.match(block[at]) or " = alloca " in block[at]
                                        or " = phi " in block[at]):
                 at += 1
-            out += [*block[:at], f"  call void @gba_tick(i32 {max(1, round(rate * work))})", *block[at:]]
+            out += [*block[:at], f"  call void @gba_tick(i32 {max(1, round(once + rate * work))})", *block[at:]]
+            once = 0
         return out
 
     def lower(self) -> str:
@@ -407,9 +408,9 @@ class Function:
             elif re.match(r"^%[\w.$\"-]+ = type ", line):
                 out.append(line)
         # the original's cost shared over its C; a function inlined into the original is C of the same speed
-        rate = self.cost / max(1, sum(work for own, _, body in bodies if own == self.name for _, work in self.blocks(body)))
-        for _, define, body in bodies:
-            out += [define, *self.timed(body, rate), "}"]
+        once, rate = self.cost[0], self.cost[1] / max(1, sum(work for own, _, body in bodies if own == self.name for _, work in self.blocks(body)))
+        for own, define, body in bodies:
+            out += [define, *self.timed(body, once if own == self.name else 0, rate), "}"]
         declared = [f"declare {re.search(rf'^declare ([^\n]*@{re.escape(n)}\([^\n]*?\))', self.text, re.M)[1]}"
                     for n in sorted(self.intrinsics)]
         out = [HEAD, *out, HELPERS, self.entry(), *declared,

@@ -69,16 +69,21 @@ def _table_row(f: dict) -> str:
             f'w2c_game_gba_entry_{f["vram"]:08x}}},\n')
 
 
-def original_cost(code: bytes, thumb: bool) -> int:
-    """About how many cycles one straight run through a function's instructions takes from ROM, as gba-recomp counts them
-    (machine.rs, instr_cost). Its literal pool isn't code."""
+def original_cost(code: bytes, thumb: bool) -> tuple[int, int]:
+    """About how many cycles a function's instructions take from ROM, once each, as gba-recomp counts them (machine.rs,
+    instr_cost): (what runs once whatever it does: its saved registers, its return and its literals, which agbcc loads ahead of
+    a loop; the rest). Its literal pool isn't code."""
+    once = rest = 0
     if not thumb:
-        cost = 0
         for i in range(0, len(code) - 3, 4):
             op = int.from_bytes(code[i:i + 4], "little")
-            cost += 4 + (2 if (op >> 26) & 3 == 1 or (op >> 25) & 7 == 5 else 1 + bin(op & 0xFFFF).count("1") if (op >> 25) & 7 == 4 else 0)
-        return cost
-    pool, cost = set(), 0
+            if (op >> 25) & 7 == 4:  # ldm, stm
+                cost = 5 + bin(op & 0xFFFF).count("1")
+                once, rest = (once + cost, rest) if (op >> 16) & 15 == 13 else (once, rest + cost)
+            else:
+                rest += 6 if (op >> 26) & 3 == 1 or (op >> 25) & 7 == 5 else 4
+        return once, rest
+    pool = set()
     for i in range(0, len(code) - 1, 2):
         if i in pool:
             continue
@@ -87,14 +92,16 @@ def original_cost(code: bytes, thumb: bool) -> int:
         if op >> 11 == 9:  # ldr rN, [pc, #n]
             at = ((i + 4) & ~3) + (op & 0xFF) * 4
             pool |= {at, at + 2}
-        if 4 < top <= 9 or op >> 11 == 9:
-            cost += 2
-        elif top == 12 or top == 11 and op & 0x600 == 0x400:
-            cost += 1 + bin(op & 0x1FF).count("1")
-        elif top >= 13 or op >> 8 == 0x47:
-            cost += 2
-        cost += 2
-    return cost
+            once += 4
+        elif top == 11 and op & 0x600 == 0x400:  # push, pop
+            once += 3 + bin(op & 0x1FF).count("1")
+        elif op >> 8 in (0x47, 0xB0):  # bx, add sp
+            once += 4
+        elif top == 12:
+            rest += 3 + bin(op & 0xFF).count("1")
+        else:
+            rest += 4 if 5 <= top <= 9 or top >= 13 else 2
+    return once, rest
 
 
 class Rom:
