@@ -1,0 +1,44 @@
+"""agbcc's libgcc division routines, told by their bytes.
+
+ARM7 has no divide instruction, so `/` and `%` compile to calls to `__udivsi3`, `__umodsi3`, `__divsi3` and
+`__modsi3`. A game links its own copy of them, which the split lists under an automatic name (sub_08020D74), so the
+judge refused the compiler's names as unknown functions and no function that divides could match. Which routine a
+function of the game is, is proven from its whole body, never guessed from a name or from where a candidate calls it:
+a `/` linked to the game's modulo would otherwise give the game's bytes.
+
+The digests are of both libgcc sources agbcc ships (gcc_arm/config/arm), assembled for arm7tdmi:
+lib1thumb_981111.asm (returns with `mov pc, lr`; what games link) and lib1thumb.asm (interworking, `bx`). Each body
+has one `bl __div0`, whose offset depends on where the game linked it: its four bytes must be a `bl` pair and are
+left out of the digest. Every other byte must be the routine's.
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+# name, length, offset of the `bl __div0`, SHA-256 of the body with those four bytes zeroed
+_ROUTINES = (
+    ("__udivsi3", 120, 112, "738a1c4be8a9780b177a341d9990e3236eec5e775dc0cc3cadf15a2d87a3e4d9"),
+    ("__umodsi3", 192, 184, "d729ce38d5db231cc258fa4eb194b1f20c14ea2d5e2909b6b50018174685c4c0"),
+    ("__divsi3", 146, 138, "86d88dba52244f6aa5045aa2f7c40da92ee1c8f006bf5291afad492a50214bdf"),
+    ("__modsi3", 206, 198, "2237a35551c3ebe3709396e3c005288bafddcdfd4260f15615227da13e6bdd67"),
+    ("__udivsi3", 122, 112, "71cc04ae969cd1d4807fd2c694394feb5f815ade64a5d9d0b86d609f9c87838a"),
+    ("__umodsi3", 198, 188, "f692258d0abf0cfb03ea9429de9f995a9d365d3c505c28fe153207b9dcddc5b1"),
+    ("__divsi3", 148, 138, "67a478960dad8643ded5ce8e53c681aff1a1e99aaac7c93384cf5c4b2eb1ead5"),
+    ("__modsi3", 216, 206, "7fef1553e6e57b34415ec56bd8962736172cae432f154e2a91e89286822b5cf3"),
+)
+_PADDING = (b"", b"\x00\x00", b"\xc0\x46")  # what a split may leave after the body, up to the next word
+SIZES = tuple(sorted({length + len(pad) for _, length, _, _ in _ROUTINES for pad in _PADDING}))
+
+
+def identity(code: bytes) -> str | None:
+    """The libgcc routine this function's bytes are, or None."""
+    for name, length, call, digest in _ROUTINES:
+        if len(code) < length or code[length:] not in _PADDING:
+            continue
+        high, low = code[call + 1], code[call + 3]
+        if high & 0xF8 != 0xF0 or low & 0xF8 != 0xF8:
+            continue
+        if hashlib.sha256(code[:call] + bytes(4) + code[call + 4:length]).hexdigest() == digest:
+            return name
+    return None

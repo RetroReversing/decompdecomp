@@ -628,6 +628,13 @@ class Console:
         """A compiler-runtime helper (libgcc's 64-bit division) told by its body and exactly its relocations."""
         return None
 
+    support_sizes: tuple[int, ...] = ()  # the sizes of the functions support_identity may name
+
+    def support_identity(self, code: bytes) -> str | None:
+        """The compiler support routine (`__divsi3`) this function's bytes prove it is, or None: the compiler writes
+        calls to that name, and the project's symbol table then resolves it to the game's copy (app/engine/core.py)."""
+        return None
+
     sdk_entry_stub: bool = False  # the cartridge's entry stub is SDK boot code (sdk_assembly_identity tells it by shape)
     rom_header: tuple = ()  # ((start, end, label), ...): the image's fixed layout the console reads, never the game
     # (the N64's cartridge header and IPL3): the ROM Explorer records these bytes instead of calling them unknown

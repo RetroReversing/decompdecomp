@@ -377,6 +377,12 @@ def linker_script(items: list[tuple[int, str, str]], c_objs: dict[str, str]) -> 
 
     image = (ROOT / B["image"]).read_bytes()
     code = {fn["name"] for fn in B["functions"] if fn["thumb"]}  # names of Thumb code, for their symbols' type
+    # a second name for a Thumb function (`__divsi3` for the game's sub_08020D74) needs its bit and type as well
+    thumb_starts = {fn["addr"] for fn in B["functions"] if fn["thumb"]}
+    for name, addr in B["symbols"].items():
+        if addr in thumb_starts:
+            wanted[name] = addr | 1
+            code.add(name)
     for fn in B["functions"]:
         if fn["name"] not in c_objs:
             continue
