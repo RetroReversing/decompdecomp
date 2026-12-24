@@ -276,19 +276,22 @@ function portSteps(report) {
     recompileStep(report),
     { title: "Play it", stage: "play", eta: wasm ? "~1–3 min first build" : "", pct: null, play: true,
       detail: wasm ? "Play your last save using the selected build mode and runtime. Building also unlocks Calls agree and runtime checks."
+        : report.matched_build_available ? matchedBuildText(report.matched_build)
         : `Play the game in ${recompilerOf(report).name}'s window, recompiled from your ROM. Your matched C isn't in it. The first time translates the game.`,
+      drawer: report.matched_build ? {label: `${report.matched_build.from_c.toLocaleString()} of ${report.matched_build.functions.toLocaleString()} functions`,
+        title: "Show which functions run from your C, why the others don't, and switch one to the ROM's own code", open: () => openMatchedBuild()} : null,
       buttons: wasm ? ["portPlay", "portBeside", "portStop"] : ["portPlay", "portStop"],
       logs: ["portPlayLog"] },
-    ...(!wasm ? [] : [{ title: "Calls agree with what they call", stage: "play", eta: "~30s", pct: calls ? pct(code.total - calls.functions, code.total) : null,
+    ...(!wasm && !report.matched_build_available ? [] : [{ title: "Calls agree with what they call", stage: "play", eta: "~30s", pct: calls ? pct(code.total - calls.functions, code.total) : null,
       detail: calls ? ((calls.calls ? `${calls.calls.toLocaleString()} calls in ${calls.functions.toLocaleString()} `
         + "functions match but disagree with the function they call: a port can behave differently there"
         : "every call agrees with the function it calls")
         + (calls.unmatched_calls ? ` (${calls.unmatched_calls.toLocaleString()} more to ${(calls.unmatched_callees || 0).toLocaleString()} unmatched functions, resolved as they are matched)` : ""))
-        : "after Play builds the game",
+        : wasm ? "after Play builds the game" : "after Play builds your matched C",
       drawer: calls?.callees?.length ? {label: `${calls.calls.toLocaleString()} calls`,
-        title: "Show the functions their callers disagree with, and why Make calls agree kept their C", open: () => openPortCallees(calls.callees)} : null,
+        title: "Show the functions their callers disagree with, and why Make calls agree kept their C", open: () => openPortCallees(calls.callees, report.calls_fixable !== false)} : null,
       help: {title: "What it means for calls to disagree", html: CALLS_HELP},
-      buttons: calls && calls.calls ? ["portFixCalls"] : [], logs: ["portFixCallsLog"] }]),
+      buttons: calls && calls.calls && report.calls_fixable !== false ? ["portFixCalls"] : [], logs: ["portFixCallsLog"] }]),
 
     // Stage 2: Verify Accuracy
     ...(report.mode === "project" || !wasm ? [] : [{ title: "Draws without faults", stage: "verify", eta: "~20–60s",
@@ -478,6 +481,7 @@ function openPortTable(title, intro, rows, cols) {
     });
     body.querySelector("tr").replaceChildren(...cols.map((c, i) => {
       const th = document.createElement("th"); th.scope = "col";
+      if (c.action) { th.textContent = c.label; return th; }
       th.setAttribute("aria-sort", i === key ? (dir > 0 ? "ascending" : "descending") : "none");
       const sort = document.createElement("button"); sort.type = "button"; sort.className = "ghost small-btn";
       sort.textContent = c.label + (i === key ? (dir > 0 ? " ▲" : " ▼") : "");
@@ -492,6 +496,7 @@ function openPortTable(title, intro, rows, cols) {
           const link = document.createElement("button"); link.type = "button"; link.className = "ghost small-btn mono";
           link.textContent = c.get(r); link.onclick = () => { closeDialog(); openFn(c.get(r)); };
           td.append(link);
+        } else if (c.action) { td.append(c.action(r, draw) || "");
         } else { td.className = "small"; td.textContent = c.get(r) ?? ""; }
         tr.append(td);
       });
@@ -526,15 +531,56 @@ function openPortByteOrder(order) {
 }
 
 // The functions whose definitions their callers disagree with, and why Make calls agree left each one's C alone.
-function openPortCallees(callees) {
+function openPortCallees(callees, fixable = true) {
   openPortTable(`${callees.length.toLocaleString()} functions their callers disagree with`,
-    "Each function's definition differs from how its callers call it. Make calls agree rewrites them where the console "
-    + "build still matches; the reason shown is why it kept a function's C. Open one to change its C by hand.", callees, [
+    "Each function's definition differs from how its callers call it. " + (fixable ? "Make calls agree rewrites them where the console "
+    + "build still matches; the reason shown is why it kept a function's C. " : "") + "Open one to change its C by hand.", callees, [
       {label: "Function", get: (c) => c.name},
       {label: "Calls", get: (c) => c.calls, num: true},
       {label: "Callers", get: (c) => c.callers, num: true},
       {label: "Disagreement", get: (c) => c.kinds.join(", ")},
-      {label: "Why its C was kept", get: (c) => c.refused || "not tried yet since the last build"}]);
+      ...(fixable ? [{label: "Why its C was kept", get: (c) => c.refused || "not tried yet since the last build"}] : [])]);
+}
+
+function matchedBuildText(build) {
+  const choose = "Play the game in a window of its own. Choose above whether it runs from your matched C or only from the ROM.";
+  if (!build) return choose + " Building your C takes a few minutes the first time.";
+  return `${choose} In the last build ${build.from_c.toLocaleString()} of ${build.functions.toLocaleString()} functions ran from your C`
+    + (build.refused ? `, ${build.refused.toLocaleString()} matched ones can't yet` : "")
+    + (build.original ? `, ${build.original.toLocaleString()} switched to the ROM's code` : "")
+    + (build.reached == null ? "." : `; the last game reached ${build.reached.toLocaleString()} of them.`);
+}
+
+async function openMatchedBuild() {
+  const slug = S.slug;
+  const body = dialog("Functions in your matched C build", '<p class="small muted">Reading the last build…</p>', "port-table");
+  let list;
+  try { list = (await api(`/api/matched-build?slug=${encodeURIComponent(slug)}`)).functions; }
+  catch (error) { body.querySelector("p").textContent = error.message; return; }
+  if (S.slug !== slug || !body.isConnected) return;
+  const state = (f) => !f.c ? "The ROM's code" : f.original ? "The ROM's code (switched)" : "Your C";
+  openPortTable(`${list.length.toLocaleString()} matched functions`,
+    "If the game misbehaves, switch functions to the ROM's own code and play again: the one that makes it right has C that "
+    + "behaves differently here. A switch takes effect the next time you press Play.", list, [
+      {label: "Function", get: (f) => f.name},
+      {label: "Runs from", get: state},
+      {label: "Calls last time", get: (f) => f.calls, num: true},
+      {label: "Why not from C", get: (f) => f.why},
+      {label: "Switch", action: (f, redraw) => {
+        if (!f.c) return null;
+        const button = document.createElement("button"); button.type = "button"; button.className = "ghost small-btn";
+        const label = () => { button.textContent = f.original ? "Use your C" : "Use the ROM's code"; };
+        label(); button.setAttribute("aria-label", `${button.textContent} for ${f.name}`);
+        button.onclick = async () => {
+          button.disabled = true; button.textContent = "Switching…";
+          try {
+            f.original = (await api("/api/matched-build", {method: "POST", body: {slug, function: f.name, original: !f.original}})).original;
+            redraw();
+            if (S.slug === slug) loadPortReadiness();
+          } catch (error) { button.disabled = false; label(); toast(error.message, "err"); }
+        };
+        return button;
+      }}]);
 }
 
 // Functions that write raw numeric addresses instead of symbol references.
@@ -567,7 +613,8 @@ function recommendedPortAction(report) {
     return null;
   }
   if (report.recomp_available && !report.recomp) return { title: `Run ${recompilerOf(report).name}`, why: "Check the ROM split early by translating the ROM's own instructions to C.", button: "portRecompile" };
-  if (recompilerOf(report).plays) return { title: "Play the game", why: "Play it recompiled from your ROM, whatever is matched so far.", button: "portPlay" };
+  if (recompilerOf(report).plays) return { title: "Play the game", why: report.matched_build_available
+    ? "Play it with the functions matched so far, or recompiled from your ROM." : "Play it recompiled from your ROM, whatever is matched so far.", button: "portPlay" };
   if (!report.calls && portBuildAvailable()) return { title: "Build & Play", why: "Build the compatibility port to play it now and unlock call & runtime checks.", button: "portPlay" };
   if (report.calls?.calls) return { title: "Make calls agree", why: `${report.calls.calls.toLocaleString()} calls disagree with their callee's C signature.`, button: "portFixCalls" };
   if (!report.render_scan) return { title: "Scan for rendering faults", why: "Run a quick automated smoke test of the port's rendering.", button: "portScan" };

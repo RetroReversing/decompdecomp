@@ -50,7 +50,8 @@ async function playGame(existing = null, beside = false, recordPlaythrough = nul
     playJob = null; finish();
     updatePortBuildActions();
     $("portStop").hidden = !playing; $("portStop").disabled = false; playStopLabel();
-    if ((recordPlaythrough || replayPlaythrough) && S.slug === slug) loadPortReadiness();
+    // (a build of the matched C also changes what the steps count)
+    if ((recordPlaythrough || replayPlaythrough || lastPortReport?.matched_build_available) && S.slug === slug) loadPortReadiness();
   }
 }
 

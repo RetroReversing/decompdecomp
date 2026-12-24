@@ -1,0 +1,177 @@
+"""Run a GBA game with no window for a number of frames, with the project's matched C or as the ROM alone, and keep what a
+check compares: memory and the picture at chosen frames, the sound, one function's calls.
+
+The program (host/, Rust) is built here from the pinned source of gba-recomp's hardware model (gba-core, [gba-core] in
+toolchains.toml) with this computer's Rust, which only the checks need: Play uses gba-recomp's released program. The same
+ROM and input give the same run. A run without the library is what the ROM does on this hardware model, not on the console.
+
+Formats: `inputs` is "frame:BUTTON+BUTTON,frame:..." (a press holds until the next entry; an empty one lets go). A dump
+is the reference emulator's flat image (consoles/gba/emulator: REGIONS, `read`), and a picture its 240x160 pixels of
+15-bit colour, so a file from either can be compared with the other's. The sound is 16-bit stereo, 65,536 samples a second.
+
+usage: python -m decompnet.consoles.gba.matched.headless ROM --frames N [--library FILE] [--input SCRIPT]
+       [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--record ADDRESS[:COUNT]]
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .... import limits
+from ..emulator import DUMP_SIZE, REGIONS, read
+from . import environment
+
+HERE = Path(__file__).resolve().parent / "host"
+TOOL = "gba-core"
+OWN = ("Cargo.toml", "Cargo.lock", "src/main.rs")
+SOUND_RATE = 65536
+__all__ = ["DUMP_SIZE", "REGIONS", "SOUND_RATE", "HeadlessError", "Run", "keys", "read", "run"]
+KEYS = {name: 1 << bit for bit, name in enumerate(("A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN", "R", "L"))}
+
+
+class HeadlessError(RuntimeError):
+    pass
+
+
+@dataclass
+class Run:
+    text: str = ""
+    calls: list[dict] = field(default_factory=list)  # the recorded function's: frame, args, stack, result, start, end
+    counts: dict[int, int] = field(default_factory=dict)  # {address: how often its C ran}
+
+
+def _cargo() -> str | None:
+    if found := shutil.which("cargo"):
+        return found
+    own = Path.home() / ".cargo" / "bin" / ("cargo.exe" if os.name == "nt" else "cargo")
+    return str(own) if own.is_file() else None
+
+
+def _stamp() -> str:
+    from ....port.wasm.build import _digest
+    return _digest(*((HERE / name).read_bytes() for name in OWN))
+
+
+def build(dest: Path, log=print) -> None:
+    """Build the program beside the hardware model's source in dest/source (toolchains.install calls it)."""
+    if (cargo := _cargo()) is None:
+        raise HeadlessError("The GBA checks' own player is built on this computer with Rust, which isn't here: install it "
+                            "from rustup.rs, then try again. Playing the game doesn't need it.")
+    host = dest / "host"
+    for name in OWN:
+        (host / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(HERE / name, host / name)
+    log("Building the GBA checks' player from gba-recomp's hardware model")
+    env = {**os.environ, "CARGO_TARGET_DIR": str(dest / "target")}
+    try:
+        done = subprocess.run(limits.capped([cargo, "build", "--release", "--locked", "-j", "3", "--manifest-path", str(host / "Cargo.toml")]),
+                              env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise HeadlessError(f"The GBA checks' player couldn't be built: {error}") from None
+    exe = "gba-headless" + (".exe" if os.name == "nt" else "")
+    if done.returncode:
+        raise HeadlessError(f"The GBA checks' player didn't build:\n{done.stderr.strip()[-1500:]}")
+    shutil.copy2(dest / "target" / "release" / exe, dest / exe)
+    shutil.rmtree(dest / "target", ignore_errors=True)
+    (dest / "program.sha256").write_text(_stamp(), encoding="utf-8")
+
+
+def program(log=print) -> Path:
+    """The built program, installed when it is missing and built again when this version's source differs."""
+    from .... import toolchains
+
+    dest = toolchains.ensure(TOOL, log=log)
+    made = dest / "program.sha256"
+    if not made.is_file() or made.read_text(encoding="utf-8") != _stamp():
+        build(dest, log)
+    return dest / ("gba-headless" + (".exe" if os.name == "nt" else ""))
+
+
+def keys(script: str) -> str:
+    """An input script as the program's frame:mask list."""
+    out = []
+    for entry in filter(None, "".join(script.split()).upper().split(",")):
+        frame, _, names = entry.partition(":")
+        pressed = [n for n in names.split("+") if n]
+        if not frame.isdigit() or any(n not in KEYS for n in pressed):
+            raise HeadlessError(f"{entry!r} isn't a button press: write FRAME:BUTTON+BUTTON with the buttons {', '.join(KEYS)}")
+        out.append((int(frame), sum(KEYS[n] for n in set(pressed))))
+    return ",".join(f"{frame}:{mask:x}" for frame, mask in sorted(out, key=lambda e: e[0]))
+
+
+def run(rom: Path, frames: int, *, library: Path | None = None, inputs: str = "", dumps: dict[int, Path] | None = None,
+        pictures: dict[int, Path] | None = None, audio: Path | None = None, save: Path | None = None,
+        record: tuple[int, int] | None = None, original=(), timeout: float = 1800, log=print) -> Run:
+    """Run the user's ROM for `frames` frames, with the matched C in `library` or (None) as the ROM alone. `record`:
+    (a function's address, bit 0 set for Thumb; how many calls). `original`: functions of the library to leave to the ROM."""
+    argv = [str(program(log)), str(Path(rom).resolve()), "--frames", str(int(frames))]
+    with tempfile.TemporaryDirectory(prefix="decomp-gba-headless-") as tmp:
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("DECOMP_GBA_", "RECOMP_"))}
+        if library is not None:
+            argv += ["--library", str(Path(library).resolve())]
+            env.update(environment(Path(tmp), original))
+        if inputs:
+            argv += ["--input", keys(inputs)]
+        for name, wanted in (("--dump", dumps), ("--picture", pictures)):
+            for frame, path in sorted((wanted or {}).items()):
+                argv += [name, f"{int(frame)}:{Path(path).resolve()}"]
+        for name, path in (("--audio", audio), ("--save", save)):
+            if path is not None:
+                argv += [name, str(Path(path).resolve())]
+        recorded = Path(tmp) / "calls.jsonl"
+        if record is not None:
+            env["DECOMP_GBA_RECORD"] = f"{record[0]:08x}"
+            argv += ["--record", f"{record[0]:08x}:{int(record[1])}:{recorded}"]
+        try:
+            done = subprocess.run(limits.capped(argv), cwd=tmp, env=env, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise HeadlessError(f"The game didn't run {frames} frames in {timeout / 60:.0f} minutes, so it was stopped.") from None
+        if done.returncode:
+            raise HeadlessError(f"The game stopped: {(done.stderr or done.stdout).strip()[-1500:] or done.returncode}")
+        from . import calls
+        return Run(done.stdout + done.stderr,
+                   [json.loads(line) for line in recorded.read_text().splitlines()] if recorded.is_file() else [],
+                   calls(Path(tmp)))
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    p = argparse.ArgumentParser(prog="python -m decompnet.consoles.gba.matched.headless")
+    p.add_argument("rom", type=Path)
+    p.add_argument("--frames", type=int, required=True)
+    p.add_argument("--library", type=Path, help="the matched C (build/gba-matched/matched.*); without it, the ROM alone")
+    p.add_argument("--input", default="", help="frame:BUTTON+BUTTON,frame:...")
+    p.add_argument("--dump", action="append", default=[], metavar="FRAME:FILE")
+    p.add_argument("--picture", action="append", default=[], metavar="FRAME:FILE")
+    p.add_argument("--audio", type=Path)
+    p.add_argument("--record", metavar="ADDRESS[:COUNT]", help="print a function's calls, a line of JSON each")
+    a = p.parse_args(argv)
+
+    def files(entries):
+        return {int(frame): Path(path) for frame, _, path in (e.partition(":") for e in entries)}
+
+    address, _, count = (a.record or "").partition(":")
+    try:
+        out = run(a.rom, a.frames, library=a.library, inputs=a.input, dumps=files(a.dump), pictures=files(a.picture),
+                  audio=a.audio, record=(int(address, 16), int(count or 100)) if address else None)
+    except HeadlessError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(out.text.strip())
+    for call in out.calls:
+        print(json.dumps(call))
+    for at, n in sorted(out.counts.items()):
+        print(f"{at:08x} ran {n:,} times from C")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

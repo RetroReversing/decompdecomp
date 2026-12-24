@@ -1,0 +1,17 @@
+[package]
+name = "gba-headless"
+version = "0.1.0"
+edition = "2021"
+description = "Runs a GBA game without a window, with or without a project's matched C, for decompdecomp's checks"
+license = "AGPL-3.0-only"
+publish = false
+
+# headless.py copies this folder beside the pinned gba-recomp source it unpacked, whose hardware model this uses
+[dependencies]
+gba-core = { path = "../source/crates/gba-core" }
+libloading = "0.8"
+
+[profile.release]
+debug = false
+
+[workspace]

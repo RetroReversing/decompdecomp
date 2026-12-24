@@ -148,7 +148,7 @@ def test_recompile_counts_what_was_translated_and_compares_the_pictures(project,
         report = readiness(net, "game")
     assert report["recomp"]["tool"] == "gba-recomp" and report["recomp"]["stubs"] == 1
     assert "played 600 frames recompiled and interpreted: same picture, 3 instructions interpreted" in describe(report)
-    [mode] = report["build_modes"]
+    mode, _ = report["build_modes"]  # (the other plays the matched C: tests/test_gba_matched.py)
     [runtime] = mode["runtimes"]
     assert mode["id"] == "recompiled" and runtime["playable"] and not runtime["exportable"]
 

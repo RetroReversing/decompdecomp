@@ -176,6 +176,13 @@ def _registry_data() -> dict:
                                                     "Advance functions built as ARM code.",
                                      "cmd": list(prodggba.command("bin", "include", "-arm"))}
     specs["prodg-gba-2.95.2"] = {**prodg, "cmd": list(prodggba.command("bin", "include"))}
+    # alchemy-gcc's ARM compiler (GCC 2.95.2's cc1), in the same install, run like agbcc_arm
+    alchemy = specs["alchemy-gcc"]
+    specs["alchemy-gcc-arm"] = {
+        **alchemy, "name": "GCC 2.95.2 ARM (Alchemy)", "runtime_from": "alchemy-gcc", "binary_name": "bin/gcc2952_arm",
+        "cc": ["{tc}/bin/gcc2952_arm"], "flags": ["-O2", "-mthumb-interwork", "-fomit-frame-pointer", "-fcall-used-r4"],
+        "description": "GCC 2.95.2, installed with Alchemy's GCC: functions built as ARM code.",
+        "cmd": [a.replace('"{tc}/bin/agbcc" ', '"{tc}/bin/gcc2952_arm" -quiet ') for a in agbcc["cmd"]]}
     return {**specs, **{k.id: k.toolchain() for k in kits.KITS}}
 
 
@@ -856,6 +863,12 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 _build_agbcc(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "camelot-gcc":
                 _build_camelot_gcc(archive, dest, part.get("subdir"), log)
+            elif part.get("build") == "gcc-arm-000512":
+                _build_gcc_arm_000512(archive, dest, part.get("subdir"), log)
+            elif part.get("build") == "alchemy-gcc":
+                _build_alchemy_gcc(archive, dest, part.get("subdir"), log)
+            elif part.get("build") == "agbcp":
+                _build_agbcp(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "wabt":
                 _build_wabt(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "sdl3":
@@ -929,6 +942,13 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
             try:
                 recomp.build(dest, binary("cmake"), log)
             except recomp.RecompError as error:
+                raise ToolchainError(str(error)) from None
+        if tc.build == "gba-headless":
+            from .consoles.gba.matched import headless
+
+            try:
+                headless.build(dest, log)
+            except headless.HeadlessError as error:
                 raise ToolchainError(str(error)) from None
         if tc.build == "mgba":
             from .consoles.gba import emulator
@@ -1847,6 +1867,125 @@ def _build_camelot_gcc(archive: Path, dest: Path, subdir: str | None, log) -> No
             (dest / "bin" / name).chmod(0o755)
         shutil.copytree(tree / "ginclude", dest / "include", dirs_exist_ok=True)
         _check_camelot_gcc(dest, Path(tmp))
+
+
+# Its Thumb backend (thumb.md) prints literal pools with the same two copies agbcc_arm's arm.md has.
+_ARM_000512_EDITS = {
+    **{name: _AGBCC_ARM_EDITS[name] for name in ("rtl.h", "real.h", "emit-rtl.c", "varasm.c")},
+    # (arm.md's openings, indented by one space rather than two)
+    "config/arm/thumb.md": tuple(
+        (opening + "bcopy ((char *) &CONST_DOUBLE_LOW (operands[0]), (char *) &u, sizeof u);",
+         opening + "decomp_cd_get (operands[0], (char *) &u, sizeof u);")
+        for opening in (_ARM_POOL_OPENING.format(size=size, unspec=unspec).replace("\n  [", "\n [").replace('\n  ""', '\n ""')
+                        .replace('\n  "*', '\n "*') for size, unspec in ((4, 2), (8, 3)))),
+}
+
+
+def _x86_clang(tmp: Path, what: str) -> str:
+    """A clang that makes Intel programs and accepts 1999's C. These GCC trees crash when built for Arm (their C++
+    front end fails on every class), so Apple Silicon runs them through Rosetta."""
+    _need_build_tools(what)
+    if subprocess.run(["/usr/bin/arch", "-x86_64", "/usr/bin/true"], capture_output=True).returncode:
+        raise ToolchainError(f"{what} is built as an Intel program and needs Rosetta: run "
+                             "`softwareupdate --install-rosetta`, then try again.")
+    cc = tmp / "cc-x86_64"
+    cc.write_text('#!/bin/sh\nexec /usr/bin/clang -arch x86_64 -std=gnu89 -w -fcommon -fno-strict-aliasing -fwrapv '
+                  '-Wno-implicit-function-declaration -Wno-implicit-int -Wno-int-conversion '
+                  '-Wno-incompatible-function-pointer-types -Wno-return-mismatch "$@"\n', encoding="utf-8")
+    cc.chmod(0o755)
+    return str(cc)
+
+
+_X86_HOST = ["--host=i686-pc-linux", "--build=i686-pc-linux"]
+
+
+def _configure_make(folder: Path, configure: list[str], goals: list[str], cc: str, what: str, log) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    _old_gnu_build(folder, [
+        ["/usr/bin/env", f"CC={cc}", "CFLAGS=-O1", *configure],
+        ["/usr/bin/make", f"CC={cc}", "CFLAGS=-O1", "MAKEINFO=true", *goals],
+    ], "-O1", what, log)
+
+
+def _build_gcc_arm_000512(archive: Path, dest: Path, subdir: str | None, log) -> None:
+    """Build cc1 from the checksum-pinned Cygnus GCC 2.9-arm-000512 source: the C compiler some early Game Boy
+    Advance games were built with, where neither agbcc nor old_agbcc (both derived from it) matches. Only libiberty
+    and gcc/ are built; the tree's debugger and Tcl folders don't configure on a current system. The headers are
+    agbcc's, which decompilations of these games use."""
+    what = "GCC 2.9 (arm-000512)"
+    with tempfile.TemporaryDirectory(prefix="decomp-arm000512-") as tmp:
+        source, build = Path(tmp) / "source", Path(tmp) / "build"
+        source.mkdir()
+        _extract(archive, source, subdir)
+        cc = _x86_clang(Path(tmp), what)
+        # libiberty redeclares sys_nerr and sys_errlist, which macOS declares const
+        _edit_exactly(source / "libiberty", {"strerror.c": ("extern int sys_nerr;\n", "extern char *sys_errlist[];\n")},
+                      {}, what)
+        # a double copied through 8-byte operand slots comes out wrong on a 64-bit host, as in agbcc_arm
+        _edit_exactly(source / "gcc", {}, _ARM_000512_EDITS, what)
+        _configure_make(build / "libiberty", [str(source / "libiberty" / "configure"), *_X86_HOST], [], cc, what, log)
+        gcc = build / "gcc"
+        _configure_make(gcc, [str(source / "gcc" / "configure"), "--target=thumb-elf", *_X86_HOST],
+                        ["c-parse.c", "c-parse.h"], cc, what, log)
+        # a current bison also declares the tokens as an enum, whose RETURN is a tree code's name too
+        for name in ("c-parse.c", "c-parse.h"):
+            text = (gcc / name).read_text(encoding="latin-1")
+            (gcc / name).write_text(re.sub(r"^ *enum yytokentype\s*\{.*?\};\n", "", text, flags=re.M | re.S),
+                                    encoding="latin-1")
+        _old_gnu_build(gcc, [["/usr/bin/make", f"CC={cc}", "CFLAGS=-O1", "MAKEINFO=true", "LANGUAGES=c", "cc1"]],
+                       "-O1", what, log)
+        (dest / "bin").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(gcc / "cc1", dest / "bin" / "cc1")
+        (dest / "bin" / "cc1").chmod(0o755)
+        _check_agbcc(dest / "bin" / "cc1", Path(tmp))
+        _check_agbcc_arm_pools(dest / "bin" / "cc1", Path(tmp))
+
+
+def _build_alchemy_gcc(archive: Path, dest: Path, subdir: str | None, log) -> None:
+    """Build the checksum-pinned PascalPixel/alchemy-gcc with its own Makefile: GCC 2.96 for Thumb with a Game Boy
+    Advance tune (-mtune=gba) and GCC 2.95.2 for ARM code. Its assembler and libgcc aren't built: Arm's assembler
+    takes the output, and nothing here links libgcc."""
+    what = "GCC 2.96 (Alchemy)"
+    with tempfile.TemporaryDirectory(prefix="decomp-alchemy-gcc-") as tmp:
+        source = Path(tmp) / "source"
+        source.mkdir()
+        _extract(archive, source, subdir)
+        _need_build_tools(what)
+        # the Makefile refuses sources Git doesn't list (it checks the vendored GCC and agbcc are unchanged)
+        _old_gnu_build(source, [["/usr/bin/git", "init", "-q"], ["/usr/bin/git", "add", "-A", "-f"],
+                                ["/usr/bin/make", "gcc", "arm"]], "-w", what, log)
+        (dest / "bin").mkdir(parents=True, exist_ok=True)
+        for built, name in (("build/gcc/xgcc", "xgcc"), ("build/gcc/cc1", "cc1"), ("build/gcc/cpp0", "cpp0"),
+                            ("build/gcc/tradcpp0", "tradcpp0"), ("arm/build/gcc/cc1", "gcc2952_arm")):
+            shutil.copy2(source / built, dest / "bin" / name)
+            (dest / "bin" / name).chmod(0o755)
+        shutil.copytree(source / "gcc" / "ginclude", dest / "include", dirs_exist_ok=True)
+        _check_camelot_gcc(dest, Path(tmp))
+
+
+def _build_agbcp(archive: Path, dest: Path, subdir: str | None, log) -> None:
+    """Build the C++ compiler of notyourav/agbcc's `cp` branch (g++/, cc1plus) on a Mac, which its release has no
+    build for."""
+    what = "agbcp"
+    with tempfile.TemporaryDirectory(prefix="decomp-agbcp-") as tmp:
+        source = Path(tmp) / "source"
+        source.mkdir()
+        _extract(archive, source, subdir)
+        cc = _x86_clang(Path(tmp), what)
+        # -fhex-asm printed a stack offset's decimal digits after "0x" (12 as 0x12, 18): agbcc has this fixed
+        _edit_exactly(source / "g++" / "config" / "arm", {}, {"thumb.c": (
+            (r'"\tadd\t%s, %s, 0x%d\n",', r'"\tadd\t%s, %s, #0x%x\n",'),)}, what)
+        for stale in ("config.cache", "config.status"):  # the branch ships its author's
+            (source / "g++" / stale).unlink(missing_ok=True)
+        _configure_make(source / "g++", ["./configure", "--target=thumb-elf", "--disable-werror",
+                                         "--with-cpu=arm7tdmi", "--with-no-thumb-interwork", "--disable-multilib",
+                                         "--enable-languages=c++", *_X86_HOST], ["cc1plus"], cc, what, log)
+        (dest / "bin").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / "g++" / "cc1plus", dest / "bin" / "agbcp")
+        (dest / "bin" / "agbcp").chmod(0o755)
+        _check_agbcc_arm_pools(dest / "bin" / "agbcp", Path(tmp))
+        shutil.copytree(source / "libc" / "include", dest / "include")  # (as the release lays them out)
+        shutil.copytree(source / "ginclude", dest / "include", dirs_exist_ok=True)
 
 
 def _check_camelot_gcc(dest: Path, tmp: Path) -> None:

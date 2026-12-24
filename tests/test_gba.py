@@ -868,7 +868,8 @@ def test_old_agbcc_is_agbccs_older_build_from_the_same_install():
     assert toolchains.path("old_agbcc") == toolchains.path("agbcc")
     assert "{tc}/bin/old_agbcc" in old.cmd[2] and "{tc}/bin/agbcc" not in old.cmd[2]
     assert [c.id for c in GBA.compilers] == ["agbcc", "old_agbcc", "agbcc_arm", "camelot-gcc", "agbcc-fe8j",
-                                            "prodg-gba-2.95.2", "prodg-gba-2.95.2-arm", "agbcp"]
+                                             "prodg-gba-2.95.2", "prodg-gba-2.95.2-arm", "gcc-arm-000512",
+                                             "alchemy-gcc", "alchemy-gcc-arm", "agbcp"]
 
 
 def test_a_c_plus_plus_function_is_judged_by_the_games_name(tmp_path):
@@ -1211,3 +1212,25 @@ def test_a_saved_layout_joins_over_small_non_zero_gaps():
     assert joined.code == b"\x70\x47\x12\x34\x12\x34\x70\x47\x12\x34"
     with pytest.raises(ValueError):
         gba_split.join_saved_functions(rows, 0x08000100, 0x08000108 + gba_split.MAX_SAVED_GAP + 2, read)
+
+
+def test_the_compilers_the_gba_forks_needed_are_pinned_for_any_project(tmp_path):
+    """Mario Kart's Cygnus cc1, Alchemy's GCC and a Mac build of agbcp: each pinned by checksum, and each takes the
+    flags of the compiler it comes from (a later GCC's switches would fail on the Cygnus one)."""
+    for tid, build in (("gcc-arm-000512", "gcc-arm-000512"), ("alchemy-gcc", "alchemy-gcc"), ("agbcp", "agbcp")):
+        part = next(p for p in toolchains.get(tid).parts if p.get("build") == build)
+        assert len(part["sha256"]) == 64 and part["platforms"] == ["macos-arm64"]
+    assert toolchains.get("alchemy-gcc-arm").cc == ["{tc}/bin/gcc2952_arm"]
+    assert "gcc2952_arm\" -quiet" in toolchains.get("alchemy-gcc-arm").cmd[2]
+    net = RomNetwork(tmp_path / "app.db", tmp_path)
+    old = net.flag_variants("gcc-arm-000512", list(toolchains.get("gcc-arm-000512").flags))
+    assert not any("-fprologue-bugfix" in v or "-fno-delayed-branch" in v for v in old)
+    tuned = net.flag_variants("alchemy-gcc", list(toolchains.get("alchemy-gcc").flags))
+    assert any("-mtune=gba" not in v for v in tuned)
+
+
+def test_arm_code_of_the_new_compilers_gets_an_arm_compiler():
+    functions = [gba_split.GbaFunction("f", 0x100, 0, bytes(8), "", 2, False)]
+    for thumb, arm in (("gcc-arm-000512", "agbcc_arm"), ("alchemy-gcc", "alchemy-gcc-arm")):
+        ranges = GBA.initial_compiler_ranges(functions, {"toolchain": thumb, "flags": ["-O2", "-mthumb"]})
+        assert [r["toolchain"] for r in ranges] == [arm]
