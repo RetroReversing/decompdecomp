@@ -139,7 +139,7 @@ function renderPortReadiness(report) {
   const calls = report.calls;
   if (calls && calls.calls) {
     facts.append(portRow("Matched but suspicious", `${calls.calls.toLocaleString()} calls in `
-      + `${calls.functions.toLocaleString()} functions disagree with the function they call (last WebAssembly build)`));
+      + `${calls.functions.toLocaleString()} functions disagree with the function they call (last ${recompilerOf(report).plays ? "build of your matched C" : "WebAssembly build"})`));
     for (const k of calls.kinds) facts.append(portRow(`  ${k.about}`, `${k.calls} calls in ${k.functions} functions: `
       + `${k.why}. ` + k.examples.join(", ") + (k.calls > k.examples.length ? ", ..." : "")));
   }
@@ -149,7 +149,8 @@ function renderPortReadiness(report) {
       + (behaviour.return_addresses ? ` (${behaviour.return_addresses} storing a return address C doesn't have)` : "")
       + ", "
       + `${behaviour.differs} differ, ${behaviour.not_reached.toLocaleString()} not reached, ${behaviour.errors} couldn't `
-      + `run (each matched function's first call in ${behaviour.settings.vis} VIs; `
+      + `run${behaviour.inconclusive ? `, ${behaviour.inconclusive} can't be compared` : ""} `
+      + `(each matched function's first call in ${behaviour.settings.vis} ${behaviour.unit || "VIs"}; `
       + `${new Date(behaviour.at * 1000).toLocaleString()})`));
     if (behaviour.examples.length) facts.append(portRow("  differ", behaviour.examples.join("; ")
       + (behaviour.differs > behaviour.examples.length ? "; ..." : "")));
@@ -305,7 +306,7 @@ function portSteps(report) {
         : wasm ? "after Play builds the game" : "after Play builds your matched C",
       drawer: calls?.callees?.length ? {label: `${calls.calls.toLocaleString()} calls`,
         title: "Show the functions their callers disagree with, and why Make calls agree kept their C", open: () => openPortCallees(calls.callees, report.calls_fixable !== false)} : null,
-      help: {title: "What it means for calls to disagree", html: CALLS_HELP},
+      help: {title: "What it means for calls to disagree", html: wasm ? CALLS_HELP : CALLS_HELP_MATCHED},
       buttons: calls && calls.calls && report.calls_fixable !== false ? ["portFixCalls"] : [], logs: ["portFixCallsLog"] }]),
 
     // Stage 2: Verify Accuracy
@@ -328,11 +329,12 @@ function portSteps(report) {
       buttons: report.pictures_available ? ["portPictures", "portPicturesStop", "portPicturesSettings"] : [],
       logs: ["portPicturesLog"] },
     { title: "Behaves like the original", stage: "verify", eta: "~1–3 min", pct: compared ? pct(behaviour.same, compared) : null,
-      detail: !report.behaviour_available ? "not checked on this console yet: it needs an emulator that records calls and a static recompiler"
+      detail: !report.behaviour_available ? "not checked on this console yet: it needs an emulator that records calls, and a build of your C that can replay them"
         : !behaviour ? "not checked yet: Check behaviour runs each matched function's first call both ways"
         : `${behaviour.same.toLocaleString()} of ${compared.toLocaleString()} functions the game reached behave the same`
           + (behaviour.differs ? `, ${behaviour.differs} differ` : "")
-          + `; ${behaviour.not_reached.toLocaleString()} not reached in ${behaviour.settings.vis} VIs`,
+          + (behaviour.inconclusive ? `, ${behaviour.inconclusive} can't be compared` : "")
+          + `; ${behaviour.not_reached.toLocaleString()} not reached in ${behaviour.settings.vis} ${behaviour.unit || "VIs"}`,
       buttons: report.behaviour_available ? ["portBehaviour", "portBehaviourStop", "portBehaviourSettings"] : [],
       logs: ["portBehaviourLog"] },
     { title: "Game state matches the console", stage: "verify", eta: "~1–3 min", pct: state ? pct(state.frames - state.differing_frames, state.frames) : null,
@@ -479,6 +481,16 @@ with one argument.</li><li><b>Wrong size:</b> one side says <code>u8</code> and 
 <p>That compiles to the same bytes on the console, so the match is kept. Where the console's compiler would build different
 bytes, the new C goes behind <code>#ifdef PORT</code> with the old C in the <code>#else</code>. The count in this step is how
 many calls like this still disagree.</p>`;
+
+// The same for a console whose own recompiler plays your matched C (GBA), with no `#ifdef PORT`.
+const CALLS_HELP_MATCHED = `<p>A call <b>disagrees</b> when the C of the function being called says one thing and the function calling it
+assumes another: a result taken from a <code>void</code> function, more or fewer arguments than it declares, or a value of
+another size. The console's compiler builds the same bytes either way, so both still match, but the compiler that builds
+your C to play it reads it as written, and the game can behave differently there.</p>
+<h4>What Make calls agree does</h4>
+<p>It rewrites the called function's definition to match how its callers call it, keeps the rewrite only when it still
+matches the console byte for byte (otherwise the function keeps its C and the reason is shown), then rebuilds to count
+the calls that now agree.</p>`;
 
 // A list of functions in the shared side drawer, one row each with a link to the function, its details and a sortable
 // table (AGENTS.md: a count that needs action opens this). `cols` are {label, get(row), num?}; the first is the link.

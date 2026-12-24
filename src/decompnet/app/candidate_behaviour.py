@@ -54,9 +54,9 @@ def _build_and_compare(net, slug, proj, fn, console, rom, source, header, calls,
         label = net.symbols(proj['id']).label
         verdicts = []
         for index, recorded in enumerate(run.recorded, 1):
-            result, differences, evidence = behaviour.one_call(
+            result, differences, evidence = console.behaviour.one_call(
                 console, harness, program, rom, fn['vram'], recorded, label,
-                fn['name'] in behaviour.v0_takers(program))
+                fn['name'] in console.behaviour.v0_takers(program))
             verdicts.append(describe_call(index, result, differences, evidence))
         return '\n'.join(verdicts)
 
@@ -73,6 +73,9 @@ def describe_call(index, result, changes, evidence):
 
 def answer(net, agent, slug, function, revision, calls=2, vis=3600, input=''):
     proj, console, _ = behaviour._project(net, slug)
+    if not console.behaviour.CANDIDATES:
+        raise NetworkError(f'{console.name} has no candidate comparison yet (ROADMAP.md): compare_behaviour checks '
+                           'matched functions.')
     fn = net._function(function, slug)
     if not re.fullmatch(r'[A-Za-z_]\w*', fn['name']) or fn['vram'] is None:
         raise NetworkError('Use a named function with one known call address.')
