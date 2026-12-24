@@ -8,8 +8,8 @@ date: 2026-12-24
 
 A test that can't be true (`(u16)x & 0x10000`, or `(s32)h < 0` when `h` came from a halfword load) is removed only in
 combine, after flow has computed liveness and cse has run. It writes no code, but five things about it change registers.
-Each was measured with the app's judge on two GBA functions, one of 260 instructions (70 to 0, matched in the app) and
-one of 80 (15 to 0 in the local judge only).
+Each was measured on two GBA functions, one of 260 instructions (70 to 0) and one of 80 (15 to 0). Both are matched in
+the app.
 
 1. **One constant per test.** Two or more tests on `0x10000` share the constant: cse or loop.c gives it a saved register
    (an extra push, 2670). Another bit above the halfword costs nothing: `(u16)t & 0x20000` gave 0 in the same place. In
