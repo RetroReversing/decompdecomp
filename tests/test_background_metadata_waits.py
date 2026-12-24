@@ -207,3 +207,52 @@ def test_a_native_plan_whose_metadata_is_pending_leaves_the_apps_judge(monkeypat
         assert native_draft_judge._prepare_server_and_plan(net, {'slug': 'game'}, {'name': 'f'}) is None
         assert rust_permuter._native_judge('gateway', net, 'game', 'f') is None
     assert not caplog.records
+
+
+def test_machine_drafts_go_on_after_pending_metadata(monkeypatch, caplog):
+    """Crash report: "machine drafts stopped" for good, because the project's row was being read by another task."""
+    from decompnet.app import drafts, project_activity, source_runtime
+    monkeypatch.setattr(project_activity, 'active', lambda net, slug: True)
+    monkeypatch.setattr(source_runtime, 'checkpoint', lambda net, st: None)
+    monkeypatch.setattr(drafts, 'POLL_SECONDS', 0)
+    asked = []
+    def project_row(slug):
+        asked.append(slug)
+        if len(asked) == 1:
+            raise ReadPending('Synthetic metadata is in flight')
+        return {'slug': slug}
+    net = SimpleNamespace(project_row=project_row, draft_mark=lambda proj: 1, can_draft=lambda proj: False, links={})
+    drafter, state = drafts.Drafter(net), drafts.State()
+    monkeypatch.setattr(drafter, '_resume_profiles', lambda slug, st: None)
+    with caplog.at_level(logging.ERROR):
+        drafter._loop('game', state)
+    assert len(asked) == 3 and state.state == 'done' and not caplog.records
+
+
+def test_a_profile_plan_leaves_pending_metadata_to_the_app(monkeypatch, caplog):
+    from decompnet.app import deep_judge_plan, native_profile_judge
+    def pending(*args, **kwargs):
+        raise ReadPending('Synthetic metadata is in flight')
+    monkeypatch.setattr(deep_judge_plan, 'prepare', pending)
+    scorer = native_profile_judge.Scorer(None, 'game', 'f', 'gateway')
+    with caplog.at_level(logging.ERROR):
+        assert scorer._plan({'toolchain': 'gcc', 'flags': ['-O2']}) is None
+    assert not caplog.records
+
+
+def test_the_agent_reuse_and_gateway_plans_wait_for_pending_metadata(monkeypatch, caplog):
+    from decompnet.app import deep_judge_plan, gateway_compiles, native_agent_judge, native_reuse_judge, rust_permuter
+    def pending(*args, **kwargs):
+        raise ReadPending('Synthetic metadata is in flight')
+    monkeypatch.setattr(deep_judge_plan, 'prepare', pending)
+    monkeypatch.setattr(rust_permuter, 'program', lambda: 'gateway')
+    monkeypatch.setattr(rust_permuter, 'judge_server', lambda program: object())
+    for module, eligible in ((native_agent_judge, '_eligible_project'), (native_reuse_judge, 'eligible_project')):
+        monkeypatch.setattr(module, 'enabled', lambda: True)
+        monkeypatch.setattr(module, eligible, lambda net, proj: True)
+    plans = SimpleNamespace(lock=threading.Lock(), wanted={(1, 2): 'game'}, plans={}, _keep=pending)
+    with caplog.at_level(logging.ERROR):
+        assert native_agent_judge._prepare_server_and_plan(None, {'slug': 'game'}, {'name': 'f'}) is None
+        assert native_reuse_judge._prepare_server_and_plan(None, {'slug': 'game'}, {'name': 'f'}) is None
+        gateway_compiles.Plans.refresh(plans)
+    assert not caplog.records

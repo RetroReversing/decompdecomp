@@ -31,6 +31,7 @@ import threading
 from contextvars import ContextVar
 
 from ..hostenv import NO_WINDOW
+from ..read_cache import ReadPending
 
 log = logging.getLogger('decompdecomp')
 
@@ -112,6 +113,9 @@ class Scorer:
             from . import deep_judge_plan
             try:
                 prepared = deep_judge_plan.prepare(self.net, self.slug, self.name, profile)
+            except ReadPending:
+                log.info('No native plan for %s: its metadata is still being prepared; the app judges this profile', self.name)
+                prepared = None
             except Exception:  # noqa: BLE001 - a plan is an optimisation: without one the app judges this profile
                 log.exception('No native plan for %s under %s', self.name, key)
                 prepared = None

@@ -31,6 +31,8 @@ import shutil
 import threading
 from pathlib import Path
 
+from ..read_cache import ReadPending
+
 log = logging.getLogger("decompdecomp")
 
 KEY = "!compile:"  # after gateway_writes.PREFIX + "<agent>:": sorts before a release's function id
@@ -158,6 +160,8 @@ class Plans:
         for key, slug in list(wanted.items())[:MAX_PLANS]:
             try:
                 self._keep(key, slug)
+            except ReadPending:  # (another task is still building the project's shared metadata: the next round asks again)
+                log.debug("The gateway compile plan for helper %s's function %s waits for shared metadata", *key)
             except Exception:
                 log.exception("No gateway compile plan for helper %s's function %s", *key)
 

@@ -31,6 +31,7 @@ from concurrent.futures import wait
 from dataclasses import dataclass, field
 
 from ..network import NetworkError
+from ..read_cache import ReadPending
 from . import workers
 from .lost_labels import lost_labels, retire
 
@@ -84,51 +85,61 @@ class Drafter:
             st.stop.set()
 
     def _loop(self, slug: str, st: State) -> None:
-        mark = profiles = None
         try:
             while not st.stop.is_set():
-                from .project_activity import active
-                if not active(self.net, slug):
-                    st.state = "idle"
-                    st.stop.wait(2)
-                    continue
-                st.state = "running"
-                self._resume_profiles(slug, st)
-                from .source_runtime import checkpoint, idle_wait
-                checkpoint(self.net, st)
-                if st.stop.is_set():
-                    return
-                link = self.net.links.get(slug)
-                if link is not None and link.status()["state"] == "syncing":
-                    # a room's first sync is still bringing the names and matches that drafts are made from: drafting
-                    # meanwhile fought it for the database (its names went 5 times slower) and every draft was made again
-                    st.stop.wait(min(POLL_SECONDS, SYNC_WAIT))
-                    continue
                 try:
-                    now = self.net.draft_mark(self.net.project_row(slug))
-                    proj = self.net.project_row(slug)  # (read after the mark: as new as what it sums up)
-                except NetworkError:
-                    return  # the project is gone
-                if not self.net.can_draft(proj):
-                    return
-                if now != mark:
-                    todo = self.net.stale_drafts(proj)
-                    st.total, st.made = len(todo), 0
-                    if todo:
-                        agent, _ = self.net.local_agent("autopilot")
-                        from .purpose_work import Executor
-                        with Executor(workers.WORKERS, purpose='Machine drafts', project=slug, stop=st.stop.set, initializer=workers.lower_priority) as pool:
-                            for start in range(0,len(todo),DRAFT_BATCH):
-                                if st.stop.is_set() or not active(self.net, slug):break
-                                wait([pool.submit(self._one, agent, proj, fid, st) for fid in todo[start:start+DRAFT_BATCH]])
-                    mark = now if active(self.net, slug) else None  # (what changed while the pass ran is seen at the next look)
-                if mark == now:  # (the drafts are made: their pass under the other profiles comes after them)
-                    profiles = self._other_profiles(slug, st, now, profiles)
-                idle_wait(self.net, st, POLL_SECONDS)
+                    return self._rounds(slug, st)
+                except ReadPending:
+                    # Another task is still building this project's shared metadata (an error report): its drafts ended
+                    # until the project was opened again, over nothing but timing. Drafts already made aren't stale.
+                    log.debug("Machine drafts for %s wait for shared metadata", slug)
+                    st.stop.wait(POLL_SECONDS)
         except Exception:  # background work: it never stands in the way, and says why it stopped
             log.exception("machine drafts for %s stopped", slug)
         finally:
             st.state = "stopped" if st.stop.is_set() else "done"
+
+    def _rounds(self, slug: str, st: State) -> None:
+        mark = profiles = None
+        while not st.stop.is_set():
+            from .project_activity import active
+            if not active(self.net, slug):
+                st.state = "idle"
+                st.stop.wait(2)
+                continue
+            st.state = "running"
+            self._resume_profiles(slug, st)
+            from .source_runtime import checkpoint, idle_wait
+            checkpoint(self.net, st)
+            if st.stop.is_set():
+                return
+            link = self.net.links.get(slug)
+            if link is not None and link.status()["state"] == "syncing":
+                # a room's first sync is still bringing the names and matches that drafts are made from: drafting
+                # meanwhile fought it for the database (its names went 5 times slower) and every draft was made again
+                st.stop.wait(min(POLL_SECONDS, SYNC_WAIT))
+                continue
+            try:
+                now = self.net.draft_mark(self.net.project_row(slug))
+                proj = self.net.project_row(slug)  # (read after the mark: as new as what it sums up)
+            except NetworkError:
+                return  # the project is gone
+            if not self.net.can_draft(proj):
+                return
+            if now != mark:
+                todo = self.net.stale_drafts(proj)
+                st.total, st.made = len(todo), 0
+                if todo:
+                    agent, _ = self.net.local_agent("autopilot")
+                    from .purpose_work import Executor
+                    with Executor(workers.WORKERS, purpose='Machine drafts', project=slug, stop=st.stop.set, initializer=workers.lower_priority) as pool:
+                        for start in range(0,len(todo),DRAFT_BATCH):
+                            if st.stop.is_set() or not active(self.net, slug):break
+                            wait([pool.submit(self._one, agent, proj, fid, st) for fid in todo[start:start+DRAFT_BATCH]])
+                mark = now if active(self.net, slug) else None  # (what changed while the pass ran is seen at the next look)
+            if mark == now:  # (the drafts are made: their pass under the other profiles comes after them)
+                profiles = self._other_profiles(slug, st, now, profiles)
+            idle_wait(self.net, st, POLL_SECONDS)
 
     def _stop_profiles(self, slug: str, st: State) -> None:
         """The Stop of "Drafts under other profiles" in Background work: until the project is opened again."""

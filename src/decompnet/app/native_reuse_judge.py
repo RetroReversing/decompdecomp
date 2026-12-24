@@ -22,6 +22,8 @@ import logging
 import os
 import shutil
 
+from ..read_cache import ReadPending
+
 log = logging.getLogger('decompdecomp')
 
 
@@ -59,6 +61,9 @@ def _prepare_server_and_plan(net, proj, fn, *, profile: dict | None = None):
         return None
     try:
         prepared = deep_judge_plan.prepare(net, proj['slug'], fn['name'], profile=profile)
+    except ReadPending:
+        log.info('No native reuse judge plan for %s: its metadata is still being prepared; the app judges', fn['name'])
+        return None
     except Exception:  # noqa: BLE001 - screening is an optimisation: without a plan the app judges
         log.exception('No native reuse judge plan for %s', fn['name'])
         return None
