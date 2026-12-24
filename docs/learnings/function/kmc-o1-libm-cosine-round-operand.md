@@ -23,3 +23,10 @@ At `-O2` the same source is 885 (the scheduler orders the prologue and the divis
 
 What is controlled evidence and what is one function:
 One function; isolated-judge scores, the final source confirmed by the app.
+
+The sine beside it (56 instructions, same profile) is exact with the same reduction, `if (r < 1e-8 && r > -1e-8) {
+return r; }` and a second local for the core's result. Its m2c draft reads the picked half as the sum's right operand
+(`x / PI + v`): 830, the pick folded into the operand 510 (decomp-repair #5329, #5330: the same rule), the literals as
+well 0, so the draft's guard flags and shared result need no change. Folding it as a statement (`v = c ? a : b;`,
+`guarded_constant_ternary`) is 545. The two `1e-8` bounds may stay pool externs: `double_literal_global` writes no
+literal that needs an exponent.
