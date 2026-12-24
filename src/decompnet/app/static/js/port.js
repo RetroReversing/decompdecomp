@@ -266,6 +266,8 @@ function portSteps(report) {
   const romStale = !!report.rom_data?.stale;
   // A console whose recompiler plays the game (GBA) has no WebAssembly build, which these steps read or run.
   const wasm = !recompilerOf(report).plays;
+  // each check is switched on for a console once it works there (Console.emulator_checks)
+  const stateChecked = report.state_available ?? report.pictures_available, soundChecked = report.sound_available ?? report.pictures_available;
 
   const steps = [
     // Stage 1: Play & Test Now
@@ -300,7 +302,7 @@ function portSteps(report) {
       scanFlagged: scan?.runs || 0,
       buttons: ["portScan", "portScanStop", "portScanSettings"], logs: ["portScanLog"] }]),
     { title: "Pictures match the console", stage: "verify", eta: "~1–3 min", pct: pictures ? pct(pictures.same, pictures.compared) : null,
-      detail: !report.pictures_available ? "needs a reversing emulator for this console"
+      detail: !report.pictures_available ? "not checked on this console yet"
         : !pictures ? "not checked yet: Check pictures draws the console's frames and the port's from memory and compares them"
         : `${pictures.same.toLocaleString()} of ${pictures.compared.toLocaleString()} pictures match (${pictures.exact} identical, `
           + `${pictures.shifted} within ${pictures.settings.tolerance} px)` + (pictures.differ ? `, ${pictures.differ} differ` : ""),
@@ -309,7 +311,7 @@ function portSteps(report) {
       buttons: report.pictures_available ? ["portPictures", "portPicturesStop", "portPicturesSettings"] : [],
       logs: ["portPicturesLog"] },
     { title: "Behaves like the original", stage: "verify", eta: "~1–3 min", pct: compared ? pct(behaviour.same, compared) : null,
-      detail: !report.behaviour_available ? "needs a reversing emulator and a static recompiler for this console"
+      detail: !report.behaviour_available ? "not checked on this console yet: it needs an emulator that records calls and a static recompiler"
         : !behaviour ? "not checked yet: Check behaviour runs each matched function's first call both ways"
         : `${behaviour.same.toLocaleString()} of ${compared.toLocaleString()} functions the game reached behave the same`
           + (behaviour.differs ? `, ${behaviour.differs} differ` : "")
@@ -317,22 +319,22 @@ function portSteps(report) {
       buttons: report.behaviour_available ? ["portBehaviour", "portBehaviourStop", "portBehaviourSettings"] : [],
       logs: ["portBehaviourLog"] },
     { title: "Game state matches the console", stage: "verify", eta: "~1–3 min", pct: state ? pct(state.frames - state.differing_frames, state.frames) : null,
-      detail: !report.pictures_available ? "needs a reversing emulator for this console"
+      detail: !stateChecked ? "not checked on this console yet"
         : !state ? "not checked yet: Check state reads the structs you name from the console's memory and the port's at the same frames and names the first that differs"
         : state.first ? state.sentence + ` (${state.differences.toLocaleString()} differences in ${state.differing_frames} of ${state.frames} frames)`
         : `the ${state.frames} frames read hold the same state`,
       drawer: state?.list?.length ? {label: `${state.differences.toLocaleString()} differ`,
         title: "Show every field that differs, first frame first", open: () => openPortState(state)} : null,
-      buttons: report.pictures_available ? ["portState", "portStateStop", "portStateSettings"] : [],
+      buttons: stateChecked ? ["portState", "portStateStop", "portStateSettings"] : [],
       logs: ["portStateLog"] },
     { title: "Sound matches the console", stage: "verify", eta: "~1–3 min", pct: sound?.sounding ? pct(sound.same, sound.sounding) : sound ? 100 : null,
-      detail: !report.pictures_available ? "needs a reversing emulator for this console"
+      detail: !soundChecked ? "not checked on this console yet"
         : !sound ? "not checked yet: Check sound logs the sound both sides play through the same controller script and compares them quarter second by quarter second"
         : sound.first ? sound.sentence + ` (${sound.differences.toLocaleString()} differences in ${sound.sounding.toLocaleString()} quarter seconds that sound)`
         : `the ${sound.sounding.toLocaleString()} quarter seconds that sound agree (${Math.round(sound.seconds)} seconds compared)`,
       drawer: sound?.list?.length ? {label: `${sound.differences.toLocaleString()} differ`,
         title: "Show every moment the sound differs, and listen to the console and the port side by side", open: () => openPortSound(sound)} : null,
-      buttons: report.pictures_available ? ["portSound", "portSoundStop", "portSoundSettings"] : [],
+      buttons: soundChecked ? ["portSound", "portSoundStop", "portSoundSettings"] : [],
       logs: ["portSoundLog"] },
     ...(report.mode === "project" || !wasm ? [] : [{ title: "Reads agree with the console's byte order", stage: "verify", eta: "~1–3 min",
       pct: order ? (order.lines ? null : 100) : null,
@@ -354,7 +356,7 @@ function portSteps(report) {
       } : null },
     ...(report.mode === "project" ? [] : [{ title: "Survives size changes", stage: "shift", eta: "~1–3 min",
       pct: shift && shift.total ? pct(shift.passed, shift.total) : null,
-      detail: !report.shiftability_available ? "needs a rebuildable ROM export and a reversing emulator for this console"
+      detail: !report.shiftability_available ? "not checked on this console yet: it needs a rebuildable ROM export and runs in an emulator"
         : !shift || !shift.total ? "not checked yet: Check shiftability pads .text, .data, .rodata, .bss and ROM offsets one at a time and checks whether the ROM still runs and draws the same frames"
         : `${shift.passed} of ${shift.total} shifted builds pass`
           + (shift.failed ? ` (${shift.probes.filter((p) => !p.passed).map((p) => `${p.section === "port_data" ? "port data" : "." + p.section}: ${p.status.replace("_", " ")}`).join(", ")})` : "")

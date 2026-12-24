@@ -1305,6 +1305,23 @@ subdir = "libpng-1.6.50"
 into = "source/libpng"
 platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
+[mgba]
+name = "mGBA, the GBA reference emulator"
+kind = "tool"
+license = "MPL-2.0"
+source = "mgba-emu/mgba 0.10.5 (its GBA core only)"
+description = "Runs your own Game Boy Advance ROM headless, as the console would, to compare with a port or a decompiled function: memory and the picture at a chosen frame, which code writes an address, what a function is called with. Built here from its source with the pinned CMake and this computer's C compiler, with mGBA's own HLE BIOS (consoles/gba/emulator)."
+binary_name = "mgba-frontend"
+build = "mgba"
+requires = ["cmake"]
+[[mgba.parts]]
+url = "https://github.com/mgba-emu/mgba/archive/refs/tags/0.10.5.tar.gz"
+sha256 = "91d6fbd32abcbdf030d58d3f562de25ebbc9d56040d513ff8e5c19bee9dacf14"
+file = "mgba-0.10.5.tar.gz"
+subdir = "mgba-0.10.5"
+into = "source"
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
+
 [n64recomp]
 name = "N64Recomp, the N64 static recompiler"
 kind = "tool"

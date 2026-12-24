@@ -21,6 +21,8 @@ checksum; its built ROM isn't committed).
   a tree whose build rebuilds the cartridge byte for byte. Its objdiff.json (one unit per function, the target object
   made by `build.py targets`) lets a repository sync report progress to ByteMatch like an N64 one; an older export is
   migrated by `export.migrate_export` through app/build_tools.py.
+- emulator/: the reference emulator (mGBA's core, built from source), its `Console.emulator` part: the user's ROM run
+  headless with memory dumps, pictures, breakpoints and write watches, independent of gba-recomp.
 - recomp.py: gba-recomp, its `Console.recompiler` part: the game's own instructions as C, compiled and played.
 - matched/: the `Console.matched_build` part: the project's matched C compiled for this computer and played inside
   gba-recomp's machine, which runs the ROM's own code for everything else; and a player with no window for checks.
@@ -44,7 +46,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import matched, recomp, sdk_library
+from . import emulator, matched, recomp, sdk_library
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -66,8 +68,9 @@ class GameBoyAdvance(Console):
         Compiler("agbcc_arm", "agbcc_arm", "functions built as ARM code; the others only make Thumb"),
         Compiler("camelot-gcc", "GCC 2.96 (Camelot)", "Camelot's GBA role-playing games (their own patched GCC)"),
         Compiler("agbcc-fe8j", "agbcc (FE8J build)", "one Japanese strategy role-playing game's release"),
-        # a game written partly in C++ gives that code a compiler profile of its own
-        Compiler("agbcp", "agbcp (C++)", "GBA games written in C++ (agbcc's C++ frontend with STLport)"),
+        # a game written partly in C++ gives that code a compiler profile of its own. Not in routine comparisons, like
+        # the N64's C++ compilers: it builds every source as C++, and most C drafts aren't valid C++
+        Compiler("agbcp", "agbcp (C++)", "GBA games written in C++ (agbcc's C++ frontend with STLport)", automatic=False),
     )
     # another build of one of its compilers, the user's (kits/owncompiler.py), and SN Systems' ProDG (kits/prodggba.py)
     kits = ("own-gba", "prodg-gba")
@@ -80,8 +83,10 @@ class GameBoyAdvance(Console):
     demo_tools = ("agbcc", "arm-gnu", "luvdis")
     # the compiler map too: ARM has no code habits to read, so it goes by matches and the judge's survey
     own_features = frozenset({EXPORT, processors.COMPILER_MAP})
+    emulator = emulator  # watching, the function trace and playthroughs; no emulator_checks yet (ROADMAP.md)
     recompiler = recomp
     matched_build = matched
+    packs = (("mgba", "runs your GBA game headless to watch what it does; built from pinned source"),)
     as_flags = ("-mcpu=arm7tdmi",)
     image_ext = ".gba"
     asm_preamble = '.syntax unified\n.text\n'

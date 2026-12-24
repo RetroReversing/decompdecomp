@@ -929,6 +929,13 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 headless.build(dest, log)
             except headless.HeadlessError as error:
                 raise ToolchainError(str(error)) from None
+        if tc.build == "mgba":
+            from .consoles.gba import emulator
+
+            try:
+                emulator.build(dest, binary("cmake"), log)
+            except emulator.EmulatorError as error:
+                raise ToolchainError(str(error)) from None
         if tc.build == "mupenre":
             from .consoles.n64 import emulator
 

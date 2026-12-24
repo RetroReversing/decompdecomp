@@ -110,8 +110,8 @@ def check(net, slug: str, tasks: int = 6000, inputs: str = "", tolerance: int = 
     with net.progress.view():
         proj = net.project_row(slug)
         console = net.console(proj)
-    if console.emulator is None or not net.is_rom(proj):
-        raise NetworkError(f"{console.name} has no reversing emulator in decompdecomp yet: pictures are checked on N64 "
+    if "pictures" not in console.emulator_checks or not net.is_rom(proj):
+        raise NetworkError(f"{console.name} has no picture check in decompdecomp yet: pictures are checked on N64 "
                            "games for now")
     if console.emulator.installed() is None:
         raise NetworkError("The reversing emulator isn't installed: install mupenRE under Compilers & tools → Tools.")

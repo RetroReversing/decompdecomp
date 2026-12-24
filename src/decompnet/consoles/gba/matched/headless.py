@@ -6,8 +6,8 @@ toolchains.toml) with this computer's Rust, which only the checks need: Play use
 ROM and input give the same run. A run without the library is what the ROM does on this hardware model, not on the console.
 
 Formats: `inputs` is "frame:BUTTON+BUTTON,frame:..." (a press holds until the next entry; an empty one lets go). A dump
-is EWRAM, IWRAM, the I/O registers, palette, VRAM and OAM as one flat image, in that order (REGIONS). A picture is
-240x160 pixels of the console's 15-bit colour, little-endian. The sound is 16-bit stereo, 65,536 samples a second.
+is the reference emulator's flat image (consoles/gba/emulator: REGIONS, `read`), and a picture its 240x160 pixels of
+15-bit colour, so a file from either can be compared with the other's. The sound is 16-bit stereo, 65,536 samples a second.
 
 usage: python -m decompnet.consoles.gba.matched.headless ROM --frames N [--library FILE] [--input SCRIPT]
        [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--record ADDRESS[:COUNT]]
@@ -24,17 +24,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .... import limits
+from ..emulator import DUMP_SIZE, REGIONS, read
 from . import environment
 
 HERE = Path(__file__).resolve().parent / "host"
 TOOL = "gba-core"
 OWN = ("Cargo.toml", "Cargo.lock", "src/main.rs")
 SOUND_RATE = 65536
+__all__ = ["DUMP_SIZE", "REGIONS", "SOUND_RATE", "HeadlessError", "Run", "keys", "read", "run"]
 KEYS = {name: 1 << bit for bit, name in enumerate(("A", "B", "SELECT", "START", "RIGHT", "LEFT", "UP", "DOWN", "R", "L"))}
-# (address, size, offset in a dump)
-REGIONS = ((0x02000000, 0x40000, 0), (0x03000000, 0x8000, 0x40000), (0x04000000, 0x400, 0x48000),
-           (0x05000000, 0x400, 0x48400), (0x06000000, 0x18000, 0x48800), (0x07000000, 0x400, 0x60800))
-DUMP_SIZE = 0x60C00
 
 
 class HeadlessError(RuntimeError):
