@@ -29,4 +29,9 @@ loop, later uses through it) plus an empty `do { } while (0);` before the call i
 the same scheduling and is not needed. An empty one-shot loop alone (280), inline helpers around the insert (305),
 other profiles (KMC 2.7.2 844, SN 2.7.2 585 and worse) and `-fno-schedule-insns` (860) did not do it.
 
-One function; the first two steps and the array spelling are measured, the explanation is not.
+A shorter path, found afterwards from the same m2c draft and keeping its untyped form: write the table address directly
+at the call (no pointer local; decomp-repair rule `pointer_local_initialised_array_argument`, 500 to 489), then the
+`goto` loop as `for (;;)` with `continue`/`break` (family `loop_else_break`, 489 to 0). No change to the head global or
+the maximum is needed there: the array-element step above was only needed by the typed rewrite (`void *` head).
+
+One function; the steps and scores are measured, the explanation is not.
