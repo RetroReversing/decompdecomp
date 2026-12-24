@@ -100,7 +100,10 @@ document.createDocumentFragment = () => navNode("#fragment");
 const navEvents = {};
 const navControl = (value) => ({ value, addEventListener(event, handler) { navEvents[event] = handler; } });
 const filterBox = navControl(""), sortBox = navControl("az");
-const elements = new Map([["map", page], ["navFilter", filterBox], ["navSort", sortBox]]);
+const pickEvents = {};
+const pickControl = (id) => ({ value: "", hidden: false, innerHTML: "", classList: { toggle() {} }, addEventListener(event, handler) { pickEvents[id] = handler; } });
+const consoleBox = pickControl("console"), hostBox = pickControl("host");
+const elements = new Map([["map", page], ["navFilter", filterBox], ["navSort", sortBox], ["navConsole", consoleBox], ["navHost", hostBox]]);
 document.getElementById = (id) => { if (!elements.has(id)) elements.set(id, stub()); return elements.get(id); };
 
 const keys = ["name", "vram", "size", "insns", "unit", "status", "best", "attempts", "agent", "matched_at", "matched_by", "not_c", "polished"];
@@ -314,6 +317,23 @@ const reset = () => { drawn.base.length = 0; drawn.map.length = 0; };
   vm.runInContext("S.remote = [{ ...remoteRow, title: 'Game 1', opening: 'Opening…', before: new Set(['g0']) }]; renderNav()", ctx);
   assert.deepEqual(slugs().sort(), ["@mini.ts.net/volt", "g0"]);
   vm.runInContext("S.remote = [remoteRow]; renderNav()", ctx);
+  // the console and the computer: a project joined to another computer is on both
+  assert.equal(hostBox.hidden, false);
+  assert.match(consoleBox.innerHTML, /All consoles.*N64.*PS2/);
+  assert.match(hostBox.innerHTML, /All hosts.*This computer.*mini/);
+  const choose = (box, id, value) => { box.value = value; pickEvents[id](); return slugs(); };
+  assert.deepEqual(choose(consoleBox, "console", "N64"), ["@mini.ts.net/volt"]);
+  assert.equal(count.textContent, " (1 of 3)");
+  assert.deepEqual(choose(hostBox, "host", "here"), []);
+  assert.match(navHtml(), /Clear filters/);
+  assert.deepEqual(choose(consoleBox, "console", ""), ["g1", "g0"]);
+  vm.runInContext("S.joinedOn = new Map([['g0', ['mini']]]); renderNav()", ctx);
+  assert.deepEqual(choose(hostBox, "host", "@mini"), ["@mini.ts.net/volt", "g0"]);
+  vm.runInContext("S.remote = []; S.joinedOn = new Map(); renderNav()", ctx);
+  assert.equal(hostBox.value, "@mini");  // the choice outlives a list that hasn't that computer yet
+  assert.match(hostBox.innerHTML, /mini/);
+  vm.runInContext("S.remote = [remoteRow]; renderNav()", ctx);
+  assert.deepEqual(choose(hostBox, "host", ""), ["g1", "@mini.ts.net/volt", "g0"]);
   sortBox.value = "oldest";
   navEvents.change();
   assert.equal(slugs().at(-1), "@mini.ts.net/volt");  // its age isn't known here: last either way

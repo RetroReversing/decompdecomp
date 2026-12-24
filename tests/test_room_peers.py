@@ -308,3 +308,62 @@ def test_a_listed_project_carries_what_its_row_in_the_list_shows(monkeypatch):
     found = room_peers.mine(SimpleNamespace(store=SimpleNamespace(all=lambda sql: [])), status=status(),
                             ask=lambda address: [row] if address.startswith("studio") else [])
     assert found["computers"][0]["rooms"][0]["platform_short"] == "N64"
+
+
+def test_a_computer_that_misses_an_answer_keeps_its_projects(monkeypatch):
+    """The sidebar switched between all computers' projects and this one's alone: each slow answer, failed account
+    check or sleeping peer emptied that computer's list until the next ask."""
+    net = SimpleNamespace(store=SimpleNamespace(all=lambda sql: []))
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(room_peers.time, "time", lambda: clock["now"])
+    answer = {"rooms": [{"room": "alpha", "title": "Alpha", "sha1": "x", "shared": False}]}
+    remembered, seen = {}, status()
+
+    def ask(address):
+        return answer["rooms"] if address.startswith("studio") else []
+
+    def look(state=seen):
+        found = room_peers.mine(net, status=state, ask=ask, remembered=remembered)
+        return [(c["name"], [r["room"] for r in c["rooms"]], c["away"]) for c in found["computers"]]
+
+    here = [("studio", ["alpha"], False)]
+    assert look() == here
+    clock["now"] += 30
+    for missed in (None, room_peers.REFUSED):
+        answer["rooms"] = missed
+        assert look() == here
+    monkeypatch.setattr(collab, "tailscale_status", lambda: None)
+    assert look(None) == here  # `tailscale status` timed out on this computer
+    seen["Peer"]["a"]["Online"] = False
+    assert look() == here
+    clock["now"] += room_peers.AWAY_SECONDS
+    assert look() == [("studio", ["alpha"], True)]  # still listed, and said to be silent
+    seen["Peer"]["a"]["Online"] = True
+    answer["rooms"] = []
+    assert look() == []  # it stopped sharing: an answer, not a missed one
+    answer["rooms"] = None
+    assert look() == []
+    answer["rooms"] = [{"room": "alpha", "shared": False}]
+    assert look() == here
+    del seen["Peer"]["a"]
+    assert look() == [] and not remembered  # it left the account
+
+
+def test_a_joined_project_stays_joined_while_its_computer_sleeps():
+    """The mini has the same game under the same room name: with the studio offline its link counted as the mini's."""
+    config = {"rom": {"sha1": "ab"}, "link": {"room": "demo", "url": "http://studio.tail.ts.net:6481"}}
+    net = SimpleNamespace(store=SimpleNamespace(all=lambda sql: [{"id": 1, "slug": "mine"}]),
+                          peek_project=lambda *args: {"config": json.dumps(config)})
+    seen = status()
+    seen["Peer"]["a"]["Online"] = False
+    found = room_peers.mine(net, status=seen, ask=lambda address: [{"room": "demo", "sha1": "ab", "shared": False}])
+    (computer,) = found["computers"]
+    assert computer["name"] == "mini" and computer["rooms"][0]["joined"] is False
+
+
+def test_a_refusal_is_told_apart_from_an_empty_list(monkeypatch):
+    replies = {"value": SimpleNamespace(status_code=403)}
+    monkeypatch.setattr(room_peers.httpx, "get", lambda url, timeout: replies["value"])
+    assert room_peers.ask("studio.ts.net") is room_peers.REFUSED
+    replies["value"] = SimpleNamespace(status_code=200, json=lambda: {"rooms": []})
+    assert room_peers.ask("studio.ts.net") == []
