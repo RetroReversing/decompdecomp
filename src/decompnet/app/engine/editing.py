@@ -14,7 +14,7 @@ from ...network import CLAIM_ORDERS, Agent, NetworkError
 from ...project import compiler_for
 from ...rom import split
 from ...rom.symbols import IDENT, Symbol, SymbolTable
-from .. import profile_attempts
+from .. import profile_attempts, source_scope
 from .common import _ADDRESS
 
 
@@ -159,6 +159,11 @@ class EditMixin:
         console = self.console(proj)
         syms.add(Symbol(new_name, new.vram, new.size, "func"))
         target = self._make_target(proj, new, syms)
+        # From where the code is, not from `prev`: any open function may anchor it, however far away, and `prev`'s unit
+        # may be its private header.
+        unit = source_scope.unit_at(self.project_store(proj["id"]), proj["id"], self._rom(proj)[1], new.vram, new.rom)
+        if not unit and not source_scope.private(prev["unit"]):
+            unit = prev["unit"]  # (nothing maps the address)
         meta = console.function_meta(new)
         if ranges := console.initial_compiler_ranges([new], compiler_for(self.cfg(proj), new.vram)):
             self._update_cfg(proj["slug"], lambda cfg: cfg.__setitem__("compiler_ranges", sorted(
@@ -167,7 +172,7 @@ class EditMixin:
             db.execute("INSERT INTO functions(project_id,name,size,n_insns,target,relocs,asm,seed,unit,vram,rom_offset,"
                        "status,meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (proj["id"], new_name, new.size, console.function_insns(new), target.code,
-                        json.dumps(target.to_json()), console.function_asm(new), None, prev["unit"], new.vram, new.rom,
+                        json.dumps(target.to_json()), console.function_asm(new), None, unit, new.vram, new.rom,
                         console.function_status(new), json.dumps(meta) if meta else None))
             db.execute("INSERT OR REPLACE INTO symbols(project_id,name,address,size,kind) VALUES(?,?,?,?,?)",
                        (proj["id"], new_name, new.vram, new.size, "func"))
@@ -484,6 +489,9 @@ class EditMixin:
         if old is not None:
             old.size = head.size
         th, tt = self._make_target(proj, head, syms), self._make_target(proj, tail, syms)
+        unit = fn["unit"]
+        if source_scope.private(unit):  # the head's own header; the tail is another function
+            unit = source_scope.unit_at(self.project_store(proj["id"]), proj["id"], self._rom(proj)[1], addr, tail.rom)
         with self.project_store(proj['id']).tx() as db:
             # The head's extent changed, so its old best attempt no longer describes it (reset seed/best, not just
             # the score). A side trimmed down to pure alignment padding (the processor's nop/filler) is not a
@@ -518,7 +526,7 @@ class EditMixin:
             db.execute("INSERT INTO functions(project_id,name,size,n_insns,target,relocs,asm,seed,unit,vram,rom_offset,"
                        "status,meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (proj["id"], new_name, tail.size, console.function_insns(tail), tt.code, json.dumps(tt.to_json()),
-                        console.function_asm(tail), None, fn["unit"], addr, tail.rom,
+                        console.function_asm(tail), None, unit, addr, tail.rom,
                         "asm" if (tail_meta or tail_padding) else console.function_status(tail),
                         json.dumps(meta) if meta else None))
             db.execute("UPDATE symbols SET size=? WHERE project_id=? AND name=?", (head.size, proj["id"], fn["name"]))
@@ -565,7 +573,8 @@ class EditMixin:
         if head["status"] == "matched" or any(f["status"] == "matched" and not self._bare_return(proj, f)
                                               for f in pieces[1:]):
             raise NetworkError("a matched function cannot be joined")
-        if any(f["unit"] != head["unit"] for f in pieces):
+        unit = source_scope.common_unit(pieces)
+        if unit is None:
             raise NetworkError("the pieces must belong to the same source unit")
         for a, b in zip(pieces, pieces[1:]):
             gap = b["rom_offset"] - (a["rom_offset"] + a["size"])
@@ -585,6 +594,8 @@ class EditMixin:
         end = head["rom_offset"] + len(raw)
         if owner is None or end > owner.rom_end or image[head["rom_offset"]:end] != raw:
             raise NetworkError("the pieces do not describe one unchanged original segment")
+        if not unit and any(f["unit"] for f in pieces):  # only private units, each another function's
+            unit = source_scope.unit_at(self.project_store(proj["id"]), proj["id"], segments, head["vram"], head["rom_offset"])
         relocations = set()
         for f in pieces:
             offset = f["rom_offset"] - head["rom_offset"]
@@ -622,14 +633,22 @@ class EditMixin:
             assembly = console.listing({**dict(head), "target": raw, "size": len(raw), "relocs": json.dumps(relocs),
                                         "meta": json.dumps(meta)})
         with self.project_store(proj['id']).tx() as db:
+            for f in pieces:
+                # Attempts keep their C and the header each was tried with. C restored from a save may have no attempt,
+                # and the joined function starts without a best one: keep it as a note.
+                for source in dict.fromkeys(s for s in (f["matched_source"], f["best_source"]) if s):
+                    if not db.execute("SELECT 1 FROM attempts WHERE function_id=? AND source=? LIMIT 1",
+                                      (f["id"], source)).fetchone():
+                        db.execute("INSERT INTO notes(project_id,function_id,text,created_at) VALUES(?,?,?,?)",
+                                   (proj["id"], f["id"], f"[{f['name']} before join: saved C]\n{source}", time.time()))
             for child in pieces[1:]:
                 db.execute("UPDATE notes SET function_id=? WHERE function_id=?", (head["id"], child["id"]))
                 db.execute("UPDATE attempts SET function_id=? WHERE function_id=?", (head["id"], child["id"]))
                 db.execute("DELETE FROM functions WHERE id=?", (child["id"],))
-            db.execute("UPDATE functions SET size=?,n_insns=?,target=?,relocs=?,asm=?,status='open',meta=?,"
+            db.execute("UPDATE functions SET size=?,n_insns=?,target=?,relocs=?,asm=?,status='open',meta=?,unit=?,"
                        "best_source=NULL,best_score=NULL,seed=NULL,seed_key=NULL WHERE id=?",
                        (len(raw), len(raw) // console.instruction_size(head), raw, json.dumps(relocs), assembly,
-                        json.dumps(meta), head["id"]))
+                        json.dumps(meta), unit, head["id"]))
             db.execute("UPDATE symbols SET size=? WHERE project_id=? AND name=?",
                        (len(raw), proj["id"], head["name"]))
             from ..boundary_repairs import _invalidate_shared_entries
