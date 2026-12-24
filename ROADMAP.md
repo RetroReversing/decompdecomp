@@ -3236,7 +3236,8 @@ functions as C. What's left:
   used `old_agbcc` (today a function has to be tried or surveyed). pret's Linux and Windows release of `agbcc_arm`
   writes wrong `float` and `double` constants in a function's literal pool
   (docs/learnings/finding/agbcc-arm-float-pool-words.md); only the Mac build, made from source, is fixed.
-- **ProDG for GBA** (done: the `prodg-gba-2.95.2` pack, installed in one click, or your own copy,
+- **ProDG for GBA** (done: the `prodg-gba-2.95.2` pack, installed in one click and native on Apple Silicon
+  (`consoles/gba/prodg_native`: the originals translated to C on your Mac, checked against them), or your own copy,
   `kits/prodggba.py`): SN Systems' GCC 2.95.2, C and C++, Thumb and ARM; your copy is read
   from an installed copy or its unpacked installer. Checked on the demo game built with it: import, matches, flag
   search, the compiler map and the rebuilt export. Not yet: a real ProDG game, telling at import that a game was built
