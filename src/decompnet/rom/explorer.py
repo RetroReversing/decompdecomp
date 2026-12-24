@@ -16,6 +16,7 @@ from functools import lru_cache
 
 PAGE_BYTES = 64 * 1024
 SAMPLE_BYTES = 4096
+ALIGNMENT = 16  # the largest boundary a packer aligns a file's pieces to
 DECODE_BYTES = 1024 * 1024
 MAX_DECODE_PROBES = 256  # pictures and sounds identified per scan
 # zlib and gzip are bounded by what they expand to, not by how many there are: one game packs thousands of small
@@ -612,6 +613,10 @@ def analyse(image, segments, functions, symbols, *, big_endian=True, progress=la
             if any(s['ambiguous'] for s in syms):confidence = 'tentative'
         elif any('kind' in e for e in evidence):
             clue=next(e for e in evidence if 'kind' in e);kind,confidence=clue['kind'],clue['confidence']
+            if kind == 'archive file' and lo > clue['offset'] and hi-lo < ALIGNMENT and not any(image[lo:hi]):
+                # Zeros left between the pieces found inside an archive's file align the next piece: a GBA game's
+                # sprite and level packs left hundreds of 1-4 byte rows that read as more archive files.
+                kind = 'padding'
         elif sample and len(counts)==1 and sample[0] in (0, 0xff) and image[lo:hi].count(sample[:1]) == hi-lo:
             # The whole range, not only its sample, is one fill byte: padding, as the kit's ledger fills holes.
             kind, confidence = 'padding', 'validated'
