@@ -1224,7 +1224,7 @@ without breakpoints; a full game is heavier and was not measured. The pictures, 
 shiftability checks are not switched on yet (`Console.emulator_checks`).
 
 gba-recomp's own mode plays the ROM, not the project: matched or edited C isn't in it, so it says nothing about how the
-decompiled C behaves (the next section's build does), and there is no export. The
+decompiled C behaves (the next section's build does), and it can't be exported: its translation is the game's own code. The
 first build is slow: a 4 MiB game becomes about 150 MB of C (kept in the build folder) and took four minutes on a
 busy Mac mini; its picture after 600 frames was the interpreted one's, with 105 instructions interpreted.
 
@@ -1292,7 +1292,48 @@ Known limits:
 - The C keeps no saved registers on the stack, so the stack's bytes differ; and a function that reads its caller's registers doesn't work.
 - `float` and `double` use this computer's arithmetic, not the game's own soft-float functions (both are IEEE).
 - The ROM's own code is interpreted here, not translated.
-- There is no export.
+
+### GBA: export and options
+
+The matched build exports from the Porting tab (choose **Your matched C, the ROM for the rest**; `consoles/gba/matched/export.py`,
+`options.py`): the game with the project's C as it is now, for a computer without decompdecomp. Two targets:
+
+- **Mac app (its own window)**, made on a Mac: a universal `.app` (Apple Silicon and Intel). The first open asks for the ROM.
+- **Folder with a launcher**, for the computer that exported it (macOS, Linux x86-64 or Windows): `play.sh ROM` or
+  `play.bat ROM`. The library is built for that system only, so a folder made on one system doesn't run on another.
+
+Both are written under the project's `build/gba-export/<target>/` (ignored by git), with Show folder, progress and Stop.
+
+**No ROM is in an export**, as for the N64's: it holds the pinned gba-recomp program, the library compiled from the project's
+C, settings and licence texts. The player gives their own ROM; its SHA-1 is checked, its path remembered. The export reads
+the library against the ROM and stops if a stretch of the ROM is in it, so C that writes the game's data out as an initialiser
+can't carry it along. The C itself is the project's decompilation of the game, compiled: share an export as carefully as that.
+
+**Licences**: gba-recomp's MIT and Apache-2.0 texts and third-party notes from its release, WABT's (the wasm2c runtime in
+the library), decompdecomp's, and the names and versions of the Rust crates in the gba-recomp program (its release has no
+text for each).
+
+**Saves** never cross:
+
+| Played by | Save |
+| :-- | :-- |
+| Play it, from the ROM alone | the ROM's name with `.sav`, in the project's folder |
+| Play it, with your matched C | `build/gba-matched/game.sav`, started once from the ROM-only save if there is one |
+| An export | `game.sav` in the player's own folder for the game: `~/Library/Application Support/com.decompdecomp.port.<name>/`, `~/.local/share/...` or `%APPDATA%\...` |
+
+Exporting again replaces the export's files and leaves the player's save where it is. gba-recomp's own cache and settings
+for an exported game are private to it too (its `home` folder there), except on Windows, where gba-recomp chooses those places.
+
+**Options** (Port options, kept per project): gba-recomp 0.4's own settings and no others: screen, darkness, motion response,
+pixel grid, display colours, vertical sync, enhanced sound, gamepad or keyboard only, which stick moves the D-pad and its dead
+zone, and a key and a gamepad button for each of the console's ten buttons. They reach the exports; Play in the app uses your
+own gba-recomp settings. The player can change screen and sound in the game's menu (Escape). gba-recomp has no setting for
+window size at start, full screen at start (F11 toggles it), aspect, fast forward, 60 fps, a splash screen or rumble.
+
+**What the N64's Porting tab has that the GBA's doesn't**: browser, iPhone/iPad, Steam Deck, Retroid, Android, Miyoo Mini
+and SIMD targets (gba-recomp is a native window with no such builds here); the release switch and port inspector (browser
+build); a GitHub release workflow; touch controls; Dev boot, the screenshot sheet, Play & record, side by side with the
+console and the render self-test (they drive the N64 port's own host).
 
 ### Checking it without a window
 

@@ -586,22 +586,31 @@ def register(app: App) -> None:
 
         return {"job": jobs.start("play", launch, project=slug)}
 
-    def port_export_options(slug, request, data):
-        """Save export targets in the project database and discover an active export before port readiness scans."""
-        from ...port.wasm.export import target_selection
+    def exporter(slug):
+        """(project, the targets' module): the port's (port/wasm/export.py), or the console's matched build's."""
+        from ...port.wasm import export
 
         project = net.project_row(slug, sync=False)
+        kit = net.console(project).matched_build
+        return project, kit.export if kit is not None and net.is_rom(project) else export
+
+    def port_export_options(slug, request, data):
+        """Save export targets in the project database and discover an active export before port readiness scans."""
+        project, export = exporter(slug)
         store = net.project_store(project["id"])
         key = f"port-export-options:{project['id']}"
         if request.method == "POST":
-            selected = target_selection(data.get("targets"))
+            selected = export.target_selection(data.get("targets"))
             with store.tx() as db:
                 db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (key, json.dumps(selected)))
             return {"targets": selected}
 
         row = store.one("SELECT value FROM settings WHERE key=?", key)
-        return {"targets": json.loads(row["value"]) if row else [], "available": net.is_rom(project),
-                "mac": sys.platform == "darwin", "job": jobs.active(("play-export",), project=slug)}
+        out = {"targets": json.loads(row["value"]) if row else [], "available": net.is_rom(project),
+               "mac": sys.platform == "darwin", "job": jobs.active(("play-export",), project=slug)}
+        if hasattr(export, "CHOICES"):  # (the card names these in place of the N64's, port-play.js)
+            out.update(choices=export.CHOICES, intro=export.INTRO, hint=export.HINT)
+        return out
 
     def port_touch(slug, request, data):
         """The touchscreen exports' on-screen touch controls (port/wasm/touch.py): read, saved, or back to default."""
@@ -614,17 +623,23 @@ def register(app: App) -> None:
         return {"layout": touch.read(net, slug), "buttons": touch.BUTTONS, "shapes": touch.SHAPES}
 
     def port_options(slug, request, data):
-        """The optional features of the project's port (port/wasm/options.py): read with the card's rows, or saved."""
+        """The optional features of the project's port (port/wasm/options.py, or the console's matched build's own,
+        consoles/gba/matched/options.py): read with the card's rows, or saved."""
         from ...port.wasm import options
 
+        kit = net.console(net.project_row(slug, sync=False)).matched_build
+        options = kit.options if kit is not None else options
         if request.method == "POST":
             return {"options": options.save(net, slug, data.get("options")), "rows": options.card()}
-        return {"options": options.read(net, slug), "rows": options.card()}
+        return {"options": options.read(net, slug), "rows": options.card(),
+                **({"intro": options.INTRO} if kit is not None else {})}
 
     def port_inspector(slug, request, data):
         """The browser port's inspector watch list (port/wasm/inspector.py): read, or saved (a symbol's name or an address, a type)."""
         from ...port.wasm import inspector
 
+        if request.method != "POST" and net.console(net.project_row(slug, sync=False)).matched_build is not None:
+            return {"config": None}  # (the inspector is the browser build's: this console's matched build has none)
         if request.method == "POST":
             return {"config": inspector.save(net, slug, data.get("config") or inspector.default_config()), "types": list(inspector.TYPES)}
         found = request.query_params.get("symbols")  # the editor's search box: project symbols containing the text
@@ -653,11 +668,16 @@ def register(app: App) -> None:
         from ...port.wasm import export, play
 
         kind = str(data.get("kind") or "")
+        project, matched = exporter(slug)
+        matched = matched if matched is not export else None
         if data.get("show"):
-            if kind not in export.KINDS:
+            if kind not in (matched or export).KINDS:
                 raise ValueError("Choose an exported target to open.")
-            repo, _, _ = play.game(net, slug)
-            folder = repo / "port" / "wasm" / "export" / kind
+            if matched:
+                folder = matched.folder(Path(project["root"]), kind)
+            else:
+                repo, _, _ = play.game(net, slug)
+                folder = repo / "port" / "wasm" / "export" / kind
             if not folder.is_dir():
                 raise ValueError("Nothing is exported there yet: export it first.")
             if app.web_login and not secrets.compare_digest(window.request_token(request), app.secret):
@@ -665,14 +685,24 @@ def register(app: App) -> None:
             why = hostenv.open_folder(folder)
             return {"ok": why is None, "message": why}
 
-        require_port_build(data)
-        if "targets" in data:
+        if matched:
+            kit = net.console(project).matched_build
+            if data.get("build_mode") != kit.MODE or data.get("runtime") != kit.RUNTIME:
+                raise NetworkError(kit.export.HINT)
+            targets = matched.target_selection(data.get("targets") or [kind])
+            if not targets:
+                raise ValueError("Select at least one export target.")
+            def run(log):
+                return matched.export_selected(net, slug, targets, log)
+        elif "targets" in data:
+            require_port_build(data)
             targets = export.target_selection(data["targets"])
             if not any(target in export.KINDS for target in targets):
                 raise ValueError("Select at least one export target.")
             def run(log):
                 return export.export_selected(net, slug, targets, log, release=bool(data.get("release")))
         else:
+            require_port_build(data)
             if kind not in export.KINDS:
                 raise ValueError("Choose what to export.")
             def run(log):

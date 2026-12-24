@@ -442,14 +442,14 @@ def recompiled_mode(recompiler) -> list[dict]:
 
 
 def matched_mode(kit, report: dict) -> list[dict]:
-    """The build that plays the matched C inside the ROM's own code (Console.matched_build). It needs one matched
-    function; there's no Export, whose game would need the player's own ROM and gba-recomp beside it."""
+    """The build that plays the matched C inside the ROM's own code (Console.matched_build), and its Export (which carries
+    gba-recomp; the player brings the ROM). It needs one matched function."""
     if kit is None:
         return []
     ready = report["code"]["c"] > 0
     return [{"id": kit.MODE, "name": kit.MODE_NAME, "summary": kit.MODE_SUMMARY, "runtimes": [
         {"id": kit.RUNTIME, "name": kit.NAME, "summary": kit.RUNTIME_SUMMARY, "built": True,
-         "missing": [] if ready else ["a matched function"], "playable": ready, "exportable": False}]}]
+         "missing": [] if ready else ["a matched function"], "playable": ready, "exportable": ready}]}]
 
 
 def blockers(report: dict) -> list[str]:

@@ -5,7 +5,7 @@
 let portOptionsState = null;
 
 const PORT_OPTION_TARGETS = {web: "the web build", ios: "the iPhone / iPad project", window: "the Mac window app",
-  steamdeck: "the Steam Deck folder", retroid: "the Retroid Pocket (ROCKNIX) port"};
+  steamdeck: "the Steam Deck folder", retroid: "the Retroid Pocket (ROCKNIX) port", app: "the folder with a launcher"};
 
 /* A picture the user chose, as a PNG of at most 640 x 480 (the card's own size) in a data URL: the server only reads PNGs, and a
    phone's photograph would be far too large. */
@@ -125,6 +125,9 @@ async function loadPortOptions(slug, available) {
     const reply = await api("/api/port-options?slug=" + encodeURIComponent(slug));
     if (portOptionsState !== state) return;
     state.rows = reply.rows; state.options = reply.options;
+    const intro = $("portOptionsPanel").querySelector(".pad > p");
+    intro.dataset.text ??= intro.textContent;
+    intro.textContent = reply.intro || intro.dataset.text;
     portOptionsDraw(state);
   } catch (error) {
     if (portOptionsState === state) $("portOptionsStatus").textContent = `Could not read the port options. ${error.message}`;
