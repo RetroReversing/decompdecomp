@@ -162,8 +162,9 @@ def replay(rom: Path, calls: list[tuple], *, library: Path | None = None, only: 
     """Run each call of `calls`, [(pc, [r0..r14], cpsr, memory dump, where to write the memory left, phase)], in a
     machine of its own. With `library`, the function `only` runs from its C (every other function the ROM's code).
     Returns ([Replayed], how often each function's C ran)."""
-    lines = [" ".join([f"{pc:x}", *(f"{r:x}" for r in regs), f"{cpsr:x}", f"{phase:x}", str(Path(memory).resolve()),
-                       str(Path(result).resolve())]) for pc, regs, cpsr, memory, result, phase in calls]
+    lines = ["\t".join([f"{pc:x}", *(f"{r:x}" for r in regs), f"{cpsr:x}", f"{phase:x}", str(Path(memory).resolve()),
+                        str(Path(result).resolve())])  # (tabs: a project's folder may have spaces)
+             for pc, regs, cpsr, memory, result, phase in calls]
     with tempfile.TemporaryDirectory(prefix="decomp-gba-replay-") as tmp:
         listing = Path(tmp) / "calls.txt"
         listing.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")

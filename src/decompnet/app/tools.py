@@ -999,7 +999,8 @@ def _supports(console, name: str, fork: bool) -> bool:
     if name == "report_boundary":
         return console.reports_boundaries if fork else arch.BOUNDARIES in console.features
     if name in ("compare_behaviour", "compare_candidate_behaviour"):
-        return not fork and "behaviour" in console.emulator_checks and console.recompiler is not None
+        return (not fork and "behaviour" in console.emulator_checks and console.behaviour is not None
+                and (name == "compare_behaviour" or console.behaviour.CANDIDATES))
     if name == "get_call_hints":
         return not fork and "call_hints" in console.emulator_checks
     if name == "get_class":
@@ -2191,9 +2192,9 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
     async def compare_behaviour(ctx: Context, function: str, calls: int = 3, vis: int = 3600, from_vi: int = 0,
                                 input: str = "", expansion_pak: bool = False) -> str:
         """Does a function behave like the original once built by another compiler? Records its first `calls` real
-        calls (1-8) in the console's reversing emulator from your ROM (N64 for now), runs each through its
-        recompiled C (the original's instructions) and through its decompiled C as the port builds it, and compares
-        $v0/$v1/$f0 and the memory each leaves, named by symbol. For matched C that a port runs differently (a
+        calls (1-8) in the console's reversing emulator from your ROM (N64 and GBA), runs each on the original's
+        instructions and through its decompiled C as another compiler builds it, and compares the result
+        ($v0/$v1/$f0; r0, r1) and the memory each leaves. For matched C that a port runs differently (a
         result from a void function, a wrong prototype or type). vis/from_vi/input as in watch_in_emulator: the game
         must reach the function (without input it sits at its title). The first run builds a lot: it answers
         "still running"; call again with the same arguments. Changes nothing in the project."""
@@ -2204,7 +2205,7 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
     async def get_call_hints(ctx: Context, function: str, calls: int = 4, vis: int = 3600, from_vi: int = 0,
                              input: str = "", expansion_pak: bool = False) -> str:
         """What the console really passed to a function: records its first `calls` calls (1-8) in the console's
-        reversing emulator from your ROM (N64 for now) and says which arguments it takes, integer or float, the
+        reversing emulator from your ROM (N64 and GBA) and says which arguments it takes, integer or float, the
         values they had (a range that fits u8 or u16, never negative, a pointer into RAM) and what the function reads
         and writes through its pointer arguments (offset, width, the values found). A lead for parameter types,
         widths and struct layouts: judge anything you write from it. vis/from_vi/input as in watch_in_emulator.

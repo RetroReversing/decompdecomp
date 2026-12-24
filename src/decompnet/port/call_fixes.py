@@ -25,6 +25,13 @@ tried once more behind `#if defined(PORT) || defined(PORT_WASM)`, with the C as 
 build defines neither, so the match can't change, and a port (the 64-bit PC's PORT, the browser build's PORT_WASM)
 reads the agreeing one. Nothing else of the C changes, and no caller is touched. The next
 WebAssembly build reads the new definitions, and its list of disagreeing calls shrinks by what was put right.
+
+A console with its own build of the matched C (Console.matched_build: the GBA's, which writes the same list) has its
+list put right the same way and that build is the one rebuilt; it has no such macro, so a rewrite its compiler builds
+other bytes from is refused.
+
+A console with its own build of the matched C (Console.matched_build: the GBA's, which writes the same list) has no
+such macro, so a rewrite its compiler can't take is only refused there, and that build is the one rebuilt.
 """
 
 from __future__ import annotations
@@ -32,6 +39,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from pathlib import Path
 
 from ..network import NetworkError
 
@@ -565,21 +573,48 @@ def _summary(agreed_calls: int, before_calls: int, after_calls: int, after_funct
             f"{rewritten:,} {'function' if rewritten == 1 else 'functions'} rewritten).")
 
 
-def fix(net, slug: str, log=print) -> dict:
-    """Put right every callee the last WebAssembly build lists, judged, then rebuild to recount."""
+def _build_of(net, proj, slug: str):
+    """The build whose list of disagreeing calls is put right: (the list's file, what to say when there is none, the
+    rebuild, whether a port reads `#if defined(PORT)` rewrites). A console with its own build of the matched C
+    (Console.matched_build) has that one; the others the WebAssembly build."""
+    console = net.console(proj)
+    kit = console.matched_build
+    if kit is not None:
+        from ..app import matched_play
+        from ..app.recompile import build_turn
+
+        folder = kit.folder(Path(proj["root"]))
+
+        def rebuild(log):
+            with build_turn(folder, log, resource="matched build", slug=slug):
+                matched_play.build(net, slug, log)
+
+        return (folder / "calls.json", "Build the game from your matched C first (Play): its build lists the calls that "
+                "disagree.", rebuild, False)
     from .wasm import build as wasm_build
-    from .wasm import calls as wasm_calls
     from .wasm import play
+
+    repo, cfg, rom = play.game(net, slug)
+
+    def rebuild(log):
+        wasm_build.build(repo, console=cfg.get("platform", "n64"), log=log, runtime_image=rom,
+                         **play.inputs(net, slug, log))
+
+    return (repo / "port" / "wasm" / "build" / "calls.json", "Build the game for the browser first (Play in browser or "
+            "an export): its build lists the calls that disagree.", rebuild, True)
+
+
+def fix(net, slug: str, log=print) -> dict:
+    """Put right every callee the last build of the matched C lists, judged, then rebuild to recount."""
+    from .wasm import calls as wasm_calls
     with net.progress.view():
         proj = net.project_row(slug)
         if not net.is_rom(proj):
             raise NetworkError("Disagreeing calls are put right in projects decompdecomp split from a ROM, which the "
-                               "WebAssembly build is made from.")
-        repo, cfg, rom = play.game(net, slug)
-        path = repo / "port" / "wasm" / "build" / "calls.json"
+                               "build of your C is made from.")
+        path, missing, rebuild, port_macros = _build_of(net, proj, slug)
         if not path.is_file():
-            raise NetworkError("Build the game for the browser first (Play in browser or an export): its build lists "
-                               "the calls that disagree.")
+            raise NetworkError(missing)
         found = json.loads(path.read_text(encoding="utf-8"))
         store = net.project_store(proj["id"])
         rows = {r["name"]: r for r in store.all(
@@ -665,7 +700,7 @@ def fix(net, slug: str, log=print) -> dict:
                     refused.pop(fn["name"], None)
                     moved.pop(fn["id"], None)
                     added += 1
-        behind = _behind_port(net, proj, rows, moved, header, refused, log)
+        behind = _behind_port(net, proj, rows, moved, header, refused, log) if port_macros else {}
         for fid, src in behind.items():
             kept[fid] = src
             kept_callees.add(fid)
@@ -705,7 +740,8 @@ def fix(net, slug: str, log=print) -> dict:
             else:
                 kept[fn["id"]] = candidates[fn["id"]]
                 added += 1
-        behind = _behind_port(net, proj, rows, moved, header, caller_refused, log)
+        behind = _behind_port(net, proj, rows, moved, header, caller_refused, log) if port_macros else {}
+        refused.update({fn: why for fn, why in caller_refused.items() if not port_macros})
         for fid, src in behind.items():
             kept[fid] = src
             behind_all.add(fid)
@@ -740,8 +776,7 @@ def fix(net, slug: str, log=print) -> dict:
         log("Saving rewritten functions…")
         net.progress.sync(slug, force=True)
         log("Rebuilding to count the calls that now agree…")
-        wasm_build.build(repo, console=cfg.get("platform", "n64"), log=log, runtime_image=rom,
-                         **play.inputs(net, slug, log))
+        rebuild(log)
         rebuilt = True
         # The rebuild has read the #ifdef PORT rewrites, so only truly refused functions remain in REFUSED.
         (path.parent / wasm_calls.REFUSED).write_text(json.dumps(kept_refused, indent=1), encoding="utf-8")

@@ -1220,8 +1220,8 @@ chosen frames, and watches writes (CPU, DMA and BIOS) and calls (ARM and Thumb).
 `watch_in_emulator`, the function trace and playthrough scripts (which have no port to run in: `target` is the
 emulator). From the command line: `python -m decompnet.consoles.gba.emulator ROM --vis N --picture VI:FILE
 --watch ADDR --break ADDR`. The homemade demo (33 KB) runs about 2,000 frames a second on an M-series Mac, with or
-without breakpoints; a full game is heavier and was not measured. Check shiftability uses it (below); the pictures,
-state, sound and behaviour checks are not switched on yet (`Console.emulator_checks`).
+without breakpoints; a full game is heavier and was not measured. Check shiftability, Check behaviour and the call
+hints use it (below); the pictures, state and sound checks are not switched on yet (`Console.emulator_checks`).
 
 gba-recomp's own mode plays the ROM, not the project: matched or edited C isn't in it, so it says nothing about how the
 decompiled C behaves (the next section's build does), and there is no export. The
@@ -1305,7 +1305,11 @@ with the screen on, where the BIOS leaves a console near the vertical blank with
 3. All functions become one WebAssembly module, wasm2c turns it into C, its memory accesses go to the machine's bus, and this
    computer's compiler makes the library.
 
-The step **Calls agree with what they call** is filled in by this build. **Make calls agree** can't rewrite them yet.
+The step **Calls agree with what they call** is filled in by this build. **Make calls agree** rewrites the functions
+listed there as it does for the browser build (`port/call_fixes.py`), judged byte for byte, then builds again to count.
+There is no `#ifdef PORT` here: a rewrite agbcc's build refuses is left undone, with the reason in the step's list. (agbcc
+ends a Thumb function that returns a value differently from a `void` one, so turning `void` into a result usually
+doesn't stay byte-identical.)
 
 A function runs from the ROM instead, with the reason in the list the step's count opens, when its C has assembly instructions in it, is
 C++, uses a name the project has no address for, keeps a static variable whose address isn't known, has constant data that isn't
@@ -1336,6 +1340,22 @@ pixel, and the same memory at frame 601 as the C at frame 600, but for the stack
 read back: mGBA starts nearer the vertical blank, so its first one comes a frame earlier. That start can matter: in an earlier
 version of the demo it decided on which side of one wait a line's interrupt fell, and one variable stayed different. Changing one constant in one function's C changes picture and
 RAM, and switching that function to the ROM puts both back (`tests/test_gba_matched.py`).
+
+### Does it behave like the original?
+
+`compare_behaviour`, Porting's **Check behaviour** and `get_call_hints` work as on the N64 (`consoles/gba/behaviour.py`,
+`arch/arm_call_hints.py`). mGBA records a function's first calls: r0-r15, CPSR and RAM, palette, VRAM, OAM and the I/O
+registers at the entry. gba-recomp's machine (the headless player's `--replay`) starts from that state with interrupts off
+and runs the call until it returns, on the ROM's own code and then with the function's matched C; the functions it calls run
+the ROM's code either way, so a difference is this function's. Compared: r0 (and r1 for a 64-bit result), for a `void`
+function only when a caller takes a result, and all memory and save data, except the dead stack below sp and registers
+that move by themselves (the screen line, timers, key input). r1-r3 and r12 are not results (AAPCS).
+
+The ROM's own code is run at three points in a frame first: a result that changes with them depends on when it runs, and
+the call is **inconclusive**, not different. So is a call that waits for an interrupt, which a replay never takes. On the
+homemade demo, the matched C agreed on all 28 functions that could be compared (4 were inconclusive, 1 not reached), and
+one changed constant in one function was reported with the calls that show it. The call hints read the same recordings.
+Not measured on a full game. Comparing an open candidate (`compare_candidate_behaviour`) isn't there yet.
 
 ## Which functions run in each scene (Function trace)
 

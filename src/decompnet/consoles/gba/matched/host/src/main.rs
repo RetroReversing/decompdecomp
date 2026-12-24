@@ -197,7 +197,7 @@ fn replay(m: &mut Machine, blocks: &Blocks, sp: u32) -> (&'static str, u32) {
 fn replays(rom: &[u8], file: &str, blocks: &Blocks) -> Result<(), String> {
     let list = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     for (n, line) in list.lines().enumerate() {
-        let parts: Vec<&str> = line.splitn(20, ' ').collect();
+        let parts: Vec<&str> = line.split('\t').collect();
         if parts.len() != 20 {
             return Err(format!("{file}: line {} is not a call", n + 1));
         }

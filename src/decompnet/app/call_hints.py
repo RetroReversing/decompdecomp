@@ -5,7 +5,7 @@ Matching proves bytes, and the code says a lot about its arguments, but not what
 always 0..40 (a u8 once a mask is dropped), that a pointer argument points to a record whose +0x1C halfword stays
 under 256 and whose +0x20 word is another pointer, that no value was ever negative. The console's reversing
 emulator records a function's first calls (the recorder `compare_behaviour` uses: its registers and RAM at the
-entry); the processor's reader (`Arch.call_hints`, MIPS: arch/mips_call_hints.py) turns them with the function's code
+entry); the processor's reader (`Arch.call_hints`: arch/mips_call_hints.py, arch/arm_call_hints.py) turns them with the function's code
 into hints. They are saved beside the recordings in the project's build folder (derived from the user's ROM: git
 ignores it; nothing here is ever committed) and offered:
 
@@ -16,7 +16,7 @@ ignores it; nothing here is ever committed) and offered:
 
 `get_call_hints(function)` records (bounded: the first calls within the VIs asked for, only with the ROM and the
 emulator installed) and answers; `compare_behaviour` saves the hints from its own recording too. Nothing is run
-for a brief or a draft: only recordings that exist are read. N64 only for now (the console with an emulator):
+for a brief or a draft: only recordings that exist are read. N64 and GBA (the consoles whose emulator records calls):
 ROADMAP.md.
 """
 from __future__ import annotations
@@ -58,6 +58,9 @@ def derive(net, proj, fn, bases, *, keep=True) -> dict | None:
         return None
     asm = net._asm_text(fn, proj)
     recordings = [console.emulator.read_recording(Path(b)) for b in bases]
+    for recording in recordings:  # (a reader that decodes the function's own bytes: ARM)
+        if hasattr(recording, 'code'):
+            recording.code = bytes(fn['target'] or b'')
     hints = reader(asm, recordings)
     hints['key'] = _key(asm)
     where = folder(proj, fn['name'])
@@ -89,8 +92,7 @@ def brief_lines(net, proj, fn) -> list[str]:
     hints = saved(net, proj, fn)
     if not hints:
         return []
-    from ..arch import mips_call_hints
-    text = mips_call_hints.lines(hints) if reader.call_hints else []
+    text = reader.call_hint_lines(hints) if reader.call_hint_lines else []
     return ['', '### What the console passed (recorded calls)', *text,
             'These are what happened in a few calls of the real game: a lead for types and widths, not a proof. '
             'get_call_hints records more.'] if text else []
@@ -148,7 +150,7 @@ def _check(net, slug):
     console = net.console(proj)
     if "call_hints" not in console.emulator_checks or getattr(architectures.get(proj['arch']), 'call_hints', None) is None:
         raise NetworkError(f"{console.name} records no call hints in decompdecomp yet: they are recorded on N64 "
-                           "games for now")
+                           "and GBA games for now")
     if not net.is_rom(proj):
         raise NetworkError('Call hints are recorded for projects imported from a ROM')
     return proj, console
@@ -179,8 +181,7 @@ def record(net, slug: str, function: str, calls: int = CALLS, vis: int = 3600, f
         return (f"{function} wasn't called in {'VIs ' + str(from_vi) + ' to ' if from_vi else 'the first '}{run.vis} VIs of "
                 "the game: give input to reach where it runs, more VIs, or a later from_vi.")
     hints = derive(net, proj, fn, run.recorded)
-    from ..arch import mips_call_hints
-    text = mips_call_hints.lines(hints) if hints else []
+    text = architectures.get(proj['arch']).call_hint_lines(hints) if hints else []
     return '\n'.join([f'{function}: {len(run.recorded)} calls recorded on the console (kept in the project\'s build '
                       'folder, never committed).', *(text or ['Nothing the code reads from its arguments could be '
                                                               'compared with the recorded values.']),
