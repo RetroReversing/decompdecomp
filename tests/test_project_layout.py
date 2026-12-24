@@ -270,6 +270,11 @@ def test_edits_in_the_project_folder_are_judged_by_the_rom_judge(tmp_path, conso
     assert path.with_name(path.name + ".kept").read_text() == f"void {empty}(void) {{ for (;;); }}\n"
     assert net.project_store(pid).one("SELECT status FROM functions WHERE project_id=? AND name=?", pid,
                                       empty)["status"] == "matched"
+    # another source for it that still matches is the project's C from now on, and the one the export writes
+    path.write_text(f"void {empty}(void) {{ int unused; }}\n")
+    layout = net.setup_project_layout(slug, log=lambda *_: None)
+    assert empty not in {k["function"] for k in layout["edits"]["kept"] if "still matches" in k["said"]}
+    assert "int unused;" in path.read_text() and "int unused;" in net._function(empty, slug)["matched_source"]
 
 
 def test_a_file_with_several_functions_judges_each_alone():

@@ -699,6 +699,7 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
     st = lambda desc, req=False: {"type": "string", "description": desc, "req": req}
     it = lambda desc: {"type": "integer", "description": desc}
     bo = lambda desc: {"type": "boolean", "description": desc}
+    replace = bo("already matched function: replace its saved source with this corrected one, only if byte-identical too")
     defs = {
         "claim_asset_region": ("Claim/recover one asset region with evidence and prior attempts.",s()),
         "inspect_asset_region": ("Read up to 4096 original bytes or follow a paginated evidence path for a held region.",s(region=st("region ID",True),claim_token=st("claim token",True),offset=it("ROM offset"),length=it("1–4096 bytes"),evidence_path=st("Evidence path from a previous response"),evidence_offset=it("Next evidence offset from the previous page"))),
@@ -730,7 +731,8 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
                             old=st("text occurring exactly once", True), new=st("replacement", True),
                             repair_note=st("Optional decisive repair"), repair_category=st(repair_labels),
                             suggested_category=st(category_suggestion),
-                            repair_automation=st("Potential deterministic repair"), occurrence=it("1-based occurrence; 0 requires unique anchor"))),
+                            repair_automation=st("Potential deterministic repair"), occurrence=it("1-based occurrence; 0 requires unique anchor"),
+                            replace_matched=replace)),
         "compiler_experiments": ("Bounded diagnostic source/profile trials on one candidate revision. 1–6 compiler profiles (compiler=current uses this function’s current compiler); optional independent old/new/occurrence patches. No compiler choice applied.",
                                  s(function=st("function",True),revision=st("candidate revision",True),trials={"type":"array","minItems":1,"maxItems":6,"req":True,"items":{"type":"object","additionalProperties":False,"properties":{"compiler":{"type":"string","description":"current or an exact compiler ID; use try_local_repairs for repair families"},"flags":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"},"occurrence":{"type":"integer"}},"required":["compiler"]}})),
         "compiler_passes": ("Near-matches: dump 1-4 compiler passes (rtl, jump, cse, loop, cse2, flow, combine, sched, lreg, greg, sched2, jump2, dbr; default jump, greg, dbr) and the register allocation priorities for a candidate revision. GCC-family, ROM projects; records nothing.",
@@ -781,7 +783,8 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
                              s(function=st("function name, or several: a, b, c", True), source=st("C source", True),
                              repair_note=st("Optional one-sentence decisive change, single function only; saved only if it matches"),
                              repair_category=st(repair_labels), suggested_category=st(category_suggestion),
-                             repair_automation=st("How a deterministic repair could make this change"))),
+                             repair_automation=st("How a deterministic repair could make this change"),
+                             replace_matched=replace)),
         "report_candidate_issue": ("Report a saved-C concern; no score or match changes.",
                                    s(function=st("function",True),revision=st("affected revision",True),
                                      issue=st("uninitialized|loop_mutation|wrong_store|wrong_value|other",True),
@@ -1056,7 +1059,8 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
     if fork:
         defs["compile_and_diff"] = ("Write one complete function definition into its source file, build it and diff "
                                     "with objdiff. 100% / score 0 = matched.",
-                                    s(function=st("function name", True), source=st("the function definition", True)))
+                                    s(function=st("function name", True), source=st("the function definition", True),
+                                      replace_matched=replace))
     names = set(tools.tool_names(fork) if names is None else names)
     return [{"type": "function", "function": {"name": n, "description": d, "parameters": p}}
             for n, (d, p) in defs.items() if n in names]

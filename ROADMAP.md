@@ -1187,7 +1187,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Bounded automatic reuse, tiny templates and local SDK C | ✓ (ROM) | ✓ (ROM) | ✓ (ROM) | — | — | ✓ (ROM) | — | — | — | — | — | — | — |
 | Shared knowledge (two models agree) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ shared, not run on a game | ✓ | ✓ |
 | Tidy each source file once it's polished (shared types in one header, names, dead declarations) | — | — | — | — | — | — | — | ✓ | ✓ | ✓ | — needs `rename_symbol` | ✓ | ✓ |
-| A later exact source replaces a matched one (previous kept in history) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ shared, not run on a game | ✓ | ✓ |
+| A later exact source replaces a matched one, previous kept in history (the C editor; agents with `replace_matched=true`; — for guests of a ROM-mode team room, see "Replacing a match from a team room") | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ shared, not run on a game | ✓ | ✓ |
 | Polish matched code (still matching) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | — needs `rename_symbol` | ✓ | ✓ |
 | Dead-looking code tagged, never rejected (matches a target instruction / steering only), in briefs and polishing | ✓ | ✓ shared path | ✓ shared path | ✓ shared path | — | ✓ shared path | ✓ shared path | in-session parents only | in-session parents only | in-session parents only | — | in-session parents only | in-session parents only |
 | Per-game portability checklist for polishing | ✓ | ✓ | ✓ | ✓ | — polishing support pending | ✓ | ✓ | ✓ | ✓ | ✓ | — needs `rename_symbol` | ✓ | ✓ |
@@ -2736,6 +2736,11 @@ reuse the saved map. See [ROM Explorer](docs/ROM_EXPLORER.md) for support and li
   against the session; `needs=<function>` records a prerequisite: the function waits (claimed last), the one it
   needs goes first and is handed over, and the match brings the waiting one back first. Notes saying "already
   matched" on a function that doesn't match are marked out of date.
+- **Replacing a match from a team room** (planned). A guest of a ROM-mode room can't replace a matched function's
+  source: the host answers "matched" for a function it has and keeps its own C, and a replaced source isn't sent to
+  the other guests (polished sources aren't either). The guest is told to ask the host. It needs the host to judge
+  the new source, a `rematch` event that carries it, and guests that take it for a function they have. Project-mode
+  rooms do it already: the host builds the source in its own tree and commits it.
 - **Rooms that say what's happening** (1.0.4-alpha). A guest waiting for the host sees "Waiting for the host to let
   you in" over the project, not an empty one and a red "Room offline"; then "Getting the host's work", counting down.
   A new guest starts at the room's newest event instead of replaying its history into the feed and notifications,

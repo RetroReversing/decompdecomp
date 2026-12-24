@@ -221,7 +221,8 @@ def next_action(net, agent, fn, *, rows=None, source=None):
     return next_experiment(rows, arch=project['arch'])
 
 
-def patch(net, agent, slug, function, revision, old, new, repair_note='', repair_category='', repair_automation='', occurrence=0, suggested_category=''):
+def patch(net, agent, slug, function, revision, old, new, repair_note='', repair_category='', repair_automation='', occurrence=0, suggested_category='',
+          replace_matched=False):
     fn = net._function(function, slug)
     with net.attempt_turn(agent, fn):
         source, actual = candidate(net, agent, slug, function)
@@ -232,7 +233,8 @@ def patch(net, agent, slug, function, revision, old, new, repair_note='', repair
         except NetworkError as error:
             raise NetworkError(f'{error}\nCurrent candidate revision {actual}; no compile run. Use an exact anchor from the current C; no fuzzy edit was applied.') from error
         from .tools import _compile
-        reply = _compile(net, agent, slug, function, edited, repair_note, repair_category, repair_automation, suggested_category)
+        reply = _compile(net, agent, slug, function, edited, repair_note, repair_category, repair_automation, suggested_category,
+                         replace_matched)
         measured = getattr(net, '_agent_outcomes', {}).get((agent.id, fn['id']))
         if measured and measured['source'] == edited and measured.get('score') is not None:
             measured['patch_receipt'] = {'from_revision': revision, 'old': old[:320], 'new': new[:320],

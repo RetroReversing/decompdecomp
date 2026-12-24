@@ -651,7 +651,9 @@ improvement found during the run merged as a JSON rule or put on the repair list
   When a match relies on scaffolding anyway (a `+ (t & 3)` zero term), say so in the report and the notes.
 - **Do not tidy a matched source.** Once the judge says 0, stop: do not spend compiles or time renaming, retyping,
   commenting, reordering or otherwise cleaning it up. Polishing does that afterwards (`app/readable.py`), and the app
-  accepts a later exact source for a matched function anyway, keeping the previous one in history. Your job is only
+  accepts a later exact source for a matched function anyway, keeping the previous one in history: a source that is
+  *wrong* (a missing argument, a wrong prototype) is replaced with `mcp.py HOLDER compile_and_diff '{"function": F,
+  "source": C, "replace_matched": true}'`, no claim needed. Your job is only
   that each step stays a faithful program (above) and that the scaffolding a match relies on is reported.
 - Keep a private checkpoint with the latest live verdict, the measured search seeds and their scores, pending
   MCP calls, the next experiment, and open PRs. Resume from it across context changes.
