@@ -1826,7 +1826,10 @@ and only on a tailnet address, gets the list; a tunnel never does, and other peo
 the invite link. The game is checked the same way as for any member: it has to be this computer's own copy.
 
 Your other computers' projects are rows of the sidebar's project list like this computer's own: same look, sorted,
-filtered and counted together, with the computer's name beside the console (refreshed every 30 s). A click opens one here:
+filtered and counted together, with the computer's name beside the console (refreshed every 30 s). Two dropdowns above the list show only one console's
+projects, or only those on one computer (this one, or another of yours; a project joined to another computer counts as on
+both), and are remembered. A computer that misses an answer or goes to sleep keeps its last listed projects, marked "not
+answering" after two minutes; they go when it says it shares none or leaves the account. A click opens one here:
 that computer shares it if it hadn't, the game file is copied over the tailnet when this computer has no project of it
 (`/collab/game`, same account only; the join still checks it is the host's game, and the copy is removed once imported),
 and the row shows the progress (click it again for the log and Stop). From then on it is a normal project here, so its

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -23,15 +24,17 @@ from . import collab, forkroom, lend
 
 ROOM_PORT = collab.ROOM_PORT
 PROBE_SECONDS = 10.0  # a computer with hundreds of projects takes a few seconds to list them (the host caches them)
+AWAY_SECONDS = 120.0  # a computer silent for this long is said to be: one missed answer is routine
+REFUSED: tuple = ()  # it answered, but wouldn't list anything for this computer
 
 
-def ask(address: str) -> list[dict] | None:
+def ask(address: str) -> list[dict] | tuple | None:
     """The rooms the computer at `address` shares with its own account's computers: [] when it shares none,
-    None when it didn't answer (decompdecomp isn't open there, or is a version without this)."""
+    REFUSED when it doesn't take this computer for one of its account's, None when it didn't answer (decompdecomp isn't open there, or is a version without this)."""
     try:
         reply = httpx.get(f"http://{address}:{ROOM_PORT}/collab/mine", timeout=PROBE_SECONDS)
         if reply.status_code == 403:
-            return []  # it answers, but isn't showing its projects to this computer (another account)
+            return REFUSED  # another account, or its own `tailscale whois` failed for a moment
         rooms = reply.json().get("rooms") if reply.status_code == 200 else None
         if rooms is None:
             return None
@@ -91,7 +94,7 @@ def open_project(net, uploads: Path, computer: str, room: str, *, merge: bool = 
     if item is None:
         raise NetworkError(f"{peers[computer]} isn't showing that project right now. Is decompdecomp open there?")
     games, links = local_projects(net)
-    if (slug := joined_here(links, computer, item, set(peers))):
+    if (slug := joined_here(links, computer, item, {c["address"] for c in lend.own_computers(status, offline=True)})):
         return slug
     local = games.get(item.get("sha1") or "")
     if local and item.get("kind") != "fork" and not merge:
@@ -117,33 +120,55 @@ def suggested_name(self_name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "-", self_name.split(".")[0])[:24].strip("-")
 
 
-def mine(net, status: dict | None = None, ask=ask) -> dict:
+def mine(net, status: dict | None = None, ask=ask, remembered: dict | None = None) -> dict:
     """{"tailscale": whether Tailscale answered, "name": a member name for this computer, "computers": [{"name",
     "rooms": [{"room", "title", "game_code", "kind", "functions", "matched", "shared", "link" (None until the host shares it: collab.request_share), "have", "joined", "project"}]}]} for
     each online computer of this Tailscale account that shares a room. `have` is this computer's own project of
-    that game (its copy is used, so no file is asked for); `joined`: this computer is already in that room."""
+    that game (its copy is used, so no file is asked for); `joined`: this computer is already in that room.
+
+    `remembered` ({address: (name, rooms, when)}, kept by the caller between asks): what each computer last listed. One
+    that is busy, asleep or not reached this time keeps its last list, with "away" once it has been silent for
+    AWAY_SECONDS: each missed answer used to empty its projects out of the sidebar until the next one. A computer
+    that answers with an empty list stopped sharing, and one that left the account is forgotten."""
+    remembered = {} if remembered is None else remembered
     status = collab.tailscale_status() if status is None else status
-    if status is None:
-        return {"tailscale": False, "name": "", "computers": [], "quiet": []}
-    found = lend.own_computers(status)
+    online = lend.own_computers(status) if status is not None else []
+    if status is not None:
+        account = {c["address"]: c for c in lend.own_computers(status, offline=True)}
+        for address in [a for a in remembered if a not in account]:
+            remembered.pop(address, None)
+    else:  # Tailscale didn't answer here: what was seen is still the best answer
+        account = {address: {"name": name, "address": address} for address, (name, _, _) in list(remembered.items())}
+    asked = {computer["address"] for computer in online}
+    found = online + [c for address, c in account.items() if address not in asked and address in remembered]
     games, links = local_projects(net) if found else ({}, [])
-    addresses = {computer["address"] for computer in found}
-    with ThreadPoolExecutor(max_workers=max(1, min(8, len(found)))) as pool:
-        answers = list(pool.map(lambda computer: ask(computer["address"]), found))
-    computers, quiet = [], []
-    for computer, rooms in zip(found, answers):
+    addresses = set(account)  # offline ones too: whose room a project is in doesn't change when its computer sleeps
+    with ThreadPoolExecutor(max_workers=max(1, min(8, len(online)))) as pool:
+        answers = dict(zip([c["address"] for c in online], pool.map(lambda computer: ask(computer["address"]), online)))
+    computers, quiet, now = [], [], time.time()
+    for computer in found:
+        address = computer["address"]
+        rooms = answers.get(address)
+        if rooms is None or rooms is REFUSED:
+            _, kept, seen = remembered.get(address) or ("", None, now)
+        else:
+            kept, seen = rooms, now
+            if rooms:
+                remembered[address] = (computer["name"], rooms, now)
+            else:
+                remembered.pop(address, None)
         out = []
-        for r in rooms or []:
-            here = joined_here(links, computer["address"], r, addresses)
+        for r in kept or []:
+            here = joined_here(links, address, r, addresses)
             out.append({k: r.get(k) for k in ("room", "title", "game_code", "region", "kind", "functions", "matched",
                                               *collab.ROW_FACTS)}
-                       | {"shared": bool(r.get("invite")), "computer_address": computer["address"],
-                          "link": invite(computer["address"], r), "have": games.get(r.get("sha1") or ""),
+                       | {"shared": bool(r.get("invite")), "computer_address": address,
+                          "link": invite(address, r), "have": games.get(r.get("sha1") or ""),
                           "joined": here is not None, "project": here})
         if out:
-            computers.append({"name": computer["name"], "rooms": out})
+            computers.append({"name": computer["name"], "rooms": out, "away": now - seen > AWAY_SECONDS})
         else:  # said in the sidebar, so a computer that doesn't show up is explained
             quiet.append({"name": computer["name"], "answered": rooms is not None})
     computers.sort(key=lambda c: c["name"])
-    return {"tailscale": True, "name": suggested_name(((status.get("Self") or {}).get("DNSName") or "").rstrip(".")),
+    return {"tailscale": status is not None, "name": suggested_name((((status or {}).get("Self") or {}).get("DNSName") or "").rstrip(".")),
             "computers": computers, "quiet": sorted(quiet, key=lambda c: c["name"])}
