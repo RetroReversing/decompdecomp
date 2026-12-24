@@ -312,6 +312,7 @@ def test_ensure_builds_the_missing_emulator_once_and_retries_a_failure_later(tmp
     from decompnet import toolchains
 
     monkeypatch.setenv("DECOMP_AUTO_TOOLS", "on")
+    monkeypatch.delenv("DECOMP_EMULATOR", raising=False)
     monkeypatch.setattr(emulator, "_auto", {"lock": emulator.threading.Lock(), "failed": 0.0})
     state = {"built": False, "calls": 0, "fail": True}
     monkeypatch.setattr(emulator, "installed", lambda: tmp_path if state["built"] else None)
