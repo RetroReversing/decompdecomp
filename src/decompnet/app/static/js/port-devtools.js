@@ -305,7 +305,8 @@ if ($("portPanel")) {
   if ($("portPlaythroughRecordCancel")) $("portPlaythroughRecordCancel").onclick = () => { $("portPlaythroughRecordForm").hidden = true; };
   $("portAssets").onclick = writeAssetMap;
   $("portDrafts").onclick = draftPortData;
-  $("portCompile").onclick = compileForPc;
+  $("portCompile").onclick = () => compileForPc();
+  $("portCompileStop").onclick = stopCompileForPc;
   $("portReload").onclick = loadPortReadiness;
   $("devBootFind").onclick = findDevBoot;
   $("devBootTest").onclick = () => testDevBoot();

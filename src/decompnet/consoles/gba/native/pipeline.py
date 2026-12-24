@@ -62,7 +62,7 @@ def words(text: str) -> str:
     """The preprocessed C with `long` the 32 bits it is on the console."""
     kept: list[str] = []
     text = _TOKENS.sub(lambda m: kept.append(m[0]) or f"\x01{len(kept) - 1}\x02", text)
-    text = _LONG_LONG.sub(lambda m: f"{m[1] or ''} __port_wide", text)
+    text = _LONG_LONG.sub(lambda m: f"{m[1]} __port_wide" if m[1] else "__port_wide", text)
     text = re.sub(r"\blong\s+double\b", "double", text)
     text = re.sub(r"\blong\s+int\b|\bint\s+long\b", "int", text)
     text = re.sub(r"\blong\s+(unsigned|signed)(\s+int\b)?", r"\1 int", text)

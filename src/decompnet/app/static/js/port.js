@@ -249,6 +249,8 @@ function needsRenamedCalls(link) {
   return !!link?.groups?.some((g) => g.kind === "renamed" || g.kind === "static") || !!$("portRenameCalls")?.disabled;
 }
 
+// The same stage where the console has a native port of its own (GBA), which has no kit and reads the ROM's data as it plays.
+const NATIVE_STAGE_NOTE = "What the Direct 64-bit C port mode needs before it can play; the other modes don't need it";
 const PORT_STAGES = [
   { id: "play", title: "1. Play & Test Now", note: "Build and run the game in compatibility mode" },
   { id: "verify", title: "2. Verify Accuracy", note: "Compare runtime rendering, behaviour, state, and sound against the console" },
@@ -393,27 +395,30 @@ function portSteps(report) {
         title: "Show functions still in assembly or not matched yet",
         open: () => openPortRemainingCode(report.names),
       } : null },
-    { title: "Library code accounted for", stage: "direct", pct: pct(library, library + code.library_other),
+    ...(report.native_port ? [] : [{ title: "Library code accounted for", stage: "direct", pct: pct(library, library + code.library_other),
       detail: `${code.replaced} the kit replaces, ${code.native} compiled as it is, ${code.glue || 0} from the port's glue`
         + (code.library_other ? `, ${code.library_other} other` : "") },
     { title: "The game's data as C", stage: "direct", eta: "~30s", pct: report.data.units != null && report.data.symbols ? pct(report.data.units, report.data.symbols) : null,
       detail: `${(report.data.units || 0).toLocaleString()} data units in C, for ${report.data.symbols.toLocaleString()} symbols the code reaches`,
-      buttons: ["portDrafts"], logs: ["portDraftLog"] },
+      buttons: ["portDrafts"], logs: ["portDraftLog"] }]),
     { title: "Compiles for a PC", stage: "direct", eta: "~20s", pct: pc ? pct(pc.ok + pc.warned, pc.total) : 0,
       detail: pc ? `${(pc.ok + pc.warned).toLocaleString()} of ${pc.total.toLocaleString()} functions compile, ${pc.failed} don't`
         : "not tried yet", drawer: pc?.failures?.length ? {label: `${pc.failures.length.toLocaleString()} don't`,
           title: "Show the functions that don't compile, with their first error", open: () => openPortFailures(pc.failures)} : null,
-        buttons: ["portCompile"], logs: ["portCompileLog"] },
+        buttons: report.native_port ? ["portCompile", "portCompileStop"] : ["portCompile"], logs: ["portCompileLog"] },
     { title: "Links for a PC", stage: "direct", pct: link ? (link.undefined || link.duplicates.length ? null : 100) : 0,
-      detail: link ? `${link.undefined.toLocaleString()} symbols needed and defined nowhere`
+      drawer: link?.missing?.length ? {label: `${link.undefined.toLocaleString()} symbols`,
+        title: "Show everything still missing, and what each needs", open: () => openPortMissing(link)} : null,
+      detail: link ? (link.undefined || !report.native_port ? `${link.undefined.toLocaleString()} symbols needed and defined nowhere`
+          : "everything the game reaches is there")
         + (link.duplicates.length ? `, ${link.duplicates.length} defined twice` : "") : "after Compile for PC",
       buttons: needsRenamedCalls(link) ? ["portRenameCalls"] : [], logs: ["portRenameLog"] },
-    { title: "Assets extracted", stage: "direct", eta: "~5s", pct: assets ? (assets.extracted && assets.extracted.current ? pct(assets.extracted.mapped, assets.extracted.total)
+    ...(report.native_port ? [] : [{ title: "Assets extracted", stage: "direct", eta: "~5s", pct: assets ? (assets.extracted && assets.extracted.current ? pct(assets.extracted.mapped, assets.extracted.total)
         : assets.written ? 50 : 0) : 0,
       detail: (assets ? `${assets.resources} resources mapped` + (assets.extracted && assets.extracted.current
         ? `, ${assets.extracted.mapped} of ${assets.extracted.total} extracted` : assets.written ? ", not extracted yet" : ", map not written yet")
         : "map not written yet") + (romStale ? " (ROM Explorer scan is older than the current layout)" : ""),
-      buttons: ["portAssets", "portExtract", ...(romStale ? ["portOpenRomExplorer"] : [])], logs: ["portAssetsLog", "portExtractLog"] },
+      buttons: ["portAssets", "portExtract", ...(romStale ? ["portOpenRomExplorer"] : [])], logs: ["portAssetsLog", "portExtractLog"] }]),
   ];
 
   if (report.mode === "project") {
@@ -530,6 +535,20 @@ function openPortFailures(failures) {
       {label: "First error", get: (f) => f.message ? `${f.file || "line"}${f.file ? ":" : " "}${f.line}: ${f.message}` : ""}]);
 }
 
+// What a native port of its own (GBA) still needs before it can link: functions and data, most needed first.
+function openPortMissing(link) {
+  const kinds = {asm: "assembly", library: "library code", refused: "doesn't compile", open: "not matched", union: "data, a union",
+    conflict: "data, two declarations", address: "no address"};
+  openPortTable(`${link.missing.length.toLocaleString()} things the native port still needs`,
+    "What the game can reach from its start and has nothing to run or read for this computer. C that only the port needs goes in the "
+    + "project's port/native folder as .c files, or behind #ifdef PORT in the function.", link.missing, [
+      {label: "Name", get: (m) => m.name},
+      {label: "Kind", get: (m) => kinds[m.kind] || m.kind},
+      {label: "Used by", get: (m) => m.users, num: true},
+      {label: "For example", get: (m) => m.example},
+      {label: "Why", get: (m) => m.why}]);
+}
+
 // The lines that read bytes another line wrote at a different size (port/byte_order.py): a PC reads them differently.
 function openPortByteOrder(order) {
   const rows = order.findings.map((f) => ({...f, place: `${f.file}:${f.line}`,
@@ -622,6 +641,8 @@ function recommendedPortAction(report) {
   const mode = portBuild.mode || "compatibility";
   if (mode === "direct") {
     if (!report.pc) return { title: "Compile for PC", why: "Check which functions compile cleanly for a 64-bit PC.", button: "portCompile" };
+    if (report.native_port) return report.link?.undefined ? null
+      : { title: "Play the game", why: "Everything it reaches has C: play it as a program of this computer.", button: "portPlay" };
     if (needsRenamedCalls(report.link)) return { title: "Fix calls by old names", why: "Update callers still using pre-polish function names.", button: "portRenameCalls" };
     if (report.data?.symbols && !(report.data?.units > 0)) return { title: "Write data as C from the code", why: "Lift referenced data symbols into typed C units.", button: "portDrafts" };
     if (!report.assets?.extracted?.current) return { title: "Extract with Torch", why: "Build the asset archive needed by a direct native port.", button: "portExtract" };
@@ -668,7 +689,9 @@ function renderPortSteps(report, steps = portSteps(report)) {
   if (!list) return;
   const parked = $("portParked");
   if (report.recomp_available) $("portRecompile").textContent = `Run ${recompilerOf(report).name}`;
-  for (const id of ["portDrafts", "portCompile", "portRenameCalls", "portFixCalls", "portAssets", "portExtract", "portOpenRomExplorer", "portPlay", "portBeside", "portStop",
+  if (report.native_port) $("portCompile").title = "Compile the game's C for this 64-bit computer, list what doesn't compile and what is still "
+    + "missing, and link the game when nothing is. The game's own build doesn't change. Local CPU, no AI tokens.";
+  for (const id of ["portDrafts", "portCompile", "portCompileStop", "portRenameCalls", "portFixCalls", "portAssets", "portExtract", "portOpenRomExplorer", "portPlay", "portBeside", "portStop",
     "portBehaviour", "portBehaviourStop", "portBehaviourSettings", "portScan", "portScanStop", "portScanSettings", "portPictures", "portPicturesStop", "portPicturesSettings", "portByteOrder", "portByteOrderStop", "portByteOrderSettings", "portState", "portStateStop", "portStateSettings", "portSound", "portSoundStop", "portSoundSettings", "portShiftability", "portShiftabilityStop", "portShiftabilitySettings", "portRecompile", "portRecompileStop"]) {
     if (parked && $(id)) parked.append($(id));  // back where they wait, then into their step
   }
@@ -696,7 +719,7 @@ function renderPortSteps(report, steps = portSteps(report)) {
         heading.dataset.stage = meta.id;
         const wrap = document.createElement("div");
         const h3 = document.createElement("h3"); h3.textContent = meta.title;
-        const note = document.createElement("span"); note.className = "small muted"; note.textContent = meta.note;
+        const note = document.createElement("span"); note.className = "small muted"; note.textContent = meta.id === "direct" && report.native_port ? NATIVE_STAGE_NOTE : meta.note;
         wrap.append(h3, note);
         heading.append(wrap);
         nodes.push(heading);
@@ -1011,18 +1034,33 @@ async function draftPortData() {
   if (S.slug === slug) loadPortReadiness();
 }
 
-async function compileForPc() {
-  const slug = S.slug, log = $("portCompileLog");
+let compileJob = null;  // Compile for PC's: "starting", then the job's id
+async function compileForPc(existing = null) {
+  if (compileJob) return;
+  const slug = S.slug, log = $("portCompileLog"), stop = $("portCompileStop");
+  const running = existing?.id ? existing : null;  // (a click passes its event)
+  compileJob = running?.id || "starting";
   log.hidden = false; log._showJobProgress = true;
   showJobError(log, "");
   const finish = beginWork(log, "Compiling the game's C for a PC", [$("portCompile"), $("portReload")], "Compiled.");
+  if (running?.progress) updateWorkProgress(log, running.progress);
+  stop.textContent = "Stop compiling"; stop.disabled = !running; stop.hidden = false;
   try {
-    const { job } = await api("/api/pc-compile", { method: "POST", body: { slug } });
-    await followJob(job, log, null, () => S.slug === slug);
+    if (!running) compileJob = (await api("/api/pc-compile", { method: "POST", body: { slug } })).job;
+    stop.disabled = false;
+    await followJob(compileJob, log, null, () => S.slug === slug);
   } catch (error) {
     showJobError(log, error.message);
-  } finally { finish(); }
+  } finally { compileJob = null; stop.hidden = true; finish(); }
   if (S.slug === slug) loadPortReadiness();
+}
+
+async function stopCompileForPc() {
+  const stop = $("portCompileStop");
+  if (!compileJob || compileJob === "starting" || stop.disabled) return;
+  stop.disabled = true; stop.textContent = "Stopping…";
+  try { await api("/api/job/cancel", {method: "POST", body: {id: compileJob}}); }
+  catch (error) { showJobError($("portCompileLog"), error.message); stop.disabled = false; stop.textContent = "Stop compiling"; }
 }
 
 async function writeAssetMap() {

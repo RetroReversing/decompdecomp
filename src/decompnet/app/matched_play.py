@@ -73,7 +73,7 @@ def _inputs(net, proj, console) -> dict:
             fn["why"] = "another function is loaded at the same address"
         placed.add(row["vram"])
         functions.append(fn)
-    return {"rom": rom, "image": image, "functions": functions, "total": len(rows),
+    return {"rom": rom, "image": image, "rows": rows, "header": (headers.get("") or {"header": ""})["header"], "functions": functions, "total": len(rows),
             "address": net.symbols(pid).resolve, "thumb": lambda at: modes.get(at & ~1)}
 
 

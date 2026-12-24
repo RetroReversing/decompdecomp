@@ -57,14 +57,25 @@ def _rom_data(net, slug: str, cfg: dict, size: int) -> dict:
 
 def _pc(net, proj) -> dict | None:
     """The last PC compile (port/pc_compile.py), which this report reads but never runs: it takes minutes."""
+    if net.console(proj).native_port is not None:
+        return _native(net, proj, "pc")
     from .pc_compile import summary
     return summary(net, proj)
 
 
 def _link(net, proj) -> dict | None:
     """What stops the C linking into one PC program, from the last Compile for PC (port/pc_link.py)."""
+    if net.console(proj).native_port is not None:
+        return _native(net, proj, "link")
     from .pc_link import report
     return report(net, proj)
+
+
+def _native(net, proj, part: str) -> dict | None:
+    """The last check of a console's own native port (app/native_port.py), in the same two reports. Never run here."""
+    from ..app.native_port import summary
+    saved = summary(net, proj)
+    return saved and {"checked_at": saved["checked_at"], **saved[part]}
 
 
 def _calls(net, slug: str) -> dict | None:
@@ -347,6 +358,7 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "calls_fixable": rom_mode and console.matched_build is None,  # (Make calls agree reads the save's own build)
         "matched_build": matched_build(net, proj) if rom_mode else None,
         "matched_build_available": rom_mode and console.matched_build is not None,
+        "native_port": rom_mode and console.native_port is not None,
         "recomp": _recomp(net, proj) if rom_mode else None,
         "recomp_available": rom_mode and console.recompiler is not None,
         "recompiler": about(console) if rom_mode else None,
@@ -378,7 +390,8 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
     report["ready"] = not report["blockers"]
     report["runtimes"] = runtimes(kit, report)
     report["build_modes"] = build_modes(kit, report) + (
-        recompiled_mode(console.recompiler) + matched_mode(console.matched_build, report) if rom_mode else [])
+        recompiled_mode(console.recompiler) + matched_mode(console.matched_build, report)
+        + native_mode(console.native_port, report) if rom_mode else [])
     return report
 
 
@@ -452,6 +465,20 @@ def matched_mode(kit, report: dict) -> list[dict]:
     return [{"id": kit.MODE, "name": kit.MODE_NAME, "summary": kit.MODE_SUMMARY, "runtimes": [
         {"id": kit.RUNTIME, "name": kit.NAME, "summary": kit.RUNTIME_SUMMARY, "built": True,
          "missing": [] if ready else ["a matched function"], "playable": ready, "exportable": ready}]}]
+
+
+def native_mode(kit, report: dict) -> list[dict]:
+    """The build that compiles the C for this computer with the console's own hardware layer (Console.native_port). It reads the ROM's data
+    when it plays, so it needs no extracted assets; an Export would need them."""
+    if kit is None:
+        return []
+    link = report["link"]
+    missing = [] if link and not link["undefined"] else [STEPS["links"]] if link else [f"{STEPS['compiles']} (Compile for PC)"]
+    if why := kit.refusal():
+        missing.append(why.rstrip("."))
+    return [{"id": "direct", "name": "Direct 64-bit C port", "summary": kit.MODE_SUMMARY, "runtimes": [
+        {"id": kit.RUNTIME, "name": kit.RUNTIME_NAME, "summary": kit.RUNTIME_SUMMARY, "built": True, "missing": missing,
+         "playable": not missing, "exportable": False}]}]
 
 
 def blockers(report: dict) -> list[str]:

@@ -30,6 +30,8 @@ checksum; its built ROM isn't committed).
 - discover.py: the functions gba-recomp reached that the split doesn't list, offered only with proof of an entry.
 - matched/: the `Console.matched_build` part: the project's matched C compiled for this computer and played inside
   gba-recomp's machine, which runs the ROM's own code for everything else; and a player with no window for checks.
+- native/: the `Console.native_port` part: the project's C compiled for this 64-bit computer, with mGBA's hardware model
+  around it and no emulated processor; and what is still missing before a game can link.
 - The ARM/Thumb judge is arch/arm.py's (`ArmTarget`, `link`): each candidate is linked at its ROM address and compared
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
 
@@ -52,7 +54,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import emulator, matched, recomp, sdk_library, shiftability, third_party
+from . import emulator, matched, native, recomp, sdk_library, shiftability, third_party
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -97,6 +99,7 @@ class GameBoyAdvance(Console):
     emulator = emulator  # watching, the function trace and playthroughs, and the checks below
     recompiler = recomp
     matched_build = matched
+    native_port = native
     emulator_checks = frozenset(("shiftability",))
     shiftability = shiftability
 
