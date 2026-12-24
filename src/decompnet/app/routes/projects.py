@@ -107,7 +107,8 @@ def register(app: App) -> None:
                         # Finding metadata is independent of saved code and its compiler.
                         with net.progress.view():
                             return fn(slug, request, data)
-                    if request.url.path in ('/api/priority', '/api/variants'):
+                    if request.url.path in ('/api/priority', '/api/variants') or (
+                            request.url.path == '/api/inline-asm' and request.method == 'POST'):
                         return fn(slug, request, data)  # Metadata is published by autosave, without another recheck here.
                     if request.method == "POST" and request.url.path in (
                         '/api/try', '/api/cross-game/run', '/api/reconcile-matches', '/api/reimport', '/api/code-audit', '/api/missed-functions',
@@ -1489,6 +1490,16 @@ def register(app: App) -> None:
         from ..source_folders import set_folder
         return {"ok": True, "said": set_folder(net, slug, str(data.get("name", "")), str(data.get("folder", "")))}
 
+    def p_inline_asm(slug, request, data):
+        """Where you allow a little inline assembly (asm_allowance.py): what it is on for, and your switch for one
+        function (`name`) or the whole project. Only this page has it: agents have no tool that turns it on."""
+        from ... import asm_allowance
+        if request.method == "GET":
+            return asm_allowance.report(net, net.project_row(slug, sync=False))
+        if not isinstance(data.get("allow"), bool):
+            raise NetworkError("Say whether to allow it (allow: true or false).")
+        return asm_allowance.set_allowed(net, slug, data["allow"], str(data.get("name") or "") or None)
+
     def p_reopen(slug, request, data):
         """You give a set-aside function back to the agents."""
         net.reopen(str(data.get("name", "")), slug)
@@ -2221,7 +2232,7 @@ def register(app: App) -> None:
         "/api/code-audit-results": (g_code_audit, ["GET"]), "/api/code-audit-review": (p_code_audit_review, ["POST"]),
         "/api/delete": (p_delete, ["POST"]),
         "/api/try/status": (g_try_status, ["GET"]),
-        "/api/try": (p_try, ["POST"]), "/api/release": (p_release, ["POST"]), "/api/claim": (p_claim, ["POST"]), "/api/claim/handover": (p_claim_handover, ["POST"]), "/api/reopen": (p_reopen, ["POST"]), "/api/setaside": (p_set_aside, ["POST"]), "/api/source-folder": (p_source_folder, ["POST"]),
+        "/api/try": (p_try, ["POST"]), "/api/release": (p_release, ["POST"]), "/api/claim": (p_claim, ["POST"]), "/api/claim/handover": (p_claim_handover, ["POST"]), "/api/reopen": (p_reopen, ["POST"]), "/api/inline-asm": (p_inline_asm, ["GET", "POST"]), "/api/setaside": (p_set_aside, ["POST"]), "/api/source-folder": (p_source_folder, ["POST"]),
         "/api/recheck": (p_recheck, ["POST"]),
         "/api/finish-near": (p_finish_near, ["POST"]),
         "/api/permuter/offload": (p_offload, ["GET", "POST"]),

@@ -87,7 +87,8 @@ these projects as they are:
 4. **Examine the commits.** Each match is a git commit on `decomp-wtf`. decompdecomp sends nothing upstream.
 
 **Limits on agents.** Agents can change only C and C++ source files and headers. They cannot change targets,
-assembly or build scripts. decompdecomp refuses inline assembly. If a change breaks a function that matched before,
+assembly or build scripts. decompdecomp refuses inline assembly, unless you allow a
+little for a function on its page or for the project in Settings. If a change breaks a function that matched before,
 decompdecomp reverses the change.
 
 **Linked files (GameCube and Wii).** A file is *linked* when all its functions and data match. Then the project
