@@ -3262,8 +3262,8 @@ functions as C. What's left:
 - **Porting.** gba-recomp recompiles and plays the ROM (docs/PORTING.md, "GBA: gba-recomp"), and the project's matched C
   plays inside its machine, function by function (docs/PORTING.md, "GBA: your matched C"; `consoles/gba/matched`). Not yet for
   the matched build: Windows and Linux; playthrough scripts through its windowless player (today they run in mGBA);
-  the ROM's part translated instead of interpreted; C++, static variables whose address isn't known, small structs
-  returned by value and structs with 8-byte fields; soft-float functions kept as the game's own. The
+  C++ (GCC 2.95's C++ ABI isn't clang's); small structs returned by value
+  by a compiler other than agbcc's family; soft-float functions kept as the game's own. The
   functions gba-recomp's analysis or run reaches that the split lacks are offered, as N64Recomp's discoveries are
   (`consoles/gba/discover.py`); not offered yet: ones that never return, ARM ones reached only through a pointer, and
   ones only reached by a tail call or a computed address. Not yet for the ROM alone: an export; and a run on Windows
@@ -3275,7 +3275,8 @@ functions as C. What's left:
   (docs/PORTING.md, "GBA: a native port"; `consoles/gba/native`). Done: the report of what doesn't compile and what's missing,
   and play in a window, on the homemade demo. Not yet: a real game (none has all its C), linking on Windows and Linux, a C
   stand-in for the SDK's sound mixer and interrupt handler, functions reached only through untyped tables in the missing
-  list, unions that hold pointers, old GCC's assignments to a cast, an export, and the accuracy checks through its
+  list, unions that hold pointers, assignments to a cast between a pointer and a 32-bit integer, static variables at the
+  console's addresses, an export, and the accuracy checks through its
   windowless program.
 - **Size changes.** The export writes the words it can prove are addresses as names (docs/PORTING.md, "Survives size
   changes"), so Check shiftability runs a real game on. It still shows a wrong screen when code or read-only data move:

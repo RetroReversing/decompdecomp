@@ -32,6 +32,8 @@ def _project(net, proj, kit):
     functions = []
     for row in inputs["rows"]:
         at, size = row["rom_offset"], row["size"] or len(row["target"] or b"")
+        if in_c.get(row["name"], {}).get("copy"):  # overlays the matched build tells apart; this port can't yet
+            in_c[row["name"]]["why"] = "another function is loaded at the same address"
         functions.append({"name": row["name"], "vram": row["vram"], "size": size, "thumb": bool(inputs["thumb"](row["vram"])),
                           "code": image[at:at + size] if at is not None else bytes(row["target"] or b""), "status": row["status"],
                           **{k: v for k, v in in_c.get(row["name"], {}).items() if k in ("c", "why")}})

@@ -601,7 +601,9 @@ function matchedBuildText(build) {
   return `${choose} In the last build ${build.from_c.toLocaleString()} of ${build.functions.toLocaleString()} functions ran from your C`
     + (build.refused ? `, ${build.refused.toLocaleString()} matched ones can't yet` : "")
     + (build.original ? `, ${build.original.toLocaleString()} switched to the ROM's code` : "")
-    + (build.reached == null ? "." : `; the last game reached ${build.reached.toLocaleString()} of them.`);
+    + (build.reached == null ? "." : `; the last game reached ${build.reached.toLocaleString()} of them.`)
+    + (build.rom_ran == null ? "" : build.rom_ran === 0 ? " Every function it ran came from your C."
+      : ` It also ran ${build.rom_ran.toLocaleString()} functions as the ROM's own code: what still stands between you and a port without it.`);
 }
 
 async function openMatchedBuild() {
@@ -612,12 +614,13 @@ async function openMatchedBuild() {
   catch (error) { body.querySelector("p").textContent = error.message; return; }
   if (S.slug !== slug || !body.isConnected) return;
   const state = (f) => !f.c ? "The ROM's code" : f.original ? "The ROM's code (switched)" : "Your C";
-  openPortTable(`${list.length.toLocaleString()} matched functions`,
+  openPortTable(`${list.length.toLocaleString()} matched functions, and others the last game ran from the ROM`,
     "If the game misbehaves, switch functions to the ROM's own code and play again: the one that makes it right has C that "
     + "behaves differently here. A switch takes effect the next time you press Play.", list, [
       {label: "Function", get: (f) => f.name},
       {label: "Runs from", get: state},
-      {label: "Calls last time", get: (f) => f.calls, num: true},
+      {label: "Calls of your C last time", get: (f) => f.calls, num: true},
+      {label: "Times the ROM's code last time", get: (f) => f.rom_calls, num: true},
       {label: "Why not from C", get: (f) => f.why},
       {label: "Switch", action: (f, redraw) => {
         if (!f.c) return null;

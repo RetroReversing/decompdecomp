@@ -18,6 +18,10 @@ const u8 g_shapes[4][8] = {
     {0xFF, 0x81, 0xBD, 0xA5, 0xA5, 0xBD, 0x81, 0xFF}, {0x18, 0x18, 0x18, 0xFF, 0xFF, 0x18, 0x18, 0x18}};
 const u16 g_notes[8] = {1046, 1155, 1253, 1297, 1379, 1452, 1517, 1546};
 void (*const irq_table[3])(void) = {on_vblank, on_hblank, on_line};
+#ifdef MATCHED_CASES /* build.py --cases: what the matched build's tests add (the native port's don't have it) */
+u32 g_small[8], g_tally, g_cast, g_over;
+struct Wide g_wide[2];
+#endif
 
 void on_vblank(void) {
     g_vblanks++;
@@ -280,6 +284,146 @@ u32 checksum(const u8 *data, s32 size) {
     return sum;
 }
 
+/* ---- what the matched build has to take from agbcc: struct returns, statics, 8-byte fields, casts, overlays ---- */
+#ifdef MATCHED_CASES
+
+struct Pair make_pair(u32 v) {
+    struct Pair p;
+
+    p.lo = v;
+    p.hi = v >> 3;
+    return p;
+}
+
+struct Word make_word(u32 v) {
+    struct Word w;
+
+    w.value = v * 5 - 9;
+    return w;
+}
+
+struct Bits make_bits(u32 v) {
+    struct Bits b;
+
+    b.x = v;
+    b.y = v >> 2;
+    return b;
+}
+
+struct Three make_three(u32 v) {
+    struct Three t;
+
+    t.r = v;
+    t.g = v >> 1;
+    t.b = v >> 2;
+    return t;
+}
+
+union Mix make_mix(u32 v) {
+    union Mix m;
+
+    m.word = v * 0x10003;
+    return m;
+}
+
+union Bytes make_bytes(u32 v) {
+    union Bytes b;
+
+    b.word = v * 0x01030507;
+    return b;
+}
+
+void small_results(u32 v) {
+    struct Pair pair = make_pair(v);
+    struct Word word = make_word(v + 1);
+    struct Bits bits = make_bits(v + 2);
+    struct Three three = make_three(v + 3);
+    union Mix mix = make_mix(v + 4);
+    union Bytes bytes = make_bytes(v + 5);
+
+    g_small[0] += pair.lo + (pair.hi << 16);
+    g_small[1] += word.value;
+    g_small[2] += bits.x + (bits.y << 16);
+    g_small[3] += three.r + (three.g << 8) + (three.b << 16);
+    g_small[4] += mix.half;
+    g_small[5] ^= mix.word;
+    g_small[6] += bytes.b[1] + (bytes.b[3] << 8);
+    g_small[7] ^= bytes.word;
+}
+
+void fill_wide(struct Wide *wide, u32 v) {
+    wide->tag = v;
+    wide->big = ((u64)v << 32) | (v ^ 0x5A5A5A5A);
+}
+
+u32 sum_wide(const struct Wide *wide) {
+    return wide[0].tag + (u32)wide[0].big + (u32)(wide[1].big >> 32) + sizeof(struct Wide);
+}
+
+u32 tally(u32 v) {
+    static u32 calls;
+    static u16 last = 7;
+    static const u8 weights[4] = {3, 5, 7, 11};
+
+    calls++;
+    last += weights[calls & 3];
+    return calls * 65536 + last + v;
+}
+
+const u8 *label_of(u32 v) {
+    static const char *const labels[3] = {"north", "south", "nowhere"};
+
+    return (const u8 *)labels[v % 3] + 1;
+}
+
+/* casts that are assigned to, as the compilers of the time took them */
+u32 recast(u32 v) {
+    u32 words[6];
+    u8 *p;
+    u32 at;
+
+    words[0] = words[1] = words[2] = words[3] = words[4] = words[5] = 0x11111111;
+    p = (u8 *)words;
+    *((u16 *)p)++ = v;
+    *((u16 *)p)++ = v >> 3;
+    (u32 *)p += 1;
+    *((u32 *)p)++ = v * 3;
+    ((u16 *)p)++;
+    (u32)p = (u32)p + 2;
+    *p = v;
+    at = p - (u8 *)words;
+    return words[0] + words[2] * 3 + words[3] * 5 + at;
+}
+
+u32 doubled(u32 v) {
+    return v + v + 1;
+}
+
+u32 tripled(u32 v) {
+    return v * 3 - 7;
+}
+
+void run_overlays(u32 v) {
+    u32 (*at)(u32) = (u32 (*)(u32))(OVERLAY | 1);
+
+    cpu_set((void *)((u32)doubled & ~1), (void *)OVERLAY, 0x04000000 | 32 / 4);
+    g_over += at(v);
+    cpu_set((void *)((u32)tripled & ~1), (void *)OVERLAY, 0x04000000 | 32 / 4);
+    g_over ^= at(v + 1) << 7;
+}
+
+void extras(void) {
+    small_results(g_scroll);
+    fill_wide(&g_wide[0], g_seed);
+    fill_wide(&g_wide[1], g_score + g_scroll);
+    g_small[1] += sum_wide(g_wide);
+    g_tally += tally(g_scroll);
+    g_tally += *label_of(g_scroll) << 8;
+    g_cast += recast(g_vblanks);
+    run_overlays(g_scroll);
+}
+#endif /* MATCHED_CASES */
+
 void setup_video(void) {
     u32 zero = 0;
     s32 i;
@@ -324,6 +468,9 @@ int main(void) {
         draw_sprites();
         draw_score();
         g_scroll++;
+#ifdef MATCHED_CASES
+        extras();
+#endif
         g_sum = checksum((const u8 *)g_balls, sizeof(g_balls));
         g_fast_sum = ((u32 (*)(const u8 *, s32))(FAST_CHECKSUM | 1))((const u8 *)g_sprites, sizeof(g_sprites));
         wait_line(40);
