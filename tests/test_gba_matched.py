@@ -468,6 +468,19 @@ def test_the_c_draws_and_remembers_what_the_reference_emulator_does(demo, monkey
 
 
 @needs_tools
+@pytest.mark.parametrize("from_rom", [("make_pair", "make_word", "make_bits", "make_three", "make_mix", "make_bytes"),
+                                      ("small_results", "extras", "one_frame")])
+def test_c_and_the_rom_agree_on_how_a_small_struct_comes_back(demo, from_rom):
+    """Caller and callee on different sides: C that only agrees with itself would pass the whole-game comparison."""
+    net, root, rows, (_, _, ram, picture, _), folder = demo
+    matched_play.build(net, "game", quiet)
+    addresses = [r["vram"] for r in rows if r["name"] in from_rom]
+    _, _, mixed, mixed_picture, _ = play_headless(root, folder / f"mixed-{from_rom[0]}",
+                                                  matched.library(matched.folder(root)), original=addresses)
+    assert differing(ram, mixed) == [] and mixed_picture == picture
+
+
+@needs_tools
 def test_broken_c_shows_and_its_switch_puts_the_rom_back(demo):
     net, root, rows, (_, _, ram, picture, _), folder = demo
     change_c(net, "move_ball", "* 15 / 16", "* 14 / 16")
