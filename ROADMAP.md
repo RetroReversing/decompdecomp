@@ -1117,6 +1117,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Indexed SDK object assembly proof | ✓ MIPS ROM | ✓ MIPS ROM | ✓ MIPS ROM | — | — | ✓ MIPS ROM | — | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
 | Library C that library detection finds set aside (opt-in, Libraries for this game; linked when your SDK has it) | ✓ MIPS ROM, built-in ultralib table; port glue and replaced, and n_audio (no public source) | ✓ MIPS ROM | ✓ MIPS ROM | — | — | ✓ MIPS ROM | ✓ ROM, built-in AGB SDK 3.0 and compiler runtime table; no archive linking (no `.a` import for ARM yet) | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
 | Built-in exact SDK assembly detection before claims | ✓ exact libultra bodies | — pack planned | — pack planned | — | — | — pack planned | ✓ AGB SDK 3.0 bodies and BIOS stubs, hashes only | — pack planned | — pack planned | — | — | — pack planned | ✓ N64 self-contained ELF references and validated makerom entry relocations; other packs planned |
+| Third-party libraries recognised by their own version text, shown in Settings and briefs | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua, GAX, Krawall, LS_Play and GBAModPlay, Sonix, Maxmod; functions of Krawall's mixer and Maxmod | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua, where the project has its original image |
 | Exact C / verified source assembly / verified SDK assembly / other assembly / open counts | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ counts | ✓ counts | — | — | ✓ counts | ✓ counts |
 | Local mapped source preparation | ✓ | ✓ | ✓ | — | — | ✓ | — | body only¹ | body only¹ | — | — | body only¹ | body only¹ |
 | Verified neighbour context hypotheses and separate body/header bundles | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — own build adapter planned | — own build adapter planned | — | — | — own build adapter planned | — own build adapter planned |
@@ -1207,7 +1208,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | The reversing emulator for agents (`watch_in_emulator`: which code writes an address, what a function is called with, on the user's ROM) | ✓ mupenRE (Linux, macOS) | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | ✓ mGBA, and playthrough scripts run in it (Linux, macOS) | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | — no ROM to run |
 | Function trace: which functions run in each scene (Porting, Function trace: a "Runs at" column and scene filter in the function list, a line in each brief, `get_function_trace`) | ✓ mupenRE (Linux, macOS) | — needs a PS1 emulator with breakpoints | — needs a PS2 emulator with breakpoints | — | — | — needs a PSP emulator with breakpoints | ✓ mGBA (Linux, macOS) | — needs a GameCube/Wii emulator with breakpoints | — needs a way to run the program with a break on each function | — | — | — | — no ROM to run |
 | Code the game loads, found by running it (import and Reimport, consoles/n64/loaded_code.py) | ✓ when mupenRE is installed | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | — | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | — no ROM to run |
-| Static recompile (N64Recomp, docs/N64RECOMP.md phase 0; gba-recomp, docs/PORTING.md) | ✓ N64Recomp (Linux, macOS; bounded native-crash isolation, explicit stubs) | — no recompiler pinned | — no recompiler pinned | — | — | — no recompiler pinned | ✓ gba-recomp (macOS, Windows, x86-64 Linux; run on a Mac only), the start compared with the interpreted game; — functions the split missed | — no recompiler pinned | — no recompiler pinned | — | — | — no recompiler pinned | — no ROM to recompile |
+| Static recompile (N64Recomp, docs/N64RECOMP.md phase 0; gba-recomp, docs/PORTING.md) | ✓ N64Recomp (Linux, macOS; bounded native-crash isolation, explicit stubs) | — no recompiler pinned | — no recompiler pinned | — | — | — no recompiler pinned | ✓ gba-recomp (macOS, Windows, x86-64 Linux; run on a Mac only), the start compared with the interpreted game, the functions it reached that the split lacks reviewed and added | — no recompiler pinned | — no recompiler pinned | — | — | — no recompiler pinned | — no ROM to recompile |
 | Play the game from its ROM before the decomp is done (Porting, Play it) | ✓ N64Recomp inside the WebAssembly build, with matched C | — no recompiler | — no recompiler | — no recompiler | — no recompiler | — no recompiler | ✓ gba-recomp's window: the project's matched C with the ROM's code for the rest (played on homemade games, on a Mac only), or the ROM alone; — export | — no recompiler | — no recompiler | — no recompiler | — no recompiler | — no recompiler | — |
 | Behaviour checked against the original (`compare_behaviour`, docs/N64RECOMP.md phase 1) | ✓ (recorded in mupenRE, run through N64Recomp's C and the WebAssembly port's) | — no emulator or recompiler yet | — no emulator or recompiler yet | — | — | — no emulator or recompiler yet | — | — no emulator or recompiler yet | — no emulator or recompiler yet | — | — | — no emulator or recompiler yet | — no ROM to run |
 | Pictures checked against the console (Check pictures, Porting tab: both sides drawn from RAM by the port's renderer) | ✓ (mupenRE writes the console's RAM at each graphics task; the port starts from the console's save and replays its pacing) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — not switched on for mGBA yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
@@ -3256,9 +3257,11 @@ functions as C. What's left:
   the matched build: a run on a real game, Windows and Linux; the accuracy checks and playthrough scripts through its
   windowless player (`matched/headless.py`, which has what they need: RAM, pictures, sound, one function's calls); Make
   calls agree; the ROM's part translated instead of interpreted; C++, static variables whose address isn't known, small structs
-  returned by value and structs with 8-byte fields; soft-float functions kept as the game's own. Not yet for the ROM alone: the functions its run reaches that the split
-  doesn't list, offered as N64Recomp's discoveries are (`recomp.py`, `found`; adding them needs `recompile_review` to
-  read ARM and Thumb); an export; and a run on Windows and Linux.
+  returned by value and structs with 8-byte fields; soft-float functions kept as the game's own. The
+  functions gba-recomp's analysis or run reaches that the split lacks are offered, as N64Recomp's discoveries are
+  (`consoles/gba/discover.py`); not offered yet: ones that never return, ARM ones reached only through a pointer, and
+  ones only reached by a tail call or a computed address. Not yet for the ROM alone: an export; and a run on Windows
+  and Linux.
 - **Size changes.** Check shiftability runs on the export (docs/PORTING.md, "Survives size changes"), and a real game is
   expected to fail it: luvdis writes every literal pool, data table and the start-up code's jump as plain numbers. Next:
   write the pool words that point exactly at a function or a named variable as that name (the build stays identical),
@@ -5449,6 +5452,15 @@ similarity alone is insufficient. Their ordinary assembly classifications still 
   place: where a whole library object lies unbroken around a proven function, or (`__div0`)
   by what every division calls. A recognised function takes the SDK's name even where an
   agent gave it another (`Console.sdk_names_replace`); a name the user chose stays.
+- Done: third-party libraries (`app/third_party.py`) are recognised by the version line they carry, on import
+  and by Check again, on every console: zlib and Lua everywhere, and the GBA's sound engines
+  (`consoles/gba/third_party.py`). That names the library and its version, never its functions. The
+  functions of Krawall's mixer and of Maxmod are told by their bytes, from their published source
+  (`consoles/gba/third_party_signatures.tsv`, `tools/gba_third_party_signatures.py`).
+- Planned for third-party libraries: the lines of those made for the other consoles (each needs one
+  seen in a game or its published source), Krawall's C (its compiler, GCC 3.0.2, isn't among the
+  packs), and the other files on a disc (only the program is read). GAX's source was never published, so its
+  functions can't be told without a copy of the library.
 - Planned for the GBA: other SDK releases, the ARM SDT libraries (`.alf`), functions told
   apart by what they call where their object isn't whole (stop/continue pairs of another
   sound driver), and SDK code no function of the project covers (crt0's `intr_main`).

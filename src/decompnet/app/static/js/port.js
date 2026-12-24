@@ -165,6 +165,8 @@ function renderPortReadiness(report) {
     for (const error of recomp.error_examples || []) facts.append(portRow("  compile error", error));
     if (recomp.stub_examples.length) facts.append(portRow("  set aside", recomp.stub_examples.join(", ")
       + (recomp.stubs > recomp.stub_examples.length ? ", ..." : "")));
+    if (recomp.ram_blocks) facts.append(portRow("  code in RAM", `${recomp.ram_blocks.toLocaleString()} translated `
+      + "blocks were copied to RAM: they have no ROM address, so none is offered for the split"));
     if (recomp.found_examples.length) facts.append(portRow("  not in the split", recomp.found_examples.join(", ")
       + (recomp.found > recomp.found_examples.length ? ", ..." : "")));
   }
@@ -233,7 +235,7 @@ function recompileStep(report) {
       ? tool.about
       : report.mode === "project" ? "This project starts from source files. Recompilation needs an imported ROM."
         : "This console needs a supported static recompiler to check its ROM split.",
-    summary: result?.check ? `${result.stubs.toLocaleString()} set aside · ${recompileCheckText(result.check)}.` : result ? `${result.found} functions found outside the split · ${result.stubs} set aside · ${result.errors} compile error${result.errors === 1 ? "" : "s"}. See the full report for examples.` : "",
+    summary: result?.check ? `${result.found ? `${result.found.toLocaleString()} functions found outside the split · ` : ""}${result.stubs.toLocaleString()} set aside · ${recompileCheckText(result.check)}.` : result ? `${result.found} functions found outside the split · ${result.stubs} set aside · ${result.errors} compile error${result.errors === 1 ? "" : "s"}. See the full report for examples.` : "",
     buttons: report.recomp_available ? ["portRecompile", "portRecompileStop"] : [],
     logs: report.recomp_available ? ["portRecompileLog", "portDiscoveries"] : [],
   };
@@ -841,7 +843,8 @@ function renderRecompileDiscoveries(report) {
     const name = document.createElement("code"); name.textContent = row.name;
     label.append(input, name);
     const range = document.createElement("span"); range.className = "small muted";
-    range.textContent = `${hex(row.vram)} · ROM ${hex(row.rom)} · ${row.size.toLocaleString()} bytes`;
+    range.textContent = `${hex(row.vram)} · ROM ${hex(row.rom)} · ${row.size.toLocaleString()} bytes`
+      + (row.thumb === undefined ? "" : row.thumb ? " · Thumb" : " · ARM");
     const evidence = document.createElement("p"); evidence.className = "small muted";
     evidence.textContent = row.why + (row.blocked ? ` · Can't be added: ${row.blocked}` : "")
       + (row.outside_range ? " · Outside the split's declared code ranges: adding it files these bytes as code." : "");

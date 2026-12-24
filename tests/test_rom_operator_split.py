@@ -14,7 +14,7 @@ def project(tmp_path):
     words = [0x24080001, 0x03E00008, 0, 0x24090002, 0x03E00008, 0]
     image = struct.pack('<6I', *words)
     (tmp_path / 'game.bin').write_bytes(image)
-    config = {'kind': 'rom', 'platform': 'ps', 'big_endian': False, 'rom': {'file': 'game.bin', 'sha1': 'toy'},
+    config = {'kind': 'rom', 'platform': 'ps', 'big_endian': False, 'compiler': {'toolchain': 'none', 'flags': []}, 'rom': {'file': 'game.bin', 'sha1': 'toy'},
               'segments': [{'name': 'main', 'rom_start': 0, 'rom_end': len(image), 'vram': 0x80010000}]}
     texts = ['addiu $t0, $zero, 1', 'jr $ra', 'nop', 'addiu $t1, $zero, 2', 'jr $ra', 'nop']
     asm = 'glabel combined\n' + '\n'.join(
@@ -55,3 +55,41 @@ def test_operator_split_refuses_matched_function(tmp_path):
         db.execute("UPDATE functions SET status='matched'")
     with pytest.raises(NetworkError, match='matched'):
         net.split_rom_by_you('toy', 'combined', '0x8001000C', 'second')
+
+
+def test_split_tail_does_not_take_the_heads_private_unit(tmp_path):
+    """A private unit is one function's header (source_scope.py); the two halves still join back."""
+    net, image = project(tmp_path)
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET unit='local_source_1'")
+    net.split_rom_by_you('toy', 'combined', '0x8001000C', 'second')
+    assert net._function('combined', 'toy')['unit'] == 'local_source_1'
+    assert net._function('second', 'toy')['unit'] == 'main'
+    net.join_rom_functions('toy', ['combined', 'second'], 'one function after all')
+    assert net._function('combined', 'toy')['target'] == image
+
+
+def test_a_saved_layout_undoes_a_split_of_a_function_with_a_private_unit(tmp_path):
+    from decompnet.app.saves import _join_saved_layout
+    net, image = project(tmp_path)
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET unit='local_source_1'")
+    net.split_rom_by_you('toy', 'combined', '0x8001000C', 'second')
+    _join_saved_layout(net, net._project('toy'), [{'name': 'combined', 'vram': 0x80010000, 'size': len(image)}])
+    row, = net.store.all('SELECT * FROM functions')
+    assert (row['target'], row['unit']) == (image, 'local_source_1')
+
+
+@pytest.mark.parametrize('neighbour, unit', [('main', 'main'), ('second.c', 'second.c'), ('local_source_2', 'main')])
+def test_an_added_function_takes_its_unit_from_where_it_is(tmp_path, neighbour, unit):
+    """Any open function can anchor an address the split missed: its own unit says nothing about that code."""
+    net, _ = project(tmp_path)
+    net.split_rom_by_you('toy', 'combined', '0x8001000C', 'second')
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET unit='local_source_1' WHERE name='combined'")
+        db.execute("UPDATE functions SET unit=?,size=8,target=substr(target,1,8) WHERE name='second'", (neighbour,))
+    proj, anchor = net._project('toy'), net._function('combined', 'toy')
+    from decompnet.rom.split import function_from_bytes
+    new = function_from_bytes('third', bytes(4), 20, 0x80010014, 'main', False)
+    net._add_function(proj, anchor, new, net.symbols(1), None, 'third')
+    assert net._function('third', 'toy')['unit'] == unit

@@ -15,7 +15,9 @@ checksum; its built ROM isn't committed).
 - libgcc.py: agbcc's division routines, told by their bytes, so a candidate's `/` and `%` link to the game's copies.
 - sdk_library.py: Nintendo's SDK functions and the compiler's runtime, told by their bytes with no SDK on the user's
   computer (sdk_signatures.tsv: hashes and names, made by tools/gba_sdk_signatures.py), or by their place in a whole
-  library object; named and set aside on import and by Check again (app/sdk_assembly.py).
+  library object; named and set aside on import and by Check again (app/sdk_assembly.py). The published third-party
+  libraries' own assembly is told the same way (third_party_signatures.tsv, tools/gba_third_party_signatures.py).
+- third_party.py: how the third-party libraries GBA games license name themselves in the cartridge.
 - jump_tables.py: a switch's arms, which luvdis writes as `.byte` rows, disassembled for drafts and briefs.
 - export.py, export_build.py: luvdis assembly for the functions still in assembly, the matched C built with agbcc, and
   a tree whose build rebuilds the cartridge byte for byte. Its objdiff.json (one unit per function, the target object
@@ -25,6 +27,7 @@ checksum; its built ROM isn't committed).
   headless with memory dumps, pictures, breakpoints and write watches, independent of gba-recomp.
 - shiftability.py: the `Console.shiftability` part: a shifted build of the export beside the original in the emulator.
 - recomp.py: gba-recomp, its `Console.recompiler` part: the game's own instructions as C, compiled and played.
+- discover.py: the functions gba-recomp reached that the split doesn't list, offered only with proof of an entry.
 - matched/: the `Console.matched_build` part: the project's matched C compiled for this computer and played inside
   gba-recomp's machine, which runs the ROM's own code for everything else; and a player with no window for checks.
 - The ARM/Thumb judge is arch/arm.py's (`ArmTarget`, `link`): each candidate is linked at its ROM address and compared
@@ -49,7 +52,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import emulator, matched, recomp, sdk_library, shiftability
+from . import emulator, matched, recomp, sdk_library, shiftability, third_party
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -178,6 +181,8 @@ class GameBoyAdvance(Console):
     def sdk_assembly_identity(self, code: bytes, big_endian: bool = False) -> dict | None:
         return None if big_endian else sdk_library.identify(code)
 
+    third_party_markers = third_party.MARKERS
+
     sdk_names_replace = True
     sdk_former_names = frozenset(("_call_via_r10", "_call_via_r11", "_call_via_r12"))  # libgcc's are _call_via_sl, fp, ip
 
@@ -246,6 +251,23 @@ class GameBoyAdvance(Console):
         from .split import function_at
 
         return function_at(rom, addr, limit, name)
+
+    def discovery_alignment(self, entry: dict) -> int:
+        return 2 if entry.get("thumb") else 4
+
+    def discovered_function(self, image: bytes, offset: int, size: int, vram: int, name: str, segment: str,
+                            entry: dict):
+        from .split import discovered_function
+
+        return discovered_function(image, offset, size, name, segment, bool(entry["thumb"]))
+
+    def discovered_listing(self, image: bytes, offset: int, size: int, vram: int, name: str, segment: str,
+                           entry: dict) -> list[str]:
+        from ...arch import arm_flow
+
+        facts = arm_flow.boundary_facts(image[offset:offset + size], vram, False, bool(entry["thumb"]))
+        return [f"{'Thumb' if entry['thumb'] else 'ARM'} code"] + [
+            f"{line['address']:08X}  {line['instruction']}" for line in facts["lines"]]
 
     def join_saved_functions(self, rows: list[dict], start: int, end: int, read):
         from .split import join_saved_functions

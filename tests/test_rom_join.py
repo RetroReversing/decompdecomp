@@ -77,3 +77,58 @@ def test_join_pairs_hi_lo_split_across_the_pieces(tmp_path):
     net.join_rom_functions('toy', ['head', 'tail'], 'one function')
     relocs = json.loads(net._function('head', 'toy')['relocs'])
     assert [4, 5, 0x80117824] in relocs and [8, 6, 0x80117824] in relocs
+
+
+def _units(net, **units):
+    with net.store.tx() as db:
+        for name, unit in units.items():
+            db.execute("UPDATE functions SET status='open',unit=? WHERE name=?", (unit, name))
+
+
+@pytest.mark.parametrize('head, tail, joined', [
+    ('local_source_99', 'main', 'main'),          # a GBA mixer added against its caller, which has a private header
+    ('main', 'exact_match_7_3', 'main'),
+    ('local_source_1', 'exact_header_ab', 'main'),  # no shared unit left: the segment's
+    ('local_source_1', 'file.c', 'file.c'),
+])
+def test_join_reconciles_private_units(tmp_path, head, tail, joined):
+    net = project(tmp_path)
+    _units(net, head=head, tail=tail)
+    net.join_rom_functions('toy', ['head', 'tail'], 'one function')
+    row = net._function('head', 'toy')
+    assert (row['unit'], row['size'], row['status']) == (joined, 16, 'open')
+
+
+def test_join_still_refuses_two_source_files(tmp_path):
+    net = project(tmp_path)
+    _units(net, head='a.c', tail='b.c')
+    with pytest.raises(NetworkError, match='same source unit'):
+        net.join_rom_functions('toy', ['head', 'tail'], 'test')
+    assert len(net.store.all('SELECT * FROM functions')) == 2
+
+
+def test_join_across_units_refuses_a_matched_piece(tmp_path):
+    net = project(tmp_path)
+    _units(net, head='local_source_99', tail='main')
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET status='matched',matched_source='int tail;' WHERE name='tail'")
+    with pytest.raises(NetworkError, match='matched function'):
+        net.join_rom_functions('toy', ['head', 'tail'], 'test')
+    assert net._function('tail', 'toy')['matched_source'] == 'int tail;'
+
+
+def test_join_keeps_saved_c_and_private_headers(tmp_path):
+    net = project(tmp_path)
+    _units(net, head='local_source_99', tail='main')
+    with net.store.tx() as db:
+        db.execute("INSERT INTO context_versions(project_id,version,header,unit) VALUES(1,1,'int kept;','local_source_99')")
+        db.execute("UPDATE functions SET best_source='int restored;',best_score=5 WHERE name='head'")
+        db.execute("UPDATE functions SET best_source='int tried;',best_score=9 WHERE name='tail'")
+        db.execute("INSERT INTO attempts(function_id,score,compiled,context_version,source) "
+                   "SELECT id,9,1,1,'int tried;' FROM functions WHERE name='tail'")
+    net.join_rom_functions('toy', ['head', 'tail'], 'one function')
+    head = net._function('head', 'toy')
+    assert [r['source'] for r in net.store.all('SELECT * FROM attempts WHERE function_id=?', head['id'])] == ['int tried;']
+    notes = [r['text'] for r in net.store.all('SELECT * FROM notes WHERE function_id=?', head['id'])]
+    assert notes == ['[head before join: saved C]\nint restored;']
+    assert net._context(1, 'local_source_99')['header'] == 'int kept;'

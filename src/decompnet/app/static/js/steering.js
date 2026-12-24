@@ -1381,6 +1381,7 @@ async function renderSdkSelection() {
   $("sdkDetected").textContent = detected.length
     ? `${detected.length} SDK signature collections share function patterns with this game.`
     : "No library signatures detected yet. Add folders in global Settings or build the imported project's target objects first.";
+  $("thirdPartyDetected").textContent = `Third-party libraries: ${data.third_party}`;
   $("sdkChoices").innerHTML = data.libraries.map(r => `<label class="check"><input type="checkbox" data-sdk-corpus="${esc(r.corpus)}" ${r.enabled ? "checked" : ""}><span>${esc(r.corpus.split(" / sha256:")[0])} · ${r.detected} fingerprints</span></label>`).join("");
   const toggle = () => { $("sdkChoices").hidden = $("sdkMode").value === "auto"; };
   $("sdkMode").onchange = toggle; toggle();

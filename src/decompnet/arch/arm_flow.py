@@ -163,6 +163,9 @@ def _follow(flow: Flow, start: int) -> None:
             # an interworking return: `pop {r0}; bx r0`
             if ins.mnemonic == "bx" and before and before.mnemonic == "pop" and before.operands == f"{{{ins.operands}}}":
                 ins.returns = True
+            # `mov lr, pc; bx rN` is this processor's call through a register: it comes back
+            if ins.mnemonic == "bx" and before and before.mnemonic == "mov" and before.operands == "lr, pc":
+                ins.call, ins.returns, ins.ends = True, False, False
             if ins.literal is not None and at < ins.literal <= flow.end - 4:
                 flow.pool.add(ins.literal)
             if ins.target is not None and not ins.call:

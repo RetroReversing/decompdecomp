@@ -14,7 +14,7 @@ the ROM: kept out of git).
   has replacements for its calls.
 
 It translates the ROM, not the project's C: a matched function plays the same either way, and changed C isn't in it.
-gba-recomp finds no functions the split missed (N64Recomp's `found`), so `found` is always empty here (ROADMAP.md).
+The functions it reached that the split doesn't list (`found`, as N64Recomp's) are worked out in discover.py.
 """
 from __future__ import annotations
 
@@ -31,13 +31,15 @@ import time
 from pathlib import Path
 
 from ... import limits
+from . import discover
 
 NAME = "gba-recomp"
 TOOL = "gba-recomp"
 ETA = "a few minutes"
 ABOUT = ("Run gba-recomp to translate the ROM's instructions to C, starting from every function in the split, and compile "
          "it for this computer. It then plays the start of the game translated and interpreted, and compares the picture. "
-         "Functions with no code at their address are listed: check their boundaries.")
+         "Functions with no code at their address are listed: check their boundaries. Functions it reaches that the "
+         "split doesn't list can be reviewed and added.")
 # what the Porting tab's picker shows (port/readiness.py, build_modes); Play asks for it by this id
 RUNTIME = "gba-recomp"
 MODE = "recompiled"
@@ -202,7 +204,8 @@ def recompile(program: Path, rom_path: Path, segments: list[dict], functions: li
     log("comparing the translated game with the interpreted one")
     checked = check(program, rom_path, out, log, stop)
     summary = {"at": time.time(), "cache_rev": CACHE_REV, "image_sha1": hashlib.sha1(rom).hexdigest(),
-               "functions": len(usable), "found": [], "succeeded": len(usable) - len(refused), "refused": refused,
+               "functions": len(usable), "found": discover.discover(rom, functions, keys),
+               "ram_blocks": discover.ram_blocks(keys), "succeeded": len(usable) - len(refused), "refused": refused,
                "runtime": [], "errors": [], "error_count": 0, "blocks": len(keys), "check": checked,
                "files": len(list((out / "out").glob("rom.*.c"))), "folder": str(out)}
     pending = out / "recomp.json.pending"
@@ -210,6 +213,8 @@ def recompile(program: Path, rom_path: Path, segments: list[dict], functions: li
     pending.replace(out / "recomp.json")
     log(f"gba-recomp: {summary['succeeded']:,} of {len(usable):,} functions translated, {len(keys):,} blocks in all; "
         + describe_check(checked))
+    if summary["found"]:
+        log(f"gba-recomp reached {len(summary['found']):,} functions the split doesn't list")
     return summary
 
 

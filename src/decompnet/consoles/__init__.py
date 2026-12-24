@@ -556,6 +556,26 @@ class Console:
 
         return split.join_saved_functions([self.function_from_row(row) for row in rows], start, end, read)
 
+    def discovery_alignment(self, entry: dict) -> int:
+        """What the start and size of a function the static recompiler found (`recompiler`'s `found`) must be a
+        multiple of."""
+        return 4
+
+    def discovered_function(self, image: bytes, offset: int, size: int, vram: int, name: str, segment: str,
+                            entry: dict):
+        """ROM mode: a function the static recompiler found, from the image's bytes, as the splitter's object.
+        `entry`: its report's row (GBA: whether it's Thumb)."""
+        from ..rom import split
+
+        return split.function_from_bytes(name, image[offset:offset + size], offset, vram, segment,
+                                         bool(self.big_endian))
+
+    def discovered_listing(self, image: bytes, offset: int, size: int, vram: int, name: str, segment: str,
+                           entry: dict) -> list[str]:
+        """The lines the user reviews before adding a function the static recompiler found."""
+        fn = self.discovered_function(image, offset, size, vram, name, segment, entry)
+        return [f"{line.vram:08X}  {line.mnemonic} {line.operands}".rstrip() for line in fn.lines]
+
     def listing(self, row: dict) -> str:
         """ROM mode: a stored function's assembly written again from its bytes, in the form `function_asm` stores:
         for one whose own listing is gone or describes other bytes (app/listings.py). Splat's consoles are MIPS; the
@@ -714,6 +734,9 @@ class Console:
         """{function id: identity, as sdk_assembly_identity's} of the SDK functions of a ROM project that only their
         place proves, not their own bytes: the short and look-alike ones of a library object that is there whole."""
         return {}
+
+    # the lines by which third-party libraries made for this console name themselves in a game (app/third_party.py)
+    third_party_markers: tuple = ()
 
     def scan_sdk(self, net, proj, job=None) -> None:
         """Optional binary SDK evidence, refreshed by the shared background naming task.

@@ -112,6 +112,7 @@ function renderProjectFacts(ov) {
     ov.libultra ? ["Libultra (header)", ov.libultra.header_version || "Unknown"] : null,
     ov.libultra ? ["Libultra detection", ov.libultra.summary || ov.libultra.note] : null,
     ov.libultra ? ["Libultra signatures", ov.libultra.signature_candidates.slice(0, 3).map(r => `${r.corpus.split(" / ").slice(0, 2).join(" / ")}: ${r.fingerprints} exact fingerprints (${r.version_specific_fingerprints} specific to this version among local archives)`).join("; ") || "No matching local archive signatures indexed"] : null,
+    ["Third-party libraries", ov.third_party],
     fork && ov.repo_url ? ["Repository", ov.repo_url.replace(/^https?:\/\//, "")] : null,
     ["Functions", `${ov.functions.toLocaleString()} (${bytes(ov.bytes || 0)} of code)`],
     ...sizeFacts, ["Folder", ov.folder]].filter(Boolean);
