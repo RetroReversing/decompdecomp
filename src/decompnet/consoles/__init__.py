@@ -156,6 +156,9 @@ class Console:
     # (app/behaviour.py), "call_hints", "pictures", "state", "sound" and "shiftability". Watching, the function
     # trace and playthroughs need only `emulator`
     emulator_checks: frozenset[str] = frozenset()
+    # for a console with "behaviour" above: how one recorded call is run on the original's code and on the project's C
+    # and compared (app/behaviour.py), a module like consoles/n64/behaviour (prepare, check, heading, result, UNIT, ...)
+    behaviour: object = None
     # Check shiftability (app/shiftability_check.py), for a console with "shiftability" above: how a shifted image is run and compared with the original, a module
     # like consoles/n64/shiftability (its export's build.py has `shift` for the module's SECTIONS)
     shiftability: object = None

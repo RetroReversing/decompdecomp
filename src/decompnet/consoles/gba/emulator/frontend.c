@@ -12,12 +12,18 @@
    EMU_BREAK_FILE  a file of "addr,addr,..." (hex): execution reaching these
    EMU_FIRST    each break is reported once, then off; EMU_SCENES "vi,vi": on again at these frames
    EMU_MAX      hits reported at most; EMU_FROM: report from this frame on
+   EMU_RECORD   "folder:n": at the first n hits of each execution breakpoint (from EMU_FROM), the state the call
+                starts from: folder/ADDRESS_N.state ("pc r0 ... r14 cpsr frame", hex, then the ROM's path) and
+                ADDRESS_N.mem (as a dump). The run stops when every breakpoint has its n.
+   EMU_RECORD_PENDING  wait before recording while this many .mem files are in the folder (the caller takes and
+                deletes them as it goes)
    EMU_PATCH    "addr:word,...": words held in memory (ROM once, RAM again at every frame)
    EMU_WRITES   "vi:addr:size:value,...": written once, at that frame
    EMU_SAVE     the save file (created when missing); without it the save is in memory and lost
 
    Output: "watch|break vi pc lr r0 r1 r2 r3 r0 thumb via addr value w0 w1 w2 w3" (hex but vi; via 0 CPU, 1 DMA,
-   2 a BIOS routine, whose pc is the SWI that called it), "dumped vi path", "pictured vi path", "stopped vi",
+   2 a BIOS routine, whose pc is the SWI that called it), "dumped vi path", "pictured vi path",
+   "recorded vi n path" (the two files at path.state and path.mem), "stopped vi",
    "frame vi" (every 60th, so a run cut short says how far it got), "error text". */
 #include <mgba/core/core.h>
 #include <mgba/core/interface.h>
@@ -27,6 +33,7 @@
 #include <mgba/internal/gba/memory.h>
 #include <mgba-util/vfs.h>
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -76,10 +83,22 @@ static int map_of(uint32_t a, uint32_t *halfword) {
     return -1;
 }
 
+/* for EMU_RECORD: how many calls of each breakpoint are still to record (sorted by address) */
+static struct Wanted { uint32_t address; unsigned long taken; } *wanted;
+static size_t n_wanted, cap_wanted, recording_left;
+static unsigned long record_most;
+static const char *rom_path;
+
 static void add_break(uint32_t address) {
     uint32_t h;
     int m = map_of(canonical(address & ~1u), &h);
     if (m < 0) return;
+    if (n_wanted == cap_wanted) {
+        cap_wanted = cap_wanted ? 2 * cap_wanted : 256;
+        wanted = realloc(wanted, cap_wanted * sizeof *wanted);
+    }
+    wanted[n_wanted].address = canonical(address & ~1u);
+    wanted[n_wanted++].taken = 0;
     if (!bits_set[m]) {
         bits_set[m] = calloc(map_size[m] >> 4, 1);
         bits_on[m] = calloc(map_size[m] >> 4, 1);
@@ -175,9 +194,9 @@ static void put_words(FILE *out, uint32_t base, uint32_t size) {
 }
 
 /* EWRAM, IWRAM, I/O registers, palette, VRAM, OAM, in that order (the package's REGIONS). */
-static void dump(const char *path) {
+static int dump_to(const char *path) {
     FILE *out = fopen(path, "wb");
-    if (!out) { printf("error could not write %s\n", path); return; }
+    if (!out) { printf("error could not write %s\n", path); return 0; }
     fwrite(gba->memory.wram, 1, 0x40000, out);
     fwrite(gba->memory.iwram, 1, 0x8000, out);
     put_words(out, 0x04000000, 0x400);
@@ -185,7 +204,11 @@ static void dump(const char *path) {
     fwrite(gba->video.vram, 1, 0x18000, out);
     fwrite(gba->video.oam.raw, 1, 0x400, out);
     fclose(out);
-    printf("dumped %u %s\n", frames, path);
+    return 1;
+}
+
+static void dump(const char *path) {
+    if (dump_to(path)) printf("dumped %u %s\n", frames, path);
 }
 
 static void picture(const char *path) {
@@ -201,6 +224,52 @@ static void picture(const char *path) {
     }
     fclose(out);
     printf("pictured %u %s\n", frames, path);
+}
+
+static int by_address(const void *a, const void *b) {
+    uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+/* EMU_RECORD: the state a call starts from, for running the same call elsewhere (app/behaviour.py). Returns 1 when
+   this breakpoint has all its calls. */
+static int record(uint32_t pc) {
+    uint32_t key = canonical(pc);
+    struct Wanted *w = bsearch(&key, wanted, n_wanted, sizeof *wanted, by_address);
+    if (!w || w->taken >= record_most) return 1;
+    const char *spec = getenv("EMU_RECORD"), *colon = strrchr(spec, ':');
+    char dir[3072], path[4096];
+    snprintf(dir, sizeof dir, "%.*s", colon ? (int)(colon - spec) : (int)strlen(spec), spec);
+    long pending = getenv("EMU_RECORD_PENDING") ? atol(getenv("EMU_RECORD_PENDING")) : 0;
+    while (pending > 0) { /* the emulation waits for the caller to take what it recorded */
+        long waiting = 0;
+        DIR *d = opendir(dir);
+        struct dirent *e;
+        while (d && (e = readdir(d)))
+            if (strstr(e->d_name, ".mem")) waiting++;
+        if (d) closedir(d);
+        if (waiting < pending) break;
+        usleep(20000);
+    }
+    snprintf(path, sizeof path, "%s/%08X_%lu.state", dir, pc, w->taken);
+    FILE *f = fopen(path, "w");
+    if (!f) { printf("error could not write %s\n", path); return 0; }
+    fprintf(f, "%X", pc);
+    for (int i = 0; i < 15; i++) fprintf(f, " %X", (uint32_t)cpu->gprs[i]);
+    fprintf(f, " %X %u\n%s\n", (uint32_t)cpu->cpsr.packed, frames, rom_path);
+    fclose(f);
+    snprintf(path, sizeof path, "%s/%08X_%lu.mem", dir, pc, w->taken);
+    dump_to(path);
+    snprintf(path, sizeof path, "%s/%08X_%lu", dir, pc, w->taken);
+    printf("recorded %u %lu %s\n", frames, w->taken, path);
+    fflush(stdout);
+    if (++w->taken < record_most) return 0;
+    if (--recording_left == 0) {
+        printf("stopped %u\n", frames);
+        fflush(stdout);
+        _exit(0);
+    }
+    return 1;
 }
 
 /* "vi:path\nvi:path": call for the paths of this frame */
@@ -399,6 +468,16 @@ int main(int argc, char **argv) {
         }
         if (list) fclose(list);
     }
+    rom_path = argv[1];
+    value = getenv("EMU_RECORD");
+    if (value && strrchr(value, ':')) {
+        record_most = strtoul(strrchr(value, ':') + 1, NULL, 10);
+        qsort(wanted, n_wanted, sizeof *wanted, by_address);
+        size_t kept = 0; /* an address named twice is one */
+        for (size_t i = 0; i < n_wanted; i++)
+            if (!kept || wanted[kept - 1].address != wanted[i].address) wanted[kept++] = wanted[i];
+        n_wanted = recording_left = kept;
+    }
     apply_patches(1);
     begin();
 
@@ -415,6 +494,7 @@ int main(int argc, char **argv) {
         if (m >= 0 && bits_on[m] && (bits_on[m][h >> 3] & (1 << (h & 7)))) {
             if (first_only) bits_on[m][h >> 3] &= ~(1 << (h & 7));
             report("break", pc, thumb, 0, pc, 0);
+            if (record_most && frames >= report_from && record(pc)) bits_on[m][h >> 3] &= ~(1 << (h & 7));
         }
         ARMRun(cpu);
     }

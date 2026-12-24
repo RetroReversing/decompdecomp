@@ -1,0 +1,196 @@
+Four default-off options for agbcc's ARM compiler (gcc_arm, 2.9-arm-000512), for games whose ARM code was built
+by a later, unpublished build of the same line: -mleaf-no-lr-save, -minterwork-return-lr, -mno-cond-return and
+-mstrict-cross-jump. Off, the compiler is agbcc_arm.
+
+From Almamu's GBA decompilation (GPL-3.0), commit 2734292, tools/agbcc_patches/. Apply with `patch -p1` from an
+agbcc checkout's root (paths rewritten to g++_arm/ for the C++ compiler of the `cp` branch).
+
+--- a/gcc_arm/config/arm/arm.h
++++ b/gcc_arm/config/arm/arm.h
+@@ -339,6 +339,26 @@
+ /* Nonzero if all call instructions should be indirect.  */
+ #define ARM_FLAG_LONG_CALLS	(0x10000)
+ 
++/* LOCAL (agbcc_arm_patched): Nonzero if a function that never uses or
++   clobbers lr should save and restore only its call-saved registers,
++   without forcing lr into the push, and return with `bx lr'.  */
++#define ARM_FLAG_LEAF_NO_LR_SAVE	(0x20000)
++
++/* LOCAL (agbcc_arm_patched): Nonzero if an interworking return insn
++   (no frame pointer) should pop the saved return address into lr and
++   return with `bx lr', instead of popping it into ip and `bx ip'.  */
++#define ARM_FLAG_INTERWORK_RETURN_LR	(0x40000)
++
++/* LOCAL (agbcc_arm_patched): Nonzero if no conditional return insns
++   should be made (use_return_insn (TRUE) is always false): a
++   conditional jump to the epilogue stays a branch.  */
++#define ARM_FLAG_NO_COND_RETURN	(0x80000)
++
++/* LOCAL (agbcc_arm_patched): Nonzero if cross-jumping (jump.c's
++   find_cross_jump) should need its full minimum of matching insns when
++   the run starts after a label, instead of one fewer.  */
++#define ARM_FLAG_STRICT_CROSS_JUMP	(0x100000)
++
+ #define TARGET_APCS			(target_flags & ARM_FLAG_APCS_FRAME)
+ #define TARGET_POKE_FUNCTION_NAME	(target_flags & ARM_FLAG_POKE)
+ #define TARGET_FPE			(target_flags & ARM_FLAG_FPE)
+@@ -359,6 +379,10 @@
+ /* END CYGNUS LOCAL */
+ #define TARGET_ABORT_NORETURN           (target_flags & ARM_FLAG_ABORT_NORETURN)
+ #define TARGET_LONG_CALLS		(target_flags & ARM_FLAG_LONG_CALLS)
++#define TARGET_LEAF_NO_LR_SAVE		(target_flags & ARM_FLAG_LEAF_NO_LR_SAVE)
++#define TARGET_INTERWORK_RETURN_LR	(target_flags & ARM_FLAG_INTERWORK_RETURN_LR)
++#define TARGET_NO_COND_RETURN		(target_flags & ARM_FLAG_NO_COND_RETURN)
++#define TARGET_STRICT_CROSS_JUMP	(target_flags & ARM_FLAG_STRICT_CROSS_JUMP)
+ 
+ /* SUBTARGET_SWITCHES is used to add flags on a per-config basis.
+    Bit 31 is reserved.  See riscix.h.  */
+@@ -420,6 +444,20 @@
+   {"long-calls",		ARM_FLAG_LONG_CALLS,	\
+    "Generate all call instructions as indirect calls"},	\
+   {"no-long-calls",	       -ARM_FLAG_LONG_CALLS, ""}, \
++  /* LOCAL (agbcc_arm_patched) */			\
++  {"leaf-no-lr-save",		ARM_FLAG_LEAF_NO_LR_SAVE, \
++   "Do not save lr with other registers when lr is never used"}, \
++  {"no-leaf-no-lr-save",       -ARM_FLAG_LEAF_NO_LR_SAVE, ""}, \
++  {"interwork-return-lr",	ARM_FLAG_INTERWORK_RETURN_LR, \
++   "Interworking return insns pop into lr and use bx lr"}, \
++  {"no-interwork-return-lr",   -ARM_FLAG_INTERWORK_RETURN_LR, ""}, \
++  {"no-cond-return",		ARM_FLAG_NO_COND_RETURN, \
++   "Do not generate conditional return insns"}, \
++  {"cond-return",	       -ARM_FLAG_NO_COND_RETURN, ""}, \
++  {"strict-cross-jump",	ARM_FLAG_STRICT_CROSS_JUMP, \
++   "Cross-jump after a label only with the full minimum of insns"}, \
++  {"no-strict-cross-jump",     -ARM_FLAG_STRICT_CROSS_JUMP, ""}, \
++  /* END LOCAL */					\
+   SUBTARGET_SWITCHES					\
+   {"",				TARGET_DEFAULT }	\
+ }
+@@ -1265,8 +1303,11 @@
+ 	{								\
+ 	   if (! frame_pointer_needed)					\
+ 	     offset -= 16;						\
++	   /* LOCAL (agbcc_arm_patched): no lr slot under		\
++	      -mleaf-no-lr-save, see arm_lr_save_skipped.  */		\
+ 	   if (! volatile_func						\
+-	       && (regs_ever_live[14] || saved_hard_reg)) 		\
++	       && (regs_ever_live[14]					\
++		   || (saved_hard_reg && ! arm_lr_save_skipped ())))	\
+ 	     offset += 4;						\
+ 	   offset += current_function_outgoing_args_size;		\
+ 	   (OFFSET) = (get_frame_size () + 3 & ~3) + offset;		\
+@@ -2196,6 +2237,7 @@
+ void output_ascii_pseudo_op (/* FILE *, unsigned char *, int */);
+ char *output_return_instruction (/* struct rtx_def *, int, int */);
+ int arm_volatile_func (/* void */);
++int arm_lr_save_skipped (/* void */); /* LOCAL (agbcc_arm_patched) */
+ void output_func_prologue (/* FILE *, int */);
+ void output_func_epilogue (/* FILE *, int */);
+ void arm_expand_prologue (/* void */);
+--- a/gcc_arm/config/arm/arm.c
++++ b/gcc_arm/config/arm/arm.c
+@@ -607,8 +607,18 @@
+      if they aren't taken and registers have been stacked.  */
+   if (iscond && arm_is_strong && frame_pointer_needed)
+     return 0;
++  /* LOCAL (agbcc_arm_patched): -mno-cond-return makes no conditional
++     returns; jump.c then keeps the conditional branch to the epilogue,
++     as the (unreleased) later ARM gcc does.  */
++  if (iscond && TARGET_NO_COND_RETURN)
++    return 0;
++  /* LOCAL (agbcc_arm_patched): a return insn pops the saved return
++     address straight into pc (or ip), so it needs lr's slot.  Without it
++     (-mleaf-no-lr-save) leave saved registers to the text epilogue, as
++     interworking already does.  */
+   if ((iscond && arm_is_strong)
+-      || TARGET_THUMB_INTERWORK)
++      || TARGET_THUMB_INTERWORK
++      || arm_lr_save_skipped ())
+     for (regno = 0; regno < 16; regno++)
+       if (regs_ever_live[regno] && ! call_used_regs[regno])
+ 	return 0;
+@@ -5211,8 +5221,11 @@
+       else
+ 	{
+ 	  strcat (instr, "%|");
++	  /* LOCAL (agbcc_arm_patched): -minterwork-return-lr pops the
++	     return address back into lr and returns with `bx lr', as
++	     the (unreleased) later ARM gcc does, instead of into ip.  */
+ 	  if (TARGET_THUMB_INTERWORK && really_return)
+-	    strcat (instr, reg_names[12]);
++	    strcat (instr, reg_names[TARGET_INTERWORK_RETURN_LR ? 14 : 12]);
+ 	  else
+ 	    strcat (instr, really_return ? reg_names[15] : reg_names[14]);
+ 	}
+@@ -5224,7 +5237,8 @@
+ 	  strcpy (instr, "bx%?");
+ 	  strcat (instr, reverse ? "%D0" : "%d0");
+ 	  strcat (instr, "\t%|");
+-	  strcat (instr, frame_pointer_needed ? "lr" : "ip");
++	  strcat (instr, (frame_pointer_needed || TARGET_INTERWORK_RETURN_LR)
++			 ? "lr" : "ip");
+ 
+ 	  output_asm_insn (instr, & operand);
+ 	}
+@@ -5260,6 +5274,22 @@
+   return (optimize > 0 && TREE_THIS_VOLATILE (current_function_decl));
+ }
+ 
++/* LOCAL (agbcc_arm_patched): Return nonzero if -mleaf-no-lr-save drops
++   lr from the current function's register save.  Stock 2.9-arm-000512
++   pushes lr along with any other saved register ("If we have to push
++   any regs, then we must push lr as well"), because its returns pop the
++   return address into pc or ip.  When lr is never used or clobbered
++   (no calls, not allocated) and there is no frame, lr still holds the
++   return address at the end, so the push can leave it out and the
++   epilogue can return with `bx lr' (or `mov pc, lr').  */
++int
++arm_lr_save_skipped ()
++{
++  return (TARGET_LEAF_NO_LR_SAVE
++	  && ! frame_pointer_needed
++	  && ! regs_ever_live[14]);
++}
++
+ /* CYGNUS LOCAL unknown */
+ /* Return the size of the prologue.  It's not too bad if we slightly 
+    over-estimate.  */
+@@ -5590,7 +5620,9 @@
+ 	  if (live_regs_mask || regs_ever_live[14])
+ 	    {
+ 	      /* Restore the integer regs, and the return address into lr */
+-	      if (! lr_save_eliminated)
++	      /* LOCAL (agbcc_arm_patched): not when the prologue left lr
++		 out (-mleaf-no-lr-save); lr still holds it.  */
++	      if (! lr_save_eliminated && ! arm_lr_save_skipped ())
+ 		live_regs_mask |= 0x4000;
+ 
+ 	      if (live_regs_mask != 0)
+@@ -5758,7 +5790,10 @@
+     {
+       /* If we have to push any regs, then we must push lr as well, or
+ 	 we won't get a proper return.  */
+-      live_regs_mask |= 0x4000;
++      /* LOCAL (agbcc_arm_patched): unless -mleaf-no-lr-save applies
++	 (see arm_lr_save_skipped).  */
++      if (! arm_lr_save_skipped ())
++	live_regs_mask |= 0x4000;
+       emit_multi_reg_push (live_regs_mask);
+     }
+       
+--- a/gcc_arm/jump.c
++++ b/gcc_arm/jump.c
+@@ -2856,7 +2856,12 @@
+ 	 so this cross-jumping won't cost extra.  So reduce the minimum.  */
+       if (GET_CODE (i1) == CODE_LABEL)
+ 	{
+-	  --minimum;
++#ifdef TARGET_STRICT_CROSS_JUMP
++	  /* LOCAL (agbcc_arm_patched): not under -mstrict-cross-jump, as
++	     in the (unreleased) later ARM gcc.  */
++	  if (! TARGET_STRICT_CROSS_JUMP)
++#endif
++	    --minimum;
+ 	  break;
+ 	}
+ 

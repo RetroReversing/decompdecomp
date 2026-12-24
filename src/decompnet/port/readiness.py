@@ -355,7 +355,7 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "link": _link(net, proj) if rom_mode else None,
         "assets": _assets(net, slug) if rom_mode else None,
         "calls": _calls(net, slug) if rom_mode else None,
-        "calls_fixable": rom_mode and console.matched_build is None,  # (Make calls agree reads the save's own build)
+        "calls_fixable": rom_mode,  # (Make calls agree reads the list of the build that plays the C: port/call_fixes.py)
         "matched_build": matched_build(net, proj) if rom_mode else None,
         "matched_build_available": rom_mode and console.matched_build is not None,
         "native_port": rom_mode and console.native_port is not None,
@@ -365,7 +365,8 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "behaviour": _behaviour(net, proj) if rom_mode else None,
         "render_scan": _render_scan(proj) if rom_mode else None,
         "byte_order": _byte_order(proj) if rom_mode else None,
-        "behaviour_available": rom_mode and console.recompiler is not None and "behaviour" in console.emulator_checks,
+        "behaviour_available": rom_mode and console.behaviour is not None and "behaviour" in console.emulator_checks,
+        "behaviour_unit": console.behaviour.UNIT if rom_mode and console.behaviour is not None else None,
         "trace_available": rom_mode and console.emulator is not None,
         # the buttons a controller script of this console may press (None: the N64's, which the page lists itself)
         "pad": " ".join(console.emulator.BUTTONS) if hasattr(console.emulator, "BUTTONS") else None,
@@ -536,8 +537,8 @@ def blockers(report: dict) -> list[str]:
                    f"differences in {sound['sounding']} windows that sound).")
     behaviour = report.get("behaviour")
     if behaviour and behaviour["differs"]:
-        out.append(f"{behaviour['differs']} matched functions behave differently from the original once built for "
-                   "the port (Check behaviour): each matches, but its C means something else to another compiler. "
+        out.append(f"{behaviour['differs']} matched functions behave differently from the original once built by "
+                   "another compiler (Check behaviour): each matches, but its C means something else to it. "
                    "compare_behaviour shows one in full.")
     calls = report.get("calls")
     if calls and calls["calls"]:
@@ -649,10 +650,11 @@ def describe(report: dict) -> str:
     behaviour = report.get("behaviour")
     if behaviour:
         lines.append(f"Behaviour against the original (Check behaviour, each matched function's first call in "
-                     f"{behaviour['settings']['vis']} VIs): {behaviour['same']} the same ("
+                     f"{behaviour['settings']['vis']} {behaviour.get('unit', 'VIs')}): {behaviour['same']} the same ("
                      f"{behaviour.get('return_addresses', 0)} of them storing a return address C doesn't have), "
                      f"{behaviour['differs']} differ, "
-                     f"{behaviour['not_reached']} not reached, {behaviour['errors']} couldn't run. compare_behaviour "
+                     f"{behaviour['not_reached']} not reached, {behaviour['errors']} couldn't run"
+                     + (f", {behaviour['inconclusive']} inconclusive" if behaviour.get("inconclusive") else "") + ". compare_behaviour "
                      "shows one in full.")
         lines += [f"- {e}" for e in behaviour["examples"]]
     pictures = report.get("pictures")

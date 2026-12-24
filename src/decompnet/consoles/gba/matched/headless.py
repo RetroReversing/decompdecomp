@@ -9,6 +9,9 @@ Formats: `inputs` is "frame:BUTTON+BUTTON,frame:..." (a press holds until the ne
 is the reference emulator's flat image (consoles/gba/emulator: REGIONS, `read`), and a picture its 240x160 pixels of
 15-bit colour, so a file from either can be compared with the other's. The sound is 16-bit stereo, 65,536 samples a second.
 
+`replay` runs one function's recorded calls (the reference emulator's recordings) to their returns, on the ROM's code or
+with that function's C: the behaviour check (consoles/gba/behaviour.py).
+
 usage: python -m decompnet.consoles.gba.matched.headless ROM --frames N [--library FILE] [--input SCRIPT]
        [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--record ADDRESS[:COUNT]]
 """
@@ -139,6 +142,57 @@ def run(rom: Path, frames: int, *, library: Path | None = None, inputs: str = ""
         return Run(done.stdout + done.stderr,
                    [json.loads(line) for line in recorded.read_text().splitlines()] if recorded.is_file() else [],
                    calls(Path(tmp)))
+
+
+@dataclass
+class Replayed:
+    """One replayed call: "ok", "waits" (for an interrupt), "stuck" (never returned), "stack" (returned with the stack
+    moved) or "died" (the program stopped, `why`), what r0 and r1 held, the lowest stack pointer the ROM's code used, and
+    the memory left: a dump, then the save if the game has one."""
+    status: str
+    r0: int = 0
+    r1: int = 0
+    low: int = 0
+    memory: Path | None = None
+    why: str = ""
+
+
+def replay(rom: Path, calls: list[tuple], *, library: Path | None = None, only: int | None = None,
+           timeout: float = 120, log=print) -> tuple[list[Replayed], dict[int, int]]:
+    """Run each call of `calls`, [(pc, [r0..r14], cpsr, memory dump, where to write the memory left, phase)], in a
+    machine of its own. With `library`, the function `only` runs from its C (every other function the ROM's code).
+    Returns ([Replayed], how often each function's C ran)."""
+    lines = ["\t".join([f"{pc:x}", *(f"{r:x}" for r in regs), f"{cpsr:x}", f"{phase:x}", str(Path(memory).resolve()),
+                        str(Path(result).resolve())])  # (tabs: a project's folder may have spaces)
+             for pc, regs, cpsr, memory, result, phase in calls]
+    with tempfile.TemporaryDirectory(prefix="decomp-gba-replay-") as tmp:
+        listing = Path(tmp) / "calls.txt"
+        listing.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+        argv = [str(program(log)), str(Path(rom).resolve()), "--replay", str(listing)]
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("DECOMP_GBA_", "RECOMP_"))}
+        if library is not None:
+            argv += ["--library", str(Path(library).resolve())]
+            env.update(environment(Path(tmp)))
+            env["DECOMP_GBA_ONLY"] = f"{only:08x}" if only is not None else ""
+        try:
+            done = subprocess.run(limits.capped(argv), cwd=tmp, env=env, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=timeout)
+            out, why, code = done.stdout, done.stderr, done.returncode
+        except subprocess.TimeoutExpired as error:
+            out, why, code = (error.stdout or b""), "it didn't return", 1
+            out = out.decode("utf-8", "replace") if isinstance(out, bytes) else out
+        found: list[Replayed] = []
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 6 and parts[0] == "call":
+                found.append(Replayed(parts[2], int(parts[3], 16), int(parts[4], 16), int(parts[5], 16),
+                                      Path(calls[int(parts[1])][4])))
+        if len(found) < len(calls):
+            lines = [x for x in why.splitlines() if x.strip() and "functions run from the project's C" not in x]
+            why = lines[-1].strip() if lines else f"the player stopped ({code})"
+            found += [Replayed("died", why=why[:300]) for _ in calls[len(found):]]
+        from . import calls as counted
+        return found, counted(Path(tmp))
 
 
 def main(argv: list[str] | None = None) -> int:

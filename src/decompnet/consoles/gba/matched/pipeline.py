@@ -245,7 +245,8 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
         generated.mkdir()
         step(STEPS[1])
         module, listed = out / "game.wasm", out / "objects.txt"
-        listed.write_text("\n".join([*(str(p) for p in wanted), *(f"--export=gba_entry_{f['vram']:08x}" for f in built)]),
+        listed.write_text("\n".join([*(f'"{p.as_posix()}"' for p in wanted),  # (quoted: a folder may have spaces)
+                                     *(f"--export=gba_entry_{f['vram']:08x}" for f in built)]),
                           encoding="utf-8")
         done = _run([zig, "wasm-ld", *LINK_FLAGS, f"@{listed}", "-o", module], out, env)
         if done.returncode:

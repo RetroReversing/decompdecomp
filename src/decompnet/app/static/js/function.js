@@ -433,7 +433,7 @@ async function refreshFn(first) {
     $("fnName").textContent = d.display_name || d.name;
     $("fnNaming").hidden = d.named == null;
     $("fnNaming").textContent = d.naming?.method === "sdk_signature"
-      ? `Name inferred from SDK binary signatures · ${d.naming.source_corpora?.length || 0} signature collection(s)`
+      ? `Name inferred from library signatures · ${d.naming.source_corpora?.length || 0} signature collection(s)`
       : d.naming?.method === "exact_cross_game"
       ? `Name inferred from ${d.naming.source_project} · exact code match`
       : d.renamed ? `Renamed from ${d.naming.original_name}` : d.named ? "Named function" : "Generated name";
@@ -1079,7 +1079,7 @@ function searchFunctions(fns, q, fork) {
 
 function sdkBadge(f) {
   if (!f.sdk) return "";
-  const hint = ((f.sdk.names || []).length ? "Library identity: " + f.sdk.names.join(", ") + ". " : "") + "Identified from SDK signatures: " + f.sdk.corpora.join("; ") + (f.sdk.verified_assembly ? ". Verified SDK assembly: excluded from C agents and the permuter; no C coverage added." : ". Agents try game code first; this is not a verified C match.");
+  const hint = ((f.sdk.names || []).length ? "Library identity: " + f.sdk.names.join(", ") + ". " : "") + "Identified from library signatures: " + f.sdk.corpora.join("; ") + (f.sdk.verified_assembly ? ". Verified library assembly: excluded from C agents and the permuter; no C coverage added." : ". Agents try game code first; this is not a verified C match.");
   return ` <span class="sdk-badge" title="${esc(hint)}">SDK library</span>`;
 }
 
