@@ -159,7 +159,7 @@ def summary(root: Path) -> dict | None:
                            "near_pct": p.get("near_pct"), "file": p["file"],
                            "function": (p.get("located") or {}).get("function")} for p in differing[:40]],
             "located": located, "sentence": accuracy.located_sentence(located),
-            "machine": sum(1 for p in compared if p.get("machine")),
+            "machine": sum(1 for p in pictures if p.get("undecided")),
             "examples": [f"frame {p['task']}: {p['differ_pct']:.2f}% of pixels differ"
                          + (f", {p['near_pct']:.2f}% with no match within {saved['settings']['tolerance']} px"
                             if p.get("near_pct") is not None else "") for p in differing[:6]]}

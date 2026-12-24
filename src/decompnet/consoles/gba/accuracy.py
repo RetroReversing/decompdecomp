@@ -6,8 +6,13 @@ The console is the reference emulator, mGBA (emulator/). A third run, the ROM al
 control: mGBA models the hardware itself and starts a frame earlier, and the C takes other cycles than the code it
 replaces, so the same moment can differ for reasons that aren't the C's. So a moment is the C's to answer for only when
 it matches neither mGBA's nor the ROM alone's, at any frame within WINDOW of it (sound: a quarter second unlike
-the ROM alone's, after mGBA's loudness is brought to the player's). The first such difference is traced to
-a function: matched functions are switched back to the ROM's code, by bisection, until it goes away.
+both, after mGBA's loudness is brought to the player's). And where mGBA and the ROM alone disagree with each other, that
+picture, field or quarter second depends on the machine or its timing, so it is no evidence against the C: it is counted
+as one the check can't judge. So is whatever is left that doesn't survive a change of timing: both sides are run again
+with a few idle cycles in every frame (STALLS), and a difference must stay through each of them, with the ROM alone
+producing what your C holds in none. (On a real game one function's few dozen cycles at boot changed a structure 860
+frames later.) The first difference left is traced to a function: matched functions are switched back to
+the ROM's code, by bisection, until it goes away.
 """
 
 from __future__ import annotations
@@ -21,10 +26,12 @@ from pathlib import Path
 from ...network import NetworkError
 from . import emulator
 from .matched import headless
+from .shiftability import picture as _rgb
 
-OURS = "your C"
+OURS, REFERENCE = "your C", "mGBA"  # what results call the two sides
 WINDOW = 3  # frames either side a moment may match at: the C's own cycles move things by a frame or so
 FRAME_RATE = 16777216 / 280896  # 59.73 frames a second
+STALLS = (8, 64, 512)  # idle cycles a frame: the runs that show what depends on exact timing
 PICTURES = 30  # moments compared
 STATES = 20
 ABOUT = {
@@ -75,7 +82,8 @@ def later(inputs: str) -> str:
 
 def bisect(functions: list[dict], persists) -> dict | None:
     """The function whose switch removes a difference: `persists(addresses)` says whether it is still there with those
-    run as the ROM's own code. None when there is no difference left to chase or switching them all off keeps it."""
+    run as the ROM's own code. Call it for a difference that is there with none switched. None when there is nothing to
+    switch or switching them all off keeps it."""
     addresses = [f["vram"] for f in functions]
     if not functions or persists(addresses):
         return None
@@ -119,13 +127,13 @@ class Runs:
         self.log(phase)
         self.report({"phase": phase})
 
-    def c(self, frames: int, original=(), **wanted):
+    def c(self, frames: int, original=(), stall: int = 0, **wanted):
         try:
             run = headless.run(self.rom, frames, library=self.library, inputs=self.inputs,
-                               original=[*self.switched, *original], log=self.log, **wanted)
+                               original=[*self.switched, *original], stall=stall, log=self.log, **wanted)
         except headless.HeadlessError as error:
             raise NetworkError(str(error)) from None
-        if not original:
+        if not original and not stall:
             self.reached = [f for f in self.built if run.counts.get(f["vram"])]
             if not self.reached:
                 raise NetworkError("The run never reached a function that runs from your C, so there is nothing of yours to "
@@ -162,10 +170,6 @@ def _read(path: Path) -> bytes | None:
 
 
 # --- pictures ---------------------------------------------------------------------------------------------------------
-
-def _rgb(raw: bytes) -> list[tuple[int, int, int]]:
-    return [tuple((v >> s & 31) * 255 // 31 for s in (0, 5, 10)) for v in array("H", raw)]
-
 
 def _closest(ours: bytes, candidates: list[bytes], tolerance: int) -> tuple[float, float | None, bytes]:
     """(% of pixels that differ, % with no equal pixel within the tolerance, the picture) of the candidate nearest ours."""
@@ -208,6 +212,7 @@ def pictures(net, slug: str, proj, console, out: Path, *, tasks: int, inputs: st
         runs.step("Comparing the pictures")
         results: list[dict] = []
         others: dict[int, tuple[list[bytes], list[bytes]]] = {}
+        found: dict[int, tuple[dict, bytes]] = {}  # differences so far: (entry, mGBA's picture)
         for n in chosen:
             ours = _read(work / f"c{n:06d}")
             alone = [p for m in around(n) if (p := _read(work / f"a{m:06d}"))]
@@ -218,22 +223,38 @@ def pictures(net, slug: str, proj, console, out: Path, *, tasks: int, inputs: st
             others[n] = alone, console_frames
             differ, near, theirs = _closest(ours, console_frames, tolerance)
             entry = {"task": n, "image": 0}
-            same_machine = _read(work / f"a{n:06d}")
-            # the two machines on their own, ignoring the C
-            if same_machine is not None and not _matches(*_closest(same_machine, console_frames, tolerance)[:2]):
-                entry["machine"] = True
             if not _matches(differ, near):
                 beside_rom = _closest(ours, alone, tolerance)
                 if _matches(*beside_rom[:2]):
                     differ, near = 0.0, None  # it is what the ROM's own code draws here
-                elif (beside_rom[0] if beside_rom[1] is None else beside_rom[1]) < (differ if near is None else near):
-                    differ, near = beside_rom[:2]
+                elif not any(_matches(*_closest(p, console_frames, tolerance)[:2]) for p in alone):
+                    results.append({**entry, "undecided": True})  # the two machines draw this moment differently
+                    continue
             entry.update(differ_pct=round(differ, 3), near_pct=None if near is None else round(near, 3))
+            if not _matches(differ, near):
+                found[n] = entry, theirs
+            results.append(entry)
+        for stall in STALLS if found else ():
+            runs.step(f"Seeing whether the differences depend on timing: {stall} idle cycles a frame")
+            runs.c(max(found), stall=stall, pictures=_files(work, f"c{stall}-", found))
+            beside = {m for n in found for m in around(n)}
+            runs.rom_alone(max(beside), stall=stall, pictures=_files(work, f"a{stall}-", beside))
+            for n, (entry, _) in list(found.items()):
+                alone, console_frames = others[n]
+                later_c = _read(work / f"c{stall}-{n:06d}")
+                later_rom = [p for m in around(n) if (p := _read(work / f"a{stall}-{m:06d}"))]
+                others[n][0].extend(later_rom)
+                if (later_c is None or _matches(*_closest(later_c, [*alone, *console_frames], tolerance)[:2])
+                        or later_rom and _matches(*_closest(_read(work / f"c{n:06d}"), later_rom, tolerance)[:2])):
+                    del found[n]
+                    for key in ("differ_pct", "near_pct"):
+                        del entry[key]
+                    entry["undecided"] = True
+        for n, (entry, theirs) in found.items():
             entry["file"] = f"frame{n:06d}.png"
-            a, b = _rgb(theirs), _rgb(ours)
+            a, b = _rgb(theirs), _rgb(_read(work / f"c{n:06d}"))
             images.side_by_side(out / entry["file"], [(emulator.WIDTH, emulator.HEIGHT, a), (emulator.WIDTH, emulator.HEIGHT, b),
                                                        (emulator.WIDTH, emulator.HEIGHT, images.difference(a, b))])
-            results.append(entry)
         wrong = next((r for r in results if "differ_pct" in r and not _matches(r["differ_pct"], r["near_pct"])), None)
         if wrong is not None:
             n = wrong["task"]
@@ -294,7 +315,7 @@ def state(net, slug: str, proj, console, out: Path, *, tasks: int, inputs: str, 
     theirs: dict[int, dict] = {}
     ours: dict[int, dict] = {}
     allowed: dict[int, dict[str, set]] = {}
-    machine = 0
+    unstable: set[str] = set()  # fields mGBA and the ROM alone disagree on somewhere in the run
     for n in chosen:
         mine = values(work / f"c{n:06d}")
         alone = [v for m in around(n) if (v := values(work / f"a{m:06d}")) is not None]
@@ -303,12 +324,34 @@ def state(net, slug: str, proj, console, out: Path, *, tasks: int, inputs: str, 
             continue
         ours[n] = mine
         theirs[n] = dict(references[n])
-        allowed[n] = {k: {v.get(k) for v in (*alone, *references.values())} for k in mine}
+        allowed[n] = {}
+        for k in mine:
+            of_rom, of_mgba = {v.get(k) for v in alone}, {v.get(k) for v in references.values()}
+            allowed[n][k] = of_rom | of_mgba
+            if not of_rom & of_mgba:
+                unstable.add(k)
+    def differing() -> list[tuple[int, str]]:
+        return [(n, k) for n, mine in ours.items() for k, value in mine.items() if k not in unstable and value not in allowed[n][k]]
+
+    for stall in STALLS:
+        if not (found := differing()):
+            break
+        runs.step(f"Seeing whether the differences depend on timing: {stall} idle cycles a frame")
+        frames = {n for n, _ in found}
+        runs.c(max(frames), stall=stall, dumps=_files(work, f"c{stall}-", frames))
+        beside = {m for n in frames for m in around(n)}
+        runs.rom_alone(max(beside), stall=stall, dumps=_files(work, f"a{stall}-", beside))
+        later_c = {n: values(work / f"c{stall}-{n:06d}") or {} for n in frames}
+        later_rom = {m: values(work / f"a{stall}-{m:06d}") or {} for m in beside}
+        for n, k in found:
+            of_rom = {later_rom[m].get(k) for m in around(n)}
+            if later_c[n].get(k) in allowed[n][k] or ours[n][k] in of_rom:
+                unstable.add(k)
+            allowed[n][k] |= of_rom
+    for n, mine in ours.items():
         for k, value in mine.items():
-            if value in allowed[n][k]:
+            if k in unstable or value in allowed[n][k]:
                 theirs[n][k] = value
-        here = values(work / f"a{n:06d}") or {}
-        machine += sum(1 for k, v in references[n].items() if all(a.get(k) != v for a in alone) and k in here)
 
     def locate(first: dict) -> dict | None:
         n, key = first["frame"], first["key"]
@@ -322,7 +365,7 @@ def state(net, slug: str, proj, console, out: Path, *, tasks: int, inputs: str, 
 
         return runs.locate(persists)
 
-    return {"console": theirs, "port": ours, "moments": len(chosen), "locate": locate, "machine": machine}
+    return {"console": theirs, "port": ours, "moments": len(chosen), "locate": locate, "machine": len(unstable)}
 
 
 # --- sound -------------------------------------------------------------------------------------------------------------
@@ -380,22 +423,45 @@ def judge(reference, alone, mine, align: bool = True) -> dict:
     own_start = any(d["kind"] in ("late", "early") for d in control["list"])
     own_rate = any(d["kind"] == "rate" for d in control["list"])
     lined = sc.shifted(mine, -applied) if applied else mine
-    kept = []
+    kept, undecided = [], 0
     for d in result["list"]:
         if "window" not in d:
             if own_start and d["kind"] in ("late", "early") or own_rate and d["kind"] == "rate":
                 kept.append(d)
         elif _unlike(mine, alone, max(d["at"] + applied, 0.0)):
-            kept.append(d)
+            if _unlike(alone, reference, d["at"]):
+                undecided += 1  # the two machines sound different here themselves
+            else:
+                kept.append(d)
     by_kind: dict[str, dict] = {}
     for d in kept:
         k = by_kind.setdefault(d["kind"], {"count": 0, "first_at": d["at"]})
         k["count"] += 1
     windows = sum(1 for d in kept if "window" in d)
     result.update(list=kept, by_kind=by_kind, differences=len(kept), differing_windows=windows,
-                  same=result["sounding"] - windows, first=kept[0] if kept else None,
-                  machine=sum(1 for d in sc.compare(reference, alone, align=align)["list"] if "window" in d))
+                  same=result["sounding"] - windows - undecided, first=kept[0] if kept else None, machine=undecided)
     return {"result": result, "mine": lined, "offset": applied}
+
+
+def steady(judged: dict, later_c, later_rom, alone, reference, mine) -> None:
+    """Drop the windows of `judge`'s result that a change of timing explains: your C, run later, sounds like one of the
+    two there, or the ROM alone, run later, sounds like your C."""
+    result = judged["result"]
+    kept = []
+    for d in result["list"]:
+        if "window" in d:
+            at = max(d["at"] + judged["offset"], 0.0)
+            if not (_unlike(later_c, alone, at) and _unlike(later_c, reference, d["at"]) and _unlike(mine, later_rom, at)):
+                result["machine"] += 1
+                continue
+        kept.append(d)
+    by_kind: dict[str, dict] = {}
+    for d in kept:
+        k = by_kind.setdefault(d["kind"], {"count": 0, "first_at": d["at"]})
+        k["count"] += 1
+    windows = sum(1 for d in kept if "window" in d)
+    result.update(list=kept, by_kind=by_kind, differences=len(kept), differing_windows=windows,
+                  first=kept[0] if kept else None)
 
 
 def sound(net, slug: str, proj, console, out: Path, *, tasks: int, inputs: str, align: bool, log, stop: threading.Event,
@@ -421,6 +487,13 @@ def sound(net, slug: str, proj, console, out: Path, *, tasks: int, inputs: str, 
     # mGBA's frame n + 1 is the player's frame n
     reference = level(sc.shifted(sc.timeline(heard, FRAME_RATE), -1 / FRAME_RATE), alone)
     judged = judge(reference, alone, mine, align)
+    for stall in STALLS:
+        if not any("window" in d for d in judged["result"]["list"]):
+            break
+        runs.step(f"Seeing whether the differences depend on timing: {stall} idle cycles a frame")
+        runs.c(frames, stall=stall, audio=work / "c-later.raw")
+        runs.rom_alone(frames, stall=stall, audio=work / "a-later.raw")
+        steady(judged, _track(work / "c-later.raw"), _track(work / "a-later.raw"), alone, reference, mine)
 
     def locate(first: dict) -> dict | None:
         if "window" not in first:

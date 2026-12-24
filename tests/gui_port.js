@@ -391,6 +391,18 @@ const report={console:'Nintendo 64',recompiler:{name:'N64Recomp',about:'Looks fo
    assert.ok(steps.find(s=>s.title==='Assets extracted').buttons.includes('portOpenRomExplorer'),'stale ROM scan offers ROM Explorer shortcut');
    assert.equal(t.c.$('portNextAction').hidden,false,'recommended next step banner is shown');
    assert.match(t.c.$('portNextAction').children[0].children[0].textContent,/Run N64Recomp/);}
+  {const t=setup();t.c.S.tab='porting';  // Check pictures, state and sound where the two sides are the matched C and mGBA (GBA)
+   const about={ours:'Your C',reference:'mGBA',frames:'A frame is one screen.',pictures:'not checked yet: compares screens',
+     state:'not checked yet: compares structs',sound:'not checked yet: compares sound',titles:{pictures:'P',state:'S',sound:'A'}};
+   const gba={...report,accuracy:about,pad:'A B',pictures_available:true,state_available:true,sound_available:true};
+   const step=(extra,title)=>{t.c.given={...gba,...extra};return t.run('portSteps(given)').find(x=>x.title===title);};
+   assert.equal(step({},'Pictures match the console').detail,about.pictures);
+   assert.equal(step({},'Sound matches the console').detail,about.sound);
+   assert.match(step({pictures:{same:1,compared:2,exact:1,shifted:0,differ:1,settings:{tolerance:3},sentence:'Switching f removes it.'}},
+     'Pictures match the console').detail,/1 of 2 pictures match .*1 differ\. Switching f removes it\./);
+   t.c.given=gba;t.c.$('portPictures').title='port words';t.run('renderCheckSides(given)');
+   assert.equal(t.c.$('portPictures').title,'P');assert.equal(t.c.$('portPicturesTasksHelp').textContent,'A frame is one screen. Moments spread over this run are compared.');
+   t.c.given=report;t.run('renderCheckSides(given)');assert.equal(t.c.$('portPictures').title,'port words','another project reads as the page wrote it');}
   {const t=setup();t.c.S.tab='porting';  // a console whose recompiler plays the game itself (GBA): no WebAssembly steps
    const gba={...report,console:'Game Boy Advance',kit:null,recomp_available:true,play:{url:null,running:true},
      recompiler:{name:'gba-recomp',about:'Translates the ROM.',eta:'a few minutes',plays:true},

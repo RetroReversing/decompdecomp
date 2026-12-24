@@ -361,6 +361,8 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "pictures_available": rom_mode and "pictures" in console.emulator_checks,
         "state_available": rom_mode and "state" in console.emulator_checks,
         "sound_available": rom_mode and "sound" in console.emulator_checks,
+        # what those three compare, where it isn't the port against the console (None: it is, as the page's texts say)
+        "accuracy": console.accuracy.ABOUT if rom_mode and console.accuracy is not None else None,
         "state": _state(net, proj) if rom_mode else None,
         "sound": _sound(net, proj) if rom_mode else None,
         "shiftability": _shiftability(net, proj) if rom_mode else None,

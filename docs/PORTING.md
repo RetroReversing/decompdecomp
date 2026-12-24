@@ -1220,8 +1220,9 @@ chosen frames, and watches writes (CPU, DMA and BIOS) and calls (ARM and Thumb).
 `watch_in_emulator`, the function trace and playthrough scripts (which have no port to run in: `target` is the
 emulator). From the command line: `python -m decompnet.consoles.gba.emulator ROM --vis N --picture VI:FILE
 --watch ADDR --break ADDR`. The homemade demo (33 KB) runs about 2,000 frames a second on an M-series Mac, with or
-without breakpoints; a full game is heavier and was not measured. Check shiftability uses it (below); the pictures,
-state, sound and behaviour checks are not switched on yet (`Console.emulator_checks`).
+without breakpoints; a full game is heavier and was not measured. It also logs the sound, a buffer a frame at 65,536 Hz
+(`audio_log`). Check shiftability and Check pictures, state and sound use it (below); the behaviour check is not switched
+on yet (`Console.emulator_checks`).
 
 gba-recomp's own mode plays the ROM, not the project: matched or edited C isn't in it, so it says nothing about how the
 decompiled C behaves (the next section's build does), and there is no export. The
@@ -1336,6 +1337,47 @@ pixel, and the same memory at frame 601 as the C at frame 600, but for the stack
 read back: mGBA starts nearer the vertical blank, so its first one comes a frame earlier. That start can matter: in an earlier
 version of the demo it decided on which side of one wait a line's interrupt fell, and one variable stayed different. Changing one constant in one function's C changes picture and
 RAM, and switching that function to the ROM puts both back (`tests/test_gba_matched.py`).
+
+## GBA: checking your C
+
+**Check pictures**, **Check state** and **Check sound** (Porting tab) ask whether the game played with your matched C
+does what the cartridge does. They are the GBA's `Console.accuracy` part (`consoles/gba/accuracy.py`); the jobs, results
+and drawers are the N64's. Each builds the matched C as Play would (functions you switched back to the ROM stay switched
+off) and runs three sides with the same buttons:
+
+| Side | What it is | What it is for |
+| --- | --- | --- |
+| Your C | the windowless player (`matched/headless.py`) with the library | what is being checked |
+| ROM alone | the same player without it | the control: the same machine, the same clock |
+| mGBA | the reference emulator | the console: hardware modelled by someone else |
+
+The machines don't agree with each other by themselves, and the C takes other cycles than the code it replaces, so a
+difference is put down to your C only when all of this holds:
+
+1. your C matches neither mGBA's nor the ROM alone's, at any frame within three of the moment (mGBA's first vertical
+   blank comes a frame earlier, so its frame n + 1, given each press a frame later, is the player's frame n);
+2. mGBA and the ROM alone agree with each other there. Where they don't, the moment can't be judged and is counted so;
+3. it survives a change of timing: the C and the ROM alone are run again with 8, 64 and 512 idle cycles added to every
+   frame (`gba-headless --stall`). Your C must stay different in each, and the ROM alone must never produce your C's value.
+
+The first difference left is then traced to a function: matched functions are switched back to the ROM's code, by
+bisection among the ones the run reached, until it goes away. The result says which, or that others are involved too.
+
+- **Pictures**: 30 frames from the first second to the end of the run, with the tolerance of the N64's check.
+- **State**: the structs you name, read from EWRAM, IWRAM or video memory at 20 frames.
+- **Sound**: quarter second by quarter second, as on the N64 (below), against the ROM alone and mGBA. mGBA mixes some
+  10 dB louder than the player's machine, so it is brought to the player's level by the median gap between it and the
+  ROM alone, never using your C's level. The clips are mGBA's (at that level) and your C's.
+
+What this can't tell you: a difference between the player's machine and mGBA that the C happens to hit is set aside, not
+reported; so is anything your C gets wrong only in a place that also depends on timing. And the function named is the one
+whose switch removes the difference: usually its C is wrong or leaves other values in registers the next function reads,
+but it can be a function it shares that effect with. The N64's dev boot and lockstep don't apply.
+
+On the homemade game all three pass with its own C, and each of three wrong constants is found by the checks that can
+see it, with its function named (`tests/test_gba_accuracy.py`). On a real game (4 MiB, about a third of a thousand
+functions built, a run of 1,800 frames) pictures and sound matched, and the state check found one structure that differs
+for a few seconds, the same at every timing, and named a function.
 
 ## Which functions run in each scene (Function trace)
 

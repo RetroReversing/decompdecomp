@@ -85,9 +85,11 @@ impl Recorder {
     }
 }
 
-fn frame(m: &mut Machine, blocks: &Blocks, recorder: &mut Option<Recorder>) -> Result<(), String> {
+fn frame(m: &mut Machine, blocks: &Blocks, recorder: &mut Option<Recorder>, stall: u64) -> Result<(), String> {
     let machine = m as *mut Machine as *mut c_void;
     m.bus.frame_ready = false;
+    // idle cycles at the start of each frame: the same game, a little later (a check's measure of what depends on timing)
+    m.bus.tick(stall);
     let mut steps = 0;
     while !m.bus.frame_ready {
         steps += 1;
@@ -133,11 +135,13 @@ fn moments(value: &str) -> Result<(u64, String), String> {
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("usage: gba-headless ROM --frames N [--library FILE] [--input FRAME:KEYS,...] \
-        [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--save FILE] [--record ADDRESS:COUNT:FILE]")?;
+        [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--save FILE] [--record ADDRESS:COUNT:FILE] \
+        [--stall CYCLES]")?;
     let rom = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
     let size = rom.len();
     let (mut frames, mut input, mut dumps, mut pictures) = (0u64, Vec::new(), Vec::new(), Vec::new());
     let (mut audio, mut blocks, mut recorder, mut save) = (None, Blocks::default(), None, None);
+    let mut stall = 0u64;
     while let Some(name) = args.next() {
         let value = args.next().ok_or(format!("{name} needs a value"))?;
         match name.as_str() {
@@ -149,6 +153,7 @@ fn run() -> Result<(), String> {
                     input.push((n, u16::from_str_radix(&keys, 16).map_err(|e| format!("--input: {e}"))?));
                 }
             }
+            "--stall" => stall = value.parse().map_err(|e| format!("--stall: {e}"))?,
             "--dump" => dumps.push(moments(&value)?),
             "--picture" => pictures.push(moments(&value)?),
             "--audio" => audio = Some(std::io::BufWriter::new(std::fs::File::create(&value).map_err(|e| format!("{value}: {e}"))?)),
@@ -175,7 +180,7 @@ fn run() -> Result<(), String> {
         let now = m.bus.frames;
         // the last press at or before this frame holds; the buttons read 0 when pressed
         m.bus.keys = 0x3FF & !input.iter().take_while(|(n, _)| *n <= now).last().map_or(0, |(_, keys)| *keys);
-        frame(&mut m, &blocks, &mut recorder)?;
+        frame(&mut m, &blocks, &mut recorder, stall)?;
         let now = m.bus.frames;
         for (_, file) in dumps.iter().filter(|(n, _)| *n == now) {
             std::fs::write(file, dump(&mut m)).map_err(|e| format!("{file}: {e}"))?;

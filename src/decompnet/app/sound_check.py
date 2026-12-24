@@ -73,7 +73,7 @@ def check(net, slug: str, tasks: int, inputs: str, align: bool = True, dev_boot:
             sc.write_wav(out / f"clip_{key}_{name}.wav", track, a, b)
         clips[str(key)] = {"from": a, "to": b}
     saved = {"at": time.time(), "settings": {"tasks": int(tasks), "input": inputs.strip(), "align": bool(align)},
-             "vi_hz": heard["vi_hz"], "clips": clips, "side": part.OURS, "located": located, "result": result}
+             "vi_hz": heard["vi_hz"], "clips": clips, "side": part.OURS, "reference": part.REFERENCE, "located": located, "result": result}
     tmp = results_file(root).with_suffix(".tmp")
     tmp.write_text(json.dumps(saved, indent=1), encoding="utf-8")
     os.replace(tmp, results_file(root))
@@ -85,6 +85,7 @@ def check(net, slug: str, tasks: int, inputs: str, align: bool = True, dev_boot:
 def _sentence(first: dict, saved: dict) -> str:
     """The first difference in words, and the function a console's part traced it to."""
     text = sc.describe(first).replace("the port", saved.get("side", "the port"))
+    text = text.replace("the console", saved.get("reference", "the console"))
     found = accuracy.located_sentence(saved.get("located"))
     return f"{text} {found}" if found else text
 

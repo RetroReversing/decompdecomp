@@ -11,7 +11,7 @@ import shutil
 import threading
 from pathlib import Path
 
-OURS = "the port"  # what results call the side compared with the console
+OURS, REFERENCE = "the port", "the console"  # what results call the two sides
 ABOUT = None  # the Porting tab's own texts are the N64's
 
 

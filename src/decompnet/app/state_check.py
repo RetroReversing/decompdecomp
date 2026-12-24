@@ -140,7 +140,7 @@ def check(net, slug: str, tasks: int, inputs: str, regions_text: str, pointers: 
     if stop.is_set():
         raise NetworkError("Stopped: no state was kept for this run.")
     saved = {"at": time.time(), "settings": {"tasks": int(tasks), "input": inputs.strip(), "regions": regions_text,
-                                             "pointers": bool(pointers)}, "side": part.OURS, "located": located,
+                                             "pointers": bool(pointers)}, "side": part.OURS, "reference": part.REFERENCE, "located": located,
              "machine": read.get("machine", 0), "result": result}
     tmp = results_file(root).with_suffix(".tmp")
     tmp.write_text(json.dumps(saved, indent=1), encoding="utf-8")
@@ -153,6 +153,8 @@ def check(net, slug: str, tasks: int, inputs: str, regions_text: str, pointers: 
 def _sentence(first: dict, saved: dict) -> str:
     """The first difference in words, and the function a console's part traced it to."""
     text = state_log.describe(first, saved.get("side", "the port"))
+    if (reference := saved.get("reference", "the console")) != "the console":
+        text = text.replace("on the console", f"in {reference}")
     found = accuracy.located_sentence(saved.get("located"))
     return f"{text}. {found}" if found else text
 
