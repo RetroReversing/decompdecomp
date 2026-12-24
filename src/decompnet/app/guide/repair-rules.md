@@ -208,6 +208,19 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   before this refuse a rule that asks.)
 - A site with `"companion": true` only edits beside another site: a rule whose companions alone matched makes no child
   (`void *arg0` in the signature becoming `u8 *arg0` because a body site steps it).
+- The guard `{"helper_like": {"group": "f", "definition": "..."}}` takes a site only when the function the group names (a
+  call's callee) is a `static` or `inline` one of the file whose parameter list and body read like `definition`: a
+  regular expression for all of it, on one line with single spaces and no comments
+  (`\\(u16 \\*\\*(?P<s>\\w+)\\) \\{ return \\*(?P=s); \\}`). So a site can write a helper's body out at its call, or treat
+  the call as what the helper does (`rules/thumb_resolve_helper_opened_in_result.json`). A helper whose body has a
+  string or character literal matches nothing, and `{type_of:name}` writes a named group of the pattern.
+- A body site with `"inline_reads": {"local": "t", "value": "e"}` takes the statement `t = e;` apart: every later read of
+  `t` becomes `e`, only when `t` is set once and no name in `e` changes before the last read. That looks at names, not
+  memory, so when `e` is a member (`p->flags`) add `"steady": true`: the site is then left alone when anything up to the
+  last read (in a loop, up to the end of the block) could change the member, which is any call except to a macro of the
+  file that itself calls and stores nothing, a store through `*q` or `q[i]`, or a store to any member of that
+  name (`rules/thumb_cached_member_mask_tests_reread.json`). (Library releases before `helper_like` or `steady`, both
+  new in 0.6.1177, refuse a rule that has them.)
 - A body site with `"spare_local": {"as": "n", "type": "s32|u32|int"}` is lent a local the function already has and no
   longer needs there, as the group `n` for `replace` and the guards: `"replace": "{lead}{n} = {load};\n{lead}{f}({a}{n});"`
   stages a call's argument in it. `type` is `declared_as`'s spelling. The local is declared at the head of the function, the
