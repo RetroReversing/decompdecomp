@@ -3,7 +3,7 @@
    The projects your other computers on the tailnet show are rows of the project list like any other (S.remote, drawn by
    sidebar.js). A click opens one here: that computer shares it, the game is copied if this computer hasn't got it, and
    from then on it is a normal project whose work is kept in step with that computer (room_peers.open_project). */
-const COMPUTERS_EVERY = 30000, COMPUTERS_RETRY = 300000;
+const COMPUTERS_EVERY = 30000, COMPUTERS_RETRY = 300000;  // (the longer wait: no Tailscale here)
 let computersTimer = 0;
 const remoteJobs = new Map();  // row -> {job, text, failed}: being opened, or why it couldn't be
 
@@ -16,10 +16,19 @@ function remoteRows(found) {
       const colour = [...slug].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) % 9973, 0) % PROJECT_COLOURS;
       // (a computer on an older version sends counts of functions only)
       const size = r.bytes == null ? { bytes: r.functions || 0, matched_bytes: r.matched || 0 } : {};
-      rows.push({ ...r, ...size, slug, title: r.title || r.room, computer: c.name, remote: true, colour, ready: true });
+      rows.push({ ...r, ...size, slug, title: r.title || r.room, computer: c.name, away: !!c.away, remote: true, colour, ready: true });
     }
   }
   return rows;
+}
+/* This computer's projects that are joined to one of the others': slug -> the names of those computers, so that
+   choosing a computer in the project list shows them too (sidebar.js). */
+function joinedOn(found) {
+  const on = new Map();
+  for (const c of found?.computers || []) {
+    for (const r of c.rooms) if (r.joined && r.project) on.set(r.project, [...(on.get(r.project) || []), c.name]);
+  }
+  return on;
 }
 function drawRemote() {
   S.remote = (S.remote || []).map((p) => {
@@ -36,11 +45,12 @@ async function loadComputers() {
     if (!document.hidden) {
       const found = await api("/api/collab/mine");
       S.remote = remoteRows(found);
+      S.joinedOn = joinedOn(found);
       drawRemote();
       for (const p of S.remote) if (p.job && !remoteJobs.has(p.slug)) followRemote(p, p.job);
-      if (!found.tailscale) wait = COMPUTERS_RETRY;
+      if (!found.tailscale && !found.computers.length) wait = COMPUTERS_RETRY;
     }
-  } catch { wait = COMPUTERS_RETRY; }
+  } catch { /* the app is restarting or busy: the rows stay, and it is asked again as usual */ }
   clearTimeout(computersTimer);
   computersTimer = setTimeout(loadComputers, wait);
 }
@@ -64,6 +74,7 @@ async function followRemote(p, job, from = null) {
     });
     remoteJobs.delete(p.slug);
     S.remote = S.remote.filter((r) => r.slug !== p.slug);
+    (S.joinedOn ||= new Map()).set(res.slug, [p.computer]);
     await loadNav();
     renderNav();
     if (from !== null && location.hash === from) location.hash = `#/p/${res.slug}`;
@@ -130,7 +141,7 @@ async function renderOwnProjects() {
     <div class="small muted" id="ownOthers" aria-live="polite">Looking for your other computers…</div>
     <pre id="ownLog" class="joblog" hidden></pre></div></details>`;
   api("/api/collab/mine").then((found) => {  // why a computer's projects aren't in the list, where the switch is
-    const lines = [...found.computers.map((c) => `${esc(c.name)}: ${plural(c.rooms.length, "project")} in your list`),
+    const lines = [...found.computers.map((c) => `${esc(c.name)}: ${plural(c.rooms.length, "project")} in your list${c.away ? " (not answering right now)" : ""}`),
       ...found.quiet.map((c) => `${esc(c.name)}: ${c.answered ? "isn't showing its projects; turn this on there too" : "didn't answer; open decompdecomp there and update it"}`)];
     if ($("ownOthers")) $("ownOthers").innerHTML = lines.join("<br>") || (found.tailscale ? "None of your other computers is online on Tailscale." : "");
   }, (e) => { if ($("ownOthers")) $("ownOthers").textContent = e.message; });

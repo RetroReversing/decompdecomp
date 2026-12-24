@@ -46,6 +46,11 @@ class OwnCompiler:
     args: tuple[str, ...] = ()
     flags: tuple[str, ...] = ()
     like: str = ""  # a pinned compiler it runs as (its command, with this copy's folder, `root`, in the pack's place)
+    # or a command template of its own, when compiling is more than one program (toolchains.toml's `cmd`: `{tc}` is
+    # `root`), with the pinned tools it uses (`{tc:arm-gnu}`) and whether it builds C++ too
+    cmd: tuple[str, ...] = ()
+    requires: tuple[str, ...] = ()
+    cplusplus: bool = False
     aliases: tuple[str, ...] = ()  # ids it was known by before (a project may have recorded one): see resolve
 
 
@@ -203,6 +208,7 @@ def own_compiler(cid: str) -> OwnCompiler | None:
 
 def _registry() -> list[Kit]:
     from .owncompiler import OWN_COMPILERS
+    from .prodggba import PRODG_GBA
     from .ps3sdk import PS3SDK
     from .visualcpp import VISUALCPP
     from .xdk import XDK
@@ -210,7 +216,7 @@ def _registry() -> list[Kit]:
     from .xextool import XEXTOOL
     from .xsdk import XSDK
 
-    return [XDK, XDK360, XEXTOOL, VISUALCPP, PS3SDK, XSDK, *OWN_COMPILERS]
+    return [XDK, XDK360, XEXTOOL, VISUALCPP, PS3SDK, XSDK, PRODG_GBA, *OWN_COMPILERS]
 
 
 KITS: list[Kit] = _registry()

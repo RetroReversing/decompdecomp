@@ -84,6 +84,7 @@ class Toolchain:
     local_files: list[str] = field(default_factory=list)
     local_places: list[str] = field(default_factory=list)
     own_copy: bool = True  # false: a pairing of two packs' files; a user's folder of one compiler can't run like it (kits/owncompiler.py)
+    own: bool = False  # a compiler in a copy of the user's kit (get): there are no parts to install, and it's here
     compiler_source: str = ""  # the `*-source` entry holding the GCC source nearest this compiler (source_for)
 
     def __post_init__(self):
@@ -125,7 +126,7 @@ class Toolchain:
     @property
     def supported(self) -> bool:
         """Whether this toolchain can be installed on this computer (on Windows, Linux ones through WSL 2)."""
-        return self.local or bool(self.git) or bool(self.parts_for()) or self.via_wsl or self.via_vm
+        return self.local or self.own or bool(self.git) or bool(self.parts_for()) or self.via_wsl or self.via_vm
 
 
 def current_platform() -> str:
@@ -208,7 +209,8 @@ def get(tid: str) -> Toolchain:
     data = _registry_data() if registry is _REGISTRY else registry()
     if (own := _own(tid)) is not None:
         return Toolchain(id=tid, name=own.name, license="proprietary", source="your own copy: nothing is downloaded",
-                         description="A compiler in your own SDK copy.", flags=list(own.flags))
+                         description="A compiler in your own SDK copy.", flags=list(own.flags), cmd=list(own.cmd),
+                         requires=list(own.requires), cplusplus=own.cplusplus, own=True)
     raise ToolchainError(f"unknown toolchain {tid!r}; known: {', '.join(sorted(data))}")
 
 

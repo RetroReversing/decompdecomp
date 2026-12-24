@@ -28,7 +28,8 @@ checksum; its built ROM isn't committed).
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
 
 Compilers: camelot-gcc (the patched GCC 2.96 of Camelot's role-playing games, ARM and Thumb), agbcc, old_agbcc for the parts built with the older build (compiler ranges, found by matches and the
-judge's survey), and agbcc_arm for ARM functions (ranges set when they're split).
+judge's survey), and agbcc_arm for ARM functions (ranges set when they're split). The user's own ProDG for GBA
+(kits/prodggba.py) adds SN Systems' GCC 2.95.2, a Thumb and an ARM compiler.
 
 Not yet (ROADMAP.md): finding ARM functions that save nothing on the stack (a split or added function is read as ARM),
 ARM look-alikes/twins, the permuter's GBA weights, C++ classes and struct layouts, and GBA debug symbols.
@@ -68,7 +69,8 @@ class GameBoyAdvance(Console):
         # a game written partly in C++ gives that code a compiler profile of its own
         Compiler("agbcp", "agbcp (C++)", "GBA games written in C++ (agbcc's C++ frontend with STLport)"),
     )
-    kits = ("own-gba",)  # another build of one of its compilers, the user's (kits/owncompiler.py)
+    # another build of one of its compilers, the user's (kits/owncompiler.py), and SN Systems' ProDG (kits/prodggba.py)
+    kits = ("own-gba", "prodg-gba")
     guides = ("arm", "gba")
     compiler_guide = "agbcc"
     m2c = "gba-gcc"  # m2c's GBA target, whose compiler defaults to gcc (seeds.m2c_target adds "-c")
@@ -119,10 +121,13 @@ class GameBoyAdvance(Console):
         """agbcc and old_agbcc only make Thumb: each run of ARM functions gets a range built with agbcc_arm, or
         their drafts and matches could never succeed. (A user's own compiler may build both: left alone.)"""
         toolchain = compiler.get("toolchain")
-        if toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc"):
+        own_arm = f"{toolchain}-arm"  # ProDG's Thumb compiler has its ARM one beside it, by this name (kits/prodggba.py)
+        if any(c.id == own_arm for c in self.compilers):
+            arm, flags = own_arm, compiler.get("flags") or self.default_flags(own_arm, 0)
+        elif toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc"):
             return []
         # Camelot's GCC builds both: the project's flags without -mthumb. agbcc's ARM compiler is a program of its own
-        if toolchain == "camelot-gcc":
+        elif toolchain == "camelot-gcc":
             arm, flags = toolchain, [f for f in compiler.get("flags") or self.default_flags(toolchain, 0) if f != "-mthumb"]
         else:
             arm, flags = "agbcc_arm", self.default_flags("agbcc_arm", 0)
