@@ -557,3 +557,55 @@ def test_the_real_emulator_tells_a_name_from_a_pinned_pointer(tmp_path, monkeypa
         probe = _probe_in_the_emulator(_cartridge(folder, **{**named, **pinned}), section, folder)
         assert probe["status"] == "differs" and not probe["passed"], (section, probe)
         assert probe["pinned"], section
+
+
+def test_gba_ram_that_a_moved_address_left_behind_is_told_from_ram_that_is_wrong():
+    from types import SimpleNamespace
+
+    from decompnet.consoles.gba import shiftability as part
+
+    moved = [(0x08001000, 0x08400000, 0x1000)]
+    at = 0x02000010
+
+    def store(vi, address, value, width):
+        return SimpleNamespace(vi=vi, address=address, value=value, width=width)
+
+    def writes(pointer, *later):
+        return [store(1, at, pointer, 4), *later]
+
+    def judged(ours, theirs, word, before=10):
+        return part.left_by_a_moved_address((at, at, *word), part.last_writes(ours, before),
+                                            part.last_writes(theirs, before), moved)
+
+    # a union: a pointer, then a byte and a halfword over it. The second byte is still the pointer's
+    ours = writes(0x08377BE0, store(5, at, 0xFF, 1), store(6, at + 2, 0, 2))
+    theirs = writes(0x08378BE0, store(5, at, 0xFF, 1), store(6, at + 2, 0, 2))
+    assert judged(ours, theirs, (0x00007BFF, 0x00008BFF))
+    assert not judged(ours, theirs, (0x00007BFF, 0x00009BFF))  # not what that pointer reads as now
+    assert not judged(ours, [store(1, at, 0x08378BE0, 4)], (0x00007BFF, 0x00008BFF), before=1)  # no write yet
+    # a number that didn't move, or a later write of the byte, explains nothing
+    assert not judged(writes(0x00007B00), writes(0x00008B00), (0x00007B00, 0x00008B00))
+    over = writes(0x08377BE0, store(7, at + 1, 0x11, 1))
+    assert not judged(over, writes(0x08378BE0, store(7, at + 1, 0x22, 1)), (0x083711E0, 0x083722E0))
+
+
+def test_gba_code_copied_to_ram_may_differ_as_its_own_rom_does():
+    from types import SimpleNamespace
+
+    from decompnet.consoles.gba import shiftability as part
+
+    moved = [(0x08001000, 0x08400000, 0x1000)]
+    image, shifted = bytearray(0x2000), bytearray(0x3000)
+    image[0x200:0x204], shifted[0x200:0x204] = b"\x01\xf0\x1c\xf8", b"\x01\xf0\x1d\xf8"  # a branch, relinked
+    copies = [SimpleNamespace(vi=2, source=0x08000100, destination=0x03000000, bytes=0x1000)]
+    at = 0x03000100  # where ROM 0x200 lands
+    value, now = (int.from_bytes(data[0x200:0x204], "little") for data in (image, shifted))
+
+    def judged(word, before=10):
+        return part.copied_from_what_stayed(word, copies, bytes(image), bytes(shifted), moved, before)
+
+    assert judged((at, at, value, now))
+    assert not judged((at, at, value, now + 1))       # not what the shifted game's ROM has
+    assert not judged((at, at, value, now), before=2)  # not copied yet
+    # bytes from a place that moved are a stale source, whatever they hold
+    assert not judged((0x03000F00, 0x03000F00, 0, 0xDEDEDEDE))

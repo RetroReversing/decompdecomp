@@ -606,7 +606,7 @@ def startup_address(image: bytes) -> int:
 def can_part(address: int) -> bool:
     """Whether padding can go just before `address`: nothing before it falls into it or reaches across by a distance
     (build.json's "glued": a branch, a literal-pool load)."""
-    return not any(low < address <= high for low, high in B.get("glued") or ())
+    return not any(low < address <= high for low, high in [*(B.get("glued") or ()), *(B.get("copied") or ())])
 
 
 def numbers_in_c(c_objs: dict[str, str], image: bytes) -> dict[int, str]:
@@ -660,6 +660,10 @@ def plan_shift(spec: dict[str, int], items: list[tuple[int, str, str]], names: d
                 notes.append("the project names no RAM variable to move")
             continue
         floor = startup_address(image) + 1 if section == "text" else code_end
+        for low, high in B.get("copied") or ():
+            if section == "text" and high >= floor and any(low < a <= high for a in starts if a >= floor):
+                notes.append(f"code up to 0x{high:08X} stays: the game copies 0x{high - low + 1:X} bytes from "
+                             f"0x{low:08X} into RAM in one go")
         here = [a for a in starts if a >= floor and can_part(a)]
         candidates += here
         first = next((a for a in here if after is None or a >= after), None)

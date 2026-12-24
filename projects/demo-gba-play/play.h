@@ -106,3 +106,14 @@ u32 tripled(u32 v);
 void run_overlays(u32 v);
 void extras(void);
 int main(void);
+
+#ifdef SCENE_TABLES /* build.py --tables: records that hold pointers, reached through a pointer a struct holds */
+struct Art { u32 id; const u8 *pixels; };
+struct Scene { u32 count; const struct Art *arts; };
+struct Stage { u32 frame; const struct Scene *scene; };
+extern struct Stage g_stage;
+extern struct Stage *g_current;
+extern u32 g_drawn;
+void open_stage(struct Stage *stage, const struct Scene *scene);
+void draw_stage(void);
+#endif

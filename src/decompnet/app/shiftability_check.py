@@ -354,6 +354,14 @@ def check(net, slug: str, *, delta: int = DEFAULT_DELTA, sections=None, tasks: i
             pictures = session.compare(baseline, shifted, chosen, probe_work, diff_out, prefix=prefix, info=info)
             probe = classify_probe(section, aligned_delta, pictures, info=info, emulator_info=emu_info,
                                    functions=functions, fault_addresses=part.fault_addresses)
+            if not probe["passed"] and save_diffs and hasattr(session, "offenders"):
+                log("  looking for the addresses left behind that the shifted game used...")
+                first = session.offenders(shifted_rom, console_rom, info, max(chosen) + 1, functions)
+                if first:  # ahead of the addresses no run used
+                    names = {name for _, _, name in functions}
+                    probe["pinned"] = [*annotate_pinned(first, names), *probe["pinned"]][:40]
+                    probe["pinned_count"] = max(probe["pinned_count"], len(first))
+                    probe["detail"] += f" First left behind: {first[0]['kind']}."
             return probe, info
         finally:
             shutil.rmtree(probe_work, ignore_errors=True)
@@ -363,7 +371,8 @@ def check(net, slug: str, *, delta: int = DEFAULT_DELTA, sections=None, tasks: i
         if rom_sections:
             report({"phase": "Exporting rebuildable ROM tree", "step": 1, "steps": total_steps})
             log("Exporting rebuildable tree for shiftability probes...")
-            part.export(net, slug, export_dir, console, log)
+            part.export(net, slug, export_dir, console, log, inputs=inputs.strip(), frames=int(tasks),
+                        stop=stop.is_set)
             if stop.is_set():
                 raise NetworkError("Stopped: no shiftability results were kept for this run.")
 

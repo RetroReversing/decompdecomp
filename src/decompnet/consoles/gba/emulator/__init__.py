@@ -49,7 +49,7 @@ REGIONS = ((0x02000000, 0x40000, 0), (0x03000000, 0x8000, 0x40000), (0x04000000,
            (0x05000000, 0x400, 0x48400), (0x06000000, 0x18000, 0x48800), (0x07000000, 0x400, 0x60800))
 DUMP_SIZE = 0x60C00
 RAM_BYTES = 0x48000  # EWRAM and IWRAM: the part of a dump that is the game's own memory
-OWN = ("frontend.c",)
+OWN = ("frontend.c", "addresses.h")
 FRONTEND = "mgba-frontend"
 # what the build keeps besides the frontend: what it is built again from when its source changes
 LIBRARY, DEFINES = "libmgba.a", "defines.txt"
@@ -251,6 +251,29 @@ class Hit:
     via: str = "cpu"
     address: int = 0
     value: int = 0
+    width: int = 0  # a watch: the bytes stored
+
+
+@dataclass
+class Copy:
+    """A copy out of the ROM one DMA channel or BIOS call made: `bytes` from `source` to `destination` at frame `vi`."""
+    vi: int
+    source: int
+    destination: int
+    bytes: int
+
+
+@dataclass
+class Use:
+    """A word of the ROM the run used as an address (`addresses=True`, addresses.h): at `origin` the number `value`
+    was loaded, and at frame `vi` the code at `pc` used `address`, that number or one near it, to read, write or
+    (`code`) run what is there."""
+    vi: int
+    origin: int
+    value: int
+    address: int
+    pc: int
+    code: bool
 
 
 @dataclass
@@ -262,6 +285,8 @@ class Run:
     timed_out: bool = False
     pictures: dict[int, Path] = field(default_factory=dict)
     recorded: list[Path] = field(default_factory=list)  # EMU_RECORD: each call's <path>.state and <path>.mem
+    used: list[Use] = field(default_factory=list)  # `addresses=True`: each word of the ROM once, first use first
+    copies: list[Copy] = field(default_factory=list)  # `addresses=True`: what was copied out of the ROM in one go
 
 
 @dataclass
@@ -316,17 +341,27 @@ def parse(report: str) -> Run:
         parts = line.split()
         if not parts:
             continue
-        if parts[0] in ("watch", "break") and len(parts) == 17:
+        if parts[0] in ("watch", "break") and len(parts) == 18:
             try:
                 pc, ra, r0, r1, r2, r3, v0 = (int(p, 16) for p in parts[2:9])
                 address, value = int(parts[11], 16), int(parts[12], 16)
                 words = tuple(int(p, 16) for p in parts[13:17])
                 out.hits.append(Hit(parts[0], int(parts[1]), pc, ra, (r0, r1, r2, r3), v0, words, parts[9] == "1",
-                                    ("cpu", "dma", "bios")[int(parts[10])], address, value))
+                                    ("cpu", "dma", "bios")[int(parts[10])], address, value, int(parts[17])))
             except (ValueError, IndexError):
                 continue  # (a line cut short when a run was killed)
         elif parts[0] in ("dumped", "pictured") and len(parts) >= 3:
             (out.dumps if parts[0] == "dumped" else out.pictures)[int(parts[1])] = Path(line.split(None, 2)[2])
+        elif parts[0] == "address" and len(parts) == 7:
+            try:
+                out.used.append(Use(int(parts[1]), *(int(p, 16) for p in parts[2:6]), parts[6] == "1"))
+            except ValueError:
+                continue
+        elif parts[0] == "copy" and len(parts) == 5:
+            try:
+                out.copies.append(Copy(int(parts[1]), *(int(p, 16) for p in parts[2:5])))
+            except ValueError:
+                continue
         elif parts[0] == "recorded" and len(parts) >= 4:
             out.recorded.append(Path(line.split(None, 3)[3]))
         elif parts[0] in ("stopped", "frame") and len(parts) == 2 and parts[1].isdigit():
@@ -343,14 +378,15 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
         frame_dumps=None, vi_frame_dumps=None, input_clock: str = "vi", extra_env: dict[str, str] | None = None,
         saves: Path | None = None, patches: dict[int, int] | None = None, first_only: bool = False,
         writes: tuple = (), scenes: tuple[int, ...] | list[int] = (), audio_log: Path | None = None,
-        pictures: dict[int, Path] | None = None) -> Run:
+        pictures: dict[int, Path] | None = None, addresses: bool = False) -> Run:
     """Run the user's ROM in the reference emulator for `vis` frames. `inputs`: "vi:BUTTON+BUTTON,vi:..." (BUTTONS);
     `dumps` and `pictures`: {vi: file}; `watches`: (address, length) write watchpoints; `breaks`: addresses to stop
     at. `saves`: a folder the game's save is read from and written to (<rom name>.sav); without one the run starts
     with a blank save and leaves none. `patches`: {address: word} held from the first frame; `writes`: [(vi, address,
     size, value)] written once. `first_only`: each break is reported once and then switched off; `scenes`: frames at
     which every break is switched on again. `audio_log`: the sound, a record a frame, as port/sound_compare.read_log reads it (16-bit
-    stereo at 65,536 Hz). `timeout` and `stop` end the run early, keeping what it reported.
+    stereo at 65,536 Hz). `timeout` and `stop` end the run early, keeping what it reported. `addresses`: report which
+    words of the ROM the run used as addresses (Run.used); several times slower.
 
     `record=(folder, calls)`: the state at each of the first `calls` calls of each break, as `read_recording` reads it
     (Run.recorded); the run ends once all are taken. `on_record(path)` is told of each as it comes, and `pending`
@@ -389,6 +425,8 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
     if writes:
         env["EMU_WRITES"] = ",".join(f"{int(vi)}:{a & 0xFFFFFFFF:X}:{int(n)}:{v & 0xFFFFFFFF:X}"
                                      for vi, a, n, v in writes)
+    if addresses:
+        env["EMU_ADDRESSES"] = "1"
     if first_only:
         env["EMU_FIRST"] = "1"
         if scenes:
