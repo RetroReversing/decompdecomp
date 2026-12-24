@@ -35,6 +35,8 @@ Matching agbcc
   and flash save routines, and some early games. When natural C stays close but registers differ,
   `try_compiler(function, "old_agbcc")`; if it matches, suggest it for that function. `compiler_map` shows which
   parts of the game use which.
+- A function the game wrote in C++ is built with `agbcp`: `try_compiler(function, "agbcp")`. Compiler comparisons
+  leave it out until the project uses it. Write it as C++, a method as `Class::func_name(...)`.
 - Camelot's role-playing games were built with their own patched GCC 2.96 (`camelot-gcc`), not agbcc. The sign is r4
   used as a scratch register: a function that writes r4 across no call without pushing it. Its flags include
   `-fcall-used-r4 -fno-strict-aliasing`; `search_flags` tries each off, as the game's library code (soft floats) is

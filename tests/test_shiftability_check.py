@@ -307,10 +307,10 @@ def test_each_console_brings_its_own_check():
     n64, gba = get_console("n64"), get_console("gba")
     assert n64.shiftability.SECTIONS == shiftability_check.ROM_SECTIONS and n64.shiftability.SUFFIX == ".z64"
     assert gba.shiftability.SECTIONS == ("text", "rodata", "bss") and gba.shiftability.SUFFIX == ".gba"
-    assert n64.shiftability.available(n64)
-    assert not gba.shiftability.available(type("No", (), {"emulator": None})())
-    assert not gba.shiftability.available(type("No", (), {"emulator": type("E", (), {"installed": lambda s: None})()})())
-    assert gba.shiftability.available(_Gba(None))
+    # one switch: a console runs the check when it is in its emulator_checks, and the part says how
+    assert "shiftability" in n64.emulator_checks and "shiftability" in gba.emulator_checks
+    missing = type("No", (), {"emulator": type("E", (), {"installed": lambda s: None})()})()
+    assert "install mGBA" in gba.shiftability.missing(missing) and gba.shiftability.missing(_Gba(None)) is None
     frames = gba.shiftability.points(2000)
     assert frames[0] == 60 and frames[-1] == 2000 and len(frames) == 12
     assert gba.shiftability.fault_addresses(["jumped at PC=08001234", "0x03000010 bad"]) == [0x08001234, 0x03000010]
@@ -337,6 +337,11 @@ def test_gba_ram_is_the_same_when_only_addresses_and_variables_moved():
     assert part.ram_differences(original, moved, regions, bss) == (0, None)
     stayed = _ram({0x02000000: 0x02000014, 0x02000010: 5, 0x02000014: 9})  # the game still uses the old place
     assert part.ram_differences(original, stayed, regions, bss)[0] == 2
+    # a variable linked past EWRAM's 256 KB is seen where the hardware mirrors it, and followed there
+    mirror = [(0x02000010, 0x02041000, 0x1000)]
+    original = _ram({0x02000100: 0x02040100, 0x02000010: 5})
+    moved = _ram({0x02001100: 0x02041100, 0x02001010: 5})
+    assert part.ram_differences(original, moved, regions, mirror) == (0, None)
 
 
 def test_gba_runs_are_compared_by_screen_and_ram(tmp_path):

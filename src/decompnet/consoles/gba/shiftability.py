@@ -19,14 +19,10 @@ RAM = (0x02000000, 0x03000000)  # the regions of a dump that are compared: EWRAM
 _ADDR_RE = re.compile(r"(?:0[xX]|(?:PC|pc|addr|at)\s*[=:]\s*(?:0[xX])?)(0[238][0-9A-Fa-f]{6})\b")
 
 
-def available(console) -> bool:
-    return console.emulator is not None and console.emulator.installed() is not None
-
-
 def missing(console) -> str | None:
     """Why the check can't run on this computer, or None."""
     if console.emulator.installed() is None:
-        return "The Game Boy Advance reference emulator isn't installed: install it under Compilers & tools → Tools."
+        return "The Game Boy Advance reference emulator isn't installed: install mGBA under Compilers & tools → Tools."
     return None
 
 
@@ -60,11 +56,17 @@ def ram_differences(original: bytes, shifted: bytes, regions, ranges) -> tuple[i
             continue
         ours = memoryview(original)[offset:offset + size].cast("I")
         theirs = memoryview(shifted)[offset:offset + size].cast("I")
+        # A region repeats up the address space, so a variable a program links past its end sits in the region too
+        mirrored = any(address + size <= low < address + 0x1000000 or address < low < address + size < high
+                       for low, high, _ in ranges)
         for index, value in enumerate(ours):
             at = address + index * 4
-            moved = index + _shift_at(at, ranges) // 4  # (a variable that moved is read where it went)
+            delta = _shift_at(at, ranges) or (_shift_at(at + size, ranges) if mirrored else 0)
+            moved = index + delta // 4  # (a variable that moved is read where it went)
             if moved >= len(theirs):
-                continue
+                if not mirrored:
+                    continue
+                moved %= len(theirs)
             now = theirs[moved]
             if now != value and now != value + _shift_at(value & ~1, ranges):
                 count += 1

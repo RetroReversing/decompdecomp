@@ -139,9 +139,13 @@ function renderPlaythrough(report) {
   const recBtn = $("portPlaythroughRecordBtn"), recStop = $("portPlaythroughRecordStop");
   const repBtn = $("portPlaythroughReplayBtn"), repStop = $("portPlaythroughReplayStop");
   const recActive = $("portPlaythroughRecordActive"), recForm = $("portPlaythroughRecordForm");
-  if (recBtn) recBtn.hidden = !!activeRec || !!activeRep;
+  // recording and replaying run the port: a console without one is scripted by its agents, in the emulator
+  const port = report?.playthrough_port !== false;
+  const intro = $("portPlaythroughIntro");
+  if (intro && !port) intro.textContent = "AI agents can script controller inputs through menus and levels, running them in the reference emulator, so later agents continue from there.";
+  if (recBtn) recBtn.hidden = !port || !!activeRec || !!activeRep;
   if (recStop) recStop.hidden = !activeRec;
-  if (repBtn) repBtn.hidden = !hasScript || !!activeRec || !!activeRep;
+  if (repBtn) repBtn.hidden = !port || !hasScript || !!activeRec || !!activeRep;
   if (repStop) repStop.hidden = !activeRep;
   if (recForm && (activeRec || activeRep)) recForm.hidden = true;
   if (recActive) {

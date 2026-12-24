@@ -152,8 +152,12 @@ class Console:
     # the console's reversing emulator: a module with run(rom, vis, ...) -> its Run, as consoles/n64/emulator has, which
     # runs the user's own ROM headless with breakpoints (app/emulator_watch.py, the watch_in_emulator tool); None: none yet
     emulator: object = None
-    # Check shiftability (app/shiftability_check.py): how a shifted image is run and compared with the original, a module
-    # like consoles/n64/shiftability (its export's build.py has `shift` for the module's SECTIONS); None: no check yet
+    # the checks that run a game in it and compare, each switched on here once it works on the console: "behaviour"
+    # (app/behaviour.py), "call_hints", "pictures", "state", "sound" and "shiftability". Watching, the function
+    # trace and playthroughs need only `emulator`
+    emulator_checks: frozenset[str] = frozenset()
+    # Check shiftability (app/shiftability_check.py), for a console with "shiftability" above: how a shifted image is run and compared with the original, a module
+    # like consoles/n64/shiftability (its export's build.py has `shift` for the module's SECTIONS)
     shiftability: object = None
     runtime_asset_script: bool = False  # ROM Explorer can observe a user-directed controller sequence
     runtime_controller_pak: bool = False  # the observation can use an isolated empty controller pak

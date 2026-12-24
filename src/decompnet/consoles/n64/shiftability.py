@@ -13,10 +13,6 @@ SECTIONS = ("text", "data", "rodata", "bss", "rom")  # what rom/export_build.py'
 SUFFIX = ".z64"
 
 
-def available(console) -> bool:
-    return console.emulator is not None
-
-
 def missing(console) -> str | None:
     """Why the check can't run on this computer, or None."""
     if console.emulator.installed() is None:

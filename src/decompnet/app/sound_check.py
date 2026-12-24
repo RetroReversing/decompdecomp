@@ -42,8 +42,8 @@ def check(net, slug: str, tasks: int, inputs: str, align: bool = True, dev_boot:
     with net.progress.view():
         proj = net.project_row(slug)
         console = net.console(proj)
-    if console.emulator is None or not net.is_rom(proj):
-        raise NetworkError(f"{console.name} has no reversing emulator in decompdecomp yet: sound is checked on N64 games for now")
+    if "sound" not in console.emulator_checks or not net.is_rom(proj):
+        raise NetworkError(f"{console.name} has no sound check in decompdecomp yet: sound is checked on N64 games for now")
     if console.emulator.installed() is None:
         raise NetworkError("The reversing emulator isn't installed: install mupenRE under Compilers & tools → Tools.")
     stop = getattr(log, "cancel_event", None) or threading.Event()

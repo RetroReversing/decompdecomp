@@ -21,13 +21,16 @@ checksum; its built ROM isn't committed).
   a tree whose build rebuilds the cartridge byte for byte. Its objdiff.json (one unit per function, the target object
   made by `build.py targets`) lets a repository sync report progress to ByteMatch like an N64 one; an older export is
   migrated by `export.migrate_export` through app/build_tools.py.
+- emulator/: the reference emulator (mGBA's core, built from source), its `Console.emulator` part: the user's ROM run
+  headless with memory dumps, pictures, breakpoints and write watches, independent of gba-recomp.
 - shiftability.py: the `Console.shiftability` part: a shifted build of the export beside the original in the emulator.
 - recomp.py: gba-recomp, its `Console.recompiler` part: the game's own instructions as C, compiled and played.
 - The ARM/Thumb judge is arch/arm.py's (`ArmTarget`, `link`): each candidate is linked at its ROM address and compared
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
 
 Compilers: camelot-gcc (the patched GCC 2.96 of Camelot's role-playing games, ARM and Thumb), agbcc, old_agbcc for the parts built with the older build (compiler ranges, found by matches and the
-judge's survey), and agbcc_arm for ARM functions (ranges set when they're split).
+judge's survey), and agbcc_arm for ARM functions (ranges set when they're split). The user's own ProDG for GBA
+(kits/prodggba.py) adds SN Systems' GCC 2.95.2, a Thumb and an ARM compiler.
 
 Not yet (ROADMAP.md): finding ARM functions that save nothing on the stack (a split or added function is read as ARM),
 ARM look-alikes/twins, the permuter's GBA weights, C++ classes and struct layouts, and GBA debug symbols.
@@ -42,7 +45,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import recomp, sdk_library, shiftability
+from . import emulator, recomp, sdk_library, shiftability
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -64,10 +67,12 @@ class GameBoyAdvance(Console):
         Compiler("agbcc_arm", "agbcc_arm", "functions built as ARM code; the others only make Thumb"),
         Compiler("camelot-gcc", "GCC 2.96 (Camelot)", "Camelot's GBA role-playing games (their own patched GCC)"),
         Compiler("agbcc-fe8j", "agbcc (FE8J build)", "one Japanese strategy role-playing game's release"),
-        # a game written partly in C++ gives that code a compiler profile of its own
-        Compiler("agbcp", "agbcp (C++)", "GBA games written in C++ (agbcc's C++ frontend with STLport)"),
+        # a game written partly in C++ gives that code a compiler profile of its own. Not in routine comparisons, like
+        # the N64's C++ compilers: it builds every source as C++, and most C drafts aren't valid C++
+        Compiler("agbcp", "agbcp (C++)", "GBA games written in C++ (agbcc's C++ frontend with STLport)", automatic=False),
     )
-    kits = ("own-gba",)  # another build of one of its compilers, the user's (kits/owncompiler.py)
+    # another build of one of its compilers, the user's (kits/owncompiler.py), and SN Systems' ProDG (kits/prodggba.py)
+    kits = ("own-gba", "prodg-gba")
     guides = ("arm", "gba")
     compiler_guide = "agbcc"
     m2c = "gba-gcc"  # m2c's GBA target, whose compiler defaults to gcc (seeds.m2c_target adds "-c")
@@ -77,7 +82,9 @@ class GameBoyAdvance(Console):
     demo_tools = ("agbcc", "arm-gnu", "luvdis")
     # the compiler map too: ARM has no code habits to read, so it goes by matches and the judge's survey
     own_features = frozenset({EXPORT, processors.COMPILER_MAP})
+    emulator = emulator  # watching, the function trace and playthroughs, and the checks below
     recompiler = recomp
+    emulator_checks = frozenset(("shiftability",))
     shiftability = shiftability
 
     def fix_rom_checksum(self, image: bytes) -> bytes:
@@ -86,6 +93,7 @@ class GameBoyAdvance(Console):
         fixed = bytearray(image)
         fixed[header.CHECKSUM] = header.checksum(image)
         return bytes(fixed)
+    packs = (("mgba", "runs your GBA game headless to watch what it does; built from pinned source"),)
     as_flags = ("-mcpu=arm7tdmi",)
     image_ext = ".gba"
     asm_preamble = '.syntax unified\n.text\n'
@@ -124,10 +132,13 @@ class GameBoyAdvance(Console):
         """agbcc and old_agbcc only make Thumb: each run of ARM functions gets a range built with agbcc_arm, or
         their drafts and matches could never succeed. (A user's own compiler may build both: left alone.)"""
         toolchain = compiler.get("toolchain")
-        if toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc"):
+        own_arm = f"{toolchain}-arm"  # ProDG's Thumb compiler has its ARM one beside it, by this name (kits/prodggba.py)
+        if any(c.id == own_arm for c in self.compilers):
+            arm, flags = own_arm, compiler.get("flags") or self.default_flags(own_arm, 0)
+        elif toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc"):
             return []
         # Camelot's GCC builds both: the project's flags without -mthumb. agbcc's ARM compiler is a program of its own
-        if toolchain == "camelot-gcc":
+        elif toolchain == "camelot-gcc":
             arm, flags = toolchain, [f for f in compiler.get("flags") or self.default_flags(toolchain, 0) if f != "-mthumb"]
         else:
             arm, flags = "agbcc_arm", self.default_flags("agbcc_arm", 0)

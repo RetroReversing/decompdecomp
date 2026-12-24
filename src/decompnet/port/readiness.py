@@ -345,20 +345,26 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "behaviour": _behaviour(net, proj) if rom_mode else None,
         "render_scan": _render_scan(proj) if rom_mode else None,
         "byte_order": _byte_order(proj) if rom_mode else None,
-        "behaviour_available": rom_mode and console.recompiler is not None and console.emulator is not None,
+        "behaviour_available": rom_mode and console.recompiler is not None and "behaviour" in console.emulator_checks,
+        "trace_available": rom_mode and console.emulator is not None,
+        # the buttons a controller script of this console may press (None: the N64's, which the page lists itself)
+        "pad": " ".join(console.emulator.BUTTONS) if hasattr(console.emulator, "BUTTONS") else None,
         "pictures": _pictures(net, proj) if rom_mode else None,
-        "pictures_available": rom_mode and console.emulator is not None,
+        "pictures_available": rom_mode and "pictures" in console.emulator_checks,
+        "state_available": rom_mode and "state" in console.emulator_checks,
+        "sound_available": rom_mode and "sound" in console.emulator_checks,
         "state": _state(net, proj) if rom_mode else None,
         "sound": _sound(net, proj) if rom_mode else None,
         "shiftability": _shiftability(net, proj) if rom_mode else None,
-        "shiftability_available": (rom_mode and console.shiftability is not None and "export" in console.features
-                                   and console.shiftability.available(console)),
+        "shiftability_available": rom_mode and "shiftability" in console.emulator_checks and "export" in console.features,
         "shiftability_sections": ([*console.shiftability.SECTIONS, *(["port_data"] if kit and kit.wasm else [])]
                                   if rom_mode and console.shiftability is not None else []),
         "screenshot_sheet": _screenshot_sheet(proj) if rom_mode else None,
         "screenshot_sheet_available": rom_mode and kit is not None and kit.wasm is not None,
         "playthrough": _playthrough(net, slug) if rom_mode else None,
         "playthrough_available": rom_mode and (kit is not None or console.emulator is not None),
+        # whether there is a port a playthrough can run, record and replay in (else only the emulator)
+        "playthrough_port": rom_mode and kit is not None and kit.wasm is not None,
     }
     report["blockers"] = blockers(report)
     report["ready"] = not report["blockers"]

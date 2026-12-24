@@ -145,6 +145,7 @@ def test_the_emulators_recording_is_read_from_its_files(tmp_path):
 class _Console:
     name = 'N64'
     emulator = emulator
+    emulator_checks = frozenset({'call_hints'})
 
 
 class _Net:

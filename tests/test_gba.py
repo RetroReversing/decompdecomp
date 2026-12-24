@@ -870,6 +870,71 @@ def test_old_agbcc_is_agbccs_older_build_from_the_same_install():
     assert [c.id for c in GBA.compilers] == ["agbcc", "old_agbcc", "agbcc_arm", "camelot-gcc", "agbcc-fe8j", "agbcp"]
 
 
+def test_a_c_plus_plus_function_is_judged_by_the_games_name(tmp_path):
+    """agbcp names `int f(int)` f__Fi and a method f__4Unit...: the ARM judge finds both, and what they call, by the
+    game's names. Every one used to answer "the function isn't in what it compiled to"."""
+    from decompnet.arch import arm
+    from decompnet.rom.symbols import Symbol, SymbolTable
+
+    if toolchains.installed("arm-gnu") is None:
+        pytest.skip("needs the Arm GNU toolchain")
+    gas = toolchains.require("arm-gnu") / "bin" / "arm-none-eabi-as"
+    helper = header.BASE + 0x100
+    for mangled in ("sub_08000000__Fi", "sub_08000000__4Uniti"):
+        (tmp_path / "f.s").write_text(
+            f".syntax unified\n.text\n.thumb\n.thumb_func\n.global {mangled}\n.type {mangled}, %function\n{mangled}:\n"
+            f"    push {{lr}}\n    bl helper__Fi\n    pop {{r1}}\n    bx r1\n.size {mangled}, .-{mangled}\n")
+        subprocess.run([str(gas), "-mcpu=arm7tdmi", "-o", "f.o", "f.s"], cwd=tmp_path, check=True)
+        # push {lr}; bl helper (0x100 on, from the bl at +2); pop {r1}; bx r1
+        code = struct.pack("<5H", 0xB500, 0xF000, 0xF800 | (0x100 - 6) >> 1, 0xBC02, 0x4708)
+        target = arm.ArmTarget("sub_08000000", header.BASE, code, thumb=True)
+        table = SymbolTable([Symbol("helper", helper, 4, "func")])
+        result = arm.link((tmp_path / "f.o").read_bytes(), "sub_08000000", target, table, lambda *_: None)
+        assert result.exact, (mangled, result.problems)
+
+
+def test_routine_comparisons_leave_the_c_plus_plus_compiler_out(monkeypatch):
+    """agbcp builds every source as C++, so it's compared only where the project itself chose it."""
+    from types import SimpleNamespace
+
+    from decompnet.app.engine.compilers import CompilerMixin
+
+    cfg = {"platform": "gba", "compiler": {"toolchain": "agbcc", "flags": ["-O2"]}}
+    net = SimpleNamespace(cfg=lambda _: cfg, debug_flag_variants=lambda _, flags: [flags],
+                          flag_variants=lambda _, flags: [flags])
+    monkeypatch.setattr(toolchains, "installed", lambda _: True)
+    monkeypatch.setattr(toolchains, "runtime_error", lambda _: None)
+    monkeypatch.setattr(toolchains, "current_platform", lambda: "linux-x86_64")
+    ids = {tc for tc, _ in CompilerMixin._comparison_candidates(net, None)}
+    assert {"agbcc", "old_agbcc", "agbcc_arm"} <= ids and "agbcp" not in ids
+    cfg["compiler_ranges"] = [{"start": header.BASE, "end": header.BASE + 4, "toolchain": "agbcp", "flags": ["-O2"]}]
+    assert "agbcp" in {tc for tc, _ in CompilerMixin._comparison_candidates(net, None)}
+
+
+@pytest.mark.skipif(bool(MILESTONE_MISSING) or toolchains.installed("agbcp") is None, reason="needs agbcp and the demo's tools")
+def test_agbcp_code_matches_and_the_export_keeps_it_as_assembly(tmp_path):
+    """The demo's C through agbcp: the judge scores it, and a function matched with agbcp doesn't stop the rebuild."""
+    if why := toolchains.runtime_error("agbcp"):
+        pytest.skip(why)
+    _build_demo()
+    net = RomNetwork(tmp_path / "app.db", tmp_path)
+    slug = net.import_rom(ROM, confirmed=True, log=lambda *_: None)
+    agent, _ = net.local_agent("gba-cpp")
+    assert net.edit_context(agent, slug, "", _game_context(), "the demo's types").startswith("✅")
+    _name_demo(net, slug)
+    name, source = _game_function(net, slug, "count_alive_entities")
+    flags = list(toolchains.get("agbcp").flags)
+    matched, diff, log = net._judge_with(net._project(slug), net._function(name, slug), "agbcp", flags, source)
+    assert diff is not None and matched, (diff and diff.percent, log)
+    fn = net._function(name, slug)
+    net._update_cfg(slug, lambda c: c.setdefault("compiler_ranges", []).append(
+        {"start": fn["vram"], "end": fn["vram"] + fn["size"], "toolchain": "agbcp", "flags": flags}))
+    assert net.attempt(agent, name, source, slug)["matched"]
+    result = net.export_rom(slug, log=lambda *_: None)
+    assert result["identical"], result.get("log")
+    assert any(n == name and "C++" in why for n, why in result["fallback"]), result["fallback"]
+
+
 def test_agbcc_arm_is_agbccs_arm_compiler_from_the_same_install():
     arm, thumb = toolchains.get("agbcc_arm"), toolchains.get("agbcc")
     assert arm.runtime_from == "agbcc" and arm.parts == thumb.parts and arm.supported == thumb.supported

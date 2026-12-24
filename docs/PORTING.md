@@ -1212,6 +1212,16 @@ computer's C compiler and plays it in its own window, with sound, saves and cont
 - **Play it** opens the game in gba-recomp's window, translating it first when that wasn't done for this ROM. The
   save is the ROM's name with `.sav`, in the project's folder. No BIOS file is needed or used.
 
+**The reference emulator** (`consoles/gba/emulator`: mGBA 0.10.5's GBA core, MPL-2.0, built from its pinned source
+on first use, with our `frontend.c`; Linux and macOS) is what gba-recomp's output is checked against, so it shares no
+code with it. It runs the ROM headless with mGBA's HLE BIOS and scripted input, repeatably, writes RAM and pictures at
+chosen frames, and watches writes (CPU, DMA and BIOS) and calls (ARM and Thumb). Agents use it through
+`watch_in_emulator`, the function trace and playthrough scripts (which have no port to run in: `target` is the
+emulator). From the command line: `python -m decompnet.consoles.gba.emulator ROM --vis N --picture VI:FILE
+--watch ADDR --break ADDR`. The homemade demo (33 KB) runs about 2,000 frames a second on an M-series Mac, with or
+without breakpoints; a full game is heavier and was not measured. Check shiftability uses it (below); the pictures,
+state, sound and behaviour checks are not switched on yet (`Console.emulator_checks`).
+
 It plays the ROM, not the project: matched or edited C isn't in it, so it says nothing about how the decompiled C
 behaves, and there is no export. It doesn't report functions the split missed, as N64Recomp's discoveries do. The
 first build is slow: a 4 MiB game becomes about 150 MB of C (kept in the build folder) and took four minutes on a
@@ -1247,8 +1257,8 @@ functions, do move.
 ## Which functions run in each scene (Function trace)
 
 Porting a game, or choosing what to match next, starts with the code that shows: what runs at boot, in the title
-screen, in a menu, in the first minute of play. **Function trace** (Porting tab; N64 games with the reversing
-emulator) runs the user's ROM in mupenRE with an execution break on every function of the project
+screen, in a menu, in the first minute of play. **Function trace** (Porting tab; N64 and GBA games with the
+reversing emulator) runs the user's ROM in it (mupenRE, or mGBA for the GBA) with an execution break on every function of the project
 (`app/function_trace.py`, `consoles/n64/emulator`). Each break reports once and switches itself off, so thousands of
 them cost little (15,000 breaks over 700 VIs of a retail game: 8 seconds), and at the VI where a scene starts they
 all switch on again, so a function is reported at its first call in each scene.

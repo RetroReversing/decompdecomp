@@ -77,6 +77,7 @@ function setup(file, marker, end, logId, buttonId, ranges = "") {
   ctx.searchToken = Symbol();
   ctx.box._romSearch = ctx.searchToken;
   ctx.usingGame = false;
+  ctx.mineProject = null;  // openJoin's own variable, null until one of your computers' rooms is picked
   vm.createContext(ctx);
   vm.runInContext(read("deep-progress"), ctx);
   const base = read("base");
