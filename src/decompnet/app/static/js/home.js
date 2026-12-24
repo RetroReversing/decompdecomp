@@ -281,12 +281,15 @@ const isPspCiso = (head, magic = "CISO") => head.length >= 8 && String.fromCharC
   && PSP_CISO_HEADER_SIZES.includes(new DataView(head.buffer).getUint32(4, true));
 // a PSP's ELF: a PRX module by its type, or a program whose flags name the Allegrex (a PS2's name the R5900)
 const ELF_TYPE_PSP_PRX = 0xffa0, ELF_MACH_BITS = 0x00ff0000, ELF_MACH_ALLEGREX = 0x00a20000;
-// a GBA cartridge: an ARM `b` at 0, the fixed 0x96 at 0xB2, and the header's complement checksum at 0xBD
+// a GBA cartridge: an ARM `b` at 0, the fixed 0x96 at 0xB2, and the header's complement checksum at 0xBD. An
+// unlicensed cartridge can leave the header unfilled: a blank logo and a wrong checksum (consoles/gba/header.py)
 function isGbaHead(head) {
   if (head.length < 0xc0 || head[0xb2] !== 0x96 || head[3] !== 0xea) return false;
   let sum = 0x19;
   for (let i = 0xa0; i < 0xbd; i++) sum += head[i];
-  return ((-sum) & 0xff) === head[0xbd];
+  if (((-sum) & 0xff) === head[0xbd]) return true;
+  const target = 8 + (head[0] | head[1] << 8 | head[2] << 16) * 4;  // a branch back reads as one past the cartridge
+  return head.slice(4, 0x9c).every((b) => b === 0) && target >= 0xc0 && target < 0x2000000;
 }
 
 /* An original Xbox program (XBE): "XBEH", and a base address on a 4 KiB boundary at 0x104. */

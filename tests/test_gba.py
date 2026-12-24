@@ -53,10 +53,11 @@ def _entry_branch(target: int = header.BASE + 0xC0) -> bytes:
 
 
 def _header(*, title: bytes = b"TEST GAME", code: bytes = b"ATGE", version: int = 3,
-            entry: int = header.BASE + 0xC0, fixed: int = 0x96, valid_checksum: bool = True) -> bytes:
-    """A real-shaped GBA header and some body after it, with a blank logo (never Nintendo's)."""
+            entry: int = header.BASE + 0xC0, fixed: int = 0x96, valid_checksum: bool = True, logo: int = 0x55) -> bytes:
+    """A real-shaped GBA header and some body after it, with `logo` as every byte of its logo (never Nintendo's)."""
     data = bytearray(0x200)
     data[0:4] = _entry_branch(entry)
+    data[header.LOGO_START:header.LOGO_ART_END] = bytes([logo]) * (header.LOGO_ART_END - header.LOGO_START)
     data[header.TITLE_START:header.TITLE_END] = title.ljust(12, b"\0")[:12]
     data[header.CODE_START:header.CODE_END] = code
     data[header.MAKER_START:header.MAKER_END] = b"00"
@@ -95,6 +96,20 @@ def test_a_header_that_does_not_check_out_is_not_a_gba_rom():
     assert not GBA.sniff(bytes(0x200), b"game.gba")  # not a cartridge at all
     with pytest.raises(RomError, match="Game Boy Advance"):
         GBA.read_game(bytes(0x200))
+
+
+def test_an_unlicensed_cartridge_with_an_unfilled_header_is_a_gba_rom(tmp_path):
+    """Action Replay MAX's dump: a blank logo and title and a checksum that is wrong. "Not a GBA game" refused it."""
+    unfilled = bytearray(_header(title=b" " * 12, code=bytes(4), valid_checksum=False, logo=0))
+    unfilled[0x9C:0x9E] = b"\xf0\xff"  # the bits in the logo's last bytes, set in the real one
+    assert unfilled[header.CHECKSUM] != header.checksum(unfilled)
+    rom = tmp_path / "Cheat Cartridge.gba"
+    rom.write_bytes(unfilled)
+    assert consoles.identify(rom) is GBA
+    assert GBA.read_game(rom).info["title"] == "Cheat Cartridge"  # its header has no title
+    assert GBA.read_game(bytes(unfilled), "Other.gba").info["title"] == "Other"
+    unfilled[0:4] = _entry_branch(header.BASE + 8)  # a branch into the header itself
+    assert not GBA.sniff(bytes(unfilled), b"game.gba")
 
 
 def test_the_checksum_follows_the_title_and_version():
