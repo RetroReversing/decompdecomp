@@ -67,7 +67,8 @@ def _switch(lines: list[str], start: int, stop: int, name_at, tables: list) -> l
         return None
     known = set(int(a, 16) for a in _ADDR_LABEL.findall('\n'.join(lines)))
     targets, pos = [], table
-    while pos + 4 <= end and (not targets or pos < min(t for t in targets if t > table)):
+    # (the first entries may all go back to code before the table: until one goes past it, only the rows' end is a limit)
+    while pos + 4 <= end and pos < min((t for t in targets if t > table), default=end):
         word = struct.unpack_from('<I', data, pos - base)[0]
         if not (table < word < end or word in known):
             return None

@@ -106,3 +106,16 @@ def test_shutdown_interrupts_backoff_and_other_project_is_independent(monkeypatc
     monkeypatch.setattr(auto, '_commit_once', lambda *args: calls.append(clock[0]))
     auto._commit_loop('other', other)
     assert calls == [0,0]
+
+
+def test_metadata_still_being_prepared_is_asked_again_without_an_error(monkeypatch, caplog):
+    """Crash reports: the project's row was being read by another task, and its commits waited out a failure's 30 s."""
+    from decompnet.read_cache import ReadPending
+    auto, worker, clock, _, _ = harness(monkeypatch, until=3)
+    attempts = []
+    def commit(*args):
+        attempts.append(clock[0])
+        if len(attempts) == 1:raise ReadPending('Synthetic metadata is in flight')
+    monkeypatch.setattr(auto, '_commit_once', commit)
+    auto._commit_loop('game', worker)
+    assert attempts == [0,1,2] and not caplog.records

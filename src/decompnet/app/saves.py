@@ -2377,6 +2377,10 @@ class Autosave:
                 worker.pop('commit_retry_after', None)
             except _AutosavePaused:
                 pass
+            except ReadPending:
+                # Another task is still reading this project's metadata (an error report): the queue keeps its commits
+                # and the next round, in a second, asks again.
+                log.debug('Automatic commits for %s wait for shared metadata', slug)
             except Exception:
                 try:
                     removed = self.net.store.one('SELECT 1 FROM projects WHERE slug=?', slug) is None

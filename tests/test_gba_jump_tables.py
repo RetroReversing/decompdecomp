@@ -42,6 +42,14 @@ def test_the_table_and_arms_are_written_out():
     assert '\tmovs r2, #0x00\n_0800012A:\n\tadds r0, r2, #0x0' in out  # the label the arm's branch needed
 
 
+def test_a_table_whose_first_case_goes_back_before_it():
+    """A crash report: with no entry past the table read yet, the reader took the lowest of nothing."""
+    listing = LISTING.replace('\tcmp r0', '_08000102:\n\tcmp r0').replace(
+        '.byte 0x1C, 0x01, 0x00, 0x08, 0x24, 0x01, 0x00, 0x08', '.byte 0x02, 0x01, 0x00, 0x08, 0x1C, 0x01, 0x00, 0x08')
+    out = switch_listing(listing, _nothing)
+    assert '_08000114:\n.4byte _08000102\n.4byte _0800011C\n_0800011C:\n' in out and '.byte' not in out
+
+
 @pytest.mark.parametrize('broken', [
     LISTING.replace('mov pc, r0', 'bx r0'),  # no switch
     LISTING.replace('_08000110: .4byte 0x08000114', '_08000110: .4byte 0x08000300'),  # rows aren't the table
