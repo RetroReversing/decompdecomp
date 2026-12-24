@@ -175,6 +175,9 @@ class Console:
     # its build that plays the project's matched C inside the ROM's own code, where that isn't the port kit's (port/wasm):
     # a module as consoles/gba/matched is, which app/matched_play.py calls; None: none
     matched_build: object = None
+    # its port that compiles the project's C for this computer itself, with a hardware layer of its own, where that isn't the port
+    # kit's (port/pc_compile.py): a module as consoles/gba/native is, which app/native_port.py calls; None: none
+    native_port: object = None
     # PROJECT mode: its import recognises code that isn't the game's own (library code, an SDK, the C runtime) and
     # sets it aside, so the import asks what the project covers and create_project takes `scope` (forks/project.py)
     sets_aside = False

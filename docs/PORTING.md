@@ -1199,8 +1199,8 @@ right while the function still matches makes the C say what the console does.
 
 ## GBA: gba-recomp
 
-A Game Boy Advance game has no port kit. Its Porting tab plays it in two ways: with the project's matched C ("GBA: your matched
-C", below), and recompiled from the ROM alone by
+A Game Boy Advance game has no port kit. Its Porting tab plays it in three ways: with the project's matched C ("GBA: your matched
+C", below), as a program of this computer once all it uses has C ("GBA: a native port"), and recompiled from the ROM alone by
 [gba-recomp](https://github.com/JRickey/gba-recomp) (JRickey, MIT or Apache-2.0; `consoles/gba/recomp.py`, installed
 on first use from its pinned release): it translates the ROM's own instructions into C, compiles that with this
 computer's C compiler and plays it in its own window, with sound, saves and controllers.
@@ -1350,6 +1350,7 @@ text for each).
 | :-- | :-- |
 | Play it, from the ROM alone | the ROM's name with `.sav`, in the project's folder |
 | Play it, with your matched C | `build/gba-matched/game.sav`, started once from the ROM-only save if there is one |
+| Play it, as a native port | `build/gba-native/game.sav`, started the same way |
 | An export | `game.sav` in the player's own folder for the game: `~/Library/Application Support/com.decompdecomp.port.<name>/`, `~/.local/share/...` or `%APPDATA%\...` |
 
 Exporting again replaces the export's files and leaves the player's save where it is. gba-recomp's own cache and settings
@@ -1440,9 +1441,71 @@ plays, not a wrong match. The N64's dev boot and lockstep don't apply.
 On the homemade game all three pass with its own C, and each of three wrong constants is found by the checks that can
 see it, with its function named (`tests/test_gba_accuracy.py`). On a real game (4 MiB, about a third of a thousand
 functions built) pictures and sound matched over 6,000 frames, and the state check found one structure that differs for a
-few seconds, the same at every timing, and named a function whose C is a byte match (the case above; its exact cause is not
-established). A table address changed on purpose in another function of that game was found at the first frame compared,
+few seconds, the same at every timing, and named a function whose C is a byte match. The cause is the case above: the game
+copies a stack buffer it never filled into EWRAM, with a return address in it that an earlier call left there, and C compiled
+for your computer leaves other bytes on that stack. A table address changed on purpose in another function of that game was found at the first frame compared,
 with that function named.
+
+## GBA: a native port
+
+The build mode **Direct 64-bit C port** compiles a GBA project's C for this computer itself, with its 64-bit pointers
+(`consoles/gba/native`, the connector's `Console.native_port` part; `app/native_port.py`). No processor is emulated and none of the
+ROM's code runs. The ROM is read, from the user's own file, for its data. It can only play a game when everything the game
+reaches from its start has C, so **Compile for PC** is useful first: it says which functions don't compile for 64-bit and lists what is still missing, by kind.
+
+### What was tried first, and the answers
+
+On an Apple Silicon Mac (macOS 27):
+
+- **Can the console's addresses be mapped?** No. 0x02000000, 0x03000000 and 0x0E000000 are in the first 4 GB, which every arm64
+  program must keep unmapped: `mmap` and `vm_allocate` refuse them, and a program linked with a smaller `__PAGEZERO` is killed as it starts. An Intel
+  one starts under Rosetta, but macOS places its own code and stack among those addresses. So the C's reads and writes are changed as it is compiled, on its LLVM IR (`lower.py`): an
+  address above 4 GB is the program's own and is used directly, one below is the console's and goes to the hardware layer. Literal addresses and `REG_X` macros need no edits.
+- **Pointers kept in 32 bits** (`(u32)ptr`, a DMA register, a table in the ROM): the game's own data and its stack are in one segment of the program,
+  linked at 0x142000000. In 60 starts macOS moved it by at most 80 MB, so the low half of an address in it is never a console address, and is enough to find the whole
+  one again. The program checks this at each start.
+- **Data with pointers in it** is bigger here. Data without any stays at its console address, in the console's memory or the ROM. Data with pointers becomes a variable
+  of the program, filled at start from where the console has it, each pointer made this computer's. A field's place comes from the C's own types, with agbcc's rules: structs rounded to four bytes, eight-byte numbers aligned to four.
+- **Function pointers** are the console's addresses (bit 0 set for Thumb), as the C compares and stores them. A call through one looks the function up. Code the game copies to RAM is known by its bytes.
+- **Register side effects and DMA**: every register access goes to the hardware model at once, so a DMA starts when its control register is written. Its source and destination may be the program's own memory, the stack included.
+- **Interrupts and waiting with no processor**: each basic block says how many cycles the original spends in it (the matched build's counts). When the hardware's next event is
+  due, it happens there, and the game's handler is called as a function. A loop that waits for an interrupt's flag ends; `VBlankIntrWait` moves straight to the next event.
+- **The sound mixer and the interrupt handler** of Nintendo's SDK are ARM assembly. Nothing here translates assembly, and no SDK code is in the app, so each needs C for the port: the report lists them.
+- **What serves both consoles**: the two reports have the N64's shapes (`port/pc_compile.py`, `port/pc_link.py`), so the same steps, lists and **Compile for PC** show them. The GBA's port isn't a `PortKit`: that part describes a library that replaces the SDK and an extractor, and this has neither.
+
+### What it stands on
+
+The platform layer of [a community native port of a GBA role-playing game](https://github.com/Lebrijay02/pokeemerald-expansion-native) (commit e28583b)
+was read as a base and not used. It is honest work, MIT for its own files, but it links its memory at the console's addresses, which macOS refuses; it draws video modes 0 and 1 only; a register
+write is a plain store, with DMA started by that game's own macros; and several files (the sound driver, decompression, the interrupt and clock code) follow the
+decompiled game's or the SDK's, so their origin isn't clear enough to take.
+
+The hardware is mGBA 0.10.5's (MPL-2.0), the pinned release the reference emulator is built from, called as a library: picture, sound, DMA, timers, interrupt flags, cartridge saves and the BIOS's
+arithmetic and decompression. Its processor never runs. `runtime.c` is ours: addresses, time, interrupts, the BIOS's waits and copies, start-up. The window is SDL3 (Zlib licence, also pinned already). mGBA's licence text is copied beside the program.
+
+### How a check and a build go
+
+1. Each matched function's C is preprocessed with `PORT` defined, and made 32-bit where agbcc's was (`long`). The pinned Zig's clang compiles it to LLVM IR for a 64-bit Mac.
+2. `place.py` places what it names, and follows calls, addresses and typed tables from the game's start (`AgbMain`, `main`, or where the start-up code jumps). A function with no C is followed by its instructions, so the
+   list goes on past it. Listed: assembly, library code, C that doesn't compile, functions not matched, unions that hide where their pointers are, declarations that disagree, names with no address. Not listed: what is reached only through a table the C doesn't type as pointers; the game then stops at that call and names the function.
+3. With nothing missing, each file is lowered and compiled at `-O2` and linked. The start-up code isn't run: the reference emulator runs it once up to `main`, and what it left in RAM is
+   kept as copies from the ROM. BIOS call stubs are read from their bytes, and the compiler's division and memory functions are supplied.
+
+**C only the port needs** goes in `port/native/*.c` in the project's folder. It is compiled with the game's shared header, and a function there stands in for the project's own. The demo's interrupt handler is one (`projects/demo-gba-play/port/native`).
+
+`build/gba-native/game ROM --frames N [--input "30:RIGHT,60:A,61:"] [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--save FILE]` plays without a window; Compile for PC makes it beside the window's program, `game-window`. Dumps and pictures are the reference emulator's kind, with moved data written back in the console's layout. A `finding` line
+names a function that reads moved data by its console address.
+
+**Checked** on the homemade game (`tests/test_gba_native.py`): at frames 30, 300 and 600 of a scripted run the picture is mGBA's pixel for pixel, and all RAM, registers and video memory agree outside the stack, but for a checksum over data with pointers in it and one
+variable that depends on a few cycles. Frame 2, while the game still sets up, differed by 690 pixels: the cycle counts are estimates. At five frames the picture is also the matched build's. Sound is not sample for sample the same, as notes start some cycles apart. A
+function made wrong on purpose shows. In a window it held 60 frames a second.
+
+**Measured** on a real, unfinished 1,158-function game: 339 of its 342 matched functions compile for 64-bit (the other three assign to a cast, which GCC 2.9 allowed), and all 339 also lower and compile to
+this computer's code. It can't link: from its start it reaches 221 functions with no usable C, 210 not matched, 9 library functions (its sound engine's and
+the SDK's save code) and 2 of the three above.
+
+**Limits**: links and plays on macOS only (the check works elsewhere, untested). Memory a game hands out itself in fixed-size blocks may be too small for a struct whose pointers grew. A game
+that depends on exact cycles inside a frame may draw differently. No real game has been played this way.
 
 ## Which functions run in each scene (Function trace)
 
