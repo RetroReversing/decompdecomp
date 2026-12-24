@@ -2,14 +2,17 @@
 images here are homemade; the lines in them are the libraries' own version strings."""
 from __future__ import annotations
 
+import importlib
 import json
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from decompnet import consoles
 from decompnet.app import third_party
+from decompnet.app.sdk_names import name_functions
 from decompnet.app.third_party import MARKERS, find
 from decompnet.consoles.gba import GBA, sdk_library
 
@@ -137,6 +140,60 @@ def test_the_shipped_third_party_table_holds_hashes_and_names_only():
     ours = {line.split("\t")[0] for line in lines if line[0] != "#"}
     sdks = {line.split("\t")[0] for line in sdk_library.TABLE.read_text(encoding="utf-8").splitlines() if line[0] != "#"}
     assert not (ours - {"object"}) & (sdks - {"object"})
+
+
+def test_the_shipped_gax_table_holds_hashes_and_names_only():
+    lines = sdk_library.GAX_TABLE.read_text(encoding="utf-8").splitlines()
+    # where the names come from, on what terms, and what every body was checked against
+    assert "no code" in lines[0] and "GPL-3.0" in lines[0] and "no licence stated" in lines[0]
+    assert re.search(r"in at least one of \d+ games with GAX's version text \(\d+ versions\) and in none of \d+ without", lines[0])
+    rows = [line.split("\t") for line in lines if line[0] != "#"]
+    for digest, size, name, made, fields, library in rows:
+        assert re.fullmatch(r"[0-9a-f]{64}", digest) and made in ("c", "asm") and library == "GAX Sound Engine"
+        assert re.fullmatch(r"(?:g?GAX|g?Gax|speech_)\w+", name) and not re.search(r"Unknown|_internal\d|sub_", name)
+        assert int(size) - (0 if fields == "-" else 4 * len(fields.split(","))) >= 32, name
+    assert {"GAX2_new", "GAX_play", "GAX_irq", "GAX_stop"} <= {row[2] for row in rows}
+    others = {line.split("\t")[0] for table in (sdk_library.TABLE, sdk_library.THIRD_PARTY_TABLE)
+              for line in table.read_text(encoding="utf-8").splitlines()}
+    assert len({row[0] for row in rows}) == len(rows) and not {row[0] for row in rows} & others
+
+
+def test_a_gax_function_is_named_and_set_aside_as_gaxs(tmp_path, monkeypatch):
+    net, slug = _game(tmp_path, monkeypatch)
+    body = bytes(_rows(net, slug)[OWN]["target"])
+    entry, = (e for e, _, _ in tool.entries(_object([("GAX_toy", body, len(body))])))
+    table = sdk_library.parse([tool._line((*entry[:3], "c", ()), {"GAX Sound Engine"})])
+    monkeypatch.setattr(sdk_library, "_table", lambda: table)
+    monkeypatch.setattr(GBA, "sdk_assembly_sizes", (len(body),))
+    name_functions(net, slug)
+    row = _rows(net, slug)[OWN]
+    assert (row["name"], row["status"]) == ("GAX_toy", "asm")
+    meta = json.loads(row["meta"])
+    assert meta["verified_assembly"]["third_party"] == "GAX Sound Engine"
+    assert meta["sdk_display"]["corpora"] == ["GAX Sound Engine (third-party library)"]
+    assert "SDK" not in meta["asm_code"] + meta["verified_assembly"]["evidence"] + meta["naming"]["evidence"]
+    third_party.refresh(net, net.project_row(slug))
+    assert "GAX Sound Engine by Shin'en Multimedia, sound engine (1 of the project's functions is its" in \
+        third_party.facts(net.cfg(net.project_row(slug)))
+
+
+def test_only_a_body_that_gax_games_alone_have_gets_into_the_table(tmp_path, monkeypatch, capsys):
+    """A decompilation can be wrong about a function's code, or about whose library it is: the games decide."""
+    monkeypatch.syspath_prepend(str(Path(__file__).parents[1] / "tools"))
+    gax = importlib.import_module("gba_gax_signatures")
+    ends = {name: FILL + bytes([n, 0x20]) * 4 + bytes.fromhex("7047")
+            for n, name in enumerate(("GAX_real", "GAX_wrong", "GAX_elsewhere", "GaxInfoUnknown"))}
+    first = list(tool.entries(_object([(name, body, len(body)) for name, body in ends.items()])))
+    second = list(tool.entries(_object([("GAX_other_name", ends["GAX_real"], len(ends["GAX_real"]))])))
+    games = tmp_path / "games"
+    games.mkdir()
+    (games / "a.gba").write_bytes(bytes(64) + ends["GAX_real"] + ends["GAX_elsewhere"] + ends["GaxInfoUnknown"] + GAX)
+    (games / "b.gba").write_bytes(bytes(32) + ends["GAX_elsewhere"])
+    lines = gax.table([("one", first), ("two", second)], [games], 1)
+    assert [line.split("\t")[2] for line in lines[2:]] == ["GAX_real"]
+    assert "one; two" in lines[0] and "at least one of 1 games" in lines[0] and "none of 1 without" in lines[0]
+    said = capsys.readouterr().out
+    assert "GAX_wrong" in said and "in no game" in said and "in 1 games without GAX" in said
 
 
 def test_an_imported_projects_original_is_the_one_its_build_asks_for(tmp_path):

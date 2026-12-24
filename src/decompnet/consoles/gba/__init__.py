@@ -16,7 +16,8 @@ checksum; its built ROM isn't committed).
 - sdk_library.py: Nintendo's SDK functions and the compiler's runtime, told by their bytes with no SDK on the user's
   computer (sdk_signatures.tsv: hashes and names, made by tools/gba_sdk_signatures.py), or by their place in a whole
   library object; named and set aside on import and by Check again (app/sdk_assembly.py). The published third-party
-  libraries' own assembly is told the same way (third_party_signatures.tsv, tools/gba_third_party_signatures.py).
+  libraries' own assembly is told the same way (third_party_signatures.tsv, tools/gba_third_party_signatures.py), and
+  so are GAX's functions (gax_signatures.tsv, tools/gba_gax_signatures.py).
 - third_party.py: how the third-party libraries GBA games license name themselves in the cartridge.
 - jump_tables.py: a switch's arms, which luvdis writes as `.byte` rows, disassembled for drafts and briefs.
 - export.py, export_build.py: luvdis assembly for the functions still in assembly, the matched C built with agbcc, and
