@@ -170,6 +170,7 @@ def run_trace(net, slug: str, vis: int = 3600, input: str = "", scenes: str = ""
     addresses = [r["vram"] for r in rows]
     if not addresses:
         raise NetworkError("This project has no functions to trace yet")
+    console.emulator.ensure(log)
     most = getattr(console.emulator, "MAX_TRACE", MAX_BREAKS)  # (an emulator whose limit is higher says so)
     truncated = len(addresses) > most
     addresses = addresses[:most]

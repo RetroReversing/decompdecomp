@@ -184,6 +184,7 @@ def test_check_passes_lockstep_to_the_comparison_and_keeps_it_in_the_settings(tm
 
     class Emu:
         installed = staticmethod(lambda: tmp_path)
+        ensure = staticmethod(lambda log: tmp_path)
 
     class Console:
         name = "N64"

@@ -1307,6 +1307,9 @@ class _StandInEmulator:
         offset = (main & ~1) - header.BASE
         self.code = ROM.read_bytes()[offset:offset + 8]
 
+    def ensure(self, log=print):
+        return DEMO
+
     def installed(self):
         return DEMO
 

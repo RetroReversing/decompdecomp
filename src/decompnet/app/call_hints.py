@@ -171,6 +171,7 @@ def record(net, slug: str, function: str, calls: int = CALLS, vis: int = 3600, f
     (where / 'rec').mkdir(parents=True)
     from .analysis_image import original_path
     rom = original_path(proj, net.cfg(proj))
+    console.emulator.ensure(log)
     log(f"recording {function}'s first {calls} calls in the reversing emulator")
     try:
         run = console.emulator.run(rom, vis, inputs=input.strip(), breaks=[fn['vram']], report_from=from_vi,
