@@ -2,7 +2,7 @@
 title: SN 2.8.1 -O2, a call's last argument written twice is a local line array
 kind: function
 compiler: sn-n64-281 -O2
-evidence: match
+evidence: verified
 date: 2026-12-24
 ---
 
