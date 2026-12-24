@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from .... import limits, toolchains
@@ -196,7 +197,7 @@ def _patch(header: Path) -> None:
 
 
 def build(functions: list[dict], address, thumb, image: bytes, out: Path, library: Path, *, log=print,
-          stop=lambda: False, step=lambda phase, done=None, total=None: None) -> dict:
+          stop=lambda: False, step=lambda phase, done=None, total=None: None, universal: bool = False) -> dict:
     """Build every function of `functions` (compile_function) into `library`: {"built": [names], "why": {name: reason},
     "results": {name: record}}."""
     out = Path(out)
@@ -234,7 +235,7 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
                          + "".join(f" {n}: {w}." for n, w in list(why.items())[:3]))
     log(f"{len(built):,} matched functions compiled, {len(why):,} left to the ROM's own code")
 
-    host = wasm_build.host_compiler(zig)
+    host = [*wasm_build.host_compiler(zig), *wasm_build.host_arch_flags(universal)]
     wanted = [objects / f"{f['vram']:08x}.o" for f in built]
     table = "".join(_table_row(f) for f in built)
     key = wasm_build._digest(table, *(p.read_bytes() for p in wanted), (HERE / "runtime.c").read_bytes(), tools["key"], *host)
@@ -275,7 +276,9 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
                     raise BuildError(f"The library didn't compile ({unit.name}): " + _first_error(done.stderr))
                 step(STEPS[3], n, len(units))
         pending = library.with_name("pending-" + library.name)
-        done = _run([*host, "-shared", *(u.with_suffix(".o") for u in units), "-o", pending], out, env)
+        # (or the library records the folder it was built in, the user's home among it, and an export would carry that)
+        name = [f"-Wl,-install_name,@rpath/{library.name}"] if sys.platform == "darwin" else []
+        done = _run([*host, "-shared", *name, *(u.with_suffix(".o") for u in units), "-o", pending], out, env)
         if done.returncode:
             raise BuildError("The library didn't link: " + done.stderr.strip()[-600:])
         pending.replace(library)
