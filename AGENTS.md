@@ -343,8 +343,7 @@ that out, and agents (three of them, in one game) spend attempts on it before gi
 linting). In short:
 
 - Match the surrounding code: plain-English docstrings and comments that say *why*, often citing the issue or the
-  case that motivated a rule ("#22: ..."). Describe a game by its kind, never by its title ("a PS2 game with 3,000
-  functions"), in code, tests, commits and PRs alike; older comments that name one stay until touched. No new dependencies for a few lines; capstone, pyelftools, httpx are there.
+  case that motivated a rule ("#22: ..."). No new dependencies for a few lines; capstone, pyelftools, httpx are there.
 - Heavy external tools run through `limits.capped(...)` (memory cap) with a timeout.
 - A window, dialog or panel that shows progress text or logs while doing work also shows a progress bar. Reuse
   `beginWork`, `followJob` and `showJobError` in `app/static/js/base.js` and the shared `.workbar` styling; start
