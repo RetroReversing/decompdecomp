@@ -19,7 +19,8 @@ def _net(tmp_path, monkeypatch, run_both):
     from decompnet.port import frame_compare
     from decompnet.port.wasm import build, play
 
-    console = type("Console", (), {"name": "N64", "emulator": type("E", (), {"installed": staticmethod(lambda: tmp_path)}),
+    console = type("Console", (), {"name": "N64", "emulator": type("E", (), {"installed": staticmethod(lambda: tmp_path),
+                                                              "ensure": staticmethod(lambda log: tmp_path)}),
                                    "emulator_checks": frozenset(("state", "sound")),
                                    "accuracy": consoles.get("n64").accuracy})
     net = type("Net", (), {"progress": type("P", (), {"view": lambda self: contextlib.nullcontext()})(),

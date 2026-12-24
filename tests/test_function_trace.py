@@ -45,6 +45,9 @@ class FakeEmulator:
     def __init__(self, hits, errors=()):
         self.hits, self.errors, self.calls = hits, list(errors), []
 
+    def ensure(self, log=print):
+        return None  # (the run below is stood in for: nothing to build)
+
     def run(self, rom, vis, **kw):
         self.calls.append((rom, vis, kw))
         return emulator.Run(vis=vis, hits=self.hits, errors=self.errors)
