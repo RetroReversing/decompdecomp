@@ -61,6 +61,7 @@ MIN_ASM = 16  # hand-written bodies, unless they call the BIOS: the call's numbe
 # bodies a release of the SDK this one isn't gives another function too (seen in games whose symbols are known), so
 # only their place tells them: its Flash library's VerifyFlashSector_Core is VerifySram_Core's code
 ELSEWHERE = ("VerifySram_Core",)
+R_ARM_V4BX = 40  # a newer assembler's mark on each `bx`: the linker changes nothing there for this processor
 STT_ARM_TFUNC = "STT_LOPROC"  # the period tools' type for a Thumb function
 
 
@@ -129,6 +130,8 @@ def _object_fields(elf: ELFFile, index: int, start: int, code: bytearray, thumb:
             if not 0 <= at < len(code):
                 continue
             sym, kind = symbols.get_symbol(rel["r_info_sym"]), rel["r_info_type"]
+            if kind == R_ARM_V4BX:
+                continue
             defined = isinstance(sym["st_shndx"], int)
             reference = ("section", sym["st_shndx"]) if defined else ("symbol", sym.name)
             base = sym["st_value"] & ~1 if defined else 0
@@ -177,7 +180,7 @@ def _entry(name, code: bytearray, fields, inside, thumb, from_c):
     """((digest, size, name, "c" or "asm", fields), shape), or None for a body too short to tell anything. The shape is
     the digest with every reference cleared, the calls within the section too."""
     if not from_c and len(code) % 4 == 0 and bytes(code[-2:]) in sdk_library.PADDING[1:] \
-            and not any(at + 4 >= len(code) for at in _pool(bytes(code), thumb)):
+            and not any(at + 4 >= len(code) for at in {*_pool(bytes(code), thumb), *(field[0] for field in fields)}):
         del code[-2:]  # the assembler's alignment, which a split may or may not keep
     if from_c:
         fields, inside = [*fields, *inside], []
@@ -196,11 +199,12 @@ def _entry(name, code: bytearray, fields, inside, thumb, from_c):
     return (digest, len(code), name, "c" if from_c else "asm", tuple(packed)), shape
 
 
-def entries(data: bytes, *, skip=frozenset()):
-    """(entry, shape, bytes) of each function of one object or linked program, less those named in `skip`."""
+def entries(data: bytes, *, skip=frozenset(), functions=_functions):
+    """(entry, shape, bytes) of each function of one object or linked program, less those named in `skip`. `functions`
+    reads them, for objects that mark theirs in another way."""
     elf = ELFFile(BytesIO(data))
     linked = elf["e_type"] == "ET_EXEC"
-    for name, index, start, end, thumb, from_c in _functions(elf):
+    for name, index, start, end, thumb, from_c in functions(elf):
         if name in skip or name.startswith((".", "$")):
             continue
         code = bytearray(elf.get_section(index).data()[start:end])
@@ -210,11 +214,11 @@ def entries(data: bytes, *, skip=frozenset()):
             yield *entry, bytes(code)
 
 
-def whole(data: bytes, known) -> tuple | None:
+def whole(data: bytes, known, functions=_functions) -> tuple | None:
     """(digest, size, fields, members) of an object's code, or None when no function of it needs its place to be told
     (`known`: the names the table can tell by themselves) or none can be told without it."""
     elf = ELFFile(BytesIO(data))
-    functions = sorted((f for f in _functions(elf) if not f[0].startswith((".", "$"))), key=lambda f: f[2])
+    functions = sorted((f for f in functions(elf) if not f[0].startswith((".", "$"))), key=lambda f: f[2])
     if len(functions) < 2 or len({f[1] for f in functions}) != 1 or len({f[4] for f in functions}) != 1:
         return None
     names = [f[0] for f in functions]

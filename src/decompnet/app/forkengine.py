@@ -3496,8 +3496,9 @@ class ForkEngine:
         meta = self._meta(fn)
         unit = fp.unit(fn["unit"])
         lines = [f"## {header}: {fn['name']}  ({proj['name']})", f"unit {unit.name}, {fn['size']} bytes"]
+        from . import third_party
         from .sdk_evidence import brief as sdk_brief
-        lines += sdk_brief(self.net, proj, fn)
+        lines += sdk_brief(self.net, proj, fn) + third_party.brief(cfg)
         if agent:
             from ..release_receipts import current
             if lease := current(self.net,fn,agent):
@@ -5686,6 +5687,7 @@ class ForkEngine:
     # ------------------------------------------------------------------ for the GUI
 
     def overview(self, slug: str, *, room_members=True, quick=False, libultra=True) -> dict:
+        from . import third_party
         from .libultra import report as libultra_report
 
         proj = self.net._project(slug)
@@ -5733,6 +5735,7 @@ class ForkEngine:
             # Built here, it parsed the splat config and read every twin fingerprint at each page load, up to 10.8 s
             # of a page worker on a busy home, and its copy replaced the cached one.
             **({"libultra": None if quick else libultra_report(self.net, proj)} if libultra else {}),
+            "third_party": third_party.facts(cfg),
             "versions": [cfg.get("version")] if quick and cfg.get("ready") else fp.versions(), "ready": bool(cfg.get("ready")), "needs": need,
             "rom": {"game_code": cfg.get("version") or "", "region": consoles.name(cfg.get("platform")),
                     "title": proj["name"]},

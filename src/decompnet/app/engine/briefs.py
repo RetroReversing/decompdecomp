@@ -542,7 +542,8 @@ class BriefMixin:
         assembly=assembly_detail(proj,fn)
         if assembly and assembly.get('verified') and assembly.get('kind')=='sdk':
             return (header+': '+fn['name']+' — '+assembly['name']+'\n'
-                    'Verified SDK assembly: exact linked code and referenced data. No C matching required. '
+                    f"Verified {assembly.get('third_party') or 'SDK'} assembly: exact linked code and referenced data. "
+                    'No C matching required. '
                     'Do not spend compiler or permuter attempts on this routine. '
                     'Saved C attempts are unverified approximations, not replacements. '
                     +assembly.get('alias_note',''))
@@ -589,8 +590,9 @@ class BriefMixin:
             elif fn["seed"]:
                 fn = dict(fn) | {"seed": self._draft_shown(fn, proj)}
         text = review + super()._brief(fn, agent, header)
+        from .. import third_party
         from ..sdk_evidence import brief as sdk_brief
-        text += '\n'.join(sdk_brief(self, proj, fn))
+        text += '\n'.join(sdk_brief(self, proj, fn) + third_party.brief(self.cfg(proj)))
         from ..return_contract_evidence import brief as return_hint
         from ..return_contract_evidence import matched_review, review_text
         advice = (review_text(matched_review(self, proj, fn)) if fn['status'] == 'matched'

@@ -6,10 +6,10 @@ No archive is downloaded or executed by this module.
 
 import re
 from collections import Counter, defaultdict
-from pathlib import Path
 
 from .sdk_library import allowed
 from .sdk_names import name_functions as name_functions
+from .third_party import original_image
 
 _VERSION = re.compile(r"\blib(?:g)?ultra\s+(2\.0[A-L])\b", re.I)
 MIN_BYTES = 32
@@ -20,24 +20,9 @@ def report(net, proj):
     if cfg.get("platform", "n64") != "n64":
         return None
     fork = net.fork_slug(proj["slug"])
-    if fork:
-        _, fp, _ = net.forks.get(proj["slug"])
-        # Use the same selected original input as setup, including versioned splat and manifests.
-        original = fp.needs(cfg.get("version")).get("path")
-        path = None
-        if isinstance(original, str) and original:
-            try:
-                path = (fp.root / original).resolve()
-                path.relative_to(fp.root.resolve())
-            except ValueError:
-                path = None
-    elif net.is_rom(proj):
-        try:
-            path = Path(proj["root"]) / cfg["rom"]["file"]
-        except KeyError:
-            return None
-    else:
+    if not fork and (not net.is_rom(proj) or "file" not in cfg.get("rom", {})):
         return None
+    path = original_image(net, proj)
     try:
         if path is None:
             raise FileNotFoundError("No original ROM configured")

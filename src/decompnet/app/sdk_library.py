@@ -87,7 +87,8 @@ def _state(net, slug):
                           'enabled': selection is None or corpus in selection})
     out = {'folders': saved['folders'], 'libraries': libraries, 'selection': selection}
     if slug:
-        from . import sdk_assembly
+        from . import sdk_assembly, third_party
+        out['third_party'] = third_party.facts(net.cfg(proj))
         out['set_aside_c'] = sdk_assembly.enabled(net, proj)
         out['set_aside_c_count'] = sdk_assembly.set_aside_c(net, proj)
         out['set_aside_c_available'] = bool((proj['arch'] == 'mips' or net.console(proj).sdk_assembly_sizes) and net.is_rom(proj) and not net.fork_slug(slug))

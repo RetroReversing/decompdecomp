@@ -712,6 +712,9 @@ class Console:
         place proves, not their own bytes: the short and look-alike ones of a library object that is there whole."""
         return {}
 
+    # the lines by which third-party libraries made for this console name themselves in a game (app/third_party.py)
+    third_party_markers: tuple = ()
+
     def scan_sdk(self, net, proj, job=None) -> None:
         """Optional binary SDK evidence, refreshed by the shared background naming task.
 

@@ -953,8 +953,9 @@ class ImportMixin:
         sdk_globals.apply_project(self, slug, allow_rename=True)
         from .. import sdk_functions
         sdk_functions.apply_project(self, slug)
-        from .. import string_names
+        from .. import string_names, third_party
         string_names.name_strings(self, slug, log)
+        third_party.refresh(self, self.project_row(slug), log)
         if reimport is not None and backup is not None:
             try:
                 shutil.rmtree(backup)

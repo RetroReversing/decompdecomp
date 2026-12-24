@@ -243,6 +243,11 @@ class Core(Network):
         from .. import listings
         listed = listings.restore(self, row, log)  # (self-retiring: nothing is left to do once it ran)
         listed_said = f"{listings.said(listed)} written again"
+        from .. import third_party
+
+        def libraries_said() -> list[str]:  # the third-party libraries nobody had seen in the game yet
+            new = third_party.refresh(self, self.project_row(slug), log)
+            return ["third-party code in the game: " + ", ".join(map(third_party.title, new))] if new else []
         if only_if_updated and self.cfg(row).get("checked") == __version__:
             # Capability fixes can ship without a package-version change. Only this
             # narrow, self-retiring review runs again; console/range work stays gated.
@@ -256,6 +261,8 @@ class Core(Network):
                 said.append(restored_said)
             if listed:
                 said.append(listed_said)
+            if third_party.stale(self.cfg(row)):  # (cheap, and once per version of its markers)
+                said += libraries_said()
             if reconsidered:
                 said.append(f'{reconsidered} obsolete tooling verdicts reconsidered with supported C')
             return "; ".join(said) or None
@@ -309,6 +316,7 @@ class Core(Network):
             library = set_aside_c(self, row) - before
         if library > 0:
             done.append(f"{library} library function{'' if library == 1 else 's'} set aside, found by library detection")
+        done += libraries_said()  # after the naming, which tells the functions of some
         self._update_cfg(slug, lambda cfg: cfg.update(checked=__version__))
         if n:
             done.append(f"{n} more function{'' if n == 1 else 's'} set aside, as no C makes them")
