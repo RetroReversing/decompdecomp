@@ -12,6 +12,8 @@ checksum; its built ROM isn't committed).
   directly; a function's assembly, bytes, Thumb/ARM mode and references come from it, and it cuts/adds functions at
   Thumb's 2-byte boundaries. luvdis only reads Thumb: ARM functions are found by their prologue in what it left
   (and read to their return), listed by split.py itself; hand-written ones are set aside (arch/arm.hand_written).
+- missed.py: the split's last step: functions luvdis left out or cut short, found by following calls, pointers and what
+  stands between the others (ARM ones that save nothing too), and starts that are inside another function.
 - libgcc.py: agbcc's division routines, told by their bytes, so a candidate's `/` and `%` link to the game's copies.
 - sdk_library.py: Nintendo's SDK functions and the compiler's runtime, told by their bytes with no SDK on the user's
   computer (sdk_signatures.tsv: hashes and names, made by tools/gba_sdk_signatures.py), or by their place in a whole
@@ -45,8 +47,7 @@ and agbcp_arm_patched, egcs-gba-cpp; their patches are in patches/gba/), agbcc, 
 judge's survey), and agbcc_arm for ARM functions (ranges set when they're split). prodg-gba-2.95.2 and
 prodg-gba-2.95.2-arm are SN Systems' GCC 2.95.2 from ProDG; another version runs from the user's copy (kits/prodggba.py).
 
-Not yet (ROADMAP.md): finding ARM functions that save nothing on the stack (a split or added function is read as ARM),
-ARM look-alikes/twins, the permuter's GBA weights, C++ classes and struct layouts, and GBA debug symbols.
+Not yet (ROADMAP.md): ARM look-alikes/twins, the permuter's GBA weights, C++ classes and struct layouts, and GBA debug symbols.
 """
 
 from __future__ import annotations

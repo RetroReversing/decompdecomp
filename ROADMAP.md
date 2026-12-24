@@ -3248,9 +3248,13 @@ functions as C. What's left:
   search, the compiler map and the rebuilt export. Not yet: a real ProDG game, telling at import that a game was built
   with it (choose it in the project's Settings), its library code (libsn, newlib) named by its bytes, and a run on
   Windows (its command goes through WSL 2, untried).
-- **ARM functions.** A split finds those that save their return address on the stack, and gives them an
-  `agbcc_arm` range; ARM leaf functions have to be added by an agent (`split_function`), and projects imported
-  before need a reimport to get any. Hand-written routines that save what they use are set aside as assembly. Run on
+- **Finding every function** (done for new imports: `consoles/gba/missed.py`, the split's last step). It follows calls,
+  code addresses, tables and what stands between known functions, so functions with a pool or switch table in their
+  middle, ones after another's pool, ARM leaves and the startup code are listed, ones cut short are completed, and
+  starts inside another function are left out. On eleven real games it added 3-68% more code and changed none of their
+  matched functions. Not yet: adding them to a project that exists without a reimport.
+- **ARM functions.** A split finds those that save their return address, and the leaves that code calls, points at or
+  stands beside, and gives them an `agbcc_arm` range; projects imported before need a reimport to get any. Hand-written routines that save what they use are set aside as assembly. Run on
   one real game (4 MiB): its five ARM functions, all hand-written, were found and set aside, and the export rebuilt
   it byte for byte; no ARM function compiled from C has been seen in a real game yet.
 - **Free matches.** ARM/Thumb look-alikes and twins, and the permuter's GBA weights (`agbcc` now maps to GCC's

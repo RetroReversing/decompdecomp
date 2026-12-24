@@ -24,7 +24,7 @@ from ...arch.arm import arm_b_dest, thumb_bl_dest
 from ...limits import capped, killed_for_memory
 from ...rom import RomError
 from ...rom.split import Segment, SplitResult
-from . import candidates
+from . import candidates, missed
 
 BASE = 0x08000000
 LUVDis_SECONDS = 3600
@@ -359,14 +359,14 @@ def arm_asm(code: bytes, addr: int, name: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def thumb_asm(code: bytes, addr: int, name: str, entries=()) -> str:
+def thumb_asm(code: bytes, addr: int, name: str, entries=(), rom: bytes = b"") -> str:
     """A listing for Thumb code from its bytes, written as luvdis writes one: for a function luvdis didn't list as it
     is now (joined from pieces, cut where its listing can't be, added by an agent). A switch's table and cases are
     written as jump_tables.switch_listing writes them, which m2c reads; bytes nothing reaches stay `.byte` rows.
-    `entries`: the starts of the pieces it was joined from."""
+    `entries`: the starts of the pieces it was joined from. `rom`: the cartridge, for a switch's table outside `code`."""
     from ...arch import arm_flow
 
-    flow = arm_flow.read(code, addr, True, entries)
+    flow = arm_flow.read(code, addr, True, entries, rom, BASE)
     labels = flow.labels()
     table_words = {at + 4 * k: case for at, cases in flow.tables.items() for k, case in enumerate(cases)}
     out, row = [f"\tthumb_func_start {name}", f"{name}: @ {addr:08X}"], []
@@ -528,8 +528,33 @@ def split(rom_path: Path, workdir: Path, log=print) -> list[GbaFunction]:
         out += [_arm_function(rom, a, b, f"sub_{BASE + a:08X}") for a, b in arm]
         out.sort(key=lambda f: f.vram)
         log(f"found {len(arm)} ARM functions (luvdis only reads Thumb)")
+    out = _completed(rom, out, log)
     log(f"found {len(out)} functions")
     return out
+
+
+def _completed(rom: bytes, functions: list[GbaFunction], log) -> list[GbaFunction]:
+    """`functions` with the starts that are none left out, the ones cut short whole, and the missed ones (missed.py)."""
+    false, grown, added = missed.complete(rom, [(f.vram, f.size, f.thumb) for f in functions])
+    out = [f for f in functions if f.vram not in false and f.vram not in grown]
+    names = {f.name for f in out}
+    again = [(f.vram, grown[f.vram], f.thumb) for f in functions if f.vram in grown]
+    starts = sorted(a for a, *_ in added)
+    for f in out:  # luvdis wrote a missed function after this one as this one's data
+        k = bisect.bisect_right(starts, f.vram)
+        if f.thumb and k < len(starts) and starts[k] - (f.vram + f.size) < 4:
+            f.asm = _asm_upto(f.asm, f.size)
+    for address, size, thumb in again + [(a, s, t) for a, s, t, _ in added]:
+        fn = discovered_function(rom, address - BASE, size, f"sub_{address:08X}", "rom", thumb)
+        if fn.name in names:  # a second copy of a helper, as in `split`
+            fn.name = f"{fn.name}_{address:08X}"
+        names.add(fn.name)
+        out.append(fn)
+    if added:
+        log(f"found {len(added)} more functions by following calls, pointers and what stands between the others")
+    if grown or false:
+        log(f"completed {len(grown)} functions cut short and left out {len(false)} starts inside another function")
+    return sorted(out, key=lambda f: f.vram)
 
 
 def split_result(rom_path: Path, workdir: Path, log=print) -> SplitResult:
@@ -771,9 +796,9 @@ def discovered_function(rom: bytes, off: int, size: int, name: str, segment: str
     from ...arch import arm_flow
 
     addr, code = BASE + off, rom[off:off + size]
-    literals = {off + at - addr for at in arm_flow.read(code, addr, True).pool}
+    literals = {off + at - addr for at in arm_flow.read(code, addr, True, image=rom, base=BASE).pool}
     helper = call_via(code)
-    return GbaFunction(helper or name, addr, off, code, thumb_asm(code, addr, helper or name),
+    return GbaFunction(helper or name, addr, off, code, thumb_asm(code, addr, helper or name, rom=rom),
                        max(1, len(code) // 2), True, _refs(code, addr, literals, off, True), helper is not None, segment)
 
 
