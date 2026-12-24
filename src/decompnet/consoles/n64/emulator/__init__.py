@@ -441,7 +441,9 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
     the run almost nothing; `scenes`: VIs at which every break is switched on again, to be reported once more in the
     scene that starts there. `audio_log`: the file the audio plugin writes each buffer the game plays to, with its retrace
     (audio.c; port/sound_log.py reads it). Breaks given this way reach the frontend in a file, not the environment."""
-    folder = installed() or ensure()  # whoever asked for a run wants it: build it now rather than refuse
+    # whoever asked for a run wants it: build it now rather than refuse. Its progress goes to stderr: a tool worker's
+    # stdout carries its replies (app/tool_workers.py)
+    folder = installed() or ensure(lambda line: print(line, file=sys.stderr))
     if folder is None:
         raise EmulatorError("The reversing emulator isn't installed: install mupenRE under Compilers & tools → Tools (it builds from its source).")
     env = {**os.environ, "EMU_VIS": str(vis), "EMU_MAX": str(max_hits), "EMU_FROM": str(report_from)}
