@@ -765,3 +765,26 @@ def test_reader_ends_quietly_when_a_stop_closes_the_childs_output():
     worker._lock = threading.RLock()
     worker._process = object()  # already replaced: the reader only stops
     worker._read(SimpleNamespace(stdout=stdout))
+
+
+def test_a_worker_whose_app_is_gone_ends_quietly(tmp_path, monkeypatch):
+    """A crash report: a task that finished after the app had gone raised BrokenPipeError from its reply."""
+    from decompnet.app import engine
+    net = RomNetwork(tmp_path / "decomp.db", tmp_path)
+    monkeypatch.setattr(engine, "RomNetwork", lambda *_: net)
+    monkeypatch.setattr(permuter_worker, "_worker_logging", lambda: None)
+
+    class Closed:
+        writes = 0
+
+        def write(self, text):
+            Closed.writes += 1
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def flush(self):
+            pass
+
+    monkeypatch.setattr(permuter_worker.sys, "stdin", iter(['{"action":"links","slugs":[]}']))
+    monkeypatch.setattr(permuter_worker.sys, "stdout", Closed())
+    permuter_worker.child("unused.db", str(tmp_path))
+    assert Closed.writes

@@ -2179,6 +2179,9 @@ class Autosave:
                 if self.stop.is_set():break
                 try:
                     self._start_git(row)
+                except ReadPending:
+                    # Another task is still reading this project's row (an error report): the next round, in 5 s, asks again.
+                    log.debug("Automatic Git push of %s waits for shared metadata", row["slug"])
                 except Exception:
                     log.exception("Could not check automatic Git push for %s", row["slug"])
             self.stop.wait(5)

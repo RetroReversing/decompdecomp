@@ -4,6 +4,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
+from contextlib import contextmanager
 
 from . import db_diagnostics
 
@@ -55,6 +56,24 @@ class ReadPending(TimeoutError):
 
 PATIENT_ATTEMPTS = 6  # each waits READ_WAIT_SECONDS in get(): about a minute in all
 PATIENT_PAUSE = 1.0
+JOB_ATTEMPTS = 60  # a job the user can stop: about ten minutes, as a big game's fingerprints take longer than one
+_patience = threading.local()
+
+
+@contextmanager
+def patient(*, attempts: int | None = None, check_cancel=None):
+    """Every cache read this thread makes in the block waits as `patiently` does, whichever call makes it.
+
+    For a thread that is a background worker or a job from start to end (a helper's session, support.Jobs): each read
+    of shared metadata in them is a place a busy app could end the work, and wrapping them one by one left the next
+    one to an error report (a helper's thread ended in its session's last bookkeeping). `attempts` is how often a
+    `patiently` in the block asks when it doesn't say itself; other reads ask PATIENT_ATTEMPTS times."""
+    before = getattr(_patience, 'scope', None)
+    _patience.scope = (attempts, check_cancel)
+    try:
+        yield
+    finally:
+        _patience.scope = before
 
 
 def patiently(read, *, attempts: int | None = None, check_cancel=None, what: str = 'shared metadata'):
@@ -65,8 +84,13 @@ def patiently(read, *, attempts: int | None = None, check_cancel=None, what: str
     its twin check, a finished deep search was filed as an error, the automatic compiler checks were logged as a
     crash) although nothing was wrong but timing. `check_cancel` lets a Stop end the wait. The last ReadPending is
     raised, for the caller to keep its work pending and retry later."""
+    scope = getattr(_patience, 'scope', None)
+    if scope is not None:
+        attempts = scope[0] if attempts is None else attempts
+        check_cancel = check_cancel or scope[1]
     attempts = max(1, PATIENT_ATTEMPTS if attempts is None else attempts)
     for attempt in range(attempts):
+        _patience.scope = None  # (this loop does the waiting: a read inside it asks once)
         try:
             return read()
         except ReadPending:
@@ -78,6 +102,8 @@ def patiently(read, *, attempts: int | None = None, check_cancel=None, what: str
             time.sleep(PATIENT_PAUSE)
             if check_cancel is not None:
                 check_cancel()
+        finally:
+            _patience.scope = scope
 
 
 class ReadCache:
@@ -148,6 +174,11 @@ class ReadCache:
     def get(self, key, version, build, ttl=None):
         if self.bypass():
             return build()
+        if getattr(_patience, 'scope', None) is not None:
+            return patiently(lambda: self._get(key, version, build, ttl), attempts=PATIENT_ATTEMPTS)
+        return self._get(key, version, build, ttl)
+
+    def _get(self, key, version, build, ttl):
         with self.lock:
             entry = self.entries.setdefault(key, {'lock': threading.RLock(), 'users': 0, 'bytes': 0, 'has_ttl': False})
             if ('value' in entry and entry['version'] == version and

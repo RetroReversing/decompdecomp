@@ -11,7 +11,7 @@ import re
 import struct
 import subprocess
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from importlib import metadata
 from pathlib import Path
 
@@ -113,6 +113,13 @@ def write_config_atomic(path: Path, text: str) -> None:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def saved_segments(cfg: dict) -> list[Segment]:
+    """A project's saved code segments. A key this version doesn't know is left alone: a segment written by another
+    version (or edited by hand) ended every read of the game's ROM, its export first (a crash report: TypeError)."""
+    known = [f.name for f in fields(Segment)]
+    return [Segment(**{key: saved[key] for key in known if key in saved}) for saved in cfg["segments"]]
 
 
 @dataclass

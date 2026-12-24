@@ -167,6 +167,30 @@ def page_report(message: str, where: str, stack: str, commit: str = "") -> dict:
     return _report("page", "ERROR", kind, scrub(said), "", frames, commit)
 
 
+# What code of two versions in one process fails with: a name, an attribute or an argument the other version lacks.
+_SKEWS = {"ImportError", "ModuleNotFoundError", "AttributeError", "TypeError"}
+
+
+def _skewed(data: dict) -> bool:
+    """Whether a report's error is of a kind that a mix of two versions makes."""
+    return bool(_SKEWS & {data["type"], *re.findall(r"^caused by (\w+):", data["trace"], re.M)})
+
+
+def code_on_disk() -> str:
+    """What the code on disk is now: the checkout's commit and each package's installed files (its RECORD lists their
+    hashes, so another build of the same version differs too)."""
+    from importlib import metadata
+
+    from . import code_watch, edition
+    found = [code_watch.commit(edition.CHECKOUT_ROOT) if edition.DEV else ""]
+    for package in ("decompnet", "decomprepair", "decompassets"):
+        try:
+            found.append(hashlib.sha256((metadata.distribution(package).read_text("RECORD") or "").encode()).hexdigest())
+        except (metadata.PackageNotFoundError, OSError):
+            found.append("")
+    return " ".join(found)
+
+
 _PANIC = re.compile(r"panicked at (.+?):(\d+):(\d+)")
 # Exit codes that mean the program crashed (a signal such as SIGSEGV or SIGABRT), not that it was asked to end.
 _CRASHES = {-4, -6, -7, -8, -10, -11}
@@ -212,11 +236,14 @@ def _post(url: str, data: dict) -> None:
 class Reporter(logging.Handler):
     """Watches the root logger for errors and sends them from its own thread, so nothing waits for the network."""
 
-    def __init__(self, home: Path, commit: str = "", *, url: str | None = None, send=_post):
+    def __init__(self, home: Path, commit: str = "", *, url: str | None = None, send=_post,
+                 on_disk=code_on_disk):
         super().__init__(logging.ERROR)
         self.path = Path(home) / "error-reports.json"
         self.url = os.environ.get("DECOMP_ERROR_REPORTS_URL", URL) if url is None else url
         self.commit, self.send = commit, send
+        self.on_disk = on_disk
+        self.started = on_disk()
         self.enabled = self._read()
         self.sent: set[str] = set()
         self.submitting = threading.Lock()
@@ -273,7 +300,13 @@ class Reporter(logging.Handler):
         while True:
             data = self.waiting.get()
             try:
-                if self.enabled:  # switched off since it was queued
+                # The app imports many modules when a job first needs them. After a pull or an update under a running
+                # app, those are the new version and the rest the old one, until its restart (which the app offers):
+                # six reports of names "missing" from code that has them, in no version of it a fault.
+                if _skewed(data) and self.on_disk() != self.started:
+                    logging.getLogger("decompdecomp").warning(
+                        "%s after the code on disk changed: restart decompdecomp to run the new code.", data["type"])
+                elif self.enabled:  # switched off since it was queued
                     self.send(self.url, data)
             except Exception:  # noqa: BLE001  offline or refused: the log still has it, and nothing is retried
                 pass

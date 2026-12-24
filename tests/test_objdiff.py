@@ -164,3 +164,15 @@ def test_ltcg_sidecars_are_checked_only_for_units_with_functions(tmp_path, monke
     assert calls == [tmp_path / 'code.ltcg.json']
     assert result['measures']['matched_functions'] == 0
     assert result['units'][0]['functions'][0]['fuzzy_match_percent'] == 99.99
+
+
+def test_an_objdiff_that_takes_too_long_is_an_answer_not_a_crash(monkeypatch, tmp_path):
+    """Crash reports: get_assembly and get_function ended with a bare TimeoutExpired on a busy computer."""
+    import subprocess
+
+    def run(args, **kwargs):
+        raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+    monkeypatch.setattr(objdiff, "_exe", lambda *a: "objdiff-cli")
+    monkeypatch.setattr(objdiff.spawner, "run", run)
+    with pytest.raises(objdiff.ObjdiffError, match="120 seconds"):
+        objdiff.diff(tmp_path / "a.o", None, "f", cwd=tmp_path)

@@ -71,6 +71,7 @@ from ..network import (
     state_text,
     tried_brief,
 )
+from ..read_cache import ReadPending
 from ..release_receipts import operation as release_operation
 from ..repair_feedback import without_capture
 from ..request_timing import build as timed_build
@@ -4074,10 +4075,14 @@ class ForkEngine:
             if stop is not None and stop.is_set():
                 return
             slug = row["slug"]
-            if not self.net.fork_slug(slug) or not active(self.net, slug):
-                continue
             try:
+                if not self.net.fork_slug(slug) or not active(self.net, slug):
+                    continue
                 self.repair_stale_files(slug)
+            except ReadPending:
+                # Another task is still building what this reads. It ended the watch thread (a crash report): no
+                # project's files were looked at again until a restart. The next pass checks this one.
+                continue
             except Exception:  # noqa: BLE001  one project's trouble never stops the others' checks
                 if self.net.store.one("SELECT 1 FROM projects WHERE slug=?", slug) is None:
                     continue  # removed while it was checked: nothing is wrong

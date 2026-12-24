@@ -258,3 +258,21 @@ def test_routes_name_functions_with_search_evidence(tmp_path):
     net._search_evidence = {(7, "scope"): {}}
     routes = tool_reader.routes(net, SimpleNamespace(assignments={}), SimpleNamespace(data={}))
     assert routes["searched"] == [7]
+
+
+def test_routes_are_read_while_helpers_come_and_go(tmp_path):
+    """A crash report, "Set changed size during iteration": a helper's handshake ended while the routes were read."""
+    from types import SimpleNamespace
+    net, worker, _fn = game(tmp_path)
+
+    class Agent(int):
+        """A helper whose id, once looked at, makes another helper arrive."""
+        def __hash__(self):
+            return int.__hash__(self)
+
+        def __str__(self):
+            net._agent_tool_tasks[len(net._agent_tool_tasks) + 100] = "matching"
+            return int.__str__(self)
+    net._agent_tool_tasks = {Agent(worker.id): "matching", Agent(worker.id + 1): "matching"}
+    routes = tool_reader.routes(net, SimpleNamespace(assignments={}), SimpleNamespace(data={}))
+    assert routes["tasks"][str(worker.id)] == "matching"

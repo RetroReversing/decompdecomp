@@ -769,8 +769,13 @@ def child(db_path: str, workspace: str) -> None:
 
     def emit(message):
         with output_lock:
-            sys.stdout.write(json.dumps(message) + "\n")
-            sys.stdout.flush()
+            try:
+                sys.stdout.write(json.dumps(message) + "\n")
+                sys.stdout.flush()
+            except BrokenPipeError:
+                # The app is gone, with nobody left to tell: its closed end of standard input ends this process. A
+                # task that finished meanwhile was logged as a crash (a crash report).
+                stopped.set()
 
     def snapshot():
         emit({"kind": "status", "jobs": {slug: permuter.status(slug) for slug in list(permuter.jobs)}})

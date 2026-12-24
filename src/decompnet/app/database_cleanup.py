@@ -260,6 +260,14 @@ class Retention:
             return False
         return check
 
+    def _start(self,start,*args,**options):
+        """Start a job unless the app began to quit, or to update, while the scan before it ran (a scan takes up to a
+        minute): Jobs then refuses new work, which is no error (a crash report)."""
+        try:
+            start(*args,**options)
+        except ValueError:
+            if not (getattr(self.jobs,'closing',False) or getattr(self.jobs,'source_update_pending',False)):raise
+
     def tick(self,now=None):
         import time
         now=time.monotonic() if now is None else now
@@ -274,7 +282,7 @@ class Retention:
             row=self.net.store.one("SELECT value FROM settings WHERE key=?",database_storage.KEY)
             rules=json.loads(row["value"]) if row else {}
             if rules.get("automatic"):
-                database_storage.start(self.net,self.jobs,'prune',rules,foreground=False)
+                self._start(database_storage.start,self.net,self.jobs,'prune',rules,foreground=False)
         from . import database_storage
         database_storage.collect_tick(self.net,self.jobs,now)
         value=saved(self.net)
@@ -293,4 +301,4 @@ class Retention:
             # Read these again next time even if nothing changes: the job may be cancelled before it clears them
             for row in rows:
                 self.scanned.pop((str(row['_sessions'].path),str(row['_store'].path)),None)
-            start(self.net,self.jobs,value,foreground=False,projects=projects)
+            self._start(start,self.net,self.jobs,value,foreground=False,projects=projects)

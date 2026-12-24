@@ -17,6 +17,8 @@ import logging
 import os
 import shutil
 
+from ..read_cache import ReadPending
+
 log = logging.getLogger('decompdecomp')
 
 
@@ -79,6 +81,9 @@ def _prepare_server_and_plan(net, proj, fn):
         return None
     try:
         prepared = deep_judge_plan.prepare(net, slug, fn['name'])
+    except ReadPending:
+        log.info('No native draft plan for %s: its metadata is still being prepared; the app judges its drafts', fn['name'])
+        return None
     except Exception:  # noqa: BLE001 - screening is an optimisation: without a plan the app judges
         log.exception('No native draft plan for %s', fn['name'])
         return None

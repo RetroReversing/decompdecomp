@@ -31,7 +31,7 @@ class RomReader:
         stat = path.stat()
         key = (proj["id"], proj["config"], path, stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns)
         if key != self.key:
-            segments = [split.Segment(**item) for item in self.cfg(proj)["segments"]]
+            segments = split.saved_segments(self.cfg(proj))
             with path.open("rb") as stream:
                 data = mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) if stat.st_size else b""
             self.close()

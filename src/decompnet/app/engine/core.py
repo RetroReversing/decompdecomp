@@ -446,7 +446,7 @@ class Core(Network):
                 return cached
         cfg = self.cfg(proj)
         rom = (Path(proj["root"]) / cfg["rom"]["file"]).read_bytes()
-        segs = [split.Segment(**s) for s in cfg["segments"]]
+        segs = split.saved_segments(cfg)
         entry = (rom, segs)
         with lock:
             # Runtime-evidence hashes follow this cache, without retaining

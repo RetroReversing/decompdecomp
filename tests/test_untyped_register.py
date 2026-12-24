@@ -99,3 +99,13 @@ def test_the_saved_best_can_use_one_iteration_loops():
     net.store.db.execute("INSERT INTO functions VALUES(1,'f','open',25,?)", (source,))
     saved = untyped_register.restore(net, {'id': 1, 'slug': 'game'}, net._function('f', 'game'))
     assert (saved['best_score'], saved['best_source']) == (25, source)
+
+
+def test_a_project_on_disk_keeps_its_best():
+    """A crash report: its `compiler` is a name, not a profile, and the deep pass ended with "string indices must be
+    integers". Its own build judges it."""
+    net = Net()
+    net.cfg = lambda proj: {'kind': 'fork', 'compiler': 'GC/2.6'}
+    net.store.db.execute("INSERT INTO functions VALUES(1,'f','open',575,?)", (DAMAGED,))
+    fn = untyped_register.restore(net, {'id': 1, 'slug': 'game'}, net._function('f', 'game'))
+    assert fn['best_source'] == DAMAGED and fn['best_score'] == 575

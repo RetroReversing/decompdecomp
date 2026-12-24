@@ -1685,11 +1685,15 @@ class Manager:
         return True
 
     def _run(self, s: Session) -> None:
+        from ..read_cache import patient
         from . import asset_agents, boundary_investigations, focused_agents
-        if s.options.get("task")=="assets":return asset_agents.run(self,s)
-        if s.options.get("task") == boundary_investigations.TASK:
-            return boundary_investigations.run(self,s)
-        focused_agents.run(self,s)
+        # Shared metadata another task is still building is waited for in the whole session: its bookkeeping between
+        # turns ended the helper's thread instead (crash reports: ReadPending).
+        with patient():
+            if s.options.get("task")=="assets":return asset_agents.run(self,s)
+            if s.options.get("task") == boundary_investigations.TASK:
+                return boundary_investigations.run(self,s)
+            focused_agents.run(self,s)
 
     @agent_startup.current_projects
     def _run_work(self, s: Session) -> None:
