@@ -25,8 +25,9 @@ The source change, and the measured result before and after (scores, the judge u
   in `ip`: set it through a local that is used again later, with a dead test (`m = 0; if ((u16)w & 0x10000) m = w;
   next = m;`): 475. The rest was one-shot scopes: 0.
 - A 186-instruction stage loader, 60 to 0 in the isolated judge. The test and four locals (the zero, two symbol
-  addresses used on both sides, and a third first loaded after the resolve): 970, then 140 with a dead test that keeps
-  the third one alive over a block. `fence_solver.py` found the last three scopes at once.
+  addresses used on both sides, and a third first loaded after the resolve): 970. Its inlined caller written open (so
+  that the third is assigned after the resolve), some scopes, and a dead test that keeps the third alive over a block:
+  140. `fence_solver.py` then found the scopes of three statements at once.
 - A 162-instruction object update, 315 to 0 in the app. The target copies the resolved handle twice
   (`mov sb, r1; mov r5, sb`) and never reads `sb` again: `h = r; <dead test of h>; c = h;` and a dead test of `h` near
   the end that keeps it alive: 20. The last two rows were the register of a reload (`movs r1, #0x29` for `r2`): a dead
@@ -45,7 +46,6 @@ Failed experiments that would otherwise be repeated:
 
 - Other ways to keep the load apart from the add, all still 20: a value of its own, `o -= -base`, a scope round either
   statement, and adding `o & 0x10000` to another variable (combine makes it a no-op, then merges the load all the same).
-- Dead tests in only one of two inlined copies of the selector: the copies no longer merge (2080 at best).
 
 What is controlled evidence and what is one function:
 
