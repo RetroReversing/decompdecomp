@@ -28,3 +28,6 @@ assignments for the neighbouring scale fields, gcc 2.7.2 builds, `-O1` and rando
 What is controlled evidence and what is one function:
 
 All of this is one function. The folding behaviour was checked by repeated compiles of it, not by a reduced test.
+
+Later: the function matched with the neighbouring literal stores written as conversions too
+(docs/learnings/finding/folded-unsigned-conversion-splits-later-product.md).
