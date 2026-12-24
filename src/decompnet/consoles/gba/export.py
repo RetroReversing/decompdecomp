@@ -151,6 +151,9 @@ def _check_c(net, proj, row, thumb: bool, header: str) -> str | None:
     compiled = net._compile(proj, header, row["matched_source"], row)
     if not compiled.ok:
         return "doesn't compile any more"
+    if compiled.language == "c++":
+        # build.py compiles src/<name>.c files as C, which agbcp refuses: one such function would stop the whole rebuild
+        return "built as C++, which this tree doesn't compile yet"
     from io import BytesIO
 
     from elftools.elf.elffile import ELFFile
