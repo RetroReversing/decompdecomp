@@ -364,7 +364,9 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
         refused.append(f"input_clock={input_clock!r}")
     if refused:
         raise EmulatorError(f"The Game Boy Advance's reference emulator can't do this yet: {', '.join(refused)}.")
-    folder = installed()
+    # whoever asked for a run wants it: build it now rather than refuse. Its progress goes to stderr: a tool worker's
+    # stdout carries its replies (app/tool_workers.py)
+    folder = installed() or ensure(lambda line: print(line, file=sys.stderr))
     if folder is None:
         raise EmulatorError("The reference emulator isn't installed: install mGBA under Compilers & tools → Tools "
                             "(it builds from its source).")
