@@ -1251,7 +1251,7 @@ def test_the_export_shifts_the_demos_code_data_and_variables(gba_project):
     assert len(image) == len(original) + 0x1000 and header.is_gba(image) and info["moved"] > 100
     assert at["main"] == (real["main"] & ~1) + 0x1000 and at["game_tick"] == (real["game_tick"] & ~1) + 0x1000
     pinned = {p["name"] for p in info["pinned"]}
-    assert "main" in pinned, "the start-up code calls main through a number"
+    assert "main" not in pinned, "the start-up code's address of main is a name, and moves with it"
 
     image, info = shift("rodata=0x1000")
     at = symbols()
@@ -1259,13 +1259,14 @@ def test_the_export_shifts_the_demos_code_data_and_variables(gba_project):
     assert at["crc_table"] == real["crc_table"] + 0x1000 and len(image) == len(original) + 0x1000
     data = real["save_magic"] - header.BASE
     assert image[data + 0x1000:data + 0x1000 + 14] == original[data:data + 14]
-    assert info["pinned_count"] > 0  # the start-up code's address of the RAM data's copy, at least
+    start = info["moved_ranges"][0][0]
+    literal = original.index(struct.pack("<I", real["main"] | 1), 0xC0)
+    assert real["main"] < start and struct.unpack_from("<I", image, literal)[0] == real["main"] | 1
 
     image, info = shift("bss=0x1000")
     at = symbols()
     assert len(image) == len(original) and image != original, "the matched C reads its variables where they moved"
     assert at["g_score"] == real["g_score"] + 0x1000 and info["moved"] > 0
-    assert info["pinned_count"] > 0  # what the assembly and the start-up code hold as numbers
 
     # a bisection's boundary: only what is at or after it moves
     _, info = shift("text=16", "--after", f"0x{real['main'] & ~1:08X}")
@@ -1306,7 +1307,7 @@ def test_check_shiftability_runs_on_the_demo(gba_project, monkeypatch):
     counts = shiftability_check.check(net, slug, tasks=700, log=lambda *_: None)
     probes = {p["section"]: p for p in counts["probes"]}
     assert list(probes) == ["text", "rodata", "bss"]
-    assert probes["text"]["status"] == "differs" and probes["text"]["pinned_count"] > 0
+    assert probes["text"]["status"] == "passed", "main moves, and the start-up code's address of it with it"
     assert probes["rodata"]["status"] == "passed" and probes["bss"]["status"] == "passed"
 
 

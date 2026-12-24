@@ -16,6 +16,7 @@ SUFFIX = ".gba"
 WIDTH, HEIGHT = 240, 160
 MOMENTS = 12  # frames compared, spread from the first second to the end of the run
 RAM = (0x02000000, 0x03000000)  # the regions of a dump that are compared: EWRAM and IWRAM
+STACKS = 0x03007000  # where IWRAM's variables end and the stacks begin (export_build.py's RAM_REGIONS)
 _ADDR_RE = re.compile(r"(?:0[xX]|(?:PC|pc|addr|at)\s*[=:]\s*(?:0[xX])?)(0[238][0-9A-Fa-f]{6})\b")
 
 
@@ -62,6 +63,9 @@ def ram_differences(original: bytes, shifted: bytes, regions, ranges) -> tuple[i
         for index, value in enumerate(ours):
             at = address + index * 4
             delta = _shift_at(at, ranges) or (_shift_at(at + size, ranges) if mirrored else 0)
+            # empty memory above the variables has nowhere to go: what is there after the move is the stack
+            if not value and delta and address == STACKS & 0xFF000000 and at + delta >= STACKS:
+                continue
             moved = index + delta // 4  # (a variable that moved is read where it went)
             if moved >= len(theirs):
                 if not mirrored:
