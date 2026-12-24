@@ -943,7 +943,7 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
                              input=st("controller script vi:A+START,...; none: the game sits at its title"),
                              expansion_pak=bo("8 MB instead of 4"))),
         "compare_behaviour": ("Does a function behave like the original in a port? Records its first real calls in "
-                              "the reversing emulator (N64), runs each through its recompiled and decompiled C, and "
+                              "the reversing emulator (N64, GBA), runs each on the original's code and its decompiled C, and "
                               "compares results and memory. Slow the first time: 'still running' means call again "
                               "with the same arguments.",
                               s(function=st("function", True), calls=it("1-8 (3)"),

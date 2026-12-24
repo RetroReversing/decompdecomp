@@ -25,6 +25,7 @@ checksum; its built ROM isn't committed).
   migrated by `export.migrate_export` through app/build_tools.py.
 - emulator/: the reference emulator (mGBA's core, built from source), its `Console.emulator` part: the user's ROM run
   headless with memory dumps, pictures, breakpoints and write watches, independent of gba-recomp.
+- behaviour.py: the `Console.behaviour` part: a recorded call replayed on the ROM's code and on the matched C.
 - shiftability.py: the `Console.shiftability` part: a shifted build of the export beside the original in the emulator.
 - recomp.py: gba-recomp, its `Console.recompiler` part: the game's own instructions as C, compiled and played.
 - discover.py: the functions gba-recomp reached that the split doesn't list, offered only with proof of an entry.
@@ -52,7 +53,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import emulator, matched, recomp, sdk_library, shiftability, third_party
+from . import behaviour, emulator, matched, recomp, sdk_library, shiftability, third_party
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -97,7 +98,8 @@ class GameBoyAdvance(Console):
     emulator = emulator  # watching, the function trace and playthroughs, and the checks below
     recompiler = recomp
     matched_build = matched
-    emulator_checks = frozenset(("shiftability",))
+    emulator_checks = frozenset(("behaviour", "call_hints", "shiftability"))
+    behaviour = behaviour
     shiftability = shiftability
 
     def fix_rom_checksum(self, image: bytes) -> bytes:

@@ -4,9 +4,13 @@
 //! The hardware is gba-recomp's own (gba-core, MIT or Apache-2.0), the one Play uses. With --library the game runs with the
 //! project's matched C, from the same library as Play; without, only the ROM's own instructions run, interpreted. Both go
 //! through the same loop, which is gba-recomp's (`run_frame_native`), so two runs differ only by the C.
+//!
+//! With --replay FILE it instead runs one function call from recorded states (the behaviour check, app/behaviour.py): each
+//! line of FILE is a call's memory (the reference emulator's dump) and registers, run to the function's return and no further,
+//! with no interrupts taken, writing what memory is left and saying what r0 and r1 hold.
 
 use gba_core::capi::{RcgBlock, RtApi, RT_API};
-use gba_core::cpu::FLAG_I;
+use gba_core::cpu::{FLAG_I, FLAG_T};
 use gba_core::machine::IRQ_RETURN_ADDR;
 use gba_core::{Bus, Machine, Mode};
 use std::collections::HashMap;
@@ -17,6 +21,11 @@ type Block = extern "C" fn(*const RtApi, *mut c_void) -> u32;
 const ROM: u32 = 0x0800_0000;
 /// Instructions one frame may take before the game counts as stuck (a frame is 280,896 cycles).
 const STEPS: u64 = 5_000_000;
+
+/// Where a replayed call is told to return to: never code, and apart from the addresses runtime.c uses.
+const BACK: u32 = 0x0F00_F000;
+/// The game's time one replayed call may take (one second of it) before it counts as not returning.
+const CALL_CYCLES: u64 = 60 * 280_896;
 
 /// The library's functions: by address in the ROM, the rest in a map.
 #[derive(Default)]
@@ -125,6 +134,101 @@ fn dump(m: &mut Machine) -> Vec<u8> {
     [&m.bus.ewram[..], &m.bus.iwram, &io, &m.bus.palette, &m.bus.vram, &m.bus.oam].concat()
 }
 
+/// EWRAM, IWRAM, the I/O registers, palette, VRAM and OAM, as `dump` writes them (the reference emulator's format).
+fn load_memory(m: &mut Machine, image: &[u8]) -> Result<(), String> {
+    if image.len() < 0x40000 + 0x8000 + 0x400 + 0x400 + 0x18000 + 0x400 {
+        return Err("a recorded call's memory is cut short".into());
+    }
+    let mut at = 0;
+    let mut take = |size: usize| {
+        at += size;
+        &image[at - size..at]
+    };
+    m.bus.ewram.copy_from_slice(take(0x40000));
+    m.bus.iwram.copy_from_slice(take(0x8000));
+    let io = take(0x400).to_vec();
+    m.bus.palette.copy_from_slice(take(0x400));
+    m.bus.vram.copy_from_slice(take(0x18000));
+    m.bus.oam.copy_from_slice(take(0x400));
+    let half = |a: usize| u16::from_le_bytes([io[a], io[a + 1]]);
+    m.bus.io[..0x400].copy_from_slice(&io);
+    m.bus.reg_ie = half(0x200);
+    m.bus.ime = half(0x208) & 1 != 0;
+    m.bus.keys = half(0x130);
+    // the timers, so a count read or waited for goes on as it did
+    for timer in 0..4u32 {
+        let at = 0x100 + 4 * timer;
+        m.bus.write16(0x0400_0000 + at, half(at as usize));
+        m.bus.write16(0x0400_0002 + at, half(at as usize + 2));
+    }
+    Ok(())
+}
+
+/// One recorded call, to its return: ("ok" or why it didn't return, the lowest stack pointer seen in the ROM's code).
+fn replay(m: &mut Machine, blocks: &Blocks, sp: u32) -> (&'static str, u32) {
+    let machine = m as *mut Machine as *mut c_void;
+    let (start, mut steps, mut low) = (m.bus.clock, 0u64, sp);
+    loop {
+        let pc = m.cpu.regs[15];
+        if pc == BACK {
+            return (if m.cpu.regs[13] == sp { "ok" } else { "stack" }, low);
+        }
+        steps += 1;
+        if m.bus.halted || m.bus.intr_wait_armed {
+            return ("waits", low);
+        }
+        if steps > STEPS || m.bus.clock - start > CALL_CYCLES {
+            return ("stuck", low);
+        }
+        m.bus.frame_ready = false; // (or the C would leave for the machine at every block once a frame has passed)
+        match blocks.get(pc | m.cpu.thumb() as u32) {
+            Some(f) => drop(f(&RT_API, machine)),
+            None => drop(m.step()),
+        }
+        let now = m.cpu.regs[13];
+        if now < low && now >> 24 == sp >> 24 {
+            low = now;
+        }
+    }
+}
+
+/// The calls of --replay's file: "pc r0 ... r14 cpsr phase memory result", hex but the files. Each in a machine of its own,
+/// `phase` cycles into the frame, so that what depends on when a call runs shows as its results differing.
+fn replays(rom: &[u8], file: &str, blocks: &Blocks) -> Result<(), String> {
+    let list = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    for (n, line) in list.lines().enumerate() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() != 20 {
+            return Err(format!("{file}: line {} is not a call", n + 1));
+        }
+        let number = |s: &str| u32::from_str_radix(s, 16).map_err(|e| format!("{file}: {e}"));
+        let mut words = [0u32; 18];
+        for (word, text) in words.iter_mut().zip(&parts) {
+            *word = number(text)?;
+        }
+        let (memory, result) = (parts[18], parts[19]);
+        let mut m = Box::new(Machine::new(rom.to_vec()));
+        m.bus.tick(words[17] as u64);
+        load_memory(&mut m, &std::fs::read(memory).map_err(|e| format!("{memory}: {e}"))?)?;
+        let cpsr = words[16];
+        m.cpu.set_cpsr(cpsr | FLAG_I);
+        m.cpu.regs[..15].copy_from_slice(&words[1..16]);
+        m.cpu.regs[14] = BACK | u32::from(cpsr & FLAG_T != 0);
+        m.cpu.regs[15] = words[0];
+        let sp = m.cpu.regs[13];
+        let (status, low) = replay(&mut m, blocks, sp);
+        let mut left = dump(&mut m);
+        if let Some(saved) = m.bus.save_data() {
+            left.extend_from_slice(saved);
+        }
+        std::fs::write(result, left).map_err(|e| format!("{result}: {e}"))?;
+        let r = m.cpu.regs;
+        println!("call {n} {status} {:08x} {:08x} {low:08x}", r[0], r[1]);
+        std::io::stdout().flush().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn moments(value: &str) -> Result<(u64, String), String> {
     let (n, path) = value.split_once(':').ok_or("a file's moment is FRAME:FILE")?;
     Ok((n.parse().map_err(|e| format!("{n}: {e}"))?, path.to_string()))
@@ -138,10 +242,12 @@ fn run() -> Result<(), String> {
     let size = rom.len();
     let (mut frames, mut input, mut dumps, mut pictures) = (0u64, Vec::new(), Vec::new(), Vec::new());
     let (mut audio, mut blocks, mut recorder, mut save) = (None, Blocks::default(), None, None);
+    let mut calls = None;
     while let Some(name) = args.next() {
         let value = args.next().ok_or(format!("{name} needs a value"))?;
         match name.as_str() {
             "--frames" => frames = value.parse().map_err(|e| format!("--frames: {e}"))?,
+            "--replay" => calls = Some(value),
             "--library" => blocks = Blocks::load(&value, size)?,
             "--input" => {
                 for point in value.split(',').filter(|p| !p.is_empty()) {
@@ -166,6 +272,9 @@ fn run() -> Result<(), String> {
             }
             other => return Err(format!("unknown option {other}")),
         }
+    }
+    if let Some(file) = calls {
+        return replays(&rom, &file, &blocks);
     }
     let mut m = Box::new(Machine::new(rom));
     if let Some(data) = save {

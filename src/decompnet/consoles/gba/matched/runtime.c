@@ -16,6 +16,7 @@
    be given their address.
 
    Settings, from the environment (matched/__init__.py): DECOMP_GBA_ORIGINAL, addresses to run as the ROM's own code;
+   DECOMP_GBA_ONLY, the one address to run from C (the behaviour check, so what differs is that function's);
    DECOMP_GBA_COUNTS, the file the calls of each function are written to at the end; DECOMP_GBA_RECORD, an address whose every
    call goes by the machine, so the headless program sees it. */
 #include <stdint.h>
@@ -327,7 +328,7 @@ EXPORT RcgBlock rcg_blocks[COUNT + 2 * FIBERS + 1];
 EXPORT uint64_t rcg_block_count;
 
 __attribute__((constructor)) static void load(void) {
-    const char *names = getenv("DECOMP_GBA_ORIGINAL"), *record = getenv("DECOMP_GBA_RECORD");
+    const char *names = getenv("DECOMP_GBA_ORIGINAL"), *record = getenv("DECOMP_GBA_RECORD"), *only = getenv("DECOMP_GBA_ONLY");
     int used = 0;
     counts_file = getenv("DECOMP_GBA_COUNTS");
     recorded = record ? (uint32_t)strtoul(record, NULL, 16) : 0;
@@ -342,6 +343,10 @@ __attribute__((constructor)) static void load(void) {
         if (end == names) break;
         for (int i = 0; i < COUNT; i++) if ((functions[i].key & ~1u) == (address & ~1u)) off[i] = 1;
         names = *end ? end + 1 : end;
+    }
+    if (only && *only) {
+        uint32_t address = (uint32_t)strtoul(only, NULL, 16);
+        for (int i = 0; i < COUNT; i++) if ((functions[i].key & ~1u) != (address & ~1u)) off[i] = 1;
     }
     for (int i = 0; i < COUNT; i++) {
         int listed = 0; /* overlays: one block answers for every function at the address */
