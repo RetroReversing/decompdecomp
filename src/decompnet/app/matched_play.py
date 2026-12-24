@@ -1,0 +1,173 @@
+"""Play a game with its own matched C, the ROM's code running for every function without C: the build of a console that has
+one of its own (Console.matched_build; GBA: consoles/gba/matched). The N64's is port/wasm.
+
+Each Play builds what changed since the last one, from the project's matched functions as they are now. A function can
+be switched back to the ROM's own code (`set_original`), to find the one whose C behaves differently: that takes no build,
+only the next Play. The switches are the project's, in port/matched-original.json.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import threading
+from pathlib import Path
+
+from .. import toolchains
+from ..network import IN_BUILD, NetworkError
+from ..project import compiler_for
+from .function_names import canonical_source
+from .recompile import _wait_until_playing, build_turn
+
+FILE = "port/matched-original.json"
+_switches = threading.Lock()
+
+
+def original(root: Path) -> set[str]:
+    """The functions switched to the ROM's own code."""
+    try:
+        return set(json.loads((Path(root) / FILE).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return set()
+
+
+def set_original(net, slug: str, name: str, on: bool) -> dict:
+    """Run a function as the ROM's own code from the next Play (`on`), or from its C again."""
+    proj = net.project_row(slug, sync=False)
+    if not net.project_store(proj["id"]).all("SELECT 1 FROM functions WHERE project_id=? AND name=? LIMIT 1", proj["id"], name):
+        raise NetworkError(f"This project has no function named {name}.")
+    path = Path(proj["root"]) / FILE
+    with _switches:
+        names = original(proj["root"]) - {name} | ({name} if on else set())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pending = path.with_suffix(".pending")
+        pending.write_text(json.dumps(sorted(names), indent=1), encoding="utf-8")
+        pending.replace(path)
+    return {"function": name, "original": on}
+
+
+def _inputs(net, proj, console) -> dict:
+    """What the build is made from: each matched function with the header it compiles with, and the project's names."""
+    cfg, pid = net.cfg(proj), proj["id"]
+    rom = Path(proj["root"]) / cfg["rom"]["file"]
+    if not rom.is_file():
+        raise NetworkError(f"the game's ROM isn't at {rom} any more: import it again to play")
+    image = rom.read_bytes()
+    rows = net.project_store(pid).all(
+        f"SELECT * FROM functions WHERE project_id=? AND {IN_BUILD} AND vram IS NOT NULL ORDER BY vram, id", pid)
+    units = net._unit_contexts(pid)
+    headers = net._contexts(pid, {*units, ""})
+    modes = {row["vram"]: bool(console.function_meta(row).get("thumb")) for row in rows}
+    functions, placed = [], set()
+    for row in rows:
+        if row["status"] != "matched" or not row["matched_source"]:
+            continue
+        at, size = row["rom_offset"], row["size"] or len(row["target"] or b"")
+        header = headers[net._effective_unit(row, units)]
+        fn = {"name": row["name"], "vram": row["vram"], "size": size, "thumb": modes[row["vram"]],
+              "code": image[at:at + size] if at is not None else bytes(row["target"] or b""),
+              "c": f"{header['header'] if header else ''}\n{canonical_source(row, row['matched_source'])}\n"}
+        if toolchains.get(compiler_for(cfg, row["vram"], row)["toolchain"]).cplusplus:
+            fn["why"] = "it is C++, which this build doesn't compile yet"
+        elif row["vram"] in placed:  # overlays: the code loaded there first would answer for both
+            fn["why"] = "another function is loaded at the same address"
+        placed.add(row["vram"])
+        functions.append(fn)
+    return {"rom": rom, "image": image, "functions": functions, "total": len(rows),
+            "address": net.symbols(pid).resolve, "thumb": lambda at: modes.get(at & ~1)}
+
+
+def build(net, slug: str, log=print, stop=lambda: False) -> dict:
+    """Bring the build up to date; returns its summary. The caller holds the folder (build_turn)."""
+    with net.progress.view():
+        proj = net.project_row(slug, sync=False)
+        console = net.console(proj)
+        kit = console.matched_build
+        if kit is None or not net.is_rom(proj):
+            raise NetworkError(f"{console.name} has no build that plays your matched C this way.")
+        inputs = _inputs(net, proj, console)
+    if not inputs["functions"]:
+        raise NetworkError("No function is matched yet, so there is no C to play. Choose the build recompiled from the ROM, "
+                           "or match a function first.")
+    progress = getattr(log, "progress", lambda value: None)
+
+    def step(phase, done=None, total=None):
+        progress({"phase": phase, "slug": slug, **({"done": done, "total": total} if total else {})})
+        if not done:
+            log(phase)
+
+    try:
+        return kit.build(inputs["functions"], inputs["total"], inputs["address"], inputs["thumb"], inputs["image"],
+                         kit.folder(Path(proj["root"])), log, stop, step)
+    except (kit.BuildError, toolchains.ToolchainError) as error:
+        raise NetworkError(str(error)) from None
+
+
+def play(net, slug: str, log=print) -> dict:
+    """Build what changed, then open the game in its own window. Stop, and one game per project, are Play's
+    (port/wasm/play.py)."""
+    from ..port.wasm import play as games
+
+    proj = net.project_row(slug, sync=False)
+    kit = net.console(proj).matched_build
+    if kit is None or not net.is_rom(proj):
+        raise NetworkError("This game's console has no build that plays your matched C this way (ROADMAP.md).")
+    root = Path(proj["root"])
+    folder = kit.folder(root)
+    cancel = getattr(log, "cancel_event", None) or threading.Event()
+    with build_turn(folder, log, cancel.is_set, resource="matched build", slug=slug):
+        summary = build(net, slug, log, cancel.is_set)
+        rom = root / net.cfg(proj)["rom"]["file"]
+        toolchains.ensure(kit.TOOL, log=log)
+        try:
+            kit.offer_library(rom, folder, log)
+        except kit.BuildError as error:
+            raise NetworkError(str(error)) from None
+        off = original(root)
+        switched = [f["vram"] for f in summary["built"] if f["name"] in off]
+        log("Starting the game")
+        output = folder / "play.log"
+        with open(output, "wb") as sink:
+            proc = subprocess.Popen(kit.play_command(toolchains.binary(kit.TOOL), rom), cwd=folder, stdout=sink,
+                                    stderr=subprocess.STDOUT, env={**os.environ, **kit.environment(folder, switched)})
+        try:
+            _wait_until_playing(proc, output, log, cancel)
+            if not kit.loaded(output.read_text(encoding="utf-8", errors="replace")):
+                raise NetworkError(f"The game started without your C: {kit.NAME} played a translation of its own instead. "
+                                   "Remove the label files or patches you gave it for this game, then play again.")
+        except BaseException:
+            if proc.poll() is None:
+                games.end(proc)
+            raise
+        games.adopt(slug, proc)
+    ran = len(summary["built"]) - len(switched)
+    message = f"{ran:,} of the game's {summary['functions']:,} functions run from your C, the rest from the ROM."
+    log(f"Playing. {message} The game's save is {rom.with_suffix('.sav')}")
+    return {"native": True, "message": f"The game opened in its own window: {message} Closing it stops the game."}
+
+
+def summary(net, proj) -> dict | None:
+    """The last build, counted for Port readiness (it never builds): None before the first."""
+    kit = net.console(proj).matched_build
+    saved = kit.load(Path(proj["root"])) if kit is not None else None
+    if saved is None:
+        return None
+    off = original(proj["root"]) & {f["name"] for f in saved["built"]}
+    ran = kit.calls(kit.folder(Path(proj["root"])))
+    return {"at": saved["at"], "functions": saved["functions"], "matched": saved["matched"], "built": len(saved["built"]),
+            "original": len(off), "from_c": len(saved["built"]) - len(off), "refused": len(saved["refused"]),
+            "reached": sum(1 for f in saved["built"] if ran.get(f["vram"])) if ran else None}
+
+
+def listing(net, slug: str) -> dict:
+    """Every matched function of the last build: whether it runs from C, why not, and how often its C ran last time."""
+    proj = net.project_row(slug, sync=False)
+    kit = net.console(proj).matched_build
+    saved = kit.load(Path(proj["root"])) if kit is not None else None
+    if saved is None:
+        raise NetworkError("The game hasn't been built from your matched C yet: press Play first.")
+    off, ran = original(proj["root"]), kit.calls(kit.folder(Path(proj["root"])))
+    return {"functions": [{"name": f["name"], "c": True, "original": f["name"] in off, "why": "", "calls": ran.get(f["vram"])}
+                          for f in saved["built"]]
+            + [{"name": f["name"], "c": False, "original": f["name"] in off, "why": f["why"], "calls": None}
+               for f in saved["refused"]]}

@@ -1199,7 +1199,8 @@ right while the function still matches makes the C say what the console does.
 
 ## GBA: gba-recomp
 
-A Game Boy Advance game has no port kit yet, so nothing builds its C for a PC. What the Porting tab has for it is
+A Game Boy Advance game has no port kit. Its Porting tab plays it in two ways: with the project's matched C ("GBA: your matched
+C", below), and recompiled from the ROM alone by
 [gba-recomp](https://github.com/JRickey/gba-recomp) (JRickey, MIT or Apache-2.0; `consoles/gba/recomp.py`, installed
 on first use from its pinned release): it translates the ROM's own instructions into C, compiles that with this
 computer's C compiler and plays it in its own window, with sound, saves and controllers.
@@ -1222,13 +1223,80 @@ emulator). From the command line: `python -m decompnet.consoles.gba.emulator ROM
 without breakpoints; a full game is heavier and was not measured. The pictures, state, sound, behaviour and
 shiftability checks are not switched on yet (`Console.emulator_checks`).
 
-It plays the ROM, not the project: matched or edited C isn't in it, so it says nothing about how the decompiled C
-behaves, and there is no export. It doesn't report functions the split missed, as N64Recomp's discoveries do. The
+gba-recomp's own mode plays the ROM, not the project: matched or edited C isn't in it, so it says nothing about how the
+decompiled C behaves (the next section's build does), and there is no export. It doesn't report functions the split missed, as N64Recomp's discoveries do. The
 first build is slow: a 4 MiB game becomes about 150 MB of C (kept in the build folder) and took four minutes on a
 busy Mac mini; its picture after 600 frames was the interpreted one's, with 105 instructions interpreted.
 
 gba-recomp compiles with `cc`, `clang` or `gcc`, and falls back to a TinyCC it carries. On Apple Silicon that TinyCC
 crashes (SIGBUS, v0.4), so a Mac needs the Xcode Command Line Tools. The release has no build for Linux on Arm.
+
+## GBA: your matched C
+
+The build mode **Your matched C, the ROM for the rest** plays a GBA project with its own C (`consoles/gba/matched`,
+`app/matched_play.py`; `Console.matched_build`). Each matched function runs as C compiled for this computer; every other
+function runs as the ROM's own code, read from the user's ROM while it plays and stored in nothing built.
+Play brings the build up to date first (only functions that changed are compiled again) and says how many run from C.
+
+### Why it runs inside gba-recomp's machine
+
+Two ways were open: (a) the N64's WebAssembly pipeline with a new GBA host, or (b) the C as blocks in gba-recomp's machine.
+A short experiment decided for (b):
+
+- gba-recomp's released program loads any library that exports a table of {address, function} (`rcg_blocks`) and gives
+  each function an interface to the machine: read, write, spend cycles, "must I stop?" (`capi.rs`, `RtApi`). It looks an address up
+  there before it interprets an instruction. So the C needs no change to gba-recomp and no Rust to play.
+- Everything (a) would have had to write comes with it: picture, sound, DMA, timers, interrupts, the BIOS calls' replacements,
+  saves, the window, and an interpreter for functions without C.
+- What (b) needs is one C file, `runtime.c`: a C function can't return to the machine in the middle, and has to (to call a
+  function that has no C, to take an interrupt, at a frame's end), so each runs on a small stack of its own.
+- A first library of 31 functions played the homemade game's first 600 frames to the interpreted ROM's picture.
+
+What it costs: the hardware is as exact as gba-core is. It charges ROM code about half the time a console with the default wait
+states takes (a loop that never waits for the screen ran 364 rounds in 300 frames, 172 in mGBA), and it starts at line 0
+with the screen on, where the BIOS leaves a console near the vertical blank with it off.
+
+### How a function gets there
+
+1. `source.py`: the C, preprocessed as agbcc's builds do, with structs rounded to four bytes as agbcc lays them out, and
+   pinned registers dropped.
+2. The pinned Zig's clang turns it into unoptimised wasm32 LLVM IR, and `lower.py` rewrites that: names become the console's
+   addresses; every call goes through r0-r3 and the game's stack, so a prototype that disagrees with its callee behaves as on the
+   console; loads and stores keep their order and size; shifts by 32 or more and division by zero give what the ARM's do.
+3. All functions become one WebAssembly module, wasm2c turns it into C, its memory accesses go to the machine's bus, and this
+   computer's compiler makes the library.
+
+The step **Calls agree with what they call** is filled in by this build. **Make calls agree** can't rewrite them yet.
+
+A function runs from the ROM instead, with the reason in the list the step's count opens, when its C has assembly instructions in it, is
+C++, uses a name the project has no address for, keeps a static variable whose address isn't known, has constant data that isn't
+in the ROM as written, passes or returns a kind of value the port doesn't carry (a small struct returned by value, a struct with
+an 8-byte field), or shares its address with another (overlays). The same list switches a function to the ROM's code and back, from the next Play: the way to find the one that misbehaves.
+
+Known limits:
+- Time: a C function takes about the original's cycles (its instructions' cost shared over the C's blocks): on the homemade
+  demos most functions were within 20%, and a tight byte loop took 2.3 times as long. A game whose result depends on
+  exact timing can differ.
+- The C keeps no saved registers on the stack, so the stack's bytes differ; and a function that reads its caller's registers doesn't work.
+- `float` and `double` use this computer's arithmetic, not the game's own soft-float functions (both are IEEE).
+- The ROM's own code is interpreted here, not translated.
+- There is no export.
+
+### Checking it without a window
+
+`python -m decompnet.consoles.gba.matched.headless ROM --frames N [--library build/gba-matched/matched.dylib] [--input
+"30:RIGHT,60:A,61:"] [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--record ADDRESS:COUNT]` runs a game on
+gba-core, with the C or (no `--library`) the ROM alone. Dumps and pictures are the reference emulator's formats; the sound is 16-bit
+stereo at 65,536 Hz; `--record` prints a function's arguments, stack words, results and times. From Python: `headless.run`.
+It is built on first use from gba-recomp's pinned source with this computer's Rust, which Play doesn't need.
+
+`projects/demo-gba-play` is a homemade game for it, with tiles, sprites, buttons, sound, DMA, BIOS calls, two interrupts and
+a function copied to RAM. All 31 of its C functions build (29 are reached), and with scripted buttons its picture and memory
+after 300 and 600 frames are the ROM's own, but for the stack. mGBA, which shares no code with it, has the same picture, pixel for
+pixel, and the same memory at frame 601 as the C at frame 600, but for the stack and ten bytes of registers a game can't
+read back: mGBA starts nearer the vertical blank, so its first one comes a frame earlier. That start can matter: in an earlier
+version of the demo it decided on which side of one wait a line's interrupt fell, and one variable stayed different. Changing one constant in one function's C changes picture and
+RAM, and switching that function to the ROM puts both back (`tests/test_gba_matched.py`).
 
 ## Which functions run in each scene (Function trace)
 

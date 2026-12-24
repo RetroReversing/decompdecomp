@@ -943,6 +943,13 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 recomp.build(dest, binary("cmake"), log)
             except recomp.RecompError as error:
                 raise ToolchainError(str(error)) from None
+        if tc.build == "gba-headless":
+            from .consoles.gba.matched import headless
+
+            try:
+                headless.build(dest, log)
+            except headless.HeadlessError as error:
+                raise ToolchainError(str(error)) from None
         if tc.build == "mgba":
             from .consoles.gba import emulator
 
