@@ -30,6 +30,7 @@ import uuid
 from pathlib import Path
 
 MAX_NAME = 32  # macOS's p_name; Linux shows the first 15
+REAL_PYTHON = "DECOMP_REAL_PYTHON"  # rename_self: the interpreter the process was started as, across its exec
 
 
 def enabled() -> bool:
@@ -147,6 +148,29 @@ def named(executable, language: str, kind: str, slug: str | None = None) -> str:
 def python(kind: str, slug: str | None = None, executable=None) -> str:
     """The interpreter to start a Python child named `py-<kind>[-<slug>]` with (the app's own unless given)."""
     return named(executable or sys.executable, "py", kind, slug)
+
+
+def rename_self(kind: str, slug: str | None = None) -> None:
+    """Name this process too: nobody starts the app or an agent's `decomp judge-worker` through `named()`, so they
+    showed as `python3.12`. It execs itself once through the named link (same pid, pipes, arguments and environment),
+    then puts `sys.executable` back: the app writes that path into launchers, build wrappers and restarts, and names
+    its children after it."""
+    real = os.environ.pop(REAL_PYTHON, None)
+    if real:
+        sys.executable = real
+        return
+    if not enabled() or not sys.executable or Path(sys.executable).name.startswith("py-"):  # off, or named already
+        return
+    link = python(kind, slug)
+    if link == sys.executable:
+        return
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.environ[REAL_PYTHON] = sys.executable
+        os.execv(link, [link, *sys.orig_argv[1:]])
+    except OSError:  # a name is cosmetic: carry on unnamed
+        os.environ.pop(REAL_PYTHON, None)
 
 
 def rust(executable, kind: str, slug: str | None = None) -> str:

@@ -155,3 +155,51 @@ def test_every_python_name_made_for_this_interpreter_starts(on):
     finally:
         if path != sys.executable:
             os.unlink(path)
+
+
+class _Execed(Exception):
+    pass
+
+
+def test_rename_self_execs_the_named_interpreter_once(monkeypatch):
+    calls = []
+
+    def execv(path, argv):
+        calls.append((path, argv))
+        raise _Execed
+
+    monkeypatch.setenv("DECOMP_PROCESS_NAMES", "1")
+    monkeypatch.delenv(process_names.REAL_PYTHON, raising=False)
+    monkeypatch.setattr(process_names, "python", lambda kind, slug=None: f"/venv/bin/py-{kind}-{slug}")
+    monkeypatch.setattr(os, "execv", execv)
+    monkeypatch.setattr(sys, "executable", "/venv/bin/python")
+    monkeypatch.setattr(sys, "orig_argv", ["/venv/bin/python", "/venv/bin/decomp", "judge-worker"])
+    with pytest.raises(_Execed):
+        process_names.rename_self("agent-judge", "game")
+    path = "/venv/bin/py-agent-judge-game"
+    assert calls == [(path, [path, "/venv/bin/decomp", "judge-worker"])]
+
+    # the exec'd process: sys.executable is what it was before, and it doesn't exec again
+    monkeypatch.setattr(sys, "executable", path)
+    process_names.rename_self("agent-judge", "game")
+    assert sys.executable == "/venv/bin/python"
+    assert process_names.REAL_PYTHON not in os.environ and len(calls) == 1
+
+
+def test_rename_self_leaves_a_named_process_alone(monkeypatch):
+    monkeypatch.setenv("DECOMP_PROCESS_NAMES", "1")
+    monkeypatch.delenv(process_names.REAL_PYTHON, raising=False)
+    monkeypatch.setattr(os, "execv", lambda *a: pytest.fail("renamed twice"))
+    monkeypatch.setattr(sys, "executable", "/venv/bin/py-judge-pool")
+    process_names.rename_self("agent-judge")
+
+
+def test_only_the_long_lived_commands_name_their_process(monkeypatch):
+    from decompnet.app import cli
+
+    seen = []
+    monkeypatch.setattr(process_names, "rename_self", lambda kind, slug=None: seen.append((kind, slug)))
+    monkeypatch.setenv("DECOMP_JUDGE_SLUG", "game")
+    for command in (None, "serve", "judge-worker", "stop"):
+        cli._name_process(command)
+    assert seen == [("app", None), ("app", None), ("agent-judge", "game")]

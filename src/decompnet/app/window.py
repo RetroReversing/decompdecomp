@@ -25,7 +25,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from . import edition
+from . import edition, process_names
 
 log = logging.getLogger("decompdecomp")
 SYSTEM_PYTHON = "/usr/bin/python3"
@@ -212,7 +212,8 @@ class Window:
                 if os.environ.get("DECOMP_THEME") in ("light", "dark"):
                     url += ("&" if "?" in url else "?") + "system-theme=" + os.environ["DECOMP_THEME"]
                 program = WIN_WINDOW_PROGRAM if IS_WINDOWS else MAC_WINDOW_PROGRAM
-                argv = [sys.executable, "-I", str(program), "--url", url, "--title", edition.NAME,
+                python = process_names.python("window") if IS_MACOS else sys.executable
+                argv = [python, "-I", str(program), "--url", url, "--title", edition.NAME,
                         "--window-class", edition.WINDOW_CLASS, "--icon", str(win_icon)] + (["--dev"] if edition.DEV else [])
             else:
                 url = page

@@ -1377,6 +1377,14 @@ def deep_pass_cmd(args) -> int:
         return 1
 
 
+def _name_process(cmd: str | None) -> None:
+    """The long-lived commands show under their own name in Activity Monitor: `py-app`, `py-agent-judge-<project>`."""
+    kind = {None: "app", "serve": "app", "judge-worker": "agent-judge"}.get(cmd)
+    if kind:
+        from . import process_names
+        process_names.rename_self(kind, os.environ.get("DECOMP_JUDGE_SLUG") if cmd == "judge-worker" else None)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="decomp", description="decompdecomp: AI agents decompile the games you own, byte for byte")
     ap.add_argument("--port", type=int, default=edition.FIRST_PORT, help=argparse.SUPPRESS)
@@ -1516,6 +1524,9 @@ def main(argv: list[str] | None = None) -> int:
         from ..offload_worker import main as worker
         return worker(given[1:])
     args = ap.parse_args(argv)
+    # only for a real command line: a caller of main() (a test) must not be replaced by an exec
+    if argv is None and Path(sys.argv[0]).name in ("decomp", "cli.py"):
+        _name_process(args.cmd)
     __import__("decompnet").utf8_output()
     from .. import limits
     limits.raise_open_file_limit()
