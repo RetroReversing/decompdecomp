@@ -27,7 +27,7 @@ function setup(){
   return {c,calls,bodies,run:s=>vm.runInContext(s,c)};
 }
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
-const report={console:'Nintendo 64',kit:{name:'libultraship and Torch',summary:'A kit.'},ready:false,
+const report={console:'Nintendo 64',recompiler:{name:'N64Recomp',about:'Looks for functions the split missed.',eta:'~10s',plays:false},kit:{name:'libultraship and Torch',summary:'A kit.'},ready:false,
   code:{total:7,c:4,replaced:1,native:1,library_other:0,game_asm:1,open:1,unproven:1},
   data:{symbols:2},addresses:{literals:1,functions:1},rom_data:{bytes:300,scanned:true,unshaped:100},
   graphics:[{name:'F3DEX',variant:'Rej',version:'2.05',support:'rendered'}],audio:{library:'synth',need:'A mixer.'},
@@ -367,6 +367,27 @@ const report={console:'Nintendo 64',kit:{name:'libultraship and Torch',summary:'
    assert.ok(steps.find(s=>s.title==='Assets extracted').buttons.includes('portOpenRomExplorer'),'stale ROM scan offers ROM Explorer shortcut');
    assert.equal(t.c.$('portNextAction').hidden,false,'recommended next step banner is shown');
    assert.match(t.c.$('portNextAction').children[0].children[0].textContent,/Run N64Recomp/);}
+  {const t=setup();t.c.S.tab='porting';  // a console whose recompiler plays the game itself (GBA): no WebAssembly steps
+   const gba={...report,console:'Game Boy Advance',kit:null,recomp_available:true,play:{url:null,running:true},
+     recompiler:{name:'gba-recomp',about:'Translates the ROM.',eta:'a few minutes',plays:true},
+     recomp:{tool:'gba-recomp',functions:120,found:0,succeeded:119,total:120,stubs:1,runtime:0,errors:0,files:3,at:1,
+       stub_examples:['sub_08000400 (no code read at its address)'],found_examples:[],check:{frames:600,match:true,native_blocks:9,fallback_steps:0}},
+     build_modes:[{id:'recompiled',name:'Recompiled from the ROM',summary:'',runtimes:[
+       {id:'gba-recomp',name:'gba-recomp',summary:'',built:true,missing:[],playable:true,exportable:false}]}]};
+   t.c.reply=async url=>url==='/api/play'?{native:true,message:"The game opened in gba-recomp's window."}:gba;
+   await t.run('loadPortReadiness()');
+   const steps=t.run('portSteps(lastPortReport)'),titles=steps.map(s=>s.title);
+   for(const gone of ['Calls agree with what they call','Draws without faults',"Reads agree with the console's byte order"])assert.ok(!titles.includes(gone),gone);
+   assert.match(steps[0].summary,/1 set aside · The picture after 600 frames is the same .* nothing ran interpreted/);
+   assert.ok(!steps.find(s=>s.title==='Play it').buttons.includes('portBeside'));
+   assert.equal(t.c.$('portRecompile').textContent,'Run gba-recomp');
+   assert.match(t.c.$('portNextAction').children[0].children[0].textContent,/Play the game/);
+   assert.ok(t.c.$('portFacts').children.some(r=>r.children[0].textContent==='Recompiled (gba-recomp): '));
+   assert.equal(t.c.$('portStop').hidden,false,'a game in its own window has no address, and can be stopped');
+   await t.run('playGame()');
+   assert.equal(JSON.stringify(t.bodies[t.calls.indexOf('/api/play')]),'{"slug":"a","build_mode":"recompiled","runtime":"gba-recomp"}');
+   const said=t.c.$('portPlayLog')._workStatus;assert.equal(said.textContent,'Playing.');
+   await t.run('stopGame()');assert.equal(said.textContent,'Stopped.','a stopped game no longer says it is playing');}
   {const t=setup();t.c.S.tab='porting';const follow=deferred(),cancels=[];t.c.followJob=()=>follow.promise;t.c.updateWorkProgress=()=>{};
    const sheetReport={...report,screenshot_sheet_available:true,
      screenshot_sheet:{at:42,tiles:6,cols:3,rows:2,width:984,height:504,settings:{count:6,interval:3,cols:3,input:'120:A'}}};

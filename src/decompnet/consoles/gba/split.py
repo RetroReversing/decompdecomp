@@ -131,11 +131,13 @@ def find_functions(rom_path: Path, workdir: Path, log=lambda *_: None,
 
 
 def call_via(code: bytes) -> str | None:
-    """libgcc's `_call_via_rN` thunks (`bx rN` and a nop): hand-written assembly no C compiles to."""
+    """libgcc's `_call_via_rN` thunks (`bx rN` and a nop, `bx sp` among them): hand-written assembly no C compiles to."""
     if len(code) in (2, 4) and code[1] == 0x47 and code[0] & 0x87 == 0 and code[2:] in (b"", b"\xc0\x46", b"\0\0"):
         reg = (code[0] >> 3) & 0xF
         if reg < 13:  # `bx lr` alone is also an empty C function
             return f"_call_via_r{reg}"
+        if reg == 13:
+            return "_call_via_sp"
     return None
 
 
@@ -351,6 +353,66 @@ def arm_asm(code: bytes, addr: int, name: str) -> str:
     return "\n".join(out) + "\n"
 
 
+def thumb_asm(code: bytes, addr: int, name: str, entries=()) -> str:
+    """A listing for Thumb code from its bytes, written as luvdis writes one: for a function luvdis didn't list as it
+    is now (joined from pieces, cut where its listing can't be, added by an agent). A switch's table and cases are
+    written as jump_tables.switch_listing writes them, which m2c reads; bytes nothing reaches stay `.byte` rows.
+    `entries`: the starts of the pieces it was joined from."""
+    from ...arch import arm_flow
+
+    flow = arm_flow.read(code, addr, True, entries)
+    labels = flow.labels()
+    table_words = {at + 4 * k: case for at, cases in flow.tables.items() for k, case in enumerate(cases)}
+    out, row = [f"\tthumb_func_start {name}", f"{name}: @ {addr:08X}"], []
+
+    def flush():
+        if row:
+            out.append("\t.byte " + ", ".join(f"0x{b:02X}" for b in row))
+            row.clear()
+
+    for at, size, ins in flow.rows():
+        if ins is None and at not in flow.pool:
+            if at in labels or len(row) >= 16:
+                flush()
+            if at in labels:
+                out.append(f"_{at:08X}:")
+            row += code[at - addr:at - addr + size]
+            continue
+        flush()
+        if ins is None:
+            word = flow.word(at)
+            if at in flow.tables:
+                out.append(f"_{at:08X}:")
+            if at in table_words:
+                out.append(f"\t.4byte _{word:08X}")
+            else:  # (the word that names a switch's table names its label)
+                out.append(f"_{at:08X}: .4byte " + (f"_{word:08X}" if word in flow.tables else f"0x{word:08X}"))
+            continue
+        if at in labels:
+            out.append(f"_{at:08X}:")
+        text = ins.text
+        if ins.target is not None:
+            inside = addr <= ins.target < addr + len(code) and not ins.call
+            text = f"{ins.mnemonic} {'_' if inside else 'sub_'}{ins.target:08X}"
+        elif ins.literal in flow.pool:
+            text = f"{ins.operands.split(',')[0]}, _{ins.literal:08X} @ =0x{flow.word(ins.literal):08X}"
+            text = f"{ins.mnemonic} {text}"
+        out.append(f"\t{text}")
+    flush()
+    return "\n".join(out) + "\n"
+
+
+def listing(row: dict) -> str:
+    """A stored function's listing written again from its bytes, in its own mode (Console.listing)."""
+    import json
+
+    code = row.get("target") or b""
+    if not _stored_mode(row):
+        return arm_asm(code, row["vram"], row["name"])
+    pieces = json.loads(row.get("meta") or "{}").get("joined_from") or []
+    return thumb_asm(code, row["vram"], row["name"], [p["vram"] for p in pieces])
+
+
 def _arm_function(rom: bytes, off: int, end: int, name: str, segment: str = "rom") -> GbaFunction:
     addr, code = BASE + off, rom[off:end]
     refs = _refs(code, addr, {off + at for at in _arm_literals(code)}, off, False)
@@ -503,6 +565,37 @@ def parse_function(name: str, text: str, segment: str) -> GbaFunction:
                        thumb, [], segment=segment)
 
 
+_LISTING_LABEL = re.compile(r"_([0-9A-F]{8}):")
+_DATA_WIDTHS = {".byte": 1, ".2byte": 2, ".short": 2, ".hword": 2, ".4byte": 4, ".word": 4}
+
+
+def listing_instructions(text: str, vram: int, thumb: bool) -> list[tuple[int, str]]:
+    """(address, "op operands") of each instruction of a luvdis listing. It writes no address beside an instruction,
+    so they are counted from the function's start and taken from each `_ADDR:` label. Literal pools and other data
+    only count their bytes; the `@ =0x...` after a load from the pool stays, so a constant can be searched for."""
+    rows, at = [], vram
+    for line in text.splitlines():
+        if line.startswith("\t.byte ") and "@" not in line:  # (a game's data has millions of these)
+            at += line.count(",") + 1
+            continue
+        line = line.strip()
+        if m := _LISTING_LABEL.match(line):
+            at = int(m[1], 16)
+            line = line[m.end():].strip()
+        words = line.split(None, 1)
+        if not words or words[0][0] in "@#/" or words[0].endswith((":", "_func_start", "label")):
+            continue
+        op, operands = words[0], words[1] if len(words) > 1 else ""
+        if width := _DATA_WIDTHS.get(op):
+            at += width * (operands.split("@", 1)[0].count(",") + 1)
+            continue
+        if op.startswith(".") and op != ".inst":  # (.inst is an instruction luvdis has no spelling for)
+            continue
+        rows.append((at, f"{op} {operands}".rstrip()))
+        at += 2 if thumb and op != "bl" else 4
+    return rows
+
+
 def _asm_upto(text: str, size: int) -> str:
     """luvdis's assembly of a Thumb function cut to its first `size` bytes (the listing as it was when they can't be
     told apart)."""
@@ -609,6 +702,9 @@ def split_function(row, at: int, new_name: str) -> tuple[GbaFunction, GbaFunctio
         raise ValueError(f"0x{at:08X} isn't an instruction boundary inside {fn.name}")
     code, refs = fn.code, fn.refs
     head_asm, tail_asm = _asm_split(fn.asm, code, off, fn.thumb, new_name)
+    if "@ split from" in tail_asm:  # luvdis's listing has no line that starts at the cut: both are read again
+        write = thumb_asm if fn.thumb else arm_asm
+        head_asm, tail_asm = write(code[:off], fn.vram, fn.name), write(code[off:], at, new_name)
     head_refs = [r for r in refs if r[0] < off]
     tail_refs = [(r[0] - off, r[1], r[2]) for r in refs if r[0] >= off]
     head = GbaFunction(fn.name, fn.vram, fn.rom, code[:off], head_asm, max(1, off // step), fn.thumb,
@@ -658,7 +754,7 @@ def function_at(rom: bytes, addr: int, limit: int, name: str) -> GbaFunction | N
         end += 2 if end % 4 == 2 and end not in literals else 4
     code = rom[off:end]
     helper = call_via(code)
-    return GbaFunction(name if not helper else helper, addr, off, code, f"\tthumb_func_start {name}\n@ found by an agent\n",
+    return GbaFunction(name if not helper else helper, addr, off, code, thumb_asm(code, addr, name),
                        max(1, len(code) // 2), True, _refs(code, addr, literals, off, True), helper is not None, "rom")
 
 
@@ -696,6 +792,7 @@ def join_saved_functions(rows: list[dict], start: int, end: int, read) -> GbaFun
             raise ValueError("the saved layout crosses a gap in this analysis")
         pieces.append(gap)
     code = b"".join(pieces)[:end - start]
-    asm = first.asm + "\n@ joined from saved pieces\n" + "\n".join(row.get("asm") or "" for row in rows[1:])
+    asm = (thumb_asm(code, start, first.name, [row["vram"] for row in rows[1:]]) if first.thumb
+           else arm_asm(code, start, first.name))
     return GbaFunction(first.name, start, first.rom, code, asm, max(1, len(code) // step), first.thumb, refs,
                        first.asm_only, first.segment)

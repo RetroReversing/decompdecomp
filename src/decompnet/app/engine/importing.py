@@ -503,7 +503,8 @@ class ImportMixin:
                 check_cancel()
                 if fn.size not in assembly_sizes:
                     continue
-                code = b''.join(line.word.to_bytes(4, byte_order) for line in fn.lines)
+                code = (fn.code if hasattr(fn, 'code') else  # (a split into words, or the GBA's into bytes)
+                        b''.join(line.word.to_bytes(4, byte_order) for line in fn.lines))
                 name = console.known_assembly_name(code)
                 if name:
                     leads.append((fn, name, 'assembly_exact_digest'))

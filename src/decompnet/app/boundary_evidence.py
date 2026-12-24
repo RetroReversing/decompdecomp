@@ -50,6 +50,52 @@ def assembly(reader, image, owner, start, end, points, big_endian):
     return lines
 
 
+def _instructions(row, reader, image, owner, big_endian):
+    """(image offset, the reader's facts) for every word of a function."""
+    for at in range(row['rom_offset'], row['rom_offset'] + row['size'] - 3, 4):
+        yield at, reader(int.from_bytes(image[at:at+4], 'big' if big_endian else 'little'), owner.vram + at - owner.rom_start)
+
+
+def _windows(lines, points, start, end):
+    """The lines around each disputed address, WINDOW_WORDS on each side, from `lines` in address order."""
+    kept = set()
+    for point in points:
+        at = next((i for i, line in enumerate(lines) if line['address'] + line['size'] > point), len(lines))
+        kept.update(range(max(0, at - WINDOW_WORDS), min(len(lines), at + WINDOW_WORDS)))
+    return [{**lines[i], 'inside': start <= lines[i]['address'] < end, 'delay_slot_of': None} for i in sorted(kept)]
+
+
+def _read_extents(net, proj, fn, image, owner, rows, near, points):
+    """(window lines, [(address, text)] about this entry, scan) for a processor whose code is read a function at a
+    time (Arch.boundary_facts: ARM keeps data between its instructions). `scan(row)`: that function's lines."""
+    console = net.console(proj)
+    start, end = fn['vram'], fn['vram'] + fn['size']
+
+    def facts(mode_of, address, code):
+        reader = arch.get(console.target_arch(mode_of)).boundary_facts
+        return reader(code, address, bool(proj['big_endian'])) if reader else {'lines': [], 'notes': []}
+
+    def raw(lo, hi):
+        """The image's bytes between functions, read in this entry's mode."""
+        at = owner.rom_start + lo - owner.vram
+        return facts(fn, lo, image[at:at + hi - lo])['lines'] if hi > lo else []
+
+    def scan(row):
+        return facts(row, row['vram'], image[row['rom_offset']:row['rom_offset'] + row['size']])['lines']
+
+    own = facts(fn, start, fn['target'])
+    reach = 4 * WINDOW_WORDS
+    others = [r for r in rows if r['id'] != fn['id']]
+    before = max([owner.vram, start - reach, *(r['vram'] + r['size'] for r in others if r['vram'] + r['size'] <= start)])
+    after = min([owner.vram + owner.rom_end - owner.rom_start, end + reach, *(r['vram'] for r in others if r['vram'] >= end)])
+    # an entry that overlaps this one is shown by this one's own reading of the same bytes
+    lines = {line['address']: line for line in raw(before, start) + raw(end, after)}
+    for row in near:
+        lines.update({line['address']: line for line in scan(row) if not start <= line['address'] < end})
+    lines.update({line['address']: line for line in own['lines']})
+    return _windows([lines[a] for a in sorted(lines)], points, start, end), own['notes'], scan
+
+
 def _halfword_table_base(image, at, address, big_endian):
     """Recognise a MIPS PC capture used immediately for an indexed halfword read."""
     order = 'big' if big_endian else 'little'
@@ -89,32 +135,9 @@ def _trailing_empty_function(lines, start, end):
     return None if nop['instruction'].split() != ['nop'] else end - 8
 
 
-def read(net, slug, name):
-    """Explain suspicious entries without claiming them or changing the detected layout."""
-    proj = repairs._supported(net, slug)
-    stamp = revision(net, proj, name)
-    fn = dict(net._function(name, slug))
-    image, segments = repairs._image(net, proj)
-    start = fn['vram']; offset = fn['rom_offset']; end = start + fn['size'] if start is not None else None
-    owners = [s for s in segments if offset is not None and s.rom_start <= offset < s.rom_end
-              and s.vram + offset - s.rom_start == start and offset + fn['size'] <= s.rom_end
-              and 0 <= s.rom_start < s.rom_end <= len(image)]
-    if len(owners) != 1 or image[offset:offset+fn['size']] != fn['target']:
-        raise NetworkError('Restore one unambiguous original image mapping before investigating this boundary.')
-    if fn.get('gone_mark') is not None:
-        raise NetworkError('This entry is archived. Undo its repair before investigating it.')
-    owner = owners[0]; reader = arch.get(proj['arch']).boundary_instruction
-    if reader is None:
-        raise NetworkError('This processor needs a boundary evidence reader (ROADMAP.md).')
-    rows = [r for r in repairs._rows(net, proj) if r['gone_mark'] is None
-            and r['rom_offset'] is not None and r['vram'] is not None
-            and owner.rom_start <= r['rom_offset'] < r['rom_offset'] + r['size'] <= owner.rom_end
-            and r['vram'] - owner.vram == r['rom_offset'] - owner.rom_start]
-    previous = [r for r in rows if r['vram'] + r['size'] == start and r['id'] != fn['id'] and r['unit'] == fn['unit']]
-    following = [r for r in rows if r['vram'] == end and r['id'] != fn['id'] and r['unit'] == fn['unit']]
-    overlap = [r for r in rows if r['id'] != fn['id'] and r['vram'] < end and start < r['vram'] + r['size']]
-    neighbours = previous + following + overlap
-    points = [start, end] + [r['vram'] for r in previous]
+def _word_review(net, proj, fn, reader, image, owner, points):
+    """(window lines, diagnosis, evidence) for code read a word at a time, with its delay slots (MIPS)."""
+    start, end = fn['vram'], fn['vram'] + fn['size']
     lines = assembly(reader, image, owner, start, end, points, proj['big_endian'])
     last = next((line for line in lines if line['address'] == end - 4), None)
     before = next((line for line in lines if line['address'] == end - 8), None)
@@ -130,6 +153,46 @@ def read(net, slug, name):
     evidence = [{'address': end - 4, 'text': diagnosis}]
     if before and before['terminal'] and not (last and last['delay_slot']):
         evidence.append({'address': end - 8, 'text': 'A terminal transfer precedes the last instruction; review its delay slot and other paths.'})
+    return lines, diagnosis, evidence
+
+
+def read(net, slug, name):
+    """Explain suspicious entries without claiming them or changing the detected layout."""
+    net._rom_only(slug, 'boundary evidence')
+    proj = net.project_row(slug)
+    processor = arch.get(proj['arch'])
+    if processor.boundary_instruction is None and processor.boundary_facts is None:
+        raise NetworkError('This processor needs a boundary evidence reader (ROADMAP.md).')
+    stamp = revision(net, proj, name)
+    fn = dict(net._function(name, slug))
+    image, segments = repairs._image(net, proj)
+    start = fn['vram']; offset = fn['rom_offset']; end = start + fn['size'] if start is not None else None
+    owners = [s for s in segments if offset is not None and s.rom_start <= offset < s.rom_end
+              and s.vram + offset - s.rom_start == start and offset + fn['size'] <= s.rom_end
+              and 0 <= s.rom_start < s.rom_end <= len(image)]
+    if len(owners) != 1 or image[offset:offset+fn['size']] != fn['target']:
+        raise NetworkError('Restore one unambiguous original image mapping before investigating this boundary.')
+    if fn.get('gone_mark') is not None:
+        raise NetworkError('This entry is archived. Undo its repair before investigating it.')
+    owner = owners[0]; reader = processor.boundary_instruction
+    rows = [r for r in repairs._rows(net, proj) if r['gone_mark'] is None
+            and r['rom_offset'] is not None and r['vram'] is not None
+            and owner.rom_start <= r['rom_offset'] < r['rom_offset'] + r['size'] <= owner.rom_end
+            and r['vram'] - owner.vram == r['rom_offset'] - owner.rom_start]
+    # (Thumb functions start on four bytes: two bytes of filler after the one before)
+    previous = [r for r in rows if 0 <= start - r['vram'] - r['size'] < 4 and r['id'] != fn['id'] and r['unit'] == fn['unit']]
+    following = [r for r in rows if 0 <= r['vram'] - end < 4 and r['id'] != fn['id'] and r['unit'] == fn['unit']]
+    overlap = [r for r in rows if r['id'] != fn['id'] and r['vram'] < end and start < r['vram'] + r['size']]
+    neighbours = previous + following + overlap
+    points = [start, end] + [r['vram'] for r in previous]
+    if reader is not None:
+        lines, diagnosis, evidence = _word_review(net, proj, fn, reader, image, owner, points)
+    else:
+        lines, notes, scan = _read_extents(net, proj, fn, image, owner, rows, neighbours, points)
+        # (the first note is the diagnosis; the page and the agent read each beside its address)
+        evidence = [{'address': at, 'text': text} for at, text in notes] or [
+            {'address': start, 'text': 'No incomplete-end warning was detected. Review other evidence before changing this entry.'}]
+        diagnosis = evidence[0]['text']
     if previous:
         evidence.append({'address': start, 'text': 'There is an adjacent preceding entry. Adjacency alone does not establish shared ownership.'})
     for row in overlap:
@@ -140,11 +203,11 @@ def read(net, slug, name):
     entry_points = {r['vram'] for r in neighbours}
     # Scan mapped original bytes, not candidate disassembly. Unknown indirect edges remain unknown.
     for row in sorted(rows, key=lambda r: (r['id'] != fn['id'], abs(r['vram'] - start))):
-        for at in range(row['rom_offset'], row['rom_offset'] + row['size'] - 3, 4):
+        for at, ins in _instructions(row, reader, image, owner, proj['big_endian']) if reader else (
+                (owner.rom_start + line['address'] - owner.vram, line) for line in scan(row)):
             if words >= EDGE_WORD_LIMIT or len(edges) >= EDGE_LIMIT:
                 limited = True; break
             address = owner.vram + at - owner.rom_start
-            ins = reader(int.from_bytes(image[at:at+4], 'big' if proj['big_endian'] else 'little'), address)
             words += 1
             dest = ins['target']
             if (proj['arch'] == 'mips' and dest == start and at + 28 <= row['rom_offset'] + row['size']

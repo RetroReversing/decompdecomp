@@ -481,8 +481,8 @@ def discover(net,proj,limit=32):
 
 def known_identity(console, cfg, code, *, has_relocs=False, relocs=()):
     """Identify reference-free SDK assembly or SDK code bound to its original image."""
-    if cfg.get('kind') == 'fork' or not cfg.get('big_endian', True):
-        return None
+    if cfg.get('kind') == 'fork' or bool(cfg.get('big_endian', True)) != getattr(console, 'big_endian', True):
+        return None  # (a console's tables are of its own byte order)
     if len(code) in console.sdk_linked_sizes:
         found = console.sdk_linked_identity(code, cfg.get('rom', {}).get('analysis_sha1', ''))
         if found and (not found.get('from_c') or cfg.get(SETTING, True)):

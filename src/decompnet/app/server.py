@@ -257,6 +257,8 @@ def build(net: RomNetwork, home: Path, port: int, secret: str, *, headless: bool
         net.filecompilers.normalise(slug)
         if net.is_rom(row):
             net.rangechecks.reopen(slug)
+            from . import listings
+            listings.restore(net, row, log)
         log("Checking optional console upgrades")
         net.console(row).on_start(net, slug, log=log)
         log.check_cancel()

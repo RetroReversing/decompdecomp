@@ -1179,7 +1179,10 @@ class CompilerMixin:
         elif family in ("agbcc", "old_agbcc", "agbcc_arm"):  # whether the game's Thumb code can be called from ARM code changes every return
             interwork = "-mthumb-interwork"
             out.append([f for f in base if f != interwork] if interwork in base else [interwork, *base])
-        elif family == "camelot":
+        if toolchain == "agbcc-fe8j":  # its own switches, each on or off
+            for flag in ("-mjp-promote", "-mjp-nocrossjump", "-mjp-regorder"):
+                out.append([f for f in base if f != flag] if flag in base else [*base, flag])
+        if family == "camelot":
             # a game's library code uses the standard calling convention and aliasing, and returns without interworking
             for flag in ("-mthumb-interwork", "-fcall-used-r4", "-fno-strict-aliasing"):
                 out.append([f for f in base if f != flag] if flag in base else [flag, *base])

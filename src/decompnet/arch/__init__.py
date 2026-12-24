@@ -16,6 +16,7 @@ from typing import Any
 
 from . import (
     arm,
+    arm_flow,
     mips,
     mips_assets,
     mips_call_hints,
@@ -88,6 +89,9 @@ class Arch:
     stack_frame_growth: Callable[..., int | None] | None = None
     called_code_extent: Callable[..., int | None] | None = None  # bounded framed direct-call recovery for ROM splits
     boundary_instruction: Callable[..., dict] | None = None  # original-word control-flow facts for review
+    # the same for a processor whose code can't be read a word at a time (ARM: literal pools, two-byte instructions):
+    # (a function's code, address, big_endian) -> {"lines": [...], "notes": [(address, text)]}
+    boundary_facts: Callable[[bytes, int, bool], dict] | None = None
     source_operand_changes: Callable[..., list] | None = None
     source_switch_blocks: Callable[..., dict] | None = None
     source_recovery_hints: Callable[..., list] | None = None
@@ -165,9 +169,11 @@ ARCHES = [
     Arch("x86_64", "x86-64", x86.CAPSTONE_64, x86.RELOC_MASKS_64, is_padding=x86.is_padding,
          register_names=_X86_REGISTERS),
     Arch("arm", "ARM", arm.CAPSTONE, arm.RELOC_MASKS, arm.asm_reason, features=frozenset({BOUNDARIES}), is_padding=arm.arm_is_padding,
+         boundary_facts=arm_flow.arm_boundary_facts,
          register_names=_ARM_REGISTERS),
     Arch("thumb", "Thumb", arm.THUMB_CAPSTONE, arm.THUMB_RELOC_MASKS, arm.asm_reason,
-         features=frozenset({BOUNDARIES}), is_padding=arm.thumb_is_padding, register_names=_ARM_REGISTERS),
+         features=frozenset({BOUNDARIES}), is_padding=arm.thumb_is_padding,
+         boundary_facts=arm_flow.thumb_boundary_facts, register_names=_ARM_REGISTERS),
 ]
 _BY_ID = {a.id: a for a in ARCHES}
 UNKNOWN = Arch("", "an unknown processor", {})

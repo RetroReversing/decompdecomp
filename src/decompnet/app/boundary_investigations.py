@@ -30,6 +30,8 @@ def configure(net, slug, options, count):
     from .tool_policy import disabled
     if disabled(net) & (TOOLS - {'project_info'}):
         raise ValueError('Enable get_boundary_evidence and suggest_boundary in agent tool settings before investigating.')
+    # The evidence reads ARM and Thumb too; a recommendation is one of the reviewed repairs, which are MIPS only.
+    boundary_repairs._supported(net, slug)
     boundary_evidence.read(net, slug, name)
     return {**options, 'boundary_function': name, 'boundary_until': time.time()+600, 'per_session': 1}
 

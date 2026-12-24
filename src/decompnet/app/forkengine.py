@@ -4433,6 +4433,7 @@ class ForkEngine:
         with self._tree(proj).exclusive() if linked else self._tree(proj).shared(), self._unit_lock(proj, unit.name):
             fn = self._fn(slug, function)
             previous = self._current_source(fp, fn, comment=True) if fn['status'] == 'matched' else None
+            bare = self._current_source(fp, fn) if previous else None  # (without the comment the file keeps)
             if exact_only and (fn['status'] != 'open' or source != fn['best_source']):
                 return {"matched": False, "score": None}
             if not keep and not diagnostic and fn['status'] == 'matched':
@@ -4658,12 +4659,16 @@ class ForkEngine:
                     return {"text": f"❌ {fn['name']} already matches; your version {why}, so the matching one was "
                                     "kept. Call claim_function for a function that still needs work.",
                             "score": score, "matched": False}
-                if " ".join(code.split()) != " ".join((previous or "").split()):
-                    self._kept_as_history(fn, agent, previous, polishing=comment)
+                replaced = " ".join(code.split()) not in {" ".join((s or "").split()) for s in (previous, bare)}
+                if replaced:
+                    self._kept_as_history(fn, agent, previous, polishing=comment, code=code)
                 self._commit_paths(proj, fp, committed, f"Tidy {meta.get('demangled') or symbol} (still matches)\n\n"
                                                         f"Edited by {agent.name} with decompdecomp.")
-                return {**evidence,"text": f"✅ {fn['name']} still matches; your tidier version is committed.{_renamed_note(d)}",
-                        "score": 0, "matched": True, "adopted": True}
+                said = ("your version is the saved source now, committed (the previous one stays in the function's history)"
+                        if replaced and not comment else "your tidier version is committed" if replaced else
+                        "its own code is unchanged")
+                return {**evidence,"text": f"✅ {fn['name']} still matches; {said}.{_renamed_note(d)}",
+                        "score": 0, "matched": True, "adopted": True, "replaced": replaced}
             self.net._record(fn, agent, score, code, 0, matched=matched, mismatch_rows=d.rows, handoff_inputs=handoff_inputs)
             self._apply_scores(proj, fn["unit"], d.unit_scores, skip=fn["id"], agent=agent, text=after,
                                via=f"unit diff after a compile of {fn['name']}")
@@ -4686,15 +4691,18 @@ class ForkEngine:
             text = f"{percent_text(pct)} match (score {score}; 0 = identical).\n{d.render()}{line_note}{missing}"
         return {**evidence,"text": remembered(text, score) + stall, "score": score, "matched": False, "adopted": True}
 
-    def _kept_as_history(self, fn, agent: Agent, previous: str | None, *, polishing: bool) -> None:
+    def _kept_as_history(self, fn, agent: Agent, previous: str | None, *, polishing: bool, code: str | None = None) -> None:
         """A matched function's file took a new exact source: the one it had stays among the attempts, and unless this
         is polishing (which marks the function readable itself) the function is unpolished again, as in ROM mode
-        (Network._replace_match)."""
+        (Network._replace_match). `code`: the new definition, the saved source from now on: the next compile_patch
+        starts from it, and one that started from the old source would have put the old mistake back."""
         store = self.net.project_store(fn["project_id"])
         with store.tx() as db:
             self.net.keep_matching_history(db, fn, previous or fn["matched_source"])
             if not polishing:
-                db.execute("UPDATE functions SET readable=0, unpolished_source=NULL WHERE id=?", (fn["id"],))
+                db.execute("UPDATE functions SET readable=0, unpolished_source=NULL, "
+                           "matched_source=COALESCE(?,matched_source), best_source=COALESCE(?,best_source) WHERE id=?",
+                           (code, code, fn["id"]))
                 self.net._event(db, fn["project_id"], agent.id, "rematch", fn["name"])
 
     def try_compiler(self, agent: Agent, slug: str, function: str, compiler: str, flags: str = "",

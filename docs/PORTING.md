@@ -1197,6 +1197,29 @@ them by kind, worst first, under **Calls agree with what they call**. On a racin
 the 19 worst take a result from a void function, and the backwards start was one of them. Putting their declarations
 right while the function still matches makes the C say what the console does.
 
+## GBA: gba-recomp
+
+A Game Boy Advance game has no port kit yet, so nothing builds its C for a PC. What the Porting tab has for it is
+[gba-recomp](https://github.com/JRickey/gba-recomp) (JRickey, MIT or Apache-2.0; `consoles/gba/recomp.py`, installed
+on first use from its pinned release): it translates the ROM's own instructions into C, compiles that with this
+computer's C compiler and plays it in its own window, with sound, saves and controllers.
+
+- **Recompile It** writes the split as gba-recomp's label file (each function's address, end and ARM/Thumb mode), so
+  code the game reaches only late is translated too, and builds the game in the project's `build/gba-recomp`. It
+  counts the functions whose entry was translated and lists the others: nothing at their address reads as code, so
+  their boundary or mode is worth a look. Then it runs the first 600 frames translated and interpreted with the same
+  buttons and compares the last picture, and says how many instructions still ran interpreted.
+- **Play it** opens the game in gba-recomp's window, translating it first when that wasn't done for this ROM. The
+  save is the ROM's name with `.sav`, in the project's folder. No BIOS file is needed or used.
+
+It plays the ROM, not the project: matched or edited C isn't in it, so it says nothing about how the decompiled C
+behaves, and there is no export. It doesn't report functions the split missed, as N64Recomp's discoveries do. The
+first build is slow: a 4 MiB game becomes about 150 MB of C (kept in the build folder) and took four minutes on a
+busy Mac mini; its picture after 600 frames was the interpreted one's, with 105 instructions interpreted.
+
+gba-recomp compiles with `cc`, `clang` or `gcc`, and falls back to a TinyCC it carries. On Apple Silicon that TinyCC
+crashes (SIGBUS, v0.4), so a Mac needs the Xcode Command Line Tools. The release has no build for Linux on Arm.
+
 ## Which functions run in each scene (Function trace)
 
 Porting a game, or choosing what to match next, starts with the code that shows: what runs at boot, in the title

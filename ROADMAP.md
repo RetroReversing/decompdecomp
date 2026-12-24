@@ -653,7 +653,7 @@ Implemented: automatic start and end fixes the bytes prove (`app/entry_fixes.py`
 
 Implemented: guided mapped MIPS boundary evidence, neighbouring instruction windows, explicit before/after extents and one-shot agent recommendations with cited supporting/counter-evidence and uncertainty. Advice never edits layouts, claims work or compiles, and stale inputs are labelled.
 
-Implemented: mapped MIPS boundary audit/quarantine, original-byte repair previews, retained-record delay-slot/join/end/padding/data/keep/stray-word (`split_gap`) decisions and guarded undo; agents propose any of them (`propose_change`) for one-click approval. Guided evidence/agent investigation and repair adapters for other processors and imported object projects remain planned; source-free audit/repair evidence and limitations are documented in docs/CODE_COVERAGE_REVIEW.md. Safe-fix discovery now shares layout/image reads, avoids discarded full previews and coalesces saved-folder checks within each decision while retaining the complete safety fingerprint and commit guards.
+Implemented: mapped MIPS boundary audit/quarantine, original-byte repair previews, retained-record delay-slot/join/end/padding/data/keep/stray-word (`split_gap`) decisions and guarded undo; agents propose any of them (`propose_change`) for one-click approval. Evidence also reads Thumb and ARM code (GBA), where agents then use `split_function` or `report_boundary`. Planned: a PPC64 evidence reader (PS3), and repair adapters with agent investigation (`suggest_boundary` recommends one of the repairs, which are MIPS only) for other processors and imported object projects; source-free audit/repair evidence and limitations are documented in docs/CODE_COVERAGE_REVIEW.md. Safe-fix discovery now shares layout/image reads, avoids discarded full previews and coalesces saved-folder checks within each decision while retaining the complete safety fingerprint and commit guards.
 
 Implemented: overlay-scoped data-region review with reversible new-claim pauses, explicit investigation
 outcomes, independent-model verification requests, function-scoped prepared compiler evidence with a bounded
@@ -1115,8 +1115,8 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Resumable source/profile queue and explicit assembly reconsideration | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
 | Supplied assembly code/data verification | ✓ ROM driver | ✓ ROM driver | ✓ ROM driver | — | — | ✓ ROM driver | — | — own build adapter planned | — own build adapter planned | — | — | — own build adapter planned | — own build adapter planned |
 | Indexed SDK object assembly proof | ✓ MIPS ROM | ✓ MIPS ROM | ✓ MIPS ROM | — | — | ✓ MIPS ROM | — | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
-| Library C that library detection finds set aside (opt-in, Libraries for this game; linked when your SDK has it) | ✓ MIPS ROM, built-in ultralib table; port glue and replaced, and n_audio (no public source) | ✓ MIPS ROM | ✓ MIPS ROM | — | — | ✓ MIPS ROM | — | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
-| Built-in exact SDK assembly detection before claims | ✓ exact libultra bodies | — pack planned | — pack planned | — | — | — pack planned | — | — pack planned | — pack planned | — | — | — pack planned | ✓ N64 self-contained ELF references and validated makerom entry relocations; other packs planned |
+| Library C that library detection finds set aside (opt-in, Libraries for this game; linked when your SDK has it) | ✓ MIPS ROM, built-in ultralib table; port glue and replaced, and n_audio (no public source) | ✓ MIPS ROM | ✓ MIPS ROM | — | — | ✓ MIPS ROM | ✓ ROM, built-in AGB SDK 3.0 and compiler runtime table; no archive linking (no `.a` import for ARM yet) | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
+| Built-in exact SDK assembly detection before claims | ✓ exact libultra bodies | — pack planned | — pack planned | — | — | — pack planned | ✓ AGB SDK 3.0 bodies and BIOS stubs, hashes only | — pack planned | — pack planned | — | — | — pack planned | ✓ N64 self-contained ELF references and validated makerom entry relocations; other packs planned |
 | Exact C / verified source assembly / verified SDK assembly / other assembly / open counts | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ counts | ✓ counts | — | — | ✓ counts | ✓ counts |
 | Local mapped source preparation | ✓ | ✓ | ✓ | — | — | ✓ | — | body only¹ | body only¹ | — | — | body only¹ | body only¹ |
 | Verified neighbour context hypotheses and separate body/header bundles | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — own build adapter planned | — own build adapter planned | — | — | — own build adapter planned | — own build adapter planned |
@@ -1134,6 +1134,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Agents grid statement orders, edit combinations and marked grids up to 2000 with the exact judge (`score_permutations`) | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — judge worker is ROM-only | — judge worker is ROM-only | — | — | — judge worker is ROM-only | — judge worker is ROM-only |
 | Agents run a bounded greedy chain of repair families (`prove_chain`) | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — judge worker is ROM-only | — judge worker is ROM-only | — | — | — judge worker is ROM-only | — judge worker is ROM-only |
 | Agents search the recorded matching evidence by symptom (`search_learnings`) | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout |
+| Agents search the original game for instructions or bytes (`search_rom`) | ✓ ROM | ✓ ROM | ✓ ROM | ✓ ROM | — project assembly not stored | ✓ ROM | ✓ ROM | — project assembly not stored | — project assembly not stored | — project assembly not stored | — project assembly not stored | — project assembly not stored | — project assembly not stored |
 | A function's brief names the recorded evidence that fits it (compiler, code shapes, last diff; `learnings_relevance`) | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout |
 | Hand-written assembly set aside | ✓ | ✓ | ✓ | ✓ (`sc` stubs) | — | ✓ | ✓ (`_call_via` helpers, `svc`/`swi` stubs) | ✓ | Visual C++'s exception-handling stubs (64-bit: the funclets its exception data names) | Visual C++'s exception-handling stubs | — no PPC64 `asm_reason` yet | BIOS call stubs, pieces of functions | MIPS, PowerPC, ARM's BIOS stubs and pieces of functions |
 | Source splitting (`split_file`) | — | — | — | — | — | — | — | ✓ | ✓ | ✓ | — no `split_source` yet | ✓ | by project |
@@ -1155,6 +1156,8 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Function entries seen running in Play, taken by the next import | ✓ | — | — | — | — | — | — | — | — | — | — | — | — |
 | Automatic proven framed/leaf boundary repair on import/reimport | ✓ | ✓ | ✓ (scalar decoder) | — | — | ✓ | — | — | — | — | — | — | — |
 | Automatic start/end fixes the bytes prove (`entry_fixes`, import and Check again, undoable) | ✓ | ✓ shared MIPS path, not yet run on a game | ✓ shared MIPS path, not yet run on a game | — | — | ✓ shared MIPS path, not yet run on a game | — | — | — | — | — | — | — |
+| Boundary evidence (`get_boundary_evidence`: both sides of a start or end, neighbours, edges, what the bytes say against it) | ✓ | ✓ | ✓ (scalar decoder) | — no PPC64 reader yet | — | ✓ | ✓ Thumb and ARM (`arch/arm_flow.py`) | — project mode | — project mode | — project mode | — project mode | — project mode | — project mode |
+| Joining a ROM function's pieces by hand (`/api/join-rom`) keeps its listing and instruction count | ✓ | ✓ shared MIPS path | ✓ shared MIPS path | ✓ homemade code only, not run on a game | — | ✓ shared MIPS path | ✓ | — project mode | — project mode | — project mode | — project mode | — project mode | — project mode |
 | Guided boundary repair and advisory agent investigation (local mapped ROM) | ✓ | ✓ | ✓ (scalar decoder) | — | — | ✓ | — | — | — | — | — | — | — |
 | Function-end reports (`report_boundary`) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (2-byte boundaries) | — | ✓ (agents agree, the rebuild checks) | ✓ | ✓ shared, not run on a game | — | — |
 | Agents propose setting a function aside (assembly or SDK code); you approve or dismiss it, undoable (`propose_change`) | ✓ | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | — | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared, not run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game |
@@ -1187,7 +1190,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Bounded automatic reuse, tiny templates and local SDK C | ✓ (ROM) | ✓ (ROM) | ✓ (ROM) | — | — | ✓ (ROM) | — | — | — | — | — | — | — |
 | Shared knowledge (two models agree) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ shared, not run on a game | ✓ | ✓ |
 | Tidy each source file once it's polished (shared types in one header, names, dead declarations) | — | — | — | — | — | — | — | ✓ | ✓ | ✓ | — needs `rename_symbol` | ✓ | ✓ |
-| A later exact source replaces a matched one (previous kept in history) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ shared, not run on a game | ✓ | ✓ |
+| A later exact source replaces a matched one, previous kept in history (the C editor; agents with `replace_matched=true`; — for guests of a ROM-mode team room, see "Replacing a match from a team room") | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ shared, not run on a game | ✓ | ✓ |
 | Polish matched code (still matching) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | — needs `rename_symbol` | ✓ | ✓ |
 | Dead-looking code tagged, never rejected (matches a target instruction / steering only), in briefs and polishing | ✓ | ✓ shared path | ✓ shared path | ✓ shared path | — | ✓ shared path | ✓ shared path | in-session parents only | in-session parents only | in-session parents only | — | in-session parents only | in-session parents only |
 | Per-game portability checklist for polishing | ✓ | ✓ | ✓ | ✓ | — polishing support pending | ✓ | ✓ | ✓ | ✓ | ✓ | — needs `rename_symbol` | ✓ | ✓ |
@@ -1204,7 +1207,8 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | The reversing emulator for agents (`watch_in_emulator`: which code writes an address, what a function is called with, on the user's ROM) | ✓ mupenRE (Linux, macOS) | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | — | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | — no ROM to run |
 | Function trace: which functions run in each scene (Porting, Function trace: a "Runs at" column and scene filter in the function list, a line in each brief, `get_function_trace`) | ✓ mupenRE (Linux, macOS) | — needs a PS1 emulator with breakpoints | — needs a PS2 emulator with breakpoints | — | — | — needs a PSP emulator with breakpoints | — | — needs a GameCube/Wii emulator with breakpoints | — needs a way to run the program with a break on each function | — | — | — | — no ROM to run |
 | Code the game loads, found by running it (import and Reimport, consoles/n64/loaded_code.py) | ✓ when mupenRE is installed | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | — | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | — no ROM to run |
-| Static recompile (N64Recomp, docs/N64RECOMP.md phase 0) | ✓ N64Recomp (Linux, macOS; bounded native-crash isolation, explicit stubs) | — no recompiler pinned | — no recompiler pinned | — | — | — no recompiler pinned | — | — no recompiler pinned | — no recompiler pinned | — | — | — no recompiler pinned | — no ROM to recompile |
+| Static recompile (N64Recomp, docs/N64RECOMP.md phase 0; gba-recomp, docs/PORTING.md) | ✓ N64Recomp (Linux, macOS; bounded native-crash isolation, explicit stubs) | — no recompiler pinned | — no recompiler pinned | — | — | — no recompiler pinned | ✓ gba-recomp (macOS, Windows, x86-64 Linux; run on a Mac only), the start compared with the interpreted game; — functions the split missed | — no recompiler pinned | — no recompiler pinned | — | — | — no recompiler pinned | — no ROM to recompile |
+| Play the game from its ROM before the decomp is done (Porting, Play it) | ✓ N64Recomp inside the WebAssembly build, with matched C | — no recompiler | — no recompiler | — no recompiler | — no recompiler | — no recompiler | ✓ gba-recomp's own window, without the project's C; — export | — no recompiler | — no recompiler | — no recompiler | — no recompiler | — no recompiler | — |
 | Behaviour checked against the original (`compare_behaviour`, docs/N64RECOMP.md phase 1) | ✓ (recorded in mupenRE, run through N64Recomp's C and the WebAssembly port's) | — no emulator or recompiler yet | — no emulator or recompiler yet | — | — | — no emulator or recompiler yet | — | — no emulator or recompiler yet | — no emulator or recompiler yet | — | — | — no emulator or recompiler yet | — no ROM to run |
 | Pictures checked against the console (Check pictures, Porting tab: both sides drawn from RAM by the port's renderer) | ✓ (mupenRE writes the console's RAM at each graphics task; the port starts from the console's save and replays its pacing) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
 | Dev boot: the port starts in gameplay, skipping menus (Porting tab, Dev boot: an agent records a recipe judged by a run)  | ✓ (recipe in port/dev-boot.json, read by the host; accepted only when a run reaches gameplay and one without it does not) | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet |
@@ -2697,6 +2701,8 @@ reuse the saved map. See [ROM Explorer](docs/ROM_EXPLORER.md) for support and li
   gets the copy's secure area checksum (of the area encrypted, which a dump no longer is; dsd left it 0). The game
   that differed rebuilds identical, its 1,784 recovered functions included. Projects made before get their build
   fixed at start (`scratch.write_tools`, kept unless an identical rebuild stops being one).
+- **`search_rom` in project mode.** It reads the assembly and image a ROM project stores. A project-mode game keeps
+  its target objects instead: disassemble those per unit (`forkengine`), with `search_code` for the sources until then.
 - **The matching evidence in installed copies.** `search_learnings` reads `docs/learnings/` and
   `COMPILER_MATCHING_LEARNINGS.md` from the checkout the app runs from; an installed wheel carries only the package,
   so there it answers that the evidence is missing. Ship the entries (or a built index of them) as package data
@@ -2736,6 +2742,11 @@ reuse the saved map. See [ROM Explorer](docs/ROM_EXPLORER.md) for support and li
   against the session; `needs=<function>` records a prerequisite: the function waits (claimed last), the one it
   needs goes first and is handed over, and the match brings the waiting one back first. Notes saying "already
   matched" on a function that doesn't match are marked out of date.
+- **Replacing a match from a team room** (planned). A guest of a ROM-mode room can't replace a matched function's
+  source: the host answers "matched" for a function it has and keeps its own C, and a replaced source isn't sent to
+  the other guests (polished sources aren't either). The guest is told to ask the host. It needs the host to judge
+  the new source, a `rematch` event that carries it, and guests that take it for a function they have. Project-mode
+  rooms do it already: the host builds the source in its own tree and commits it.
 - **Rooms that say what's happening** (1.0.4-alpha). A guest waiting for the host sees "Waiting for the host to let
   you in" over the project, not an empty one and a red "Room offline"; then "Getting the host's work", counting down.
   A new guest starts at the room's newest event instead of replaying its history into the feed and notifications,
@@ -3211,7 +3222,7 @@ The console, its header check, its demo, the luvdis splitter, the ARM/Thumb judg
 merged ones, 107 of the 114 with C match through the engine, and the export rebuilds it byte for byte with 71
 functions as C. What's left:
 
-- **Compilers.** `agbcc`, `old_agbcc`, `agbcc_arm` and `agbcp` (agbcc's C++ frontend with STLport; Linux build, run in WSL 2 or the Mac's VM runner) and `camelot-gcc` (the patched GCC 2.96 of Camelot's games, built from source on Apple Silicon and x86-64 Linux; not on Windows yet) are selectable, per function or address range, with the
+- **Compilers.** `agbcc`, `old_agbcc`, `agbcc_arm` and `agbcp` (agbcc's C++ frontend with STLport; Linux build, run in WSL 2 or the Mac's VM runner), `agbcc-fe8j` (one Japanese release's agbcc) and `camelot-gcc` (the patched GCC 2.96 of Camelot's games, built from source on Apple Silicon and x86-64 Linux; not on Windows yet) are selectable, per function or address range, with the
   compiler map, the survey, range checks, flag search and the installed-compiler comparison; no real game has been run
   through them yet. Still missing: a real C++ game run through `agbcp`, Camelot's patched GCC 2.96, and import-time detection of which parts
   used `old_agbcc` (today a function has to be tried or surveyed). pret's Linux and Windows release of `agbcc_arm`
@@ -3228,6 +3239,10 @@ functions as C. What's left:
   the game's own debug symbols aren't GBA readers yet.
 - **Pieces.** The analyzer finds pieces (`arch.arm.piece`), but ROM projects have no join tool; `report_boundary` and
   saved-layout joining work at 2-byte boundaries.
+- **Porting.** gba-recomp recompiles and plays the ROM (docs/PORTING.md, "GBA: gba-recomp"). Not yet: the project's
+  matched C in place of the translated code, function by function; the functions its run reaches that the split
+  doesn't list, offered as N64Recomp's discoveries are (`recomp.py`, `found`; adding them needs `recompile_review` to
+  read ARM and Thumb); an export; and a run on Windows and Linux.
 - **Tidy** a source file is project mode only; a GBA ROM project's C is the database's.
 - **Cartridge data.** ROM Explorer recognises `LZW.` streams, `DPAK` archives with their pictures, and GAX sample
   banks (decompassets `gba/`). Not yet: sprite banks and level records inside those archives, GAX songs and
@@ -5404,6 +5419,15 @@ similarity alone is insufficient. Their ordinary assembly classifications still 
 - Done: N64 imported projects identify the same exact SDK bodies in sized ELF reference
   symbols without relocations. Matches, user reopenings and agent claims stay untouched;
   a proof is rechecked against the reference object when read.
+- Done: the GBA's SDK 3.0 (BIOS calls, backup, IR and debug libraries, the sound driver,
+  the sample modules games copied) and the compiler's runtime, from
+  `consoles/gba/sdk_signatures.tsv`: hashes of whole bodies with exactly the fields a linker
+  writes cleared, and names; no code. `tools/gba_sdk_signatures.py` rebuilds it from your own
+  SDK. Exact hand-written bodies are SDK assembly; C, and bodies with linked fields, are
+  library code and follow the project's library setting. Functions the SDK holds twice under
+  different names, apart only in what they refer to, are left out.
+- Planned for the GBA: other SDK releases, the ARM SDT libraries (`.alf`), and functions told
+  apart by what they call (stop/continue pairs, the flash and EEPROM timers).
 - Planned: additional independently verified reference-free SDK bodies and other-console
   adapters. Relocated code still needs the full linker proof; partial SDK signatures
   never establish handwritten assembly.

@@ -1357,6 +1357,29 @@ subdir = "sljit-f6326087b3404efb07c6d3deed97b3c3b8098c0c"
 into = "source/lib/sljit"
 platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
+[gba-recomp]
+name = "gba-recomp, the Game Boy Advance static recompiler"
+kind = "tool"
+license = "MIT OR Apache-2.0"
+source = "JRickey/gba-recomp v0.4 (its release's command line, with TinyCC, LGPL-2.1, as a separate library)"
+description = "Turns a Game Boy Advance game's own instructions into C, from the project's split and your own ROM, compiles it with this computer's C compiler and plays it in a window: for playing before the decomp is done, and to check the split (consoles/gba/recomp.py)."
+binary_name = "recomp"
+[[gba-recomp.parts]]
+url = "https://github.com/JRickey/gba-recomp/releases/download/v0.4/gba-recomp-cli-0.4-x86_64-unknown-linux-gnu.tar.gz"
+sha256 = "5044226e19e189f45235e0bbae612cd320dfd410752f13e5117977324e6b13c0"
+subdir = "gba-recomp-cli-0.4-x86_64-unknown-linux-gnu"
+platforms = ["linux-x86_64"]
+[[gba-recomp.parts]]
+url = "https://github.com/JRickey/gba-recomp/releases/download/v0.4/gba-recomp-cli-0.4-universal-apple-darwin.tar.gz"
+sha256 = "fdc8fbada8452c7c07bc87d3106dfe024a7648b18ff0be133033801089a95988"
+subdir = "gba-recomp-cli-0.4-universal-apple-darwin"
+platforms = ["macos-x86_64", "macos-arm64"]
+[[gba-recomp.parts]]
+url = "https://github.com/JRickey/gba-recomp/releases/download/v0.4/gba-recomp-cli-0.4-x86_64-pc-windows-msvc.zip"
+sha256 = "4fed667dbccccd8f573f2037a79dcfd832acfcb47c2979d376f57dbab01ced96"
+subdir = "gba-recomp-cli-0.4-x86_64-pc-windows-msvc"
+platforms = ["windows-x86_64"]
+
 [binutils-mips]
 name = "GNU binutils for MIPS (decompals)"
 kind = "tool"
@@ -1544,6 +1567,33 @@ sha256 = "831e68595e5e328d3d2be8158e870b35fb6689f14ba2036540c99b2aace2ed00"
 subdir = "fomt-b8471ae065744869f64283473ed68372f82321c9/tools/libagbc++"
 into = "cpp-include"
 platforms = ["linux-x86_64"]
+
+[agbcc-fe8j]
+compiler_source = "agbcc-fe8j-source"
+name = "agbcc (FE8J build)"
+kind = "compiler"
+platform = "Game Boy Advance"
+arch = "arm"
+license = "GPL-2.0"
+source = "laqieer/agbcc fe8j-v1 (pret/agbcc with three default-off switches)"
+description = "agbcc with the switches one Japanese GBA release needs: -mjp-promote keeps signed 8 and 16-bit values sign-extended in registers; -mjp-nocrossjump and -mjp-regorder are experimental."
+binary_name = "bin/agbcc"
+cc = ["{tc}/bin/agbcc"]
+flags = ["-mthumb-interwork", "-O2", "-mjp-promote"]
+requires = ["arm-gnu"]
+cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-gnu}/bin/arm-none-eabi-cpp\" -nostdinc -undef -I \"{tc}/include\" -I \"$inc\" \"$src\" -o \"$obj.i\" && \"{tc}/bin/agbcc\" \"$@\" \"$obj.i\" -o \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -o \"$obj\" \"$obj.s\"", "agbcc", "{src}", "{obj}", "{include}", "{flags}"]
+[[agbcc-fe8j.parts]]
+url = "https://github.com/laqieer/agbcc/releases/download/fe8j-v1/agbcc.tar.gz"
+file = "agbcc-fe8j-v1-linux.tar.gz"
+sha256 = "5bdeac906031476a341f09929d303c5834d8adda8dc00bd85934eb4b2463daa7"
+platforms = ["linux-x86_64"]
+[[agbcc-fe8j.parts]]  # the release has no macOS build: the same source, built like agbcc
+url = "https://codeload.github.com/laqieer/agbcc/tar.gz/0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40"
+sha256 = "d134174552ff387e63ea9c464e6b63bd734f5526a14f072ed08633dd39041d87"
+file = "agbcc-fe8j-0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40.tar.gz"
+subdir = "agbcc-0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40"
+build = "agbcc"
+platforms = ["macos-arm64"]
 
 [arm-gnu]
 name = "Arm GNU Toolchain (arm-none-eabi)"
@@ -2068,6 +2118,18 @@ url = "https://codeload.github.com/Coaltergeist/camelot-gcc/tar.gz/1197a543c49b7
 sha256 = "41100c70ff2d52f69f13cb27849a0ea4b6ce6961c7cc6bfa362a20dbff395d09"
 file = "camelot-gcc-1197a543c49b70d6a9935498b233c2adb1f242d5.tar.gz"
 subdir = "camelot-gcc-1197a543c49b70d6a9935498b233c2adb1f242d5"
+
+["agbcc-fe8j-source"]
+name = "agbcc FE8J source (laqieer/agbcc)"
+kind = "tool"
+license = "GPL-2.0-or-later"
+source = "laqieer/agbcc @ 0d3fb70"
+description = "Source to read for agbcc's FE8J build: gcc/ is the Thumb compiler."
+[["agbcc-fe8j-source".parts]]
+url = "https://codeload.github.com/laqieer/agbcc/tar.gz/0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40"
+sha256 = "d134174552ff387e63ea9c464e6b63bd734f5526a14f072ed08633dd39041d87"
+file = "agbcc-fe8j-0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40.tar.gz"
+subdir = "agbcc-0d3fb70aabc88bbc910d1199cb3ad7fd2948fe40"
 
 ["agbcc-source"]
 name = "agbcc source (pret/agbcc)"

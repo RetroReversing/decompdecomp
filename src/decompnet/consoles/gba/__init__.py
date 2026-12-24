@@ -13,11 +13,15 @@ checksum; its built ROM isn't committed).
   Thumb's 2-byte boundaries. luvdis only reads Thumb: ARM functions are found by their prologue in what it left
   (and read to their return), listed by split.py itself; hand-written ones are set aside (arch/arm.hand_written).
 - libgcc.py: agbcc's division routines, told by their bytes, so a candidate's `/` and `%` link to the game's copies.
+- sdk_library.py: Nintendo's SDK functions and the compiler's runtime, told by their bytes with no SDK on the user's
+  computer (sdk_signatures.tsv: hashes and names, made by tools/gba_sdk_signatures.py); named and set aside on import
+  and by Check again (app/sdk_assembly.py).
 - jump_tables.py: a switch's arms, which luvdis writes as `.byte` rows, disassembled for drafts and briefs.
 - export.py, export_build.py: luvdis assembly for the functions still in assembly, the matched C built with agbcc, and
   a tree whose build rebuilds the cartridge byte for byte. Its objdiff.json (one unit per function, the target object
   made by `build.py targets`) lets a repository sync report progress to ByteMatch like an N64 one; an older export is
   migrated by `export.migrate_export` through app/build_tools.py.
+- recomp.py: gba-recomp, its `Console.recompiler` part: the game's own instructions as C, compiled and played.
 - The ARM/Thumb judge is arch/arm.py's (`ArmTarget`, `link`): each candidate is linked at its ROM address and compared
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
 
@@ -37,7 +41,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import libgcc
+from . import recomp, sdk_library
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -50,6 +54,7 @@ class GameBoyAdvance(Console):
     arch = "arm"
     rust_deep_judge = "arm"  # gateway/src/deep_arm.rs
     big_endian = False
+    code_alignment = 2  # Thumb
     mode = ROM
     layout = "luvdis"
     compilers = (
@@ -57,6 +62,7 @@ class GameBoyAdvance(Console):
         Compiler("old_agbcc", "old_agbcc", "some early games, and Nintendo's SDK sound and flash code"),
         Compiler("agbcc_arm", "agbcc_arm", "functions built as ARM code; the others only make Thumb"),
         Compiler("camelot-gcc", "GCC 2.96 (Camelot)", "Camelot's GBA role-playing games (their own patched GCC)"),
+        Compiler("agbcc-fe8j", "agbcc (FE8J build)", "one Japanese strategy role-playing game's release"),
         # a game written partly in C++ gives that code a compiler profile of its own
         Compiler("agbcp", "agbcp (C++)", "GBA games written in C++ (agbcc's C++ frontend with STLport)"),
     )
@@ -70,6 +76,7 @@ class GameBoyAdvance(Console):
     demo_tools = ("agbcc", "arm-gnu", "luvdis")
     # the compiler map too: ARM has no code habits to read, so it goes by matches and the judge's survey
     own_features = frozenset({EXPORT, processors.COMPILER_MAP})
+    recompiler = recomp
     as_flags = ("-mcpu=arm7tdmi",)
     image_ext = ".gba"
     asm_preamble = '.syntax unified\n.text\n'
@@ -108,7 +115,7 @@ class GameBoyAdvance(Console):
         """agbcc and old_agbcc only make Thumb: each run of ARM functions gets a range built with agbcc_arm, or
         their drafts and matches could never succeed. (A user's own compiler may build both: left alone.)"""
         toolchain = compiler.get("toolchain")
-        if toolchain not in ("agbcc", "old_agbcc", "camelot-gcc"):
+        if toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc"):
             return []
         # Camelot's GCC builds both: the project's flags without -mthumb. agbcc's ARM compiler is a program of its own
         if toolchain == "camelot-gcc":
@@ -126,10 +133,20 @@ class GameBoyAdvance(Console):
                 ranges.append(run)
         return ranges
 
-    support_sizes = libgcc.SIZES
+    # A candidate's `/`, a structure copy's memcpy and its own calls by an SDK name link to the game's copies.
+    support_sizes = sdk_library.sizes()
 
     def support_identity(self, code: bytes) -> str | None:
-        return libgcc.identity(code)
+        found = sdk_library.identify(code)
+        return found["name"] if found else None
+
+    sdk_assembly_sizes = sdk_library.sizes()
+
+    def sdk_assembly_identity(self, code: bytes, big_endian: bool = False) -> dict | None:
+        return None if big_endian else sdk_library.identify(code)
+
+    def scan_sdk(self, net, proj, job=None) -> None:
+        sdk_library.record(net, proj)
 
     def asm_reason(self, code: bytes) -> str | None:
         """The processor's reasons, and for ARM functions (told by their opening push: the callers pass no mode) the
@@ -153,6 +170,11 @@ class GameBoyAdvance(Console):
 
     def function_asm(self, fn) -> str:
         return fn.asm if hasattr(fn, "asm") else fn["asm"]
+
+    def listing_instructions(self, fn) -> list[tuple[int, str]]:
+        from .split import _stored_mode, listing_instructions
+
+        return listing_instructions(fn["asm"] or "", fn["vram"], _stored_mode(dict(fn)))
 
     def function_meta(self, fn) -> dict:
         """The mode a function's row keeps: the judge and twins need Thumb or ARM per function, not per console."""
@@ -190,6 +212,11 @@ class GameBoyAdvance(Console):
         from .split import join_saved_functions
 
         return join_saved_functions(rows, start, end, read)
+
+    def listing(self, row: dict) -> str:
+        from .split import listing
+
+        return listing(row)
 
     def target_from_split(self, fn, resolve, big_endian: bool, gp: int):
         from ...arch.arm import ArmTarget

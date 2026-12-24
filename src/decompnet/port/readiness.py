@@ -85,7 +85,7 @@ def _calls(net, slug: str) -> dict | None:
 
 def _recomp(net, proj) -> dict | None:
     """The last Recompile (app/recompile.py, the console's static recompiler), counted: never run here."""
-    from ..app.recompile import summary
+    from ..app.recompile import about, summary
     from ..app.recompile_review import findings
     s = summary(net, proj)
     if s is None:
@@ -94,6 +94,7 @@ def _recomp(net, proj) -> dict | None:
             "succeeded": s.get("succeeded"), "total": s["functions"] + len(s["found"]),
             "runtime": len(s["runtime"]), "errors": s["error_count"], "files": s["files"], "at": s["at"],
             "folder": s["folder"], "available": net.console(proj).recompiler is not None,
+            "tool": about(net.console(proj))["name"], "blocks": s.get("blocks"), "check": s.get("check"),
             "discoveries": findings(net, proj, s),
             "error_examples": s.get("errors", [])[:5],
             "stub_examples": [f"{r['name']} ({r['why']})" for r in s["refused"][:8]],
@@ -198,6 +199,7 @@ def checklist(net, slug: str) -> dict:
 
 
 def _readiness(net, slug: str, full: bool = True) -> dict:
+    from ..app.recompile import about
     from ..app.sdk_identity import display_name, identify
 
     proj = net.project_row(slug)
@@ -339,6 +341,7 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "calls": _calls(net, slug) if rom_mode else None,
         "recomp": _recomp(net, proj) if rom_mode else None,
         "recomp_available": rom_mode and console.recompiler is not None,
+        "recompiler": about(console) if rom_mode else None,
         "behaviour": _behaviour(net, proj) if rom_mode else None,
         "render_scan": _render_scan(proj) if rom_mode else None,
         "byte_order": _byte_order(proj) if rom_mode else None,
@@ -357,7 +360,7 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
     report["blockers"] = blockers(report)
     report["ready"] = not report["blockers"]
     report["runtimes"] = runtimes(kit, report)
-    report["build_modes"] = build_modes(kit, report)
+    report["build_modes"] = build_modes(kit, report) + (recompiled_mode(console.recompiler) if rom_mode else [])
     return report
 
 
@@ -410,6 +413,16 @@ def build_modes(kit, report: dict) -> list[dict]:
     )
     return [{"id": key, "name": name, "summary": summary, "runtimes": options}
             for key, name, summary in modes if (options := runtimes(kit, report, key))]
+
+
+def recompiled_mode(recompiler) -> list[dict]:
+    """The build a recompiler plays by itself (GBA), which needs neither a port kit nor any matched C. Export would
+    pack the ROM's translated code, so there's none."""
+    if recompiler is None or not recompiler.RUNTIME:
+        return []
+    return [{"id": recompiler.MODE, "name": recompiler.MODE_NAME, "summary": recompiler.MODE_SUMMARY, "runtimes": [
+        {"id": recompiler.RUNTIME, "name": recompiler.NAME, "summary": recompiler.RUNTIME_SUMMARY, "built": True,
+         "missing": [], "playable": True, "exportable": False}]}]
 
 
 def blockers(report: dict) -> list[str]:
@@ -603,6 +616,10 @@ def describe(report: dict) -> str:
                      f"{recomp['found']} the split doesn't list, as C in {recomp['files']} files; {recomp['stubs']} set "
                      f"aside as stubs, {recomp['runtime']} for the runtime to provide, {recomp['errors']} compile "
                      "errors.")
+        if checked := recomp.get("check"):
+            lines.append(f"- played {checked['frames']} frames recompiled and interpreted: "
+                         + {True: "same picture", False: "different picture", None: "couldn't compare"}[checked["match"]]
+                         + (f", {checked['fallback_steps']} instructions interpreted" if "fallback_steps" in checked else ""))
         if recomp["stub_examples"]:
             lines.append("- set aside: " + ", ".join(recomp["stub_examples"]))
         if recomp["found_examples"]:

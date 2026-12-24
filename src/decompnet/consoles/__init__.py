@@ -131,6 +131,7 @@ class Console:
     asset_calls: dict = {}  # console-specific named transfer contracts, appended to shared libc contracts
     cpu_variant: str = ""  # a variant of it capstone can't decode, read by arch/'s own reader ("allegrex": the PSP's)
     big_endian = False
+    code_alignment = 4  # ROM mode: the smallest boundary an instruction of its games starts at (GBA: 2, for Thumb)
     mode = ""  # ROM, PROJECT, or "" (only public decomps)
     layout = ""  # what a game started from scratch becomes, for the GUI: "splat", "dtk-template"
     compilers: tuple[Compiler, ...] = ()  # the first is the default, unless default_compiler says another
@@ -154,7 +155,9 @@ class Console:
     runtime_asset_script: bool = False  # ROM Explorer can observe a user-directed controller sequence
     runtime_controller_pak: bool = False  # the observation can use an isolated empty controller pak
     # its static recompiler: a module with TOOL, recompile(program, rom, segments, functions, out, log, stop),
-    # folder(root), load(root) and RecompError, as consoles/n64/recomp has (app/recompile.py); None: none yet
+    # folder(root), load(root) and RecompError, as consoles/n64/recomp has (app/recompile.py), its NAME, ABOUT and ETA
+    # for the Porting tab, and RUNTIME: the id its own player is asked for by, with MODE, play_command and
+    # offer_library (consoles/gba/recomp), or None when the port plays its C; None: no recompiler yet
     recompiler: object = None
     # PROJECT mode: its import recognises code that isn't the game's own (library code, an SDK, the C runtime) and
     # sets it aside, so the import asks what the project covers and create_project takes `scope` (forks/project.py)
@@ -480,6 +483,14 @@ class Console:
 
         return split.function_asm(fn)
 
+    def listing_instructions(self, fn) -> list[tuple[int, str]]:
+        """ROM mode: (address, "op operands") of each instruction in a stored function's assembly (a row with its
+        `vram`, `asm` and `meta`), one space after the mnemonic: what search_rom matches. A console whose
+        function_asm writes another listing than splat's reads its own here, or every search there finds nothing."""
+        from ..rom import split
+
+        return split.listing_instructions(fn["asm"] or "")
+
     def function_insns(self, fn) -> int:
         """ROM mode: how many instructions a just-split function has."""
         return len(fn.lines)
@@ -534,6 +545,20 @@ class Console:
         from ..rom import split
 
         return split.join_saved_functions([self.function_from_row(row) for row in rows], start, end, read)
+
+    def listing(self, row: dict) -> str:
+        """ROM mode: a stored function's assembly written again from its bytes, in the form `function_asm` stores:
+        for one whose own listing is gone or describes other bytes (app/listings.py). Splat's consoles are MIPS; the
+        GBA and PS3 write theirs."""
+        from ..rom import split
+
+        return split.function_asm(split.function_from_bytes(row["name"], row["target"], row["rom_offset"], row["vram"],
+                                                            row["unit"], bool(self.big_endian)))
+
+    def joined_meta(self, rows: list[dict]) -> dict:
+        """ROM mode: what a function joined from `rows` (first to last) keeps in its meta about their bytes, besides
+        the first one's own (PS3: the TOC slots of every piece)."""
+        return {}
 
     def target_arch(self, fn) -> str:
         """ROM mode: the processor's mode a function's code is in (GBA: "thumb" or "arm"; else the console's)."""

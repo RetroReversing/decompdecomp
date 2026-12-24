@@ -130,6 +130,11 @@ class PlayStation3(Console):
     def function_asm(self, fn) -> str:
         return fn.asm if hasattr(fn, "asm") else fn["asm"]
 
+    def listing_instructions(self, fn) -> list[tuple[int, str]]:
+        from .split import listing_instructions
+
+        return listing_instructions(fn["asm"] or "")
+
     def function_meta(self, fn) -> dict:
         """What a function's row keeps besides its bytes: the pointer width and TOC base its references were read with."""
         from ...arch.ppc64 import slots_of
@@ -160,6 +165,23 @@ class PlayStation3(Console):
         from .split import join_saved_functions
 
         return join_saved_functions(rows, start, end, read)
+
+    def listing(self, row: dict) -> str:
+        from .split import function_from_row, render_asm
+
+        fn = function_from_row(row)
+        return render_asm(fn.name, fn.vram, fn.code, fn.refs)
+
+    def joined_meta(self, rows: list[dict]) -> dict:
+        """Each piece's TOC slots, by their place in the joined function: without them the judge can't tell which
+        slot a load of the later pieces goes through."""
+        from .split import function_from_row
+
+        start, slots = rows[0]["vram"], {}
+        for row in rows:
+            fn = function_from_row(row)
+            slots |= {str(r[0] + fn.vram - start): r[3] for r in fn.refs if r[3]}
+        return {"slots": slots}
 
     def target_from_split(self, fn, resolve, big_endian: bool, gp: int):
         from ...arch.ppc64 import PpcTarget

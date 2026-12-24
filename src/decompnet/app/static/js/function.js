@@ -737,9 +737,11 @@ async function finishFunctionAttempt(r, slug, name, active, msg, job, submittedS
     if (functionAttemptCompletions.size > 64) functionAttemptCompletions.delete(functionAttemptCompletions.values().next().value);
     if (r.matched) {
       S.myClaim = null;
-      msg.className = "try-msg ok"; msg.textContent = "Byte-identical. Saved as a match, credited to you.";
+      msg.className = "try-msg ok";
+      msg.textContent = r.replaced ? "Byte-identical. Saved as this function's source; the previous one stays in its history."
+        : "Byte-identical. Saved as a match, credited to you.";
       if (r.checks?.export?.message) msg.textContent += "\n" + r.checks.export.message;
-      toast(`<code>${esc(name)}</code>&nbsp;matched by you`, "match");
+      toast(`<code>${esc(name)}</code>&nbsp;${r.replaced ? "source replaced" : "matched by you"}`, "match");
     } else {
       S.myClaim = name;
       msg.className = "try-msg" + (r.score == null ? " bad" : "");

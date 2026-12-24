@@ -101,6 +101,11 @@ def code_from_asm(text: str) -> tuple[int, bytes]:
     return first or 0, b"".join(words)
 
 
+def listing_instructions(text: str) -> list[tuple[int, str]]:
+    """(address, "op operands") of each instruction of render_asm's listing, the name its comment gives included."""
+    return [(int(m[1], 16), m[3]) for line in text.splitlines() if (m := _LINE.match(line))]
+
+
 # ----------------------------------------------------------------------------------------------- finding functions
 
 def _words(program: bytes, offset: int, length: int) -> list[int]:

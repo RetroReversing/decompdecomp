@@ -21,6 +21,9 @@ Reading the code
   it aside. The project's headers wrap the BIOS functions by name; use the wrapper.
 - A branch into the middle of a symbol, or code that returns without having saved the registers it restores, is a
   piece of a function, not one: split or join it rather than writing C for it.
+- `get_boundary_evidence(function)` shows the original code around a function's start and end, its literal pool and
+  what speaks against the cut (code that runs on, a pool word past the end, bytes nothing reaches). A second
+  function inside one is split with `split_function`; an end that is too late is reported with `report_boundary`.
 
 Matching agbcc
 - ARM functions (`arm_func_start` in the listing) are built with `agbcc_arm`: agbcc and old_agbcc only make Thumb. A
@@ -36,6 +39,8 @@ Matching agbcc
   used as a scratch register: a function that writes r4 across no call without pushing it. Its flags include
   `-fcall-used-r4 -fno-strict-aliasing`; `search_flags` tries each off, as the game's library code (soft floats) is
   built without them. Its sound engine and flash code are still `old_agbcc`.
+- One Japanese release was built with a changed agbcc (`agbcc-fe8j`): `-mjp-promote` keeps signed `s8`/`s16`
+  values sign-extended in registers (`ldrsb`/`ldrsh` loads) where agbcc extends them later. Try it only when that is the difference.
 - Declaration order and first use decide register allocation. Reorder before rewriting.
 - Narrow types matter: every `u8`/`s16` local or parameter gets truncation shifts after arithmetic; `int` doesn't.
 - Loop shape (`for`, `while`, `do {} while`), `if (a) { if (b) }` against `if (a && b)`, and early returns against

@@ -635,8 +635,9 @@ def _suggest(net, agent, slug, text='', compiler='', flags='', function='', rang
 
 def _compile(net: RomNetwork, agent: Agent, slug: str, function: str, source: str,
              repair_note: str = '', repair_category: str = '', repair_automation: str = '',
-             suggested_category: str = '') -> str:
-    """A category can ride along with a candidate, saving a separate model turn."""
+             suggested_category: str = '', replace_matched: bool = False) -> str:
+    """A category can ride along with a candidate, saving a separate model turn. `replace_matched`: _dispatch checked
+    it for one function (check_matched_submission); a batch checks each of its own."""
     names = [n.strip() for n in function.split(",") if n.strip()]
     if focused_agents.scope(net, agent) and len(names) != 1:
         raise NetworkError('Submit one definition for your assigned function.')
@@ -655,7 +656,8 @@ def _compile(net: RomNetwork, agent: Agent, slug: str, function: str, source: st
                                          repair_automation, suggested_category)
     if not names:
         return tool_workers.compile_and_diff(net, agent, function, source, slug)
-    return net.attempt_many(agent, [net.resolve_function(agent, slug, n) for n in names], source, slug)
+    return net.attempt_many(agent, [net.resolve_function(agent, slug, n) for n in names], source, slug,
+                            replace_matched=replace_matched)
 
 
 def _compile_one(net: RomNetwork, agent: Agent, slug: str, name: str, source: str, repair_note: str = '',
@@ -1316,8 +1318,10 @@ def _dispatch(net,agent,slug,name,args, *, count_usage=True):
         named=_named(net,agent,slug,args,name)
         if name in {'compile_and_diff', 'compile_patch', 'compile_family', 'compile_variants', 'try_local_repairs'}:
             function = named.get('function', '')
-            if function and ',' not in function and net._function(function, slug)['status'] == 'matched':
-                raise NetworkError(f"{function} is already matched. Claim another function, or use the polishing tools.")
+            if function and ',' not in function:
+                # (a search over variants has nothing to find on a matched function: only a finished C may replace it)
+                net.check_matched_submission(agent, function, slug, named.get('replace_matched', False)
+                                             if name in {'compile_and_diff', 'compile_patch'} else False)
         focused = focused_agents.scope(net, agent)
         if focused and name in focused_agents.TARGET_TOOLS and named.get('function'):
             net.focus_target(agent, slug, named['function'])
@@ -1642,16 +1646,20 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
 
     @tool
     async def compile_and_diff(ctx: Context, function: str, source: str, repair_note: str = '',
-                               repair_category: str = '', repair_automation: str = '', suggested_category: str = '') -> str:
+                               repair_category: str = '', repair_automation: str = '', suggested_category: str = '',
+                               replace_matched: bool = False) -> str:
         """Submit a whole-function rewrite and judge it against the original. For small edits use compile_patch to avoid resending C; score 0 = byte-identical.
 
         ROM projects: compiled with the game's compiler (context.h included), linked at the function's
         address and compared with the ROM. Forks: send the complete definition (plus any #include "...",
         prototypes, externs or #pragma lines it needs); it replaces the function in its source file, which is
         built with the project's build system and diffed with objdiff. Several functions ("a, b, c"): send all
-        their definitions in one source; each is judged on its own."""
+        their definitions in one source; each is judged on its own. replace_matched=true: a corrected source for an
+        already matched function (a missing argument, a wrong prototype) replaces the saved one, only if it is
+        byte-identical too; the previous source stays in the function's history."""
         return await run(ctx, "compile_and_diff", function=function, source=source, repair_note=repair_note,
-                         repair_category=repair_category, repair_automation=repair_automation, suggested_category=suggested_category)
+                         repair_category=repair_category, repair_automation=repair_automation, suggested_category=suggested_category,
+                         **({"replace_matched": True} if replace_matched else {}))
 
     @tool
     async def get_claims(ctx: Context) -> str:
@@ -1666,12 +1674,13 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
     @tool
     async def compile_patch(ctx: Context, function: str, revision: str, old: str, new: str, repair_note: str = '',
                             repair_category: str = '', repair_automation: str = '', occurrence: int = 0,
-                            suggested_category: str = '') -> str:
+                            suggested_category: str = '', replace_matched: bool = False) -> str:
         """Compile one exact-text replacement in your versioned candidate. Use occurrence=1-based index for repeated old text; default 0 requires a unique anchor. Stale revisions are refused.
-        Uses the ordinary compiler, claim limits and exact judge; no files bypass the build checks."""
+        Uses the ordinary compiler, claim limits and exact judge; no files bypass the build checks.
+        replace_matched=true edits an already matched function's C, as in compile_and_diff."""
         return await run(ctx, 'compile_patch', function=function, revision=revision, old=old, new=new, occurrence=occurrence,
                          repair_note=repair_note, repair_category=repair_category, repair_automation=repair_automation,
-                         suggested_category=suggested_category)
+                         suggested_category=suggested_category, **({"replace_matched": True} if replace_matched else {}))
 
     @tool
     async def compile_variants(ctx: Context, function: str, revision: str, patches: list[dict], combine: bool = False) -> str:
@@ -2377,11 +2386,12 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
     @tool
     async def search_rom(ctx: Context, pattern: str, kind: str = "instructions", limit: int = 20, status: str = "all") -> str:
         """Search the original game for a shape, read-only. kind="instructions": one regular expression per
-        instruction, separated by `;`, matched against consecutive instructions of every function as the assembly
-        writes them (`lui .*; addiu .*, 0x5478`, `jal func_80001234; nop`). Each hit is the function, the address and
-        the instructions. kind="bytes": hexadecimal bytes or words, `?` for any digit (`3C02???? 2442????`), searched
-        through the whole ROM, so data, jump tables and code no function covers are found too; each hit says where the
-        ROM holds it, where the game loads it and which function it lies in. Use it to find the other users of a
+        instruction, separated by `;`, matched against consecutive instructions of every function as this game's
+        assembly writes them (get_assembly; MIPS `lui .*; addiu .*, 0x5478`, Thumb `push .*lr; ldr .*=0x03001234`).
+        Each hit is the function, the address and the instructions. kind="bytes": hexadecimal bytes or words, `?` for
+        any digit (`3C02???? 2442????`), in the ROM's byte order, searched through the whole ROM, so data, jump tables
+        and code no function covers are found too; each hit says where the ROM holds it, where the game loads it and
+        which function it lies in. Use it to find the other users of a
         constant, a prologue or an inlined helper, or the table that points into a function. status limits the
         instruction search to open, matched or asm functions."""
         return await run(ctx, "search_rom", pattern=pattern, kind=kind, limit=limit, status=status)

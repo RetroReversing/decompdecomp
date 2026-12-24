@@ -26,7 +26,7 @@ async function playGame(existing = null, beside = false, recordPlaythrough = nul
     let result = existing ? { job: existing.id } : await api("/api/play", { method: "POST", body });
     if (result.job) { playJob = result.job; result = await followJob(result.job, log, null, () => S.slug === slug); }
     if (result?.native) {
-      log.append("\nThe game opened in the RT64 window.");
+      log.append("\n" + (result.message || "The game opened in the RT64 window."));
       playing = true;
     } else if (result && result.url) {
       const link = document.createElement("a");
@@ -71,6 +71,8 @@ async function stopGame() {
   try {
     const res = await api("/api/play", { method: "POST", body: { slug, stop: true } });
     stop.hidden = true;
+    const status = $("portPlayLog")._workStatus;
+    if (status && S.slug === slug) status.textContent = "Stopped.";  // (it said "Playing." after the game had closed)
     if (res?.recording) {
       LZ.playthroughSlug = null;
       if (res.recording.saved) {
@@ -289,5 +291,5 @@ function attachPlay(play) {
   if (play.screenshot_sheet_job && !screenshotSheetJob) captureScreenshotSheet(play.screenshot_sheet_job);
   if (playJob) return;
   if (play.job) { playGame(play.job); return; }
-  $("portStop").hidden = !play.url; playStopLabel();
+  $("portStop").hidden = !(play.url || play.running); playStopLabel();  // (a game in its own window has no address)
 }

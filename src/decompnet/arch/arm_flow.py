@@ -1,0 +1,299 @@
+"""What an ARM or Thumb function's bytes are: the instructions reached from its entry, the literal pools and jump
+tables they read, and what neither covers.
+
+ARM code keeps its constants between its instructions and Thumb instructions are two or four bytes, so a listing
+can't be read off a word at a time as a MIPS one can: a pool word decodes as nonsense. `read` follows the code
+instead. The GBA's listings of joined functions (consoles/gba/split.py) and the boundary review of ARM and Thumb code
+(`boundary_facts`, app/boundary_evidence.py) both come from it.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+import capstone
+
+_IMMEDIATE = re.compile(r"#(0x[0-9a-f]+|\d+)$")
+_BRANCH = re.compile(r"^(bl|b)(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al)?$")
+_LITERAL = re.compile(r"^(\w+), \[pc(?:, #(-?0x[0-9a-f]+|-?\d+))?\]$")
+_READERS = {thumb: capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB if thumb else capstone.CS_MODE_ARM)
+            for thumb in (False, True)}
+for _md in _READERS.values():
+    _md.detail = True  # the condition: `popne {pc}` returns only sometimes
+
+
+@dataclass
+class Ins:
+    """One instruction. `target`: where a branch or call goes. `literal`: the pool word a load reads (an address)."""
+    address: int
+    size: int
+    mnemonic: str
+    operands: str
+    target: int | None = None
+    call: bool = False
+    returns: bool = False
+    ends: bool = False  # nothing falls through it: a return, a branch that is always taken
+    computed: bool = False  # writes pc from a register or a table: a switch
+    literal: int | None = None
+    reads: frozenset = frozenset()  # registers, by name
+    writes: frozenset = frozenset()
+
+    @property
+    def text(self) -> str:
+        return f"{self.mnemonic} {self.operands}".strip()
+
+
+@dataclass
+class Flow:
+    """Everything is by address. `reached` is the code; `pool` the words it loads or jumps through."""
+    start: int
+    code: bytes
+    thumb: bool
+    reached: dict[int, Ins] = field(default_factory=dict)
+    pool: set[int] = field(default_factory=set)
+    tables: dict[int, list[int]] = field(default_factory=dict)  # a switch's table -> its cases
+    unresolved: bool = False  # a computed jump whose table wasn't found: what isn't reached may be its cases
+
+    @property
+    def end(self) -> int:
+        return self.start + len(self.code)
+
+    def word(self, address: int) -> int:
+        return int.from_bytes(self.code[address - self.start:address - self.start + 4], "little")
+
+    def labels(self) -> set[int]:
+        """Where the code inside goes to or loads from, inside it."""
+        found = {i.target for i in self.reached.values() if i.target is not None and not i.call} | set(self.tables)
+        found |= {i.literal for i in self.reached.values() if i.literal in self.pool}
+        found |= {case for cases in self.tables.values() for case in cases}
+        return {a for a in found if self.start <= a < self.end}
+
+    def rows(self):
+        """(address, size, Ins | None) over the whole extent: None for a pool word (4 bytes) or, one halfword at a
+        time in Thumb code, bytes nothing reaches."""
+        at = self.start
+        while at < self.end:
+            if at in self.pool:
+                yield at, 4, None
+                at += 4
+                continue
+            ins = self.reached.get(at)
+            size = ins.size if ins else min(2 if self.thumb else 4, self.end - at)
+            yield at, size, ins
+            at += size
+
+
+def decode(code: bytes, address: int, at: int, thumb: bool) -> Ins | None:
+    """The instruction at `at`, or None when there is none. A four-byte Thumb instruction other than `bl` is a later
+    processor's (Thumb-2): bytes that read as one on this code are data."""
+    off = at - address
+    if off < 0 or off + (2 if thumb else 4) > len(code):
+        return None
+    raw = next(_READERS[thumb].disasm(code[off:off + 4], at, 1), None)
+    if raw is None or thumb and (raw.size != 2 and raw.mnemonic not in ("bl", "blx") or raw.mnemonic.startswith(("cb", "it"))):
+        return None
+    name, ops = raw.mnemonic, raw.op_str
+    read, written = (frozenset(raw.reg_name(r) for r in regs) for regs in raw.regs_access())
+    ins = Ins(at, raw.size, name, ops, reads=read, writes=written)
+    always = raw.cc in (capstone.arm.ARM_CC_AL, capstone.arm.ARM_CC_INVALID)
+    if (branch := _BRANCH.match(name)) and (found := _IMMEDIATE.search(ops)):
+        ins.target = int(found[1], 0)
+        ins.call = branch[1] == "bl"
+        ins.ends = not ins.call and always
+        return ins
+    if name.startswith("blx"):
+        ins.call = True
+        return ins
+    if name.startswith("bx"):
+        ins.returns, ins.ends = ops == "lr", always
+        return ins
+    if name.startswith(("pop", "ldm")) and re.search(r"\bpc\b", ops):
+        ins.returns, ins.ends = True, always
+        return ins
+    if re.match(r"pc\b", ops) and not name.startswith(("cmp", "cmn", "tst", "teq", "str", "push")):
+        ins.returns = name.startswith("mov") and ops.endswith("lr")
+        ins.computed, ins.ends = not ins.returns, always
+        return ins
+    if name.startswith("ldr") and (found := _LITERAL.match(ops)):
+        base = (at + 4) & ~3 if thumb else at + 8
+        ins.literal = base + int(found[2] or "0", 0)
+    return ins
+
+
+def read(code: bytes, address: int, thumb: bool, entries=()) -> Flow:
+    """The function at `address`, followed from its start. `entries`: other addresses inside it known to be code (the
+    starts of the pieces it was joined from), read when nothing before them leads there."""
+    flow = Flow(address, bytes(code), thumb)
+    _follow(flow, address)
+    for entry in sorted(entries):
+        # (a piece of nothing but zeros is the alignment after the function)
+        if (flow.start < entry < flow.end and any(flow.code[entry - address:]) and not flow.unresolved
+                and not _covered(flow, entry)):
+            _follow(flow, entry)
+    return flow
+
+
+def _covered(flow: Flow, address: int) -> bool:
+    return any(a in flow.reached and a + flow.reached[a].size > address for a in range(address - 2, address + 1)) or \
+        any(a in flow.pool for a in range(address - 3, address + 1))
+
+
+def _follow(flow: Flow, start: int) -> None:
+    work, jumps = [start], []
+    while work or jumps:
+        if not work:
+            # tables last: what the rest of the code reads says where they are
+            jump = jumps.pop()
+            table = _arm_table(flow, jump) if not flow.thumb else _thumb_table(flow, jump)
+            if table is None:
+                flow.unresolved = True
+                continue
+            at, cases = table
+            flow.tables[at] = cases
+            flow.pool.update(range(at, at + 4 * len(cases), 4))
+            work += cases
+            continue
+        at, before = work.pop(), None
+        while flow.start <= at < flow.end and at not in flow.reached and at not in flow.pool:
+            ins = decode(flow.code, flow.start, at, flow.thumb)
+            if ins is None or any(a in flow.pool for a in range(at + 1, at + ins.size)):
+                break
+            flow.reached[at] = ins
+            # an interworking return: `pop {r0}; bx r0`
+            if ins.mnemonic == "bx" and before and before.mnemonic == "pop" and before.operands == f"{{{ins.operands}}}":
+                ins.returns = True
+            if ins.literal is not None and at < ins.literal <= flow.end - 4:
+                flow.pool.add(ins.literal)
+            if ins.target is not None and not ins.call:
+                work.append(ins.target)
+            if ins.computed:
+                jumps.append(ins)
+            if ins.ends:
+                break
+            at, before = at + ins.size, ins
+    # a pool word always wins: what read as code there was past a call that never returns
+    for word in flow.pool:
+        for a in range(word - 2, word + 4):
+            if a in flow.reached and a + flow.reached[a].size > word:
+                del flow.reached[a]
+
+
+def _cases(flow: Flow, table: int) -> list[int] | None:
+    """The addresses a table inside the function holds, up to the first case after it; None when it isn't one."""
+    cases, at = [], table
+    while at + 4 <= flow.end and at < min((c for c in cases if c > table), default=flow.end):
+        case = flow.word(at)
+        if not flow.start <= case < flow.end or case % (2 if flow.thumb else 4) or table <= case < at + 4:
+            return None
+        cases.append(case)
+        at += 4
+    return cases if at == min((c for c in cases if c > table), default=None) else None
+
+
+def _thumb_table(flow: Flow, jump: Ins) -> tuple[int, list[int]] | None:
+    """agbcc's switch: `ldr rN, =table; adds; ldr rN, [rN]; mov pc, rN`, the table in the function after the jump."""
+    loads = [i for a, i in flow.reached.items() if a < jump.address and i.literal in flow.pool]
+    for load in sorted(loads, key=lambda i: -i.address):
+        table = flow.word(load.literal)
+        if jump.address < table < flow.end and table % 4 == 0 and table not in flow.tables and (cases := _cases(flow, table)):
+            return table, cases
+    return None
+
+
+def _arm_table(flow: Flow, jump: Ins) -> tuple[int, list[int]] | None:
+    """GCC's switch: `ldr(ls) pc, [pc, rN, lsl #2]`, the table two instructions on."""
+    if not re.match(r"pc, \[pc, r\d+, lsl #2\]", jump.operands):
+        return None
+    table = jump.address + 8
+    cases = _cases(flow, table)
+    return (table, cases) if cases else None
+
+
+# ------------------------------------------------------------------------------------------------ boundary review
+
+def _entry_note(flow: Flow) -> str | None:
+    """What the first straight run of code says against the entry being a function's start, or None: it uses a
+    register that belongs to its caller before saving or setting it, or pops a return address nobody pushed.
+
+    (arm.piece reads the code from end to end, tables included, and takes the way Thumb code saves r8-r11, `mov r7, r8;
+    push {r7}`, for a use: it named 120 of one GBA game's matched functions.)"""
+    kept = {"r4", "r5", "r6", "r7"} | (set() if flow.thumb else {"r8", "sb", "sl", "fp"})
+    ready, saved, at = set(), False, flow.start
+    while (ins := flow.reached.get(at)) is not None:
+        if ins.mnemonic in ("push", "stmdb", "stmfd") or ins.mnemonic.startswith("str") and "[sp, #-" in ins.operands:
+            saved = True
+            ready |= ins.reads
+        elif ins.returns and ins.mnemonic.startswith(("pop", "ldm")):
+            return None if saved else ("Returns with what it pops without having pushed anything: the entry may be the "
+                                       "end of the function before it.")
+        elif used := sorted((ins.reads & kept) - ready):
+            return f"Uses {used[0]} before saving or setting it, so code before this entry may have set it up."
+        ready |= ins.writes
+        if ins.ends or ins.target is not None and not ins.call:
+            return None
+        at += ins.size
+    return None
+
+
+def boundary_facts(code: bytes, address: int, big_endian: bool, thumb: bool) -> dict:
+    """What a function's own bytes say about its start and end, for a person or an agent to review: `lines`, one per
+    instruction or data word (`arch.mips.boundary_instruction`'s keys, and `size`), and `notes`, [(address, text)],
+    the ones that need a look first. Facts, never a verdict on who owns the bytes."""
+    if big_endian or not code:
+        return {"lines": [], "notes": []}
+    flow = read(code, address, thumb)
+    lines, unread = [], []
+    for at, size, ins in flow.rows():
+        reached = ins is not None
+        if ins is None and at in flow.pool:
+            text = f".4byte 0x{flow.word(at):08X}"
+        elif ins is None:
+            raw = decode(flow.code, address, at, thumb) if size > 1 else None
+            text = (raw.text if raw is not None and raw.size == size else
+                    ".byte " + ", ".join(f"0x{b:02X}" for b in flow.code[at - address:at - address + size]))
+            unread.append(at)
+        else:
+            text = ins.text
+        lines.append({"address": at, "size": size, "instruction": text, "delay_slot": False,
+                      "return": reached and ins.returns, "call": reached and ins.call,
+                      "target": ins.target if reached else None, "terminal": reached and ins.ends,
+                      "reached": reached, "data": at in flow.pool})
+    step = 2 if thumb else 4
+    notes = []
+    # (zero fill and the nop between functions are alignment, not code)
+    filler = {0, 0x46C0} if thumb else {0, 0xE1A00000}
+
+    def nothing(at):
+        return int.from_bytes(flow.code[at - address:at - address + step], "little") in filler
+
+    if all(nothing(at) for at in range(address, flow.end, step)):
+        return {"lines": lines, "notes": [(address, "Every instruction here is alignment filler; it is probably no function.")]}
+    falls = [i for i in flow.reached.values() if not i.ends and i.address + i.size == flow.end]
+    for ins in falls:
+        notes.append((ins.address, "The last instruction is a call: the function ends here only if that call never returns."
+                      if ins.call else "The code runs on past the current end without a return or an unconditional branch: "
+                      "the rest of the function may be the next entry."))
+    for ins in sorted(flow.reached.values(), key=lambda i: i.address):
+        if ins.literal is not None and flow.end - 4 < ins.literal:
+            notes.append((ins.address, f"Loads a literal word at 0x{ins.literal:08X}, past the current end: the "
+                          "function's literal pool belongs to it."))
+            break
+    if (why := _entry_note(flow)) is not None:
+        notes.append((address, why))
+    stray = [a for a in unread if a + step <= flow.end and not nothing(a)]
+    if stray and flow.unresolved:
+        notes.append((stray[0], "A computed jump's cases could not be read, so code from here on that nothing else "
+                      "reaches may be its cases."))
+    elif stray:
+        notes.append((stray[0], "Nothing in this function reaches the bytes from here on: another function may start "
+                      "here, or they are data."))
+    return {"lines": lines, "notes": notes}
+
+
+def arm_boundary_facts(code: bytes, address: int, big_endian: bool = False) -> dict:
+    return boundary_facts(code, address, big_endian, thumb=False)
+
+
+def thumb_boundary_facts(code: bytes, address: int, big_endian: bool = False) -> dict:
+    return boundary_facts(code, address, big_endian, thumb=True)
