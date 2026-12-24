@@ -29,7 +29,7 @@ from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import agent_notes, arch, classes, coffobj, consoles, similarity, structs, toolchains
+from .. import agent_notes, arch, asm_allowance, classes, coffobj, consoles, inline_asm, similarity, structs, toolchains
 from ..forks import (
     compiler_info,
     convention,
@@ -107,8 +107,27 @@ _LINKAGE_DECL = re.compile(
     r'__attribute__\s*\(\(\s*visibility\s*\(\s*"hidden"\s*\)\s*\)\)\s*;')
 
 
+def without_asm_names(code: str) -> str:
+    """`code` without the asm names a project's C may give a variable or an extern (above): they are no assembly."""
+    return _REGVAR.sub(" ", _LINKAGE_DECL.sub(" ", code))
+
+
 def _strip_comments(code: str) -> str:
-    return _REGVAR.sub(" ", _LINKAGE_DECL.sub(" ", re.sub(r"//[^\n]*|/\*.*?\*/", " ", code, flags=re.S)))
+    return without_asm_names(re.sub(r"//[^\n]*|/\*.*?\*/", " ", code, flags=re.S))
+
+
+def refused_assembly(source: str, allowed: int = 0) -> str | None:
+    """Why submitted C is refused for its assembly, or None. `allowed`: the instructions of inline assembly the user
+    allows in the function it is for (asm_allowance.py), as short statements only (inline_asm.py)."""
+    text = without_asm_names(source)
+    if inline_asm.present(text) and allowed:
+        try:
+            _, text = inline_asm.check(text, allowed)
+        except inline_asm.AsmRefused as error:
+            return str(error)
+    if _CHEAT.search(_strip_comments(text)) or inline_asm.present(text):
+        return "inline assembly, asm functions and asm includes aren't allowed: a match has to come from C/C++"
+    return None
 
 
 def _rewrite(path: Path, text: str) -> None:
@@ -3602,6 +3621,7 @@ class ForkEngine:
         if why and not unit.complete:
             lines += ["", f"### {unit.source} didn't link yet (file_status shows its data)", why]
         lines += self.net.dependency_brief(fn)
+        lines += asm_allowance.brief(self.net, proj, fn)
         best = fn["best_score"] if fn["status"] != "matched" else None
         best_text = (f"{percent_text(max(0.0, 100.0 * (1 - best / (fn['n_insns'] * 100))))} (score {best})"
                      if best is not None and fn["n_insns"] else "")
@@ -4408,8 +4428,8 @@ class ForkEngine:
         meta = self._meta(fn)
         if len(source) > 64 * 1024:
             raise NetworkError("source too large")
-        if _CHEAT.search(_strip_comments(source)):
-            raise NetworkError("inline assembly, asm functions and asm includes aren't allowed: a match has to come from C/C++")
+        if why := refused_assembly(source, asm_allowance.limit(self.net, proj, fn)):
+            raise NetworkError(why)
         names = self._names(meta, fn)
         _, span = self._find(source, names)
         console = consoles.get(cfg.get("platform"))
@@ -5535,7 +5555,7 @@ class ForkEngine:
         proj, fp, cfg = self.get(slug)
         p = fp.safe_path(path, write=True)
         self.net.bump_generation(proj["id"])  # (a header or shared file: compiles may come out differently now)
-        if _CHEAT.search(_strip_comments(new)):
+        if refused_assembly(new):  # (what the user allows a function comes with its compile, where it is counted)
             raise NetworkError("inline assembly, asm functions and asm includes aren't allowed")
         rel = Path(os.path.relpath(p, fp.root)).as_posix()
         units = [u for u in fp.units_for(rel) if u.base is not None]

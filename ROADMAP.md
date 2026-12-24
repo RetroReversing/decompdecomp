@@ -1056,6 +1056,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Loader/buffer tracing, named contracts and small wrappers | ✓ MIPS / named PI DMA | ✓ MIPS static | ✓ MIPS EE EABI | — | — | ✓ shared MIPS reader | — | — original image adapter | — original image adapter | — | — | — original image adapter | — original image adapter |
 | Controller-guided later-scene asset observation | ✓ N64 reference emulator | — | — | — | — | — | — | — | — | — | — | — | ✓ N64 forks with their game image |
 | Automatic texture banks (CI4/CI8, mixed CI8 palettes, RGBA32, RGBA16 mipmaps, RNC 1/2 and byte-sum RNC banks, named four-block banks, embedded ZIP packs, textures loaded by uncompressed display lists, bounded indexed textures in compressed model archives, group-correlated inferred sprite palettes, emulator-observed display-list textures with uniquely matched ROM pixels, I64 images in a chunked-RNC filesystem, model textures in a deflated asset table, UVTX files in a UV FORM filesystem, a texture table of back-reference-packed textures with inferred widths, display-list textures and sprites in a table of relocatable VPK0 files, image packs and model bitmaps in a party-game series' main filesystem, FLA2-packed texture banks, zlib RGBA members with stored dimensions, named textures in Iain block archives, RDP textures in paired ROM resource directories; a fork's own splat image segments, JSON asset lists and sno texture sheets) | ✓ ROM | — native formats planned | — native formats planned | — | — | — native formats planned | ✓ ROM (`DPAK` pictures) | — image adapter | — image adapter | — | — | — image adapter | ✓ forks with the game file (N64 checked) |
+| A little inline assembly where the user allows it (a function's page or Settings; off by default, marked, instructions only) | ✓ ROM | ✓ ROM | ✓ ROM | ✓ ROM | ✓ project mode | ✓ ROM | ✓ ROM | ✓ project mode | ✓ project mode | ✓ project mode | ✓ project mode | ✓ project mode | ✓ |
 | Audio browser, filters, sortable samples and explicit WAV preparation | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | ✓ ROM (GAX samples) | — original image adapter | — original image adapter | — | — | — original image adapter | — original image adapter |
 | Indexed dialogue scripts with scene and speaker browsing, verified voice playback and related cutscene scripts | ✓ ROM | — | — | — | — | — | — | — | — | — | — | — | — |
 | Port settings menu (Tab or F1 in the game's window; recomp-ui's menu model when built: docs/PORTING.md) | ✓ SDL3 window; RT64 window (adapter ABI 4; drawn over a real game, key presses there not yet tried); browser build (web/settings.js); — Miyoo build | — | — | — | — | — | — | — | — | — | — | — | — |
@@ -5445,6 +5446,10 @@ similarity alone is insufficient. Their ordinary assembly classifications still 
 - Done: N64 imported projects identify the same exact SDK bodies in sized ELF reference
   symbols without relocations. Matches, user reopenings and agent claims stay untouched;
   a proof is rechecked against the reference object when read.
+- Done: a function that is C except for a few instructions no C makes can be matched: the user allows a little inline
+  assembly for it (its page) or for the project (Settings). Run on the N64 demo in ROM and project mode and on a GBA
+  game; the other consoles use the same two checks and have not each been run. Left: the Rust gateway and Deep Permuter
+  lanes still refuse such C and leave it to the app's judge, and a git project's room brings what its commits contain.
 - Done: the GBA's SDK 3.0 (BIOS calls, backup, IR and debug libraries, the sound driver,
   the sample modules games copied) and the compiler's runtime, from
   `consoles/gba/sdk_signatures.tsv`: hashes of whole bodies with exactly the fields a linker

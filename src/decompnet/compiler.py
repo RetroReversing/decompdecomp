@@ -19,7 +19,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
@@ -36,6 +36,7 @@ from . import (
     stamped,
     wsl,
 )
+from . import inline_asm as asm_reader
 from .compile_admission import Admission
 from .request_timing import span
 
@@ -246,7 +247,6 @@ def capture_artifacts(sink):
 
 _COMMENTS_AND_STRINGS = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'', re.S)
 _FORBIDDEN = [
-    (re.compile(r"\b(__)?asm(__)?\b"), "inline assembly is not allowed: matches must come from C"),
     (re.compile(r"\b(GLOBAL_ASM|INCLUDE_ASM|INCLUDE_RODATA|NON_MATCHING)\b"), "asm-include macros are not allowed"),
     (re.compile(r"\.incbin\b"), ".incbin is not allowed"),
     (re.compile(r"__attribute__\s*\(\(\s*(section|naked)\b"), "section/naked attributes are not allowed"),
@@ -260,14 +260,28 @@ class SourceRejected(ValueError):
     pass
 
 
-def check_source(source: str, *, max_bytes: int = MAX_SOURCE_BYTES) -> None:
+INLINE_ASM = "inline assembly is not allowed: matches must come from C"
+
+
+def check_source(source: str, *, max_bytes: int = MAX_SOURCE_BYTES, inline_asm: int | None = None,
+                 context: str = "") -> None:
     """Refuse C that could match without being C (inline asm, asm-include macros, pragmas) or reach outside the
-    sandbox (absolute or `..` includes): what the judge accepts must come from a compiler."""
+    sandbox (absolute or `..` includes): what the judge accepts must come from a compiler.
+
+    `inline_asm`: the most instructions of inline assembly the user allowed in this function (asm_allowance.py), as
+    short statements only (inline_asm.py); None or 0: none. `context`: its shared header, which can't bring any in."""
     if len(source.encode()) > max_bytes:
         raise SourceRejected(f"source too large (max {max_bytes} bytes)")
     for inc in _INCLUDE.findall(source):
         if inc.startswith("/") or ".." in inc.split("/"):
             raise SourceRejected(f"include path not allowed: {inc}")
+    if asm_reader.present(source, context):
+        if not inline_asm:
+            raise SourceRejected(INLINE_ASM)
+        try:
+            asm_reader.check(source, inline_asm, context)
+        except asm_reader.AsmRefused as error:
+            raise SourceRejected(str(error)) from error
     code = _COMMENTS_AND_STRINGS.sub(" ", source)
     for pattern, why in _FORBIDDEN:
         if pattern.search(code):
@@ -294,6 +308,10 @@ class CompilerConfig:
     linux_vm: bool = False  # Linux-only compiler on macOS, isolated local VM jobs
     assembly_preprocess: tuple[str, ...] = ()
     assembly_compile: tuple[str, ...] = ()
+    # Instructions of inline assembly the user allows in this function (asm_allowance.py): 0 refuses any, the header's
+    # too; None (a compile outside a project's functions) reads the source alone. Never part of a compile's identity:
+    # the source is checked before any cached object is looked up.
+    inline_asm: int | None = field(default=None, repr=False, compare=False)
     identity: tuple | None = None  # coordinator's project/function/target snapshot; enables in-flight sharing and scoped object reuse
 
 
@@ -563,6 +581,10 @@ def compile_source(cfg: CompilerConfig, context_header: str, source: str, truste
     return _compile_here(cfg, context_header, source, trusted)
 
 
+def _checked_header(cfg: CompilerConfig, header: str) -> str:
+    return "" if cfg.inline_asm is None else header
+
+
 def _compile_here(cfg: CompilerConfig, context_header: str, source: str, trusted: bool = False) -> CompileResult:
     compile_timing.add('requests', 1)
     if check := _CANCEL_CHECK.get():check()
@@ -571,7 +593,7 @@ def _compile_here(cfg: CompilerConfig, context_header: str, source: str, trusted
             if context_header.startswith(DONOR_UNIT_HEADER):
                 check_source(context_header + source, max_bytes=MAX_DONOR_UNIT_BYTES)
             else:
-                check_source(source)
+                check_source(source, inline_asm=cfg.inline_asm, context=_checked_header(cfg, context_header))
         except SourceRejected as e:
             return CompileResult(False, None, f"rejected: {e}")
 
@@ -751,7 +773,7 @@ def compile_sources_batch(
                 if context_header.startswith(DONOR_UNIT_HEADER):
                     check_source(context_header + source, max_bytes=MAX_DONOR_UNIT_BYTES)
                 else:
-                    check_source(source)
+                    check_source(source, inline_asm=cfg.inline_asm, context=_checked_header(cfg, context_header))
             except SourceRejected as e:
                 out[idx] = CompileResult(False, None, f"rejected: {e}")
                 continue

@@ -151,7 +151,8 @@ one claim; one function back is normal.)
    and possible data references. Leave boundary decisions to review and move to an eligible function.
    A target ending without a return is not an assembly verdict; report or correct its extent first.
 
-Write plausible original code, pure C (no inline asm). Never fetch or copy code from outside this project
+Write plausible original code, pure C (no inline asm, unless the brief says INLINE ASM is allowed for it, and then
+C first). Never fetch or copy code from outside this project
 (another repository, a finished decomp of this game, the internet): a match must come from your own C. Be brief in your messages: work, don't narrate.
 """
 
@@ -252,7 +253,7 @@ neighbours may come along in one claim; one function back is normal.)
    release_function(needs=that one) allows one pivot per unchanged input, respecting pauses. A best attempt
    that scores lowest but doesn't do what the game does: release_function(start_from=C that does) makes that the start.
 
-Rules: C/C++ only (no inline asm, asm functions or asm includes); don't touch targets, configs or build
+Rules: C/C++ only (no inline asm unless the brief says INLINE ASM is allowed, asm functions or asm includes); don't touch targets, configs or build
 scripts (the tools refuse). Never fetch or copy code from outside this project (another repository, a
 finished decomp of this game, the internet): a match must come from your own C. Write code a human would
 have written: match the file's style and names.

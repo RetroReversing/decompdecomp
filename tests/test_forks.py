@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from decompnet import toolchains
+from decompnet import asm_allowance, toolchains
 from decompnet.app.engine import RomNetwork
 from decompnet.forks import csource
 from decompnet.forks.project import ForkProject
@@ -387,6 +387,21 @@ def test_guards(fork):
     before = (root / "src" / "game.c").read_text()
     with pytest.raises(NetworkError, match="assembly"):
         net.attempt(agent, "checksum_save", 'u32 checksum_save(u8 *p, s32 n) { __asm__("nop"); return 0; }', slug)
+    # where the user allows a little, statements inside the function and nothing else (asm_allowance.py)
+    allowed = _ref("checksum_save").replace("    for (", '    __asm__("");\n    for (', 1)
+    with pytest.raises(NetworkError, match="assembly"):
+        net.attempt(agent, "checksum_save", allowed, slug)
+    asm_allowance.set_allowed(net, slug, True, "checksum_save")
+    assert "INLINE ASM" in net.claim(agent, slug, "checksum_save")
+    for bad in ('__asm__(".incbin \\"x\\"");', 'INCLUDE_ASM("asm", other);', '__asm__("glabel x");'):
+        with pytest.raises(NetworkError, match="assembly"):
+            net.attempt(agent, "checksum_save", allowed.replace('__asm__("");', bad), slug)
+    with pytest.raises(NetworkError, match="assembly"):
+        net.forks.edit_file(agent, slug, "src/game.c", "", '__asm__("nop");')
+    assert net.function_detail(slug, "checksum_save")["inline_asm"]["allowed"] == "function"
+    judged = net.forks.attempt(agent, slug, "checksum_save", allowed.replace("0x1234", "0x1235"), keep=False)
+    assert judged["score"] and not judged["matched"], judged["text"]  # (compiled and compared; a match would stay in the file)
+    asm_allowance.set_allowed(net, slug, False, "checksum_save")
     with pytest.raises(NetworkError, match="go in through edit_file"):
         net.attempt(agent, "checksum_save", "struct X { int a; };\n" + _ref("checksum_save"), slug)
     broken = net.attempt(agent, "checksum_save", "u32 checksum_save(void) { return undefined_thing; }", slug)
