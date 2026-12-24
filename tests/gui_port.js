@@ -412,6 +412,35 @@ const report={console:'Nintendo 64',recompiler:{name:'N64Recomp',about:'Looks fo
    assert.equal(JSON.stringify(t.bodies[t.calls.indexOf('/api/play')]),'{"slug":"a","build_mode":"recompiled","runtime":"gba-recomp"}');
    const said=t.c.$('portPlayLog')._workStatus;assert.equal(said.textContent,'Playing.');
    await t.run('stopGame()');assert.equal(said.textContent,'Stopped.','a stopped game no longer says it is playing');}
+  {const t=setup();t.c.S.tab='porting';  // the build that plays the matched C: its count opens the list, where a function is switched
+   const gba={...report,console:'Game Boy Advance',kit:null,recomp_available:true,calls_fixable:false,matched_build_available:true,matched_build:null,
+     recompiler:{name:'gba-recomp',about:'',eta:'',plays:true},calls:null,
+     build_modes:[{id:'matched',name:'Your matched C',summary:'',runtimes:[{id:'gba-matched',name:'gba-recomp',summary:'',built:true,missing:[],playable:true,exportable:false}]}]};
+   const play=()=>t.run('portSteps(lastPortReport)').find(s=>s.title==='Play it'),agree=()=>t.run('portSteps(lastPortReport)').find(s=>s.title==='Calls agree with what they call');
+   let functions=[{name:'move',c:true,original:false,why:'',calls:12},{name:'spin',c:false,original:false,why:'it is C++',calls:null}],fail=true;
+   t.c.reply=async(url,opts)=>{
+     if(url==='/api/play')return {native:true,message:'Opened.'};
+     if(url.startsWith('/api/matched-build')){if(!opts)return {functions};if(fail)throw new Error('No room.');return {function:opts.body.function,original:opts.body.original};}
+     return gba;};
+   await t.run('loadPortReadiness()');
+   assert.match(play().detail,/Building your C takes a few minutes the first time/);assert.equal(play().drawer,null);
+   assert.equal(agree().detail,'after Play builds your matched C');
+   gba.matched_build={functions:60,matched:32,built:31,from_c:30,original:1,refused:1,reached:27};
+   gba.calls={functions:1,calls:2,kinds:[],callees:[{name:'move',calls:2,callers:1,kinds:['void-result'],refused:''}],unmatched_calls:0};
+   await t.run('playGame()');for(let i=0;i<8;i++)await Promise.resolve();
+   assert.equal(JSON.stringify(t.bodies[t.calls.indexOf('/api/play')]),'{"slug":"a","build_mode":"matched","runtime":"gba-matched"}');
+   assert.match(play().detail,/30 of 60 functions ran from your C, 1 matched ones can't yet, 1 switched to the ROM's code; the last game reached 27/);
+   assert.ok(play().detail.includes(play().drawer.label),'the count is the button that opens the list');
+   assert.deepEqual([...agree().buttons],[],'Make calls agree has no build to read here');
+   let cols=null;t.c.shown=(c)=>{cols=c;};t.c.toasts=[];
+   t.run("dialog=()=>({isConnected:true,querySelector:()=>({})});toast=(m,k)=>toasts.push([m,k]);openPortTable=(title,intro,rows,cols)=>shown(cols)");
+   await t.run('openMatchedBuild()');
+   const action=cols.find(c=>c.action).action,runs=cols.find(c=>c.label==='Runs from').get;let drawn=0;
+   assert.equal(action(functions[1]),null,'a function that only runs from the ROM has nothing to switch');
+   const button=action(functions[0],()=>drawn++);assert.equal(button.textContent,"Use the ROM's code");
+   const failing=button.onclick();assert.equal(button.disabled,true);assert.equal(button.textContent,'Switching…');await failing;
+   assert.equal(button.disabled,false);assert.equal(button.textContent,"Use the ROM's code");assert.deepEqual([...t.c.toasts[0]],['No room.','err']);
+   fail=false;await button.onclick();assert.equal(drawn,1);assert.equal(runs(functions[0]),"The ROM's code (switched)");assert.equal(runs(functions[1]),"The ROM's code");}
   {const t=setup();t.c.S.tab='porting';const follow=deferred(),cancels=[];t.c.followJob=()=>follow.promise;t.c.updateWorkProgress=()=>{};
    const sheetReport={...report,screenshot_sheet_available:true,
      screenshot_sheet:{at:42,tiles:6,cols:3,rows:2,width:984,height:504,settings:{count:6,interval:3,cols:3,input:'120:A'}}};

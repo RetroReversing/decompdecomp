@@ -166,6 +166,9 @@ class Console:
     # for the Porting tab, and RUNTIME: the id its own player is asked for by, with MODE, play_command and
     # offer_library (consoles/gba/recomp), or None when the port plays its C; None: no recompiler yet
     recompiler: object = None
+    # its build that plays the project's matched C inside the ROM's own code, where that isn't the port kit's (port/wasm):
+    # a module as consoles/gba/matched is, which app/matched_play.py calls; None: none
+    matched_build: object = None
     # PROJECT mode: its import recognises code that isn't the game's own (library code, an SDK, the C runtime) and
     # sets it aside, so the import asks what the project covers and create_project takes `scope` (forks/project.py)
     sets_aside = False

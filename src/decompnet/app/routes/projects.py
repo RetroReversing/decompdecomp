@@ -492,15 +492,19 @@ def register(app: App) -> None:
             stopped, recording = play.stop_with_recording(slug)
             return {"stopped": stopped, **({"recording": recording} if recording is not None else {})}
         runtime = data.get("runtime", "wasm")
-        recompiler = net.console(net.project_row(slug, sync=False)).recompiler
-        if recompiler is not None and recompiler.RUNTIME and runtime == recompiler.RUNTIME:
-            from .. import recompile
+        console = net.console(net.project_row(slug, sync=False))
+        own_window = {part.RUNTIME: module for part, module in ((console.recompiler, "recompile"),
+                                                                (console.matched_build, "matched_play"))
+                      if part is not None and part.RUNTIME}
+        if runtime in own_window:
+            from .. import matched_play, recompile
+            player = recompile if own_window[runtime] == "recompile" else matched_play
             if view := play.running_result(slug):
                 return {**view, "message": "The game is already running in its own window."}
             with jobs._lock:
                 if building := jobs.active(("play",), project=slug):
                     return {"job": building["id"]}
-                return {"job": jobs.start("play", lambda log: recompile.play(net, slug, log), project=slug)}
+                return {"job": jobs.start("play", lambda log: player.play(net, slug, log), project=slug)}
         if data.get("build_mode", "compatibility") != "compatibility":
             require_port_build(data)
         adapter = play.native_adapter(net, slug, runtime) if runtime != "wasm" else None
@@ -635,6 +639,14 @@ def register(app: App) -> None:
         """The inspector editor's struct picker: the fields guess_struct's layout gives a global or a function's pointer
         argument (nothing is saved; it reads the whole game's code, so it is not on the control queue)."""
         return {"layout": net.struct_fields(slug, str(data.get("argument") or ""), data.get("function") or None)}
+
+    def p_matched_build(slug, request, data):
+        """The last build of the matched C (app/matched_play.py), function by function; POST {"function", "original"}
+        switches one between its C and the ROM's own code, from the next Play."""
+        from .. import matched_play
+        if request.method == "GET":
+            return matched_play.listing(net, slug)
+        return matched_play.set_original(net, slug, str(data.get("function") or ""), bool(data.get("original")))
 
     def p_play_export(slug, request, data):
         """Build the selected targets in one cancellable job, or open an existing export's folder."""
@@ -2258,6 +2270,7 @@ def register(app: App) -> None:
         "/api/port-inspector-layout": (port_inspector_layout, ["POST"]),
         "/api/rename-calls": (p_rename_calls, ["POST"]),
         "/api/fix-calls": (p_fix_calls, ["POST"]),
+        "/api/matched-build": (p_matched_build, ["GET", "POST"]),
         "/api/dev-boot": (p_dev_boot, ["GET", "POST"]),
         "/api/port-identity": (p_port_identity, ["POST"]),
         "/api/asset-extract": (p_asset_extract, ["POST"]),
