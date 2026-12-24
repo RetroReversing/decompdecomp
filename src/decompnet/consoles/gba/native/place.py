@@ -16,6 +16,7 @@ from collections import defaultdict
 
 from ....arch.arm import arm_b_dest, thumb_bl_dest
 from ..sdk_library import identify
+from .standins import STAND_INS
 
 ROM, ROM_END = 0x08000000, 0x0E000000
 RAM = ((0x02000000, 0x02040000), (0x03000000, 0x03008000))
@@ -25,10 +26,10 @@ SYNTHETIC = 0x0F000000  # function addresses for C the console never had: no con
 RUNTIME = ("__divsi3", "__udivsi3", "__modsi3", "__umodsi3", "memcpy", "memmove", "memset", "memcmp", "strcpy", "strcmp", "strlen", "strcat")
 NOTHING = ("__gccmain", "__main")  # what agbcc calls at main's start; nothing does here
 GROUPS = {
-    "asm": "functions still in assembly: each needs C for the port (in the project's port/native folder, or behind #ifdef PORT)",
-    "library": "library functions with no C, such as the SDK's sound mixer: each needs C for the port (in the project's port/native folder)",
-    "refused": "functions whose C doesn't compile for this computer yet",
-    "open": "functions not matched yet",
+    "asm": "functions still in assembly: the game stops at one until it has C (in the project's port/native folder, or behind #ifdef PORT)",
+    "library": "library functions with no C and no stand-in: the game stops at one until it has C (in the project's port/native folder)",
+    "refused": "functions whose C doesn't compile or place for this computer yet",
+    "open": "functions not matched, with no saved C that will do",
     "union": "data whose union hides where its pointers are: it needs its C",
     "conflict": "data declared one way with pointers and another way without: the declarations need to agree",
     "address": "names the project has no address for",
@@ -59,10 +60,13 @@ def bios_call(code: bytes, thumb: bool) -> list[tuple] | None:
 
 class Placement:
     """`files`: {file: facts}; `functions`: every function of the project, each {name, vram, size, thumb, code, status, why?};
-    `address(name)`, `next_after(address)` and `image` are the project's."""
+    `address(name)`, `next_after(address)` and `image` are the project's. `guesses`: the files whose C is a saved attempt
+    rather than matched: where they disagree with the matched C about a datum, or name something the project doesn't have,
+    they are left out (`rejected`: {file: why})."""
 
-    def __init__(self, files: dict[str, dict], functions: list[dict], address, next_after, image: bytes):
+    def __init__(self, files: dict[str, dict], functions: list[dict], address, next_after, image: bytes, guesses=frozenset()):
         self.files, self.address, self.next_after, self.image = files, address, next_after, image
+        self.guesses, self.rejected = set(guesses), {}
         self.at = {}
         for f in functions:
             if f["vram"] not in self.at or f["name"] in self._defined(files):
@@ -81,6 +85,7 @@ class Placement:
         self.moved: dict[str, dict] = {}  # datum -> {"at", "count", "size", "size32", "fields", "defined"}
         self.values: dict[str, str] = {}
         self._place_data()
+        self._check_guesses()
 
     @staticmethod
     def _defined(files) -> set[str]:
@@ -93,6 +98,8 @@ class Placement:
         name = known["name"] if known else f["name"] if f["name"] in NOTHING else ""
         if name in RUNTIME:
             return "runtime", name
+        if name in STAND_INS:
+            return "standin", name
         return ("nothing",) if name in NOTHING or name.startswith("_call_via_") else None
 
     # ---- functions ----
@@ -141,7 +148,9 @@ class Placement:
             return "refused", f["why"]
         if known := identify(f["code"]) if f["code"] else None:
             return "library", f"{known['name']}, library code with no C"
-        return ("asm", "it is in assembly") if f["status"] == "asm" else ("open", "it isn't matched yet")
+        if f["status"] == "asm":
+            return "asm", "it is in assembly"
+        return "open", "it isn't matched yet" + (f", and {f['guess_why']}" if f.get("guess_why") else "")
 
     # ---- data ----
 
@@ -160,6 +169,7 @@ class Placement:
         self.free: set[str] = set()  # data of the C's own that the console's layout has no place for
         low: dict[str, int] = {}
         for name, uses in sorted(seen.items()):
+            uses = [(f, d) for f, d in uses if f not in self.guesses] or uses  # matched C says what a datum is
             users, at = [u for u, _ in uses], self.address(name)
             mine = [d for _, d in uses if d["how"] == "defines"]
             shaped = [d for _, d in uses if not d["same"]]
@@ -198,6 +208,26 @@ class Placement:
                     self.moved[name]["within"] = owner
         self.moved = {n: m for n, m in self.moved.items() if "within" not in m}
         self.starts = sorted((m["at"], name) for name, m in self.moved.items())
+
+    def _check_guesses(self) -> None:
+        solid: dict[str, dict] = {}
+        for file, facts in self.files.items():
+            if file not in self.guesses:
+                for name, d in facts["data"].items():
+                    if name not in solid or not d["same"]:
+                        solid[name] = d
+        for file in sorted(self.guesses & set(self.files)):
+            facts = self.files[file]
+            for name, d in facts["data"].items():
+                if name in solid:
+                    theirs = solid[name]
+                    if d["same"] != theirs["same"] or not d["same"] and d["fields"] != theirs["fields"]:
+                        self.rejected[file] = f"its saved C declares {name} otherwise than the matched C does"
+                elif self.address(name) is None and d["how"] == "needs":
+                    self.rejected[file] = f"its saved C names {name}, which the project has no address for"
+            for name in facts["calls"]:
+                if not self.have(name) and self.canonical(name) not in self.byname and self.address(name) is None:
+                    self.rejected[file] = f"its saved C calls {name}, which the project doesn't have"
 
     def _extent(self, at: int, d: dict) -> dict:
         """How many elements a datum has: what its C says, or as many as fit before the next name."""

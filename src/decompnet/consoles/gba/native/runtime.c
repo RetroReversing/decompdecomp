@@ -11,7 +11,13 @@
      again, so 32-bit fields and registers can hold pointers. mGBA's DMA and BIOS see them as BUS addresses, which its own memory
      functions, wrapped here, turn back.
 
+   - A function with no C for this computer is a stub that stops the game and says which, and who called it (--survey 1 goes on
+     past each, returning 0, to list what else is reached; from the first on, the game isn't doing what the original does).
+   - The interrupt handler is assembly in the start-up code: port_dispatch does what that one does, by what dispatch.py read from
+     it.
+
    usage: game ROM [--save FILE] [--frames N] [--input "30:RIGHT,60:A,61:"] [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE]
+          [--survey 1]
    A frame is a vertical blank; --input, --dump and --picture are the reference emulator's (consoles/gba/emulator). */
 #include "runtime.h"
 
@@ -26,6 +32,8 @@
 #include <mgba-util/vfs.h>
 
 #include <dlfcn.h>
+#include <execinfo.h>
+#include <signal.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
@@ -56,7 +64,7 @@ static struct ARMCore *cpu;
 static struct ARMMemory bus;    /* mGBA's own memory functions */
 static color_t video[256 * HEIGHT];
 static char **arguments;
-static u32 frames, limit, handling, findings;
+static u32 frames, limit, handling, findings, survey;
 static const char *inputs, *audio_path;
 static FILE *audio_file;
 static struct { u32 frame; const char *path; int picture; } wanted[256];
@@ -86,9 +94,38 @@ static int first_time(const void *key, u32 value) {
     return 1;
 }
 
-void port_missing(const char *name) {
-    printf("error the game called %s, which has no C in this port (frame %u)\n", name, frames);
+void port_missing(const char *name, void *from) {
+    if (survey) {
+        if (first_time(name, 0)) printf("reached %s %s %u\n", name, caller(from), frames);
+        return;
+    }
+    printf("reached %s %s %u\n", name, caller(from), frames);
+    printf("error the game reached %s, which has no C in this port (called by %s, frame %u): it stops here\n", name, caller(from), frames);
     finish(3);
+}
+
+/* A crash in the game's C (C that isn't proven can be wrong): say where. */
+static void crashed(int signal_number, siginfo_t *info, void *context) {
+    void *calls[32];
+    int n = backtrace(calls, 32);
+    const char *where = "?";
+    (void)info, (void)context;
+    for (int i = 0; i < n; i++) {
+        Dl_info found;
+        if (dladdr(calls[i], &found) && found.dli_sname && !strncmp(found.dli_sname, "game__", 6)) { where = found.dli_sname + 6; break; }
+    }
+    printf("crashed %s %u\n", where, frames);
+    printf("error the game crashed in %s (signal %d, frame %u)\n", where, signal_number, frames);
+    finish(3);
+}
+
+static void watch_crashes(void) { /* on the game's thread, with a stack of its own for a stack that ran out */
+    static char spare[1 << 16];
+    stack_t other = {.ss_sp = spare, .ss_size = sizeof spare};
+    struct sigaction how = {.sa_sigaction = crashed, .sa_flags = SA_SIGINFO | SA_ONSTACK};
+    int signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP};
+    sigaltstack(&other, NULL);
+    for (int i = 0; i < 5; i++) sigaction(signals[i], &how, NULL);
 }
 
 /* ------------------------------------------------------------------ addresses */
@@ -253,7 +290,6 @@ void *port_code(u32 v) {
     u32 a = v & ~1u;
     const struct port_function *f = a >> 24 == 2 || a >> 24 == 3 ? function_in_ram(a) : function_at(a);
     if (f && f->code) return f->code;
-    if (f) port_missing(f->name);
     printf("error the game called %08X, where the project has no function (from %s, frame %u)\n", v, caller(__builtin_return_address(0)), frames);
     finish(3);
     return NULL;
@@ -471,6 +507,56 @@ void port_swi(int number, u64 *r) {
     in();
 }
 
+/* The cartridge's EEPROM, a block of eight bytes at a time. The save holds a block as the chip was sent it, most significant bit
+   first, with the last halfword of the game's buffer sent first. */
+static uint8_t *eeprom(u32 block) {
+    struct GBASavedata *save = &gba->memory.savedata;
+    if (save->type != SAVEDATA_EEPROM && save->type != SAVEDATA_EEPROM512) GBASavedataInitEEPROM(save);
+    return save->data + (block & 0x3FF) * 8;
+}
+
+static void from_eeprom(u32 block, uint8_t *out) { /* as the buffer's eight bytes */
+    uint8_t *at = eeprom(block);
+    for (int i = 0; i < 4; i++) out[2 * (3 - i)] = at[2 * i + 1], out[2 * (3 - i) + 1] = at[2 * i];
+}
+
+u64 port_rt_eeprom_read(u64 *r) {
+    uint8_t held[8];
+    from_eeprom((u32)r[0], held);
+    port_copy(r[1], (u64)(uintptr_t)held, 8);
+    return 0;
+}
+u64 port_rt_eeprom_write(u64 *r) {
+    uint8_t given[8], *at = eeprom((u32)r[0]);
+    port_copy((u64)(uintptr_t)given, r[1], 8);
+    for (int i = 0; i < 4; i++) at[2 * i + 1] = given[2 * (3 - i)], at[2 * i] = given[2 * (3 - i) + 1];
+    return 0;
+}
+u64 port_rt_eeprom_verify(u64 *r) {
+    uint8_t held[8], given[8];
+    from_eeprom((u32)r[0], held);
+    port_copy((u64)(uintptr_t)given, r[1], 8);
+    return memcmp(held, given, 8) ? 0x8000 : 0;
+}
+
+/* What the start-up code's interrupt handler does (dispatch.py read it): the most urgent one pending is acknowledged, noted for
+   the BIOS where the handler does that, and the function its table holds is called. */
+void port_dispatch(void) {
+    u32 pending = gba->memory.io[REG_IE >> 1] & gba->memory.io[REG_IF >> 1];
+    for (u32 i = 0; i < port_irqs.count; i++) {
+        u32 s = port_irqs.order[i];
+        if (!(pending >> s & 1)) continue;
+        u32 handled = port_irqs.clears_all ? pending : 1u << s;
+        port_store(0x04000202, handled, 2);
+        if (port_irqs.note[s]) port_store(FLAGS, port_load(FLAGS, 2) | handled, 2);
+        if (port_irqs.slot[s]) {
+            u32 to = (u32)port_load(relocated(port_irqs.slot[s]), 4);
+            if (to) ((void (*)(void))port_code(to))();
+        }
+        return;
+    }
+}
+
 u64 port_rt___divsi3(u64 *r) { int32_t a = (int32_t)r[0], b = (int32_t)r[1]; return !b ? 0 : b == -1 ? (u32)-(u32)a : (u32)(a / b); }
 u64 port_rt___modsi3(u64 *r) { int32_t a = (int32_t)r[0], b = (int32_t)r[1]; return !b || b == -1 ? 0 : (u32)(a % b); }
 u64 port_rt___udivsi3(u64 *r) { return (u32)r[1] ? (u32)r[0] / (u32)r[1] : 0; }
@@ -629,6 +715,7 @@ static int start_memory(const char *program) {
 
 static void *run_game(void *context) {
     (void)context;
+    watch_crashes();
     in();
     begin_frame();
     port_main();
@@ -651,6 +738,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i - 1], "--frames")) limit = strtoul(value, NULL, 10);
         else if (!strcmp(argv[i - 1], "--input")) inputs = value;
         else if (!strcmp(argv[i - 1], "--audio")) audio_path = value;
+        else if (!strcmp(argv[i - 1], "--survey")) survey = strtoul(value, NULL, 10);
         else if (!strcmp(argv[i - 1], "--dump") || !strcmp(argv[i - 1], "--picture")) {
             u32 frame = strtoul(value, &end, 10);
             if (*end != ':' || wanted_count == 256) return fail("%s takes FRAME:FILE", argv[i - 1]);
