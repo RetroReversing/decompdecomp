@@ -19,22 +19,22 @@ from pathlib import Path
 # kind: (what it is, why it matters), worst first: the order the report lists them in
 KINDS = {
     "void-result": ("takes a result from a function its C declares void",
-                    "on MIPS the value is whatever $v0 holds when the callee returns; any other compiler returns "
+                    "the console hands over whatever the result register holds when the callee returns; any other compiler returns "
                     "nothing: declare the callee's real return type and return the value"),
     "variadic-declared-fixed": ("calls a variadic function through a fixed prototype",
                                 "its extra arguments go where a fixed function's would, not to the variadic list"),
     "fixed-declared-variadic": ("calls a fixed function through a variadic prototype",
                                 "its arguments past the fixed ones go to a variadic list the callee never reads"),
     "by-value-size": ("passes a struct by value of a size the callee doesn't declare",
-                      "the callee reads words past the struct on MIPS: declare the size it really takes"),
+                      "the callee reads words past the struct on the console: declare the size it really takes"),
     "missing-arguments": ("passes fewer arguments than the callee declares",
-                          "the rest are whatever the argument registers still hold on MIPS"),
+                          "the rest are whatever the argument registers still hold on the console"),
     "argument-type": ("passes an argument of another width or kind than the callee declares",
-                      "how it widens (sign or zero) or which registers carry it differs off MIPS"),
+                      "how it widens (sign or zero) or which registers carry it differs with another compiler"),
     "result-type": ("takes a result of another width or kind than the callee returns",
-                    "how it narrows or widens differs off MIPS"),
+                    "how it narrows or widens differs with another compiler"),
     "extra-arguments": ("passes more arguments than the callee declares",
-                        "the callee may still read them from the argument registers on MIPS"),
+                        "the callee may still read them from the argument registers on the console"),
 }
 
 
