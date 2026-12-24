@@ -240,6 +240,9 @@ class Core(Network):
             restored = restore_relocs(self, row)
         restored_said = (f"{restored} function{'' if restored == 1 else 's'} given back the data references a boundary "
                          "fix had dropped")
+        from .. import listings
+        listed = listings.restore(self, row, log)  # (self-retiring: nothing is left to do once it ran)
+        listed_said = f"{listings.said(listed)} written again"
         if only_if_updated and self.cfg(row).get("checked") == __version__:
             # Capability fixes can ship without a package-version change. Only this
             # narrow, self-retiring review runs again; console/range work stays gated.
@@ -251,6 +254,8 @@ class Core(Network):
                 said.append(_wrong_constants(wrong))
             if restored:
                 said.append(restored_said)
+            if listed:
+                said.append(listed_said)
             if reconsidered:
                 said.append(f'{reconsidered} obsolete tooling verdicts reconsidered with supported C')
             return "; ".join(said) or None
@@ -266,6 +271,8 @@ class Core(Network):
             done.append(f"{dropped} compiler range{'' if dropped == 1 else 's'} outside the game taken out")
         if restored:
             done.append(restored_said)
+        if listed:
+            done.append(listed_said)
         if self.is_rom(row):
             # matches whose settings lost the compiler they matched with: back first, as the boundary fixes below
             # recheck matches and one that no longer reproduces stops them all

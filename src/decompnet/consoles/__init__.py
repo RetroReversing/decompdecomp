@@ -546,6 +546,20 @@ class Console:
 
         return split.join_saved_functions([self.function_from_row(row) for row in rows], start, end, read)
 
+    def listing(self, row: dict) -> str:
+        """ROM mode: a stored function's assembly written again from its bytes, in the form `function_asm` stores:
+        for one whose own listing is gone or describes other bytes (app/listings.py). Splat's consoles are MIPS; the
+        GBA and PS3 write theirs."""
+        from ..rom import split
+
+        return split.function_asm(split.function_from_bytes(row["name"], row["target"], row["rom_offset"], row["vram"],
+                                                            row["unit"], bool(self.big_endian)))
+
+    def joined_meta(self, rows: list[dict]) -> dict:
+        """ROM mode: what a function joined from `rows` (first to last) keeps in its meta about their bytes, besides
+        the first one's own (PS3: the TOC slots of every piece)."""
+        return {}
+
     def target_arch(self, fn) -> str:
         """ROM mode: the processor's mode a function's code is in (GBA: "thumb" or "arm"; else the console's)."""
         return self.arch

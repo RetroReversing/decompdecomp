@@ -200,6 +200,11 @@ class GameBoyAdvance(Console):
 
         return join_saved_functions(rows, start, end, read)
 
+    def listing(self, row: dict) -> str:
+        from .split import listing
+
+        return listing(row)
+
     def target_from_split(self, fn, resolve, big_endian: bool, gp: int):
         from ...arch.arm import ArmTarget
 

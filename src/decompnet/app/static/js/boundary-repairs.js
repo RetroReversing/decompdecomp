@@ -9,9 +9,9 @@ const BOUNDARY_CHOICES = [
   ['split_gap','End here, keep stray words out, start the next function…','Advanced: the function ends at the first address (after its return and delay slot), the words up to the second stay outside any function (archived as padding, original bytes kept), and a new function starts at the second.']
 ];
 function boundaryAssemblyHTML(lines, prefix, labels={}) {
-  let previous=null;
+  let next=null;
   return `<pre class="boundary-assembly">${lines.map(line=>{
-    const gap=previous!==null&&line.address!==previous+4?'… instruction window omitted …\n':'';previous=line.address;
+    const gap=next!==null&&line.address!==next?'… instruction window omitted …\n':'';next=line.address+(line.size||4);
     return `${gap}<span id="${prefix}-${line.address}"${line.inside?' class="boundary-inside"':''}>${hex8(line.address)}  ${esc(line.instruction)}${labels[line.address]?`  ← ${esc(labels[line.address])}`:''}${line.return?'  [return]':''}${line.delay_slot_of!=null?`  [delay slot for ${hex8(line.delay_slot_of)}]`:''}${line.target!=null?`  [→ ${hex8(line.target)}]`:''}${line.delay_slot?'  [requires delay slot]':''}</span>`;
   }).join('')}</pre>`;
 }
