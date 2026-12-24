@@ -425,10 +425,14 @@ STACK = (0x03007C00, 0x03008000)  # where the original keeps saved registers the
 
 @pytest.fixture(scope="module")
 def demo(tmp_path_factory):
-    folder = tmp_path_factory.mktemp("matched")
-    rom = demo_builder().build(folder / "demo", cases=True)
+    yield from build_demo(tmp_path_factory.mktemp("matched"), "MATCHED_CASES", cases=True)
+
+
+def build_demo(folder: Path, define: str, **how):
+    """The demo built with `define` and made into a project whose every function is matched: what a fixture yields."""
+    rom = demo_builder().build(folder / "demo", **how)
     image = rom.read_bytes()
-    text, header = (DEMO / "play.c").read_text(), "#define MATCHED_CASES 1\n" + (DEMO / "play.h").read_text()
+    text, header = (DEMO / "play.c").read_text(), f"#define {define} 1\n" + (DEMO / "play.h").read_text()
     with open(folder / "demo" / "demobounce.elf", "rb") as f:
         symbols = [s for s in ELFFile(f).get_section_by_name(".symtab").iter_symbols() if s.name]
     rows = [{"name": s.name, "vram": s["st_value"] & ~1, "size": s["st_size"] or 4, "thumb": bool(s["st_value"] & 1),
@@ -438,7 +442,7 @@ def demo(tmp_path_factory):
     original = by_name["checksum"]
     rows.append({**original, "name": "fast_checksum", "vram": 0x03000100, "rom": original["vram"] - 0x08000000,
                  "c": original["c"].replace("checksum", "fast_checksum")})
-    for copy in ("doubled", "tripled"):  # two functions that take turns at one address, as overlays do
+    for copy in [n for n in ("doubled", "tripled") if n in by_name]:  # two functions that take turns at one address, as overlays do
         base = by_name[copy]
         rows.append({**base, "name": f"ram_{copy}", "vram": 0x03000200, "rom": base["vram"] - 0x08000000,
                      "c": base["c"].replace(f"u32 {copy}(", f"u32 ram_{copy}(")})

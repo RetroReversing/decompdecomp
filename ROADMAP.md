@@ -3269,8 +3269,8 @@ functions as C. What's left:
   ones only reached by a tail call or a computed address. Not yet for the ROM alone: an export; and a run on Windows
   and Linux.
 - **Accuracy checks.** Check pictures, state and sound compare the matched C with mGBA (docs/PORTING.md, "GBA: checking
-  your C"). Next: trace more than the first difference; set aside values the game copied from stack memory it never
-  filled (a real game does, and the state check then names a function whose C is right); and try Windows and Linux.
+  your C"). Check state names apart the variables a game sets from stack memory it never filled. Next: trace more than
+  the first difference; the same proof for pictures and sound; and try Windows and Linux.
 - **Native port.** The C compiles for a 64-bit Mac with mGBA's hardware model around it and no emulated processor
   (docs/PORTING.md, "GBA: a native port"; `consoles/gba/native`). Done: the report of what doesn't compile and what's missing,
   and play in a window, on the homemade demo. Not yet: a real game (none has all its C), linking on Windows and Linux, a C

@@ -1515,16 +1515,26 @@ reported; so is anything your C gets wrong only in a place that also depends on 
 whose switch removes the difference: usually its C is wrong or leaves other values in registers the next function reads,
 but it can be a function it shares that effect with. C that matches the ROM byte for byte can be named too: the matched
 build compiles it for your computer, which doesn't leave the same values in the GBA's registers or in unused stack
-memory, and a game that reads one of those afterwards goes another way. That is a real difference in how the matched build
+memory, and a game that reads one of those afterwards goes another way (Check state proves the stack case, below). That is a real difference in how the matched build
 plays, not a wrong match. The N64's dev boot and lockstep don't apply.
 
+**Locals the game never filled (Check state).** A game can copy a local array it only partly filled into its own
+variables. The rest holds whatever earlier calls left on the stack, often a return address, and C built for your computer
+leaves other bytes there, so matched C differs from the ROM at every timing and the check named a function whose C is a
+byte match. When fields differ, the ROM alone is now run twice more with the locals each of its functions makes room for
+(`sub sp`, not a `push`) filled with `0x55` and then `0xAA` (`gba-headless --fill`). The fill costs no cycles and a
+program may not depend on what new locals hold, so a variable that differs between those runs and the plain one is one the
+game sets from memory it never filled. It isn't judged, and the result lists it under "depends on memory the game never
+filled" with both values. The whole field is set aside, so C that is wrong only inside such a field isn't seen; other
+fields are judged as before. Pictures and sound don't do this yet, and neither does a value left in a register.
+
 On the homemade game all three pass with its own C, and each of three wrong constants is found by the checks that can
-see it, with its function named (`tests/test_gba_accuracy.py`). On a real game (4 MiB, about a third of a thousand
-functions built) pictures and sound matched over 6,000 frames, and the state check found one structure that differs for a
-few seconds, the same at every timing, and named a function whose C is a byte match. The cause is the case above: the game
-copies a stack buffer it never filled into EWRAM, with a return address in it that an earlier call left there, and C compiled
-for your computer leaves other bytes on that stack. A table address changed on purpose in another function of that game was found at the first frame compared,
-with that function named.
+see it, with its function named (`tests/test_gba_accuracy.py`); built with `--unfilled`, it copies three words it never
+filled, which the state check lists while a wrong constant in the fourth is still found. On a real game (4 MiB, about a
+third of a thousand functions built) pictures and sound matched over 6,000 frames. Its state check named a function for
+121 differences in two of 20 frames, in a structure the game copies from a stack buffer it never filled; now it finds no
+difference and lists 62 fields of that structure. A table address changed on purpose in another function of that game was
+found at the first frame compared, with that function named.
 
 ## GBA: a native port
 
