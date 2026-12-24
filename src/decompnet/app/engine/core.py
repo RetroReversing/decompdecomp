@@ -399,12 +399,30 @@ class Core(Network):
             "SELECT name, address, size, kind FROM symbols WHERE project_id=? ORDER BY address, rowid", project_id)
         table = SymbolTable([Symbol(r["name"], r["address"], r["size"], r["kind"]) for r in rows],
                             lambda: _segment_scopes(self, project_id))
+        if add_support := getattr(self, '_add_support_names', None):  # (a stand-in engine holds symbols only)
+            add_support(project_id, table)
         with cache_lock:
             if isinstance(self._syms, OrderedDict):
                 _lru_put(self._syms, project_id, table, MAX_SYMS)
             else:
                 self._syms[project_id] = table
         return table
+
+    def _add_support_names(self, project_id: int, table: SymbolTable) -> None:
+        """Add the compiler's own names (`__divsi3`) for the game's copies of its support routines, proven from their
+        bytes (Console.support_identity). Aliases only: the address keeps its own name, and a symbol already called
+        that wins. Here, so the judge, the Deep Permuter's plans and the rebuildable export all link the same names."""
+        store = self.project_store(project_id)
+        proj = store.one("SELECT * FROM projects WHERE id=?", project_id)
+        if proj is None:
+            return
+        console = self.console(proj)
+        if not (sizes := console.support_sizes):
+            return
+        for fn in store.all(f"SELECT vram, size, target FROM functions WHERE project_id=? AND size IN "
+                            f"({','.join('?' for _ in sizes)}) ORDER BY vram", project_id, *sizes):
+            if name := console.support_identity(bytes(fn["target"] or b"")):
+                table.alias(Symbol(name, fn["vram"], fn["size"], "func"))
 
     def _rom(self, proj) -> tuple[bytes, list[split.Segment]]:
         """(ROM bytes, segments), kept while the project's settings name the same image and segments. A reimport drops
