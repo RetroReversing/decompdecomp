@@ -120,7 +120,7 @@ def test_what_only_the_n64_emulator_does_is_refused(stand_in, asked):
 
 
 def test_only_what_works_on_the_console_is_offered():
-    assert GBA.emulator_checks == frozenset()
+    assert GBA.emulator_checks == {"shiftability"}
     n64 = consoles.get("n64")
     assert n64.emulator_checks == {"behaviour", "call_hints", "pictures", "state", "sound", "shiftability"}
     for name in ("watch_in_emulator", "get_function_trace"):
