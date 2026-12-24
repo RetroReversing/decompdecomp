@@ -3270,7 +3270,8 @@ functions as C. What's left:
   and Linux.
 - **Accuracy checks.** Check pictures, state and sound compare the matched C with mGBA (docs/PORTING.md, "GBA: checking
   your C"). Next: trace more than the first difference; find why a real game's state differs for a few seconds after
-  boot when one small function runs from C (register values its C doesn't pass on is the likely cause, unproven); and try
+  boot when one small function's byte-matched C runs natively (registers or unused stack it doesn't leave behind are the
+  likely cause, unproven); and try
   Windows and Linux.
 - **Size changes.** Check shiftability runs on the export (docs/PORTING.md, "Survives size changes"), and a real game is
   expected to fail it: luvdis writes every literal pool, data table and the start-up code's jump as plain numbers. Next:

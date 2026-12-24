@@ -1432,12 +1432,17 @@ bisection among the ones the run reached, until it goes away. The result says wh
 What this can't tell you: a difference between the player's machine and mGBA that the C happens to hit is set aside, not
 reported; so is anything your C gets wrong only in a place that also depends on timing. And the function named is the one
 whose switch removes the difference: usually its C is wrong or leaves other values in registers the next function reads,
-but it can be a function it shares that effect with. The N64's dev boot and lockstep don't apply.
+but it can be a function it shares that effect with. C that matches the ROM byte for byte can be named too: the matched
+build compiles it for your computer, which doesn't leave the same values in the GBA's registers or in unused stack
+memory, and a game that reads one of those afterwards goes another way. That is a real difference in how the matched build
+plays, not a wrong match. The N64's dev boot and lockstep don't apply.
 
 On the homemade game all three pass with its own C, and each of three wrong constants is found by the checks that can
 see it, with its function named (`tests/test_gba_accuracy.py`). On a real game (4 MiB, about a third of a thousand
-functions built, a run of 1,800 frames) pictures and sound matched, and the state check found one structure that differs
-for a few seconds, the same at every timing, and named a function.
+functions built) pictures and sound matched over 6,000 frames, and the state check found one structure that differs for a
+few seconds, the same at every timing, and named a function whose C is a byte match (the case above; its exact cause is not
+established). A table address changed on purpose in another function of that game was found at the first frame compared,
+with that function named.
 
 ## Which functions run in each scene (Function trace)
 
