@@ -136,6 +136,8 @@ def game(tmp_path, monkeypatch):
             return out
 
     class Recompiler:
+        NAME, ABOUT, ETA, RUNTIME = "stand-in", "stand-in", "", None
+
         @staticmethod
         def load(root):
             return None

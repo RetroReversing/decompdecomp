@@ -156,11 +156,12 @@ function renderPortReadiness(report) {
   }
   const recomp = report.recomp;
   if (recomp) {
-    facts.append(portRow("Recompiled (N64Recomp)", `${recomp.functions.toLocaleString()} of the split's functions and `
+    facts.append(portRow(`Recompiled (${recomp.tool || recompilerOf(report).name})`, `${recomp.functions.toLocaleString()} of the split's functions and `
       + `${recomp.found} it doesn't list, as C in ${recomp.files} files: ${recomp.stubs} set aside as stubs, `
       + `${recomp.runtime} for the runtime to provide, `
       + (recomp.errors ? `${recomp.errors} compile error${recomp.errors === 1 ? "" : "s"}` : "the C compiles")
       + ` (${new Date(recomp.at * 1000).toLocaleString()})`));
+    if (recomp.check) facts.append(portRow("  played both ways", recompileCheckText(recomp.check)));
     for (const error of recomp.error_examples || []) facts.append(portRow("  compile error", error));
     if (recomp.stub_examples.length) facts.append(portRow("  set aside", recomp.stub_examples.join(", ")
       + (recomp.stubs > recomp.stub_examples.length ? ", ..." : "")));
@@ -204,24 +205,35 @@ const withWork = (log) => [log._workStatus, log._workBar, log._errorBox, log._fr
 
 const pct = (part, whole) => (whole > 0 ? Math.max(0, Math.min(100, Math.round(100 * part / whole))) : null);
 
+// The console's static recompiler, as the server names it (app/recompile.py, about). A report saved by an older
+// version has none: the fresh one that follows does.
+const recompilerOf = (report) => report?.recompiler || {name: "the recompiler", about: "", eta: "", plays: false};
+
+function recompileCheckText(check) {
+  const steps = check.fallback_steps;
+  const picture = check.match == null ? `The comparison with the interpreted game didn't finish: ${check.error}`
+    : check.match ? `The picture after ${check.frames.toLocaleString()} frames is the same as the interpreted game's`
+      : `The picture after ${check.frames.toLocaleString()} frames differs from the interpreted game's`;
+  return picture + (steps == null ? "" : steps ? `; ${steps.toLocaleString()} instructions still ran interpreted` : "; nothing ran interpreted");
+}
+
 function recompileStep(report) {
-  const result = report.recomp;
+  const result = report.recomp, tool = recompilerOf(report);
   const success = result?.succeeded != null;
   const share = success && result.total > 0 ? Math.floor(100 * result.succeeded / result.total) : null;
   return {
-    title: "Recompile It", stage: "play", eta: "~10s", pct: share, diagnostic: true,
+    title: "Recompile It", stage: "play", eta: tool.eta, pct: share, diagnostic: true,
     emptyMeter: report.recomp_available && !success,
     count: success ? `${result.succeeded.toLocaleString()} of ${result.total.toLocaleString()} functions recompiled successfully`
-      : result ? "Run N64Recomp again to measure how many functions recompile successfully." : "",
+      : result ? `Run ${tool.name} again to measure how many functions recompile successfully.` : "",
     status: recompileRun?.slug === S.slug ? (recompileRun.adding ? "Adding functions…" : "Recompiling…")
       : null,
     unavailable: !report.recomp_available,
     detail: report.recomp_available
-      ? "Run N64Recomp early to check how the ROM was split. It translates ROM instructions to C and looks for "
-        + "functions the split missed. Review any functions it sets aside and any generated C that fails to compile."
+      ? tool.about
       : report.mode === "project" ? "This project starts from source files. Recompilation needs an imported ROM."
         : "This console needs a supported static recompiler to check its ROM split.",
-    summary: result ? `${result.found} functions found outside the split · ${result.stubs} set aside · ${result.errors} compile error${result.errors === 1 ? "" : "s"}. See the full report for examples.` : "",
+    summary: result?.check ? `${result.stubs.toLocaleString()} set aside · ${recompileCheckText(result.check)}.` : result ? `${result.found} functions found outside the split · ${result.stubs} set aside · ${result.errors} compile error${result.errors === 1 ? "" : "s"}. See the full report for examples.` : "",
     buttons: report.recomp_available ? ["portRecompile", "portRecompileStop"] : [],
     logs: report.recomp_available ? ["portRecompileLog", "portDiscoveries"] : [],
   };
@@ -252,15 +264,18 @@ function portSteps(report) {
     : code.game_asm ? `${code.game_asm} still in assembly` : code.open ? `${code.open} not matched yet` : "";
   const hasRemainingNames = !!((report.names?.open?.length || 0) + (report.names?.game_asm?.length || 0));
   const romStale = !!report.rom_data?.stale;
+  // A console whose recompiler plays the game (GBA) has no WebAssembly build, which these steps read or run.
+  const wasm = !recompilerOf(report).plays;
 
   const steps = [
     // Stage 1: Play & Test Now
     recompileStep(report),
-    { title: "Play it", stage: "play", eta: "~1–3 min first build", pct: null, play: true,
-      detail: "Play your last save using the selected build mode and runtime. Building also unlocks Calls agree and runtime checks.",
-      buttons: ["portPlay", "portBeside", "portStop"],
+    { title: "Play it", stage: "play", eta: wasm ? "~1–3 min first build" : "", pct: null, play: true,
+      detail: wasm ? "Play your last save using the selected build mode and runtime. Building also unlocks Calls agree and runtime checks."
+        : `Play the game in ${recompilerOf(report).name}'s window, recompiled from your ROM. Your matched C isn't in it. The first time translates the game.`,
+      buttons: wasm ? ["portPlay", "portBeside", "portStop"] : ["portPlay", "portStop"],
       logs: ["portPlayLog"] },
-    { title: "Calls agree with what they call", stage: "play", eta: "~30s", pct: calls ? pct(code.total - calls.functions, code.total) : null,
+    ...(!wasm ? [] : [{ title: "Calls agree with what they call", stage: "play", eta: "~30s", pct: calls ? pct(code.total - calls.functions, code.total) : null,
       detail: calls ? ((calls.calls ? `${calls.calls.toLocaleString()} calls in ${calls.functions.toLocaleString()} `
         + "functions match but disagree with the function they call: a port can behave differently there"
         : "every call agrees with the function it calls")
@@ -269,10 +284,10 @@ function portSteps(report) {
       drawer: calls?.callees?.length ? {label: `${calls.calls.toLocaleString()} calls`,
         title: "Show the functions their callers disagree with, and why Make calls agree kept their C", open: () => openPortCallees(calls.callees)} : null,
       help: {title: "What it means for calls to disagree", html: CALLS_HELP},
-      buttons: calls && calls.calls ? ["portFixCalls"] : [], logs: ["portFixCallsLog"] },
+      buttons: calls && calls.calls ? ["portFixCalls"] : [], logs: ["portFixCallsLog"] }]),
 
     // Stage 2: Verify Accuracy
-    ...(report.mode === "project" ? [] : [{ title: "Draws without faults", stage: "verify", eta: "~20–60s",
+    ...(report.mode === "project" || !wasm ? [] : [{ title: "Draws without faults", stage: "verify", eta: "~20–60s",
       pct: scan ? (scan.frames ? pct(scan.frames - scan.flagged, scan.frames) : 0) : null,
       detail: !scan ? "not scanned yet: Scan for rendering faults runs the game with a scripted controller and looks through its frames"
         : !scan.frames ? `0 frames drawn in ${scan.settings.seconds} seconds: the port may have stalled at boot or needs a longer run`
@@ -316,7 +331,7 @@ function portSteps(report) {
         title: "Show every moment the sound differs, and listen to the console and the port side by side", open: () => openPortSound(sound)} : null,
       buttons: report.pictures_available ? ["portSound", "portSoundStop", "portSoundSettings"] : [],
       logs: ["portSoundLog"] },
-    ...(report.mode === "project" ? [] : [{ title: "Reads agree with the console's byte order", stage: "verify", eta: "~1–3 min",
+    ...(report.mode === "project" || !wasm ? [] : [{ title: "Reads agree with the console's byte order", stage: "verify", eta: "~1–3 min",
       pct: order ? (order.lines ? null : 100) : null,
       detail: !order ? "not checked yet: Check byte order plays an instrumented build and lists the reads that see bytes written at another size"
         : order.lines ? `${order.reads.toLocaleString()} reads on ${order.lines.toLocaleString()} lines saw different bytes than the console's`
@@ -547,7 +562,8 @@ function recommendedPortAction(report) {
     if (!report.assets?.extracted?.current) return { title: "Extract with Torch", why: "Build the asset archive needed by a direct native port.", button: "portExtract" };
     return null;
   }
-  if (report.recomp_available && !report.recomp) return { title: "Run N64Recomp", why: "Check the ROM split early and generate fallback C for unmatched functions (~10s).", button: "portRecompile" };
+  if (report.recomp_available && !report.recomp) return { title: `Run ${recompilerOf(report).name}`, why: "Check the ROM split early by translating the ROM's own instructions to C.", button: "portRecompile" };
+  if (recompilerOf(report).plays) return { title: "Play the game", why: "Play it recompiled from your ROM, whatever is matched so far.", button: "portPlay" };
   if (!report.calls && portBuildAvailable()) return { title: "Build & Play", why: "Build the compatibility port to play it now and unlock call & runtime checks.", button: "portPlay" };
   if (report.calls?.calls) return { title: "Make calls agree", why: `${report.calls.calls.toLocaleString()} calls disagree with their callee's C signature.`, button: "portFixCalls" };
   if (!report.render_scan) return { title: "Scan for rendering faults", why: "Run a quick automated smoke test of the port's rendering.", button: "portScan" };
@@ -585,6 +601,7 @@ function renderPortSteps(report, steps = portSteps(report)) {
   const list = $("portSteps");
   if (!list) return;
   const parked = $("portParked");
+  if (report.recomp_available) $("portRecompile").textContent = `Run ${recompilerOf(report).name}`;
   for (const id of ["portDrafts", "portCompile", "portRenameCalls", "portFixCalls", "portAssets", "portExtract", "portOpenRomExplorer", "portPlay", "portBeside", "portStop",
     "portBehaviour", "portBehaviourStop", "portBehaviourSettings", "portScan", "portScanStop", "portScanSettings", "portPictures", "portPicturesStop", "portPicturesSettings", "portByteOrder", "portByteOrderStop", "portByteOrderSettings", "portState", "portStateStop", "portStateSettings", "portSound", "portSoundStop", "portSoundSettings", "portShiftability", "portShiftabilityStop", "portShiftabilitySettings", "portRecompile", "portRecompileStop"]) {
     if (parked && $(id)) parked.append($(id));  // back where they wait, then into their step
@@ -864,7 +881,7 @@ async function runRecompile(existing = null, selection = null) {
   log.hidden = false; log.textContent = ""; log._showJobProgress = true;
   showJobError(log, "");
   const adding = !!selection || existing?.kind === "recompile-review";
-  const finish = beginWork(log, adding ? "Adding functions to the split" : "Checking the ROM split with N64Recomp",
+  const finish = beginWork(log, adding ? "Adding functions to the split" : "Recompiling the game's ROM",
     [$("portRecompile")], adding ? "Reviewed functions added." : "ROM split checked.");
   const run = recompileRun = {slug, id: existing?.id, finish, adding};
   updateRecompileSelection();

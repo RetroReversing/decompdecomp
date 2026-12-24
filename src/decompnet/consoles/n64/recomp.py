@@ -33,7 +33,12 @@ from pathlib import Path
 from ... import limits
 from ...forks.csource import _blank
 
+NAME = "N64Recomp"
 TOOL = "n64recomp"
+ETA = "~10s"
+ABOUT = ("Run N64Recomp early to check how the ROM was split. It translates ROM instructions to C and looks for "
+         "functions the split missed. Review any functions it sets aside and any generated C that fails to compile.")
+RUNTIME = None  # its C plays inside the port (port/wasm/recomp.py), not in a runtime of its own
 JR_RA = 0x03E00008
 MAX_PROBE_RUNS = 64  # one crash's controlled body subsets
 

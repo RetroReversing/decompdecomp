@@ -492,6 +492,15 @@ def register(app: App) -> None:
             stopped, recording = play.stop_with_recording(slug)
             return {"stopped": stopped, **({"recording": recording} if recording is not None else {})}
         runtime = data.get("runtime", "wasm")
+        recompiler = net.console(net.project_row(slug, sync=False)).recompiler
+        if recompiler is not None and recompiler.RUNTIME and runtime == recompiler.RUNTIME:
+            from .. import recompile
+            if view := play.running_result(slug):
+                return {**view, "message": "The game is already running in its own window."}
+            with jobs._lock:
+                if building := jobs.active(("play",), project=slug):
+                    return {"job": building["id"]}
+                return {"job": jobs.start("play", lambda log: recompile.play(net, slug, log), project=slug)}
         if data.get("build_mode", "compatibility") != "compatibility":
             require_port_build(data)
         adapter = play.native_adapter(net, slug, runtime) if runtime != "wasm" else None
@@ -694,7 +703,8 @@ def register(app: App) -> None:
         with jobs._lock:
             running = jobs.active(("recompile", "recompile-review"), project=slug)
             if request.method == "GET":
-                return {"recomp_available": available, "mode": "rom" if rom else "project", "job": running}
+                return {"recomp_available": available, "mode": "rom" if rom else "project", "job": running,
+                        "recompiler": recompile.about(net.console(project)) if available else None}
             if not available:
                 raise NetworkError("Recompilation needs an imported ROM and a static recompiler for its console.")
             if running:
@@ -993,6 +1003,7 @@ def register(app: App) -> None:
             view_cache.save(net, proj, "port-readiness", report)
         running_view = play.running_result(slug)
         report["play"] = {"job": jobs.active(("play",), project=slug), "url": running_view["url"] if running_view else None,
+                          "running": bool(running_view),
                           "recording": running_view.get("recording") if running_view else None,
                           "replaying": running_view.get("replaying") if running_view else None,
                           "export_job": jobs.active(("play-export",), project=slug),

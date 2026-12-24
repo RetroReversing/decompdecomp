@@ -1357,6 +1357,29 @@ subdir = "sljit-f6326087b3404efb07c6d3deed97b3c3b8098c0c"
 into = "source/lib/sljit"
 platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
+[gba-recomp]
+name = "gba-recomp, the Game Boy Advance static recompiler"
+kind = "tool"
+license = "MIT OR Apache-2.0"
+source = "JRickey/gba-recomp v0.4 (its release's command line, with TinyCC, LGPL-2.1, as a separate library)"
+description = "Turns a Game Boy Advance game's own instructions into C, from the project's split and your own ROM, compiles it with this computer's C compiler and plays it in a window: for playing before the decomp is done, and to check the split (consoles/gba/recomp.py)."
+binary_name = "recomp"
+[[gba-recomp.parts]]
+url = "https://github.com/JRickey/gba-recomp/releases/download/v0.4/gba-recomp-cli-0.4-x86_64-unknown-linux-gnu.tar.gz"
+sha256 = "5044226e19e189f45235e0bbae612cd320dfd410752f13e5117977324e6b13c0"
+subdir = "gba-recomp-cli-0.4-x86_64-unknown-linux-gnu"
+platforms = ["linux-x86_64"]
+[[gba-recomp.parts]]
+url = "https://github.com/JRickey/gba-recomp/releases/download/v0.4/gba-recomp-cli-0.4-universal-apple-darwin.tar.gz"
+sha256 = "fdc8fbada8452c7c07bc87d3106dfe024a7648b18ff0be133033801089a95988"
+subdir = "gba-recomp-cli-0.4-universal-apple-darwin"
+platforms = ["macos-x86_64", "macos-arm64"]
+[[gba-recomp.parts]]
+url = "https://github.com/JRickey/gba-recomp/releases/download/v0.4/gba-recomp-cli-0.4-x86_64-pc-windows-msvc.zip"
+sha256 = "4fed667dbccccd8f573f2037a79dcfd832acfcb47c2979d376f57dbab01ced96"
+subdir = "gba-recomp-cli-0.4-x86_64-pc-windows-msvc"
+platforms = ["windows-x86_64"]
+
 [binutils-mips]
 name = "GNU binutils for MIPS (decompals)"
 kind = "tool"
