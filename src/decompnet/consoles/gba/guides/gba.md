@@ -44,6 +44,10 @@ Matching agbcc
 - A few early games were built with the Cygnus GCC 2.9 that agbcc is rebuilt from (`gcc-arm-000512`): try it on a
   near miss that neither `agbcc` nor `old_agbcc` closes. `alchemy-gcc` is Camelot's GCC 2.96 as the Alchemy
   decompilation builds it; `-mtune=gba` suits only one of its two games, and `search_flags` tries it off.
+- Some decompilations patch their compiler, and another game may need the same: `agbcc-2003` (`-f2003-patch`),
+  `agbcc_arm_patched` (ARM code only: `-mleaf-no-lr-save`, `-minterwork-return-lr`, `-mno-cond-return`,
+  `-mstrict-cross-jump`), and for C++ `agbcp-patched` (`-fprologue-bugfix`), `old_agbcp`, `agbcp_arm_patched` and
+  `egcs-gba-cpp`. Try one only on a near miss, after the usual compiler and its flags.
 - One Japanese release was built with a changed agbcc (`agbcc-fe8j`): `-mjp-promote` keeps signed `s8`/`s16`
   values sign-extended in registers (`ldrsb`/`ldrsh` loads) where agbcc extends them later. Try it only when that is the difference.
 - Declaration order and first use decide register allocation. Reorder before rewriting.

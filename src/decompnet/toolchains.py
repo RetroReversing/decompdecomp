@@ -183,6 +183,22 @@ def _registry_data() -> dict:
         "cc": ["{tc}/bin/gcc2952_arm"], "flags": ["-O2", "-mthumb-interwork", "-fomit-frame-pointer", "-fcall-used-r4"],
         "description": "GCC 2.95.2, installed with Alchemy's GCC: functions built as ARM code.",
         "cmd": [a.replace('"{tc}/bin/agbcc" ', '"{tc}/bin/gcc2952_arm" -quiet ') for a in agbcc["cmd"]]}
+    # agbcp as a decompilation patches it: the same headers and prelude, its own build of the compilers
+    agbcp = specs["agbcp"]
+    built = next(p for p in agbcp["parts"] if p.get("build") == "agbcp")
+    patched = specs["agbcp-patched"] = {
+        **agbcp, "name": "agbcp (patched)", "native_only": True, "linux_vm": False, "own_copy": False,
+        "description": "agbcp with agbcc's -fprologue-bugfix, installed with old_agbcp (the older code generator) and "
+                       "an ARM C++ compiler with four default-off options.",
+        "parts": [{**built, "build": "agbcp-patched"},
+                  *[{**p, "platforms": ["macos-arm64"]} for p in agbcp["parts"] if p.get("into")]]}
+    for tid, program, name, description, flags in (
+            ("old_agbcp", "old_agbcp", "old_agbcp", "old_agbcc's code generator for C++.", patched["flags"]),
+            ("agbcp_arm_patched", "agbcp_arm_patched", "agbcp ARM (patched)", "ARM functions written in C++.",
+             ["-quiet", "-fno-exceptions", "-fno-rtti", "-fvtable-thunks", "-mthumb-interwork", "-O2"])):
+        specs[tid] = {**patched, "name": name, "description": description, "flags": flags, "runtime_from": "agbcp-patched",
+                      "cc": [f"{{tc}}/bin/{program}"],
+                      "cmd": [a.replace('"{tc}/bin/agbcp"', f'"{{tc}}/bin/{program}"') for a in agbcp["cmd"]]}
     return {**specs, **{k.id: k.toolchain() for k in kits.KITS}}
 
 
@@ -869,6 +885,13 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 _build_alchemy_gcc(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "agbcp":
                 _build_agbcp(archive, dest, part.get("subdir"), log)
+            elif part.get("build") == "agbcc-arm-patched":
+                _build_agbcc_arm_patched(archive, dest, part.get("subdir"), log)
+            elif part.get("build") == "agbcp-patched":
+                _build_agbcp_patched(archive, dest, part.get("subdir"), log)
+            elif part.get("build") == "egcs-gba-cpp":
+                _build_egcs_gba_cpp(archive, dest, part, log)
+                pinned.append({"url": part["egcs_url"], "sha256": part["egcs_sha256"]})
             elif part.get("build") == "wabt":
                 _build_wabt(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "sdl3":
@@ -1989,6 +2012,114 @@ def _build_agbcp(archive: Path, dest: Path, subdir: str | None, log) -> None:
         (dest / "bin" / "agbcp").chmod(0o755)
         _check_agbcc_arm_pools(dest / "bin" / "agbcp", Path(tmp))
         shutil.copytree(source / "libc" / "include", dest / "include")  # (as the release lays them out)
+        shutil.copytree(source / "ginclude", dest / "include", dirs_exist_ok=True)
+
+
+def _gba_patch(name: str) -> str:
+    """One of the compiler patches decompilations of GBA games carry, kept in patches/gba/."""
+    return str(resources.files("decompnet").joinpath("patches", "gba", name))
+
+
+def _build_agbcc_arm_patched(archive: Path, dest: Path, subdir: str | None, log) -> None:
+    """agbcc's ARM compiler with four default-off options (patches/gba/agbcc_arm_prologue_return.patch)."""
+    what = "agbcc_arm (patched)"
+    _need_build_tools(what)
+    with tempfile.TemporaryDirectory(prefix="decomp-agbcc-arm-patched-") as tmp:
+        source = Path(tmp) / "source"
+        source.mkdir()
+        _extract(archive, source, subdir)
+        _old_gnu_build(source, [["/usr/bin/patch", "-f", "-p1", "-i", _gba_patch("agbcc_arm_prologue_return.patch")]],
+                       "-w", what, log)
+        _edit_exactly(source / "gcc_arm", {}, _AGBCC_ARM_EDITS, what)
+        _old_gnu_build(source / "gcc_arm", [
+            ["./configure", "--target=arm-elf", "--host=i386-linux-gnu"],
+            ["/usr/bin/make", "cc1", "CC=/usr/bin/clang", f"CFLAGS={_AGBCC_ARM_QUIET}"],
+        ], _AGBCC_ARM_QUIET, what, log)
+        (dest / "bin").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / "gcc_arm" / "cc1", dest / "bin" / "agbcc_arm_patched")
+        (dest / "bin" / "agbcc_arm_patched").chmod(0o755)
+        shutil.copytree(source / "libc" / "include", dest / "include")
+        shutil.copytree(source / "ginclude", dest / "include", dirs_exist_ok=True)
+        _check_agbcc_arm_pools(dest / "bin" / "agbcc_arm_patched", Path(tmp))
+
+
+def _build_agbcp_patched(archive: Path, dest: Path, subdir: str | None, log) -> None:
+    """The `cp` branch's C++ compilers as a decompilation patches them: agbcp with agbcc's switches, old_agbcp (the
+    same built with -DOLD_COMPILER) and agbcp_arm_patched (g++_arm/, with the ARM compiler's four options)."""
+    what = "agbcp (patched)"
+    with tempfile.TemporaryDirectory(prefix="decomp-agbcp-patched-") as tmp:
+        root = Path(tmp)
+        source = root / "source"
+        source.mkdir()
+        _extract(archive, source, subdir)
+        cc = _x86_clang(root, what)
+        _old_gnu_build(source, [["/usr/bin/patch", "-f", "-p1", "-i", _gba_patch("agbcp_agbcc_options.patch")]],
+                       "-w", what, log)
+        arm = root / "arm.patch"
+        text = Path(_gba_patch("agbcc_arm_prologue_return.patch")).read_text(encoding="latin-1")
+        arm.write_text(re.sub(r"^([-+]{3} [ab]/)gcc_arm/", r"\1g++_arm/", text, flags=re.M), encoding="latin-1")
+        _old_gnu_build(source, [["/usr/bin/patch", "-f", "-p1", "-i", str(arm)]], "-w", what, log)
+        (dest / "bin").mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source, root / "old", symlinks=True)  # g++/ builds beside its siblings
+        for tree, target, extra, name in ((source / "g++", "thumb-elf", "", "agbcp"),
+                                          (root / "old" / "g++", "thumb-elf", " -DOLD_COMPILER", "old_agbcp"),
+                                          (source / "g++_arm", "arm-elf", "", "agbcp_arm_patched")):
+            _build_cc1plus(tree, target, cc + extra, what, log)
+            shutil.copy2(tree / "cc1plus", dest / "bin" / name)
+            (dest / "bin" / name).chmod(0o755)
+        _check_agbcc_arm_pools(dest / "bin" / "agbcp_arm_patched", root)
+        shutil.copytree(source / "libc" / "include", dest / "include")
+        shutil.copytree(source / "ginclude", dest / "include", dirs_exist_ok=True)
+
+
+def _build_cc1plus(tree: Path, target: str, cc: str, what: str, log) -> None:
+    for stale in ("config.cache", "config.status"):  # the branch ships its author's
+        (tree / stale).unlink(missing_ok=True)
+    _configure_make(tree, ["./configure", f"--target={target}", "--disable-werror", "--with-cpu=arm7tdmi",
+                           "--with-no-thumb-interwork", "--disable-multilib", "--enable-languages=c++", *_X86_HOST],
+                    ["cc1plus"], cc, what, log)
+
+
+def _build_egcs_gba_cpp(archive: Path, dest: Path, part: dict, log) -> None:
+    """A second C++ compiler some GBA decompilations use: EGCS 1.1.2's C++ front end (g++/cp) on agbcc's ARM tree,
+    building Thumb. The edits below are what joining the two needs, and the alignment fill agbcc writes."""
+    what = "EGCS C++ on agbcc"
+    with tempfile.TemporaryDirectory(prefix="decomp-egcs-gba-") as tmp:
+        root = Path(tmp)
+        source, egcs, build = root / "source", root / "egcs", root / "build"
+        source.mkdir()
+        egcs.mkdir()
+        _extract(archive, source, part.get("subdir"))
+        download = root / "egcs.tar.bz2"
+        _download(part["egcs_url"], download, log)
+        if _sha256(download) != part["egcs_sha256"]:
+            raise ToolchainError(f"checksum mismatch for {part['egcs_url']}")
+        _extract(download, egcs, "egcs-1.1.2", keep={"gcc/cp": "cp", "install-sh": "install-sh",
+                                                     "config.guess": "config.guess"})
+        cc = _x86_clang(root, what)
+        arm = source / "gcc_arm"
+        shutil.copytree(egcs / "cp", arm / "cp")
+        for name in ("install-sh", "config.guess"):
+            shutil.copy2(egcs / name, source / name)
+        options = arm / "options.h"
+        options.write_text('#include "cp/lang-options.h"\n' + options.read_text(encoding="latin-1"), encoding="latin-1")
+        with (arm / "config" / "arm" / "telf.h").open("a", encoding="latin-1") as f:
+            f.write('\n#undef ASM_OUTPUT_ALIGN\n#define ASM_OUTPUT_ALIGN(STREAM, LOG) \\\n'
+                    '  do { if ((LOG) > 0) fprintf (STREAM, "\\t.align\\t%d, 0\\n", (LOG)); } while (0)\n')
+        with (arm / "cp" / "decl2.c").open("a", encoding="latin-1") as f:
+            f.write("\nint flag_const_strings = 1;\n")  # the newer string combiner asks the front end
+        _edit_exactly(arm / "cp", {
+            "decl.c": ('  builtin_function ("__builtin_fp", ptr_ftype_void, BUILT_IN_FP, NULL_PTR);\n',
+                       '  builtin_function ("__builtin_sp", ptr_ftype_void, BUILT_IN_SP, NULL_PTR);\n'),
+        }, {"Makefile.in": (("-I$(srcdir)/../config\n", "-I$(srcdir)/../config -I$(srcdir)/../../include\n"),)}, what)
+        _edit_exactly(arm, {}, _ARM_000512_EDITS, what)
+        _configure_make(build, [str(arm / "configure"), "--target=thumb-elf", "--enable-languages=c,c++",
+                                "--disable-nls", "--without-headers", *_X86_HOST], ["cc1plus"], cc, what, log)
+        (dest / "bin").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(build / "cc1plus", dest / "bin" / "cc1plus")
+        (dest / "bin" / "cc1plus").chmod(0o755)
+        _check_agbcc_arm_pools(dest / "bin" / "cc1plus", root)
+        shutil.copytree(source / "libc" / "include", dest / "include")
         shutil.copytree(source / "ginclude", dest / "include", dirs_exist_ok=True)
 
 
