@@ -11,7 +11,7 @@ right but won't match, `search_flags` tries -O1/-O3/-Os, thumb interwork on or o
 A game built with Camelot's GCC 2.96 (`camelot-gcc`) takes the advice below too, with these differences: it has the
 scheduling switches, r4 is caller-saved, and it multiplies by constants with shifts and adds more often.
 
-A game built with SN Systems' ProDG (`prodg-gba-...`, GCC 2.95.2, listed when the user has set up their copy) takes it
+A game built with SN Systems' ProDG (`prodg-gba-...`, GCC 2.95.2, installed in Compilers & tools) takes it
 too: the code is close to agbcc's, it has no `-fprologue-bugfix`, the bytes before a literal pool are zeros, and the
 compiler whose name ends in `-arm` builds the ARM functions. It builds C++ as well.
 

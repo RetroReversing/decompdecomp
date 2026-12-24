@@ -30,8 +30,8 @@ checksum; its built ROM isn't committed).
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
 
 Compilers: camelot-gcc (the patched GCC 2.96 of Camelot's role-playing games, ARM and Thumb), agbcc, old_agbcc for the parts built with the older build (compiler ranges, found by matches and the
-judge's survey), and agbcc_arm for ARM functions (ranges set when they're split). The user's own ProDG for GBA
-(kits/prodggba.py) adds SN Systems' GCC 2.95.2, a Thumb and an ARM compiler.
+judge's survey), and agbcc_arm for ARM functions (ranges set when they're split). prodg-gba-2.95.2 and
+prodg-gba-2.95.2-arm are SN Systems' GCC 2.95.2 from ProDG; another version runs from the user's copy (kits/prodggba.py).
 
 Not yet (ROADMAP.md): finding ARM functions that save nothing on the stack (a split or added function is read as ARM),
 ARM look-alikes/twins, the permuter's GBA weights, C++ classes and struct layouts, and GBA debug symbols.
@@ -68,6 +68,8 @@ class GameBoyAdvance(Console):
         Compiler("agbcc_arm", "agbcc_arm", "functions built as ARM code; the others only make Thumb"),
         Compiler("camelot-gcc", "GCC 2.96 (Camelot)", "Camelot's GBA role-playing games (their own patched GCC)"),
         Compiler("agbcc-fe8j", "agbcc (FE8J build)", "one Japanese strategy role-playing game's release"),
+        Compiler("prodg-gba-2.95.2", "ProDG GCC 2.95.2", "GBA games built with SN Systems' ProDG, C or C++"),
+        Compiler("prodg-gba-2.95.2-arm", "ProDG GCC 2.95.2 (ARM)", "ARM functions of games built with ProDG"),
         # a game written partly in C++ gives that code a compiler profile of its own. Not in routine comparisons, like
         # the N64's C++ compilers: it builds every source as C++, and most C drafts aren't valid C++
         Compiler("agbcp", "agbcp (C++)", "GBA games written in C++ (agbcc's C++ frontend with STLport)", automatic=False),
