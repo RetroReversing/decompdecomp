@@ -45,9 +45,11 @@ Failed experiments that would otherwise be repeated:
   knows they are constant addresses and folds the test. Fences round `b = *bank` with no `bank` local add a second copy
   of the address (7935).
 - B: `({ ... })` for the shared arm, and a pointer local for the member.
-- A `beq` onto a lone `b` (ten points in many functions of this compiler): jump2 threads every branch to a label whose
-  next instruction is a jump followed at once by its barrier. Reading jump.c, combine.c, cse.c and loop.c gave no C
-  that leaves something between them.
+- A `beq` onto a lone `b` (ten points in many functions of this compiler) is not a register problem: no scope or
+  allocation edit moves it. jump2 threads every branch to a label whose next instruction is a jump followed at once by
+  its barrier. Another session closed these with a never-true call of a function type that does not return at the end
+  of the arm before the `else` (`typedef const volatile DeadFn DeadEnd; if ((u16)base & 0x20000) ((DeadEnd *)base)();`);
+  on one function that, with two scopes round a store, took the ten-point source left here to exact.
 - A long branch (`bne; b`) that needs a longer estimate than the code has: agbcc counts 2 bytes too many for each
   literal pool's alignment and end, for `ldrsb` with a register clobber and for `ldrsh` with a register index, and per
   line for inline assembly. Nothing else in plain C adds length without code.
@@ -55,5 +57,5 @@ Failed experiments that would otherwise be repeated:
 What is controlled evidence and what is one function:
 
 The two exact functions prove the edits together. The rules for conflicts, preferences and priorities are the compiler's
-(global.c) and held in every table read; the depths belong to these functions. The last two points are source reading
-and failed tries, not proof that no C does it.
+(global.c) and held in every table read; the depths belong to these functions. The point about long
+branches is source reading and failed tries, not proof that no C does it.
