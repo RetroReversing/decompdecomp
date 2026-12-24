@@ -98,6 +98,7 @@ function portRow(label, value) {
 function renderPortReadiness(report) {
   const code = report.code;
   $("portKit").textContent = report.kit ? `Kit: ${report.kit.name}. ${report.kit.summary}`
+    : report.native_port ? `${report.console} needs no port kit: its native port has a hardware layer of its own and reads the ROM's data as it plays.`
     : `${report.console} has no port kit yet; the counts below don't depend on one.`;
   const facts = $("portFacts");
   facts.replaceChildren(
@@ -127,7 +128,7 @@ function renderPortReadiness(report) {
   const link = report.link;
   if (link) {
     facts.append(portRow("Linked for a PC", `${link.undefined.toLocaleString()} symbols needed and defined nowhere`
-      + (link.provided ? `, ${link.provided} more the kit provides` : "")
+      + (link.provided ? `, ${link.provided} more ${report.native_port ? "the port supplies" : "the kit provides"}` : "")
       + (link.duplicates.length ? `, ${link.duplicates.length} defined twice` : "")
       + (link.zeroed ? `; ${link.zeroed.toLocaleString()} pieces of zeroed memory defined in port/src` : "")
       + (link.unread ? ` (${link.unread} functions don't compile yet, so what they need isn't known)` : "")));
@@ -139,7 +140,7 @@ function renderPortReadiness(report) {
   const calls = report.calls;
   if (calls && calls.calls) {
     facts.append(portRow("Matched but suspicious", `${calls.calls.toLocaleString()} calls in `
-      + `${calls.functions.toLocaleString()} functions disagree with the function they call (last WebAssembly build)`));
+      + `${calls.functions.toLocaleString()} functions disagree with the function they call (last ${recompilerOf(report).plays ? "build of your matched C" : "WebAssembly build"})`));
     for (const k of calls.kinds) facts.append(portRow(`  ${k.about}`, `${k.calls} calls in ${k.functions} functions: `
       + `${k.why}. ` + k.examples.join(", ") + (k.calls > k.examples.length ? ", ..." : "")));
   }
@@ -149,7 +150,8 @@ function renderPortReadiness(report) {
       + (behaviour.return_addresses ? ` (${behaviour.return_addresses} storing a return address C doesn't have)` : "")
       + ", "
       + `${behaviour.differs} differ, ${behaviour.not_reached.toLocaleString()} not reached, ${behaviour.errors} couldn't `
-      + `run (each matched function's first call in ${behaviour.settings.vis} VIs; `
+      + `run${behaviour.inconclusive ? `, ${behaviour.inconclusive} can't be compared` : ""} `
+      + `(each matched function's first call in ${behaviour.settings.vis} ${behaviour.unit || "VIs"}; `
       + `${new Date(behaviour.at * 1000).toLocaleString()})`));
     if (behaviour.examples.length) facts.append(portRow("  differ", behaviour.examples.join("; ")
       + (behaviour.differs > behaviour.examples.length ? "; ..." : "")));
@@ -187,6 +189,7 @@ function renderPortReadiness(report) {
   lastPortReport = report;
   renderPortBuildChoices(report.build_modes || []);
   renderPortSteps(report);
+  renderCheckSides(report);
   renderPortNextAction(report);
   renderScreenshotSheet(report);
   renderPlaythrough(report);
@@ -249,6 +252,8 @@ function needsRenamedCalls(link) {
   return !!link?.groups?.some((g) => g.kind === "renamed" || g.kind === "static") || !!$("portRenameCalls")?.disabled;
 }
 
+// The same stage where the console has a native port of its own (GBA), which has no kit and reads the ROM's data as it plays.
+const NATIVE_STAGE_NOTE = "What the Direct 64-bit C port mode needs before it can play; the other modes don't need it";
 const PORT_STAGES = [
   { id: "play", title: "1. Play & Test Now", note: "Build and run the game in compatibility mode" },
   { id: "verify", title: "2. Verify Accuracy", note: "Compare runtime rendering, behaviour, state, and sound against the console" },
@@ -280,6 +285,7 @@ function portSteps(report) {
     : code.game_asm ? `${code.game_asm} still in assembly` : code.open ? `${code.open} not matched yet` : "";
   const hasRemainingNames = !!((report.names?.open?.length || 0) + (report.names?.game_asm?.length || 0));
   if (report.shiftability_available) shiftSections(report);
+  const accuracy = report.accuracy;  // what Check pictures, state and sound compare, where it isn't the port and the console
   const romStale = !!report.rom_data?.stale;
   // A console whose recompiler plays the game (GBA) has no WebAssembly build, which these steps read or run.
   const wasm = !recompilerOf(report).plays;
@@ -305,7 +311,7 @@ function portSteps(report) {
         : wasm ? "after Play builds the game" : "after Play builds your matched C",
       drawer: calls?.callees?.length ? {label: `${calls.calls.toLocaleString()} calls`,
         title: "Show the functions their callers disagree with, and why Make calls agree kept their C", open: () => openPortCallees(calls.callees, report.calls_fixable !== false)} : null,
-      help: {title: "What it means for calls to disagree", html: CALLS_HELP},
+      help: {title: "What it means for calls to disagree", html: wasm ? CALLS_HELP : CALLS_HELP_MATCHED},
       buttons: calls && calls.calls && report.calls_fixable !== false ? ["portFixCalls"] : [], logs: ["portFixCallsLog"] }]),
 
     // Stage 2: Verify Accuracy
@@ -320,35 +326,40 @@ function portSteps(report) {
       buttons: ["portScan", "portScanStop", "portScanSettings"], logs: ["portScanLog"] }]),
     { title: "Pictures match the console", stage: "verify", eta: "~1–3 min", pct: pictures ? pct(pictures.same, pictures.compared) : null,
       detail: !report.pictures_available ? "not checked on this console yet"
-        : !pictures ? "not checked yet: Check pictures draws the console's frames and the port's from memory and compares them"
+        : !pictures ? accuracy?.pictures || "not checked yet: Check pictures draws the console's frames and the port's from memory and compares them"
         : `${pictures.same.toLocaleString()} of ${pictures.compared.toLocaleString()} pictures match (${pictures.exact} identical, `
-          + `${pictures.shifted} within ${pictures.settings.tolerance} px)` + (pictures.differ ? `, ${pictures.differ} differ` : ""),
+          + `${pictures.shifted} within ${pictures.settings.tolerance} px)` + (pictures.differ ? `, ${pictures.differ} differ` : "")
+          + (pictures.machine ? `; ${pictures.machine} can't be judged (they depend on the machine or its timing)` : "")
+          + (pictures.sentence ? `. ${pictures.sentence}` : ""),
       drawer: pictures?.differing?.length ? {label: `${pictures.differ} differ`,
         title: "Show the pictures that differ: the console's, the port's and their difference", open: () => openPortPictures(pictures)} : null,
       buttons: report.pictures_available ? ["portPictures", "portPicturesStop", "portPicturesSettings"] : [],
       logs: ["portPicturesLog"] },
     { title: "Behaves like the original", stage: "verify", eta: "~1–3 min", pct: compared ? pct(behaviour.same, compared) : null,
-      detail: !report.behaviour_available ? "not checked on this console yet: it needs an emulator that records calls and a static recompiler"
+      detail: !report.behaviour_available ? "not checked on this console yet: it needs an emulator that records calls, and a build of your C that can replay them"
         : !behaviour ? "not checked yet: Check behaviour runs each matched function's first call both ways"
         : `${behaviour.same.toLocaleString()} of ${compared.toLocaleString()} functions the game reached behave the same`
           + (behaviour.differs ? `, ${behaviour.differs} differ` : "")
-          + `; ${behaviour.not_reached.toLocaleString()} not reached in ${behaviour.settings.vis} VIs`,
+          + (behaviour.inconclusive ? `, ${behaviour.inconclusive} can't be compared` : "")
+          + `; ${behaviour.not_reached.toLocaleString()} not reached in ${behaviour.settings.vis} ${behaviour.unit || "VIs"}`,
       buttons: report.behaviour_available ? ["portBehaviour", "portBehaviourStop", "portBehaviourSettings"] : [],
       logs: ["portBehaviourLog"] },
     { title: "Game state matches the console", stage: "verify", eta: "~1–3 min", pct: state ? pct(state.frames - state.differing_frames, state.frames) : null,
       detail: !stateChecked ? "not checked on this console yet"
-        : !state ? "not checked yet: Check state reads the structs you name from the console's memory and the port's at the same frames and names the first that differs"
+        : !state ? accuracy?.state || "not checked yet: Check state reads the structs you name from the console's memory and the port's at the same frames and names the first that differs"
         : state.first ? state.sentence + ` (${state.differences.toLocaleString()} differences in ${state.differing_frames} of ${state.frames} frames)`
-        : `the ${state.frames} frames read hold the same state`,
+        : `the ${state.frames} frames read hold the same state`
+          + (state.machine ? ` (${state.machine.toLocaleString()} fields not judged: they depend on the machine or its timing)` : ""),
       drawer: state?.list?.length ? {label: `${state.differences.toLocaleString()} differ`,
         title: "Show every field that differs, first frame first", open: () => openPortState(state)} : null,
       buttons: stateChecked ? ["portState", "portStateStop", "portStateSettings"] : [],
       logs: ["portStateLog"] },
     { title: "Sound matches the console", stage: "verify", eta: "~1–3 min", pct: sound?.sounding ? pct(sound.same, sound.sounding) : sound ? 100 : null,
       detail: !soundChecked ? "not checked on this console yet"
-        : !sound ? "not checked yet: Check sound logs the sound both sides play through the same controller script and compares them quarter second by quarter second"
+        : !sound ? accuracy?.sound || "not checked yet: Check sound logs the sound both sides play through the same controller script and compares them quarter second by quarter second"
         : sound.first ? sound.sentence + ` (${sound.differences.toLocaleString()} differences in ${sound.sounding.toLocaleString()} quarter seconds that sound)`
-        : `the ${sound.sounding.toLocaleString()} quarter seconds that sound agree (${Math.round(sound.seconds)} seconds compared)`,
+        : `the ${(sound.machine ? sound.same : sound.sounding).toLocaleString()} quarter seconds that sound agree (${Math.round(sound.seconds)} seconds compared)`
+          + (sound.machine ? `; ${sound.machine} can't be judged (they depend on the machine or its timing)` : ""),
       drawer: sound?.list?.length ? {label: `${sound.differences.toLocaleString()} differ`,
         title: "Show every moment the sound differs, and listen to the console and the port side by side", open: () => openPortSound(sound)} : null,
       buttons: soundChecked ? ["portSound", "portSoundStop", "portSoundSettings"] : [],
@@ -393,27 +404,30 @@ function portSteps(report) {
         title: "Show functions still in assembly or not matched yet",
         open: () => openPortRemainingCode(report.names),
       } : null },
-    { title: "Library code accounted for", stage: "direct", pct: pct(library, library + code.library_other),
+    ...(report.native_port ? [] : [{ title: "Library code accounted for", stage: "direct", pct: pct(library, library + code.library_other),
       detail: `${code.replaced} the kit replaces, ${code.native} compiled as it is, ${code.glue || 0} from the port's glue`
         + (code.library_other ? `, ${code.library_other} other` : "") },
     { title: "The game's data as C", stage: "direct", eta: "~30s", pct: report.data.units != null && report.data.symbols ? pct(report.data.units, report.data.symbols) : null,
       detail: `${(report.data.units || 0).toLocaleString()} data units in C, for ${report.data.symbols.toLocaleString()} symbols the code reaches`,
-      buttons: ["portDrafts"], logs: ["portDraftLog"] },
+      buttons: ["portDrafts"], logs: ["portDraftLog"] }]),
     { title: "Compiles for a PC", stage: "direct", eta: "~20s", pct: pc ? pct(pc.ok + pc.warned, pc.total) : 0,
       detail: pc ? `${(pc.ok + pc.warned).toLocaleString()} of ${pc.total.toLocaleString()} functions compile, ${pc.failed} don't`
         : "not tried yet", drawer: pc?.failures?.length ? {label: `${pc.failures.length.toLocaleString()} don't`,
           title: "Show the functions that don't compile, with their first error", open: () => openPortFailures(pc.failures)} : null,
-        buttons: ["portCompile"], logs: ["portCompileLog"] },
+        buttons: report.native_port ? ["portCompile", "portCompileStop"] : ["portCompile"], logs: ["portCompileLog"] },
     { title: "Links for a PC", stage: "direct", pct: link ? (link.undefined || link.duplicates.length ? null : 100) : 0,
-      detail: link ? `${link.undefined.toLocaleString()} symbols needed and defined nowhere`
+      drawer: link?.missing?.length ? {label: `${link.undefined.toLocaleString()} symbols`,
+        title: "Show everything still missing, and what each needs", open: () => openPortMissing(link)} : null,
+      detail: link ? (link.undefined || !report.native_port ? `${link.undefined.toLocaleString()} symbols needed and defined nowhere`
+          : "everything the game reaches is there")
         + (link.duplicates.length ? `, ${link.duplicates.length} defined twice` : "") : "after Compile for PC",
       buttons: needsRenamedCalls(link) ? ["portRenameCalls"] : [], logs: ["portRenameLog"] },
-    { title: "Assets extracted", stage: "direct", eta: "~5s", pct: assets ? (assets.extracted && assets.extracted.current ? pct(assets.extracted.mapped, assets.extracted.total)
+    ...(report.native_port ? [] : [{ title: "Assets extracted", stage: "direct", eta: "~5s", pct: assets ? (assets.extracted && assets.extracted.current ? pct(assets.extracted.mapped, assets.extracted.total)
         : assets.written ? 50 : 0) : 0,
       detail: (assets ? `${assets.resources} resources mapped` + (assets.extracted && assets.extracted.current
         ? `, ${assets.extracted.mapped} of ${assets.extracted.total} extracted` : assets.written ? ", not extracted yet" : ", map not written yet")
         : "map not written yet") + (romStale ? " (ROM Explorer scan is older than the current layout)" : ""),
-      buttons: ["portAssets", "portExtract", ...(romStale ? ["portOpenRomExplorer"] : [])], logs: ["portAssetsLog", "portExtractLog"] },
+      buttons: ["portAssets", "portExtract", ...(romStale ? ["portOpenRomExplorer"] : [])], logs: ["portAssetsLog", "portExtractLog"] }]),
   ];
 
   if (report.mode === "project") {
@@ -480,6 +494,16 @@ with one argument.</li><li><b>Wrong size:</b> one side says <code>u8</code> and 
 bytes, the new C goes behind <code>#ifdef PORT</code> with the old C in the <code>#else</code>. The count in this step is how
 many calls like this still disagree.</p>`;
 
+// The same for a console whose own recompiler plays your matched C (GBA), with no `#ifdef PORT`.
+const CALLS_HELP_MATCHED = `<p>A call <b>disagrees</b> when the C of the function being called says one thing and the function calling it
+assumes another: a result taken from a <code>void</code> function, more or fewer arguments than it declares, or a value of
+another size. The console's compiler builds the same bytes either way, so both still match, but the compiler that builds
+your C to play it reads it as written, and the game can behave differently there.</p>
+<h4>What Make calls agree does</h4>
+<p>It rewrites the called function's definition to match how its callers call it, keeps the rewrite only when it still
+matches the console byte for byte (otherwise the function keeps its C and the reason is shown), then rebuilds to count
+the calls that now agree.</p>`;
+
 // A list of functions in the shared side drawer, one row each with a link to the function, its details and a sortable
 // table (AGENTS.md: a count that needs action opens this). `cols` are {label, get(row), num?}; the first is the link.
 function openPortTable(title, intro, rows, cols) {
@@ -528,6 +552,20 @@ function openPortFailures(failures) {
       {label: "Function", get: (f) => f.name},
       {label: "Kind", get: (f) => f.kinds.join(", ") || "error"},
       {label: "First error", get: (f) => f.message ? `${f.file || "line"}${f.file ? ":" : " "}${f.line}: ${f.message}` : ""}]);
+}
+
+// What a native port of its own (GBA) still needs before it can link: functions and data, most needed first.
+function openPortMissing(link) {
+  const kinds = {asm: "assembly", library: "library code", refused: "doesn't compile", open: "not matched", union: "data, a union",
+    conflict: "data, two declarations", address: "no address"};
+  openPortTable(`${link.missing.length.toLocaleString()} things the native port still needs`,
+    "What the game can reach from its start and has nothing to run or read for this computer. C that only the port needs goes in the "
+    + "project's port/native folder as .c files, or behind #ifdef PORT in the function.", link.missing, [
+      {label: "Name", get: (m) => m.name},
+      {label: "Kind", get: (m) => kinds[m.kind] || m.kind},
+      {label: "Used by", get: (m) => m.users, num: true},
+      {label: "For example", get: (m) => m.example},
+      {label: "Why", get: (m) => m.why}]);
 }
 
 // The lines that read bytes another line wrote at a different size (port/byte_order.py): a PC reads them differently.
@@ -622,6 +660,8 @@ function recommendedPortAction(report) {
   const mode = portBuild.mode || "compatibility";
   if (mode === "direct") {
     if (!report.pc) return { title: "Compile for PC", why: "Check which functions compile cleanly for a 64-bit PC.", button: "portCompile" };
+    if (report.native_port) return report.link?.undefined ? null
+      : { title: "Play the game", why: "Everything it reaches has C: play it as a program of this computer.", button: "portPlay" };
     if (needsRenamedCalls(report.link)) return { title: "Fix calls by old names", why: "Update callers still using pre-polish function names.", button: "portRenameCalls" };
     if (report.data?.symbols && !(report.data?.units > 0)) return { title: "Write data as C from the code", why: "Lift referenced data symbols into typed C units.", button: "portDrafts" };
     if (!report.assets?.extracted?.current) return { title: "Extract with Torch", why: "Build the asset archive needed by a direct native port.", button: "portExtract" };
@@ -633,7 +673,7 @@ function recommendedPortAction(report) {
   if (!report.calls && portBuildAvailable()) return { title: "Build & Play", why: "Build the compatibility port to play it now and unlock call & runtime checks.", button: "portPlay" };
   if (report.calls?.calls) return { title: "Make calls agree", why: `${report.calls.calls.toLocaleString()} calls disagree with their callee's C signature.`, button: "portFixCalls" };
   if (!report.render_scan) return { title: "Scan for rendering faults", why: "Run a quick automated smoke test of the port's rendering.", button: "portScan" };
-  if (report.pictures_available && !report.pictures) return { title: "Check pictures", why: "Compare the port's rendered frames pixel-for-pixel against the console emulator.", button: "portPictures" };
+  if (report.pictures_available && !report.pictures) return { title: "Check pictures", why: report.accuracy ? "Compare your C's screens with the ROM's and mGBA's." : "Compare the port's rendered frames pixel-for-pixel against the console emulator.", button: "portPictures" };
   if (report.shiftability_available && !report.shiftability) return { title: "Check shiftability", why: "Verify the game survives code and data size changes.", button: "portShiftability" };
   return null;
 }
@@ -654,6 +694,30 @@ function renderPortNextAction(report) {
   banner.replaceChildren(text, go);
 }
 
+/* The settings and tooltips of Check pictures, state and sound for the console's two sides (report.accuracy, from its
+   Console.accuracy part); without one they read as index.html wrote them, for the port and the console. */
+function renderCheckSides(report) {
+  const about = report.accuracy;
+  const set = (element, key, value) => {
+    if (!element) return;
+    const kept = `own${key}`;
+    if (element.dataset[kept] === undefined) element.dataset[kept] = element[key] ?? "";
+    element[key] = value ?? element.dataset[kept];
+  };
+  set($("portPictures"), "title", about?.titles.pictures);
+  set($("portState"), "title", about?.titles.state);
+  set($("portSound"), "title", about?.titles.sound);
+  set($("portPicturesTasksHelp"), "textContent", about && `${about.frames} Moments spread over this run are compared.`);
+  set($("portStateTasksHelp"), "textContent", about && `${about.frames} Moments spread over this run are read.`);
+  set($("portPicturesInputHelp"), "textContent", about && `"frame:BUTTON+BUTTON,frame:..." timed in frames (${report.pad}).`);
+  // the dev boot and lockstep are the port's: hidden and off where there is none
+  for (const id of ["portPicturesDevBoot", "portStateDevBoot", "portSoundDevBoot", "portPicturesLockstep"]) {
+    const field = $(id), label = field?.closest?.("label");
+    if (label) label.hidden = !!about;
+    if (about && field) field.checked = false;
+  }
+}
+
 function updatePortStageEmphasis() {
   const list = $("portSteps");
   if (!list) return;
@@ -668,7 +732,9 @@ function renderPortSteps(report, steps = portSteps(report)) {
   if (!list) return;
   const parked = $("portParked");
   if (report.recomp_available) $("portRecompile").textContent = `Run ${recompilerOf(report).name}`;
-  for (const id of ["portDrafts", "portCompile", "portRenameCalls", "portFixCalls", "portAssets", "portExtract", "portOpenRomExplorer", "portPlay", "portBeside", "portStop",
+  if (report.native_port) $("portCompile").title = "Compile the game's C for this 64-bit computer, list what doesn't compile and what is still "
+    + "missing, and link the game when nothing is. The game's own build doesn't change. Local CPU, no AI tokens.";
+  for (const id of ["portDrafts", "portCompile", "portCompileStop", "portRenameCalls", "portFixCalls", "portAssets", "portExtract", "portOpenRomExplorer", "portPlay", "portBeside", "portStop",
     "portBehaviour", "portBehaviourStop", "portBehaviourSettings", "portScan", "portScanStop", "portScanSettings", "portPictures", "portPicturesStop", "portPicturesSettings", "portByteOrder", "portByteOrderStop", "portByteOrderSettings", "portState", "portStateStop", "portStateSettings", "portSound", "portSoundStop", "portSoundSettings", "portShiftability", "portShiftabilityStop", "portShiftabilitySettings", "portRecompile", "portRecompileStop"]) {
     if (parked && $(id)) parked.append($(id));  // back where they wait, then into their step
   }
@@ -696,7 +762,7 @@ function renderPortSteps(report, steps = portSteps(report)) {
         heading.dataset.stage = meta.id;
         const wrap = document.createElement("div");
         const h3 = document.createElement("h3"); h3.textContent = meta.title;
-        const note = document.createElement("span"); note.className = "small muted"; note.textContent = meta.note;
+        const note = document.createElement("span"); note.className = "small muted"; note.textContent = meta.id === "direct" && report.native_port ? NATIVE_STAGE_NOTE : meta.note;
         wrap.append(h3, note);
         heading.append(wrap);
         nodes.push(heading);
@@ -1011,18 +1077,33 @@ async function draftPortData() {
   if (S.slug === slug) loadPortReadiness();
 }
 
-async function compileForPc() {
-  const slug = S.slug, log = $("portCompileLog");
+let compileJob = null;  // Compile for PC's: "starting", then the job's id
+async function compileForPc(existing = null) {
+  if (compileJob) return;
+  const slug = S.slug, log = $("portCompileLog"), stop = $("portCompileStop");
+  const running = existing?.id ? existing : null;  // (a click passes its event)
+  compileJob = running?.id || "starting";
   log.hidden = false; log._showJobProgress = true;
   showJobError(log, "");
   const finish = beginWork(log, "Compiling the game's C for a PC", [$("portCompile"), $("portReload")], "Compiled.");
+  if (running?.progress) updateWorkProgress(log, running.progress);
+  stop.textContent = "Stop compiling"; stop.disabled = !running; stop.hidden = false;
   try {
-    const { job } = await api("/api/pc-compile", { method: "POST", body: { slug } });
-    await followJob(job, log, null, () => S.slug === slug);
+    if (!running) compileJob = (await api("/api/pc-compile", { method: "POST", body: { slug } })).job;
+    stop.disabled = false;
+    await followJob(compileJob, log, null, () => S.slug === slug);
   } catch (error) {
     showJobError(log, error.message);
-  } finally { finish(); }
+  } finally { compileJob = null; stop.hidden = true; finish(); }
   if (S.slug === slug) loadPortReadiness();
+}
+
+async function stopCompileForPc() {
+  const stop = $("portCompileStop");
+  if (!compileJob || compileJob === "starting" || stop.disabled) return;
+  stop.disabled = true; stop.textContent = "Stopping…";
+  try { await api("/api/job/cancel", {method: "POST", body: {id: compileJob}}); }
+  catch (error) { showJobError($("portCompileLog"), error.message); stop.disabled = false; stop.textContent = "Stop compiling"; }
 }
 
 async function writeAssetMap() {

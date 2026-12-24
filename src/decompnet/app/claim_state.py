@@ -6,6 +6,7 @@ import time
 from contextlib import nullcontext
 from contextvars import ContextVar
 
+from .. import asm_allowance
 from ..release_receipts import current
 
 _fast = ContextVar('fast_agent_claim', default=False)
@@ -92,6 +93,7 @@ def brief(net, fn, agent, header):
     if note := stub_hint(net, fn, source):lines.append(note)
     from ..candidate_quality import source_hint as quality_hint
     if note := quality_hint(net, fn, source):lines.append(note)
+    lines += asm_allowance.brief(net, proj, fn)
     diagnostic = summary(read(net,fn['id'],project_id=fn['project_id']))
     if diagnostic:lines.append(diagnostic)
     from .wrapper_contracts import source_hint

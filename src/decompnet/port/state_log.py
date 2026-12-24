@@ -213,9 +213,9 @@ def diff(regions: list[Region], console: dict[int, dict[str, int]], port: dict[i
             "only": sorted(set(console) ^ set(port))[:50]}
 
 
-def describe(difference: dict) -> str:
+def describe(difference: dict, side: str = "the port") -> str:
     """The first difference in a sentence."""
     d = difference
     desc = f" — {d['description']}" if d.get("description") else ""
     return (f"Frame {d['frame']}: {d['key']} (0x{d['address']:08X}{desc}) is {d['console']} on the console "
-            f"and {d['port']} in the port")
+            f"and {d['port']} in {side}")

@@ -17,6 +17,9 @@ five bits (76,800 bytes). `vis` counts frames (vblanks) since reset, about 59.7 
 
 usage: python -m decompnet.consoles.gba.emulator ROM --vis N [--input SCRIPT] [--dump VI:FILE] [--picture VI:FILE]
        [--watch ADDR[:LEN]] [--break ADDR] [--from VI] [--saves FOLDER]
+
+With `record=(folder, calls)` the run writes the state each breakpoint's first calls start from (`read_recording`):
+registers and memory, which app/behaviour.py and app/call_hints.py replay and read.
 """
 from __future__ import annotations
 
@@ -258,6 +261,52 @@ class Run:
     errors: list[str] = field(default_factory=list)
     timed_out: bool = False
     pictures: dict[int, Path] = field(default_factory=dict)
+    recorded: list[Path] = field(default_factory=list)  # EMU_RECORD: each call's <path>.state and <path>.mem
+
+
+@dataclass
+class Recording:
+    """One recorded call: the registers at the function's entry (r0-r14, `pc`, CPSR) and, on demand, the memory
+    there and the ROM (little-endian; read where asked, never held). `code` is the function's bytes, set by whoever
+    reads the code with it (app/call_hints.py)."""
+    base: Path
+    pc: int
+    gpr: list[int]
+    cpsr: int
+    frame: int
+    rom: Path
+    code: bytes = b""
+
+    @property
+    def thumb(self) -> bool:
+        return bool(self.cpsr & 0x20)
+
+    def read(self, address: int, width: int = 4) -> int | None:
+        """The `width` bytes (1, 2, 4 or 8) at an address before the call, or None outside memory and the ROM."""
+        try:
+            if 8 <= address >> 24 <= 13:
+                path, offset = self.rom, address & 0x01FFFFFF
+            else:
+                for base, size, at in REGIONS:
+                    if base <= address and address + width <= base + size:
+                        path, offset = Path(f"{self.base}.mem"), at + address - base
+                        break
+                else:
+                    return None
+            with open(path, "rb") as handle:
+                handle.seek(offset)
+                data = handle.read(width)
+        except OSError:
+            return None
+        return int.from_bytes(data, "little") if len(data) == width else None
+
+
+def read_recording(base: Path) -> Recording:
+    """The registers of a recorded call (frontend.c's `record`)."""
+    head, _, rom = Path(f"{base}.state").read_text().partition("\n")
+    words = head.split()
+    return Recording(Path(base), int(words[0], 16), [int(w, 16) for w in words[1:16]], int(words[16], 16),
+                     int(words[17]), Path(rom.strip()))
 
 
 def parse(report: str) -> Run:
@@ -278,6 +327,8 @@ def parse(report: str) -> Run:
                 continue  # (a line cut short when a run was killed)
         elif parts[0] in ("dumped", "pictured") and len(parts) >= 3:
             (out.dumps if parts[0] == "dumped" else out.pictures)[int(parts[1])] = Path(line.split(None, 2)[2])
+        elif parts[0] == "recorded" and len(parts) >= 4:
+            out.recorded.append(Path(line.split(None, 3)[3]))
         elif parts[0] in ("stopped", "frame") and len(parts) == 2 and parts[1].isdigit():
             out.vis = max(out.vis, int(parts[1]))
         elif parts[0] == "error":
@@ -298,14 +349,17 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
     at. `saves`: a folder the game's save is read from and written to (<rom name>.sav); without one the run starts
     with a blank save and leaves none. `patches`: {address: word} held from the first frame; `writes`: [(vi, address,
     size, value)] written once. `first_only`: each break is reported once and then switched off; `scenes`: frames at
-    which every break is switched on again. `timeout` and `stop` end the run early, keeping what it reported.
+    which every break is switched on again. `audio_log`: the sound, a record a frame, as port/sound_compare.read_log reads it (16-bit
+    stereo at 65,536 Hz). `timeout` and `stop` end the run early, keeping what it reported.
 
-    The N64's `expansion_pak` and `controller_pak` are ignored. Its other N64-only arguments (call recording and
-    streaming, graphics task dumps, the sound log, the "frames" input clock) are refused."""
-    refused = [name for name, value in (("record", record), ("on_record", on_record), ("pending", pending),
-                                        ("on_call", on_call), ("on_call_progress", on_call_progress),
-                                        ("frame_dumps", frame_dumps), ("vi_frame_dumps", vi_frame_dumps),
-                                        ("audio_log", audio_log)) if value]
+    `record=(folder, calls)`: the state at each of the first `calls` calls of each break, as `read_recording` reads it
+    (Run.recorded); the run ends once all are taken. `on_record(path)` is told of each as it comes, and `pending`
+    makes the emulation wait while that many are untaken.
+
+    The N64's `expansion_pak` and `controller_pak` are ignored. Its other N64-only arguments (call streaming, graphics task dumps,
+    the "frames" input clock) are refused."""
+    refused = [name for name, value in (("on_call", on_call), ("on_call_progress", on_call_progress),
+                                        ("frame_dumps", frame_dumps), ("vi_frame_dumps", vi_frame_dumps)) if value]
     if input_clock != "vi":
         refused.append(f"input_clock={input_clock!r}")
     if refused:
@@ -326,6 +380,8 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
     for key, wanted in (("EMU_DUMP", dumps), ("EMU_PICTURE", pictures)):
         if wanted:
             env[key] = "\n".join(f"{int(vi)}:{Path(p).resolve()}" for vi, p in sorted(wanted.items()))
+    if audio_log is not None:
+        env["EMU_AUDIO"] = str(Path(audio_log).resolve())
     if watches:
         env["EMU_WATCH"] = ",".join(f"{a & 0xFFFFFFFF:X}:{n:X}" for a, n in watches)
     if patches:
@@ -337,6 +393,11 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
         env["EMU_FIRST"] = "1"
         if scenes:
             env["EMU_SCENES"] = ",".join(str(int(v)) for v in scenes)
+    if record is not None:
+        env["EMU_RECORD"] = f"{Path(record[0]).resolve()}:{int(record[1])}"
+        Path(record[0]).mkdir(parents=True, exist_ok=True)
+        if pending:
+            env["EMU_RECORD_PENDING"] = str(int(pending))
     folder = current(folder)
     rom = Path(rom).resolve()
     with tempfile.TemporaryDirectory(prefix="decomp-gba-emulator-") as tmp:
@@ -352,6 +413,20 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
             proc = subprocess.Popen(limits.capped([str(folder / FRONTEND), str(rom)]), cwd=tmp, env=env,
                                     stdout=out, stderr=err)
             started, cut = time.monotonic(), False
+            told, partial = 0, b""
+
+            def tell():  # each recording as it comes, while the emulation goes on (or waits for it to be taken)
+                nonlocal told, partial
+                if on_record is None:
+                    return
+                with open(report, "rb") as handle:
+                    handle.seek(told)
+                    data = handle.read()
+                told += len(data)
+                *lines, partial = (partial + data).split(b"\n")
+                for line in lines:
+                    if line.startswith(b"recorded "):
+                        on_record(Path(line.decode("utf-8", "replace").split(None, 3)[3]))
             try:
                 while True:
                     try:
@@ -359,6 +434,7 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
                         break
                     except subprocess.TimeoutExpired:
                         pass
+                    tell()
                     if stop() or time.monotonic() - started > timeout or report.stat().st_size > MAX_REPORT:
                         cut = True
                         break
@@ -366,6 +442,7 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
                 if proc.poll() is None:
                     proc.kill()
                 proc.wait()
+            tell()
         if cut and stop():
             raise EmulatorError("Stopped.")
         with open(report, "rb") as handle:

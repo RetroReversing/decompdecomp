@@ -156,6 +156,12 @@ class Console:
     # (app/behaviour.py), "call_hints", "pictures", "state", "sound" and "shiftability". Watching, the function
     # trace and playthroughs need only `emulator`
     emulator_checks: frozenset[str] = frozenset()
+    # for "pictures", "state" and "sound": what is run beside the emulator and how the two compare, a module like
+    # consoles/n64/accuracy or consoles/gba/accuracy (app/picture_check.py and its siblings keep the jobs and results)
+    accuracy: object = None
+    # for a console with "behaviour" above: how one recorded call is run on the original's code and on the project's C
+    # and compared (app/behaviour.py), a module like consoles/n64/behaviour (prepare, check, heading, result, UNIT, ...)
+    behaviour: object = None
     # Check shiftability (app/shiftability_check.py), for a console with "shiftability" above: how a shifted image is run and compared with the original, a module
     # like consoles/n64/shiftability (its export's build.py has `shift` for the module's SECTIONS)
     shiftability: object = None
@@ -169,6 +175,9 @@ class Console:
     # its build that plays the project's matched C inside the ROM's own code, where that isn't the port kit's (port/wasm):
     # a module as consoles/gba/matched is, which app/matched_play.py calls; None: none
     matched_build: object = None
+    # its port that compiles the project's C for this computer itself, with a hardware layer of its own, where that isn't the port
+    # kit's (port/pc_compile.py): a module as consoles/gba/native is, which app/native_port.py calls; None: none
+    native_port: object = None
     # PROJECT mode: its import recognises code that isn't the game's own (library code, an SDK, the C runtime) and
     # sets it aside, so the import asks what the project covers and create_project takes `scope` (forks/project.py)
     sets_aside = False

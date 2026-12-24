@@ -107,7 +107,8 @@ def register(app: App) -> None:
                         # Finding metadata is independent of saved code and its compiler.
                         with net.progress.view():
                             return fn(slug, request, data)
-                    if request.url.path in ('/api/priority', '/api/variants'):
+                    if request.url.path in ('/api/priority', '/api/variants') or (
+                            request.url.path == '/api/inline-asm' and request.method == 'POST'):
                         return fn(slug, request, data)  # Metadata is published by autosave, without another recheck here.
                     if request.method == "POST" and request.url.path in (
                         '/api/try', '/api/cross-game/run', '/api/reconcile-matches', '/api/reimport', '/api/code-audit', '/api/missed-functions',
@@ -444,7 +445,13 @@ def register(app: App) -> None:
     def p_pc_compile(slug, request, data):
         """Compile the game's C for a PC and keep what breaks (port/pc_compile.py), in the background."""
         from ...port import pc_compile
-        return {"job": jobs.start("pc-compile", lambda log: pc_compile.check(net, slug, log), project=slug)}
+        from .. import native_port
+        checker = native_port if net.console(net.project_row(slug, sync=False)).native_port is not None else pc_compile
+        with jobs._lock:
+            if running := jobs.active(("pc-compile",), project=slug):
+                return {"job": running["id"]}
+            return {"job": jobs.start("pc-compile", lambda log: checker.check(net, slug, log), project=slug,
+                                      cancel_message="Compile for PC was stopped.")}
 
     def p_port_identity(slug, request, data):
         """The user confirms which library function a function is, for the port (port/identities.py)."""
@@ -494,11 +501,12 @@ def register(app: App) -> None:
         runtime = data.get("runtime", "wasm")
         console = net.console(net.project_row(slug, sync=False))
         own_window = {part.RUNTIME: module for part, module in ((console.recompiler, "recompile"),
-                                                                (console.matched_build, "matched_play"))
+                                                                (console.matched_build, "matched_play"),
+                                                                (console.native_port, "native_port"))
                       if part is not None and part.RUNTIME}
         if runtime in own_window:
-            from .. import matched_play, recompile
-            player = recompile if own_window[runtime] == "recompile" else matched_play
+            from .. import matched_play, native_port, recompile
+            player = {"recompile": recompile, "matched_play": matched_play, "native_port": native_port}[own_window[runtime]]
             if view := play.running_result(slug):
                 return {**view, "message": "The game is already running in its own window."}
             with jobs._lock:
@@ -586,22 +594,31 @@ def register(app: App) -> None:
 
         return {"job": jobs.start("play", launch, project=slug)}
 
-    def port_export_options(slug, request, data):
-        """Save export targets in the project database and discover an active export before port readiness scans."""
-        from ...port.wasm.export import target_selection
+    def exporter(slug):
+        """(project, the targets' module): the port's (port/wasm/export.py), or the console's matched build's."""
+        from ...port.wasm import export
 
         project = net.project_row(slug, sync=False)
+        kit = net.console(project).matched_build
+        return project, kit.export if kit is not None and net.is_rom(project) else export
+
+    def port_export_options(slug, request, data):
+        """Save export targets in the project database and discover an active export before port readiness scans."""
+        project, export = exporter(slug)
         store = net.project_store(project["id"])
         key = f"port-export-options:{project['id']}"
         if request.method == "POST":
-            selected = target_selection(data.get("targets"))
+            selected = export.target_selection(data.get("targets"))
             with store.tx() as db:
                 db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (key, json.dumps(selected)))
             return {"targets": selected}
 
         row = store.one("SELECT value FROM settings WHERE key=?", key)
-        return {"targets": json.loads(row["value"]) if row else [], "available": net.is_rom(project),
-                "mac": sys.platform == "darwin", "job": jobs.active(("play-export",), project=slug)}
+        out = {"targets": json.loads(row["value"]) if row else [], "available": net.is_rom(project),
+               "mac": sys.platform == "darwin", "job": jobs.active(("play-export",), project=slug)}
+        if hasattr(export, "CHOICES"):  # (the card names these in place of the N64's, port-play.js)
+            out.update(choices=export.CHOICES, intro=export.INTRO, hint=export.HINT)
+        return out
 
     def port_touch(slug, request, data):
         """The touchscreen exports' on-screen touch controls (port/wasm/touch.py): read, saved, or back to default."""
@@ -614,17 +631,23 @@ def register(app: App) -> None:
         return {"layout": touch.read(net, slug), "buttons": touch.BUTTONS, "shapes": touch.SHAPES}
 
     def port_options(slug, request, data):
-        """The optional features of the project's port (port/wasm/options.py): read with the card's rows, or saved."""
+        """The optional features of the project's port (port/wasm/options.py, or the console's matched build's own,
+        consoles/gba/matched/options.py): read with the card's rows, or saved."""
         from ...port.wasm import options
 
+        kit = net.console(net.project_row(slug, sync=False)).matched_build
+        options = kit.options if kit is not None else options
         if request.method == "POST":
             return {"options": options.save(net, slug, data.get("options")), "rows": options.card()}
-        return {"options": options.read(net, slug), "rows": options.card()}
+        return {"options": options.read(net, slug), "rows": options.card(),
+                **({"intro": options.INTRO} if kit is not None else {})}
 
     def port_inspector(slug, request, data):
         """The browser port's inspector watch list (port/wasm/inspector.py): read, or saved (a symbol's name or an address, a type)."""
         from ...port.wasm import inspector
 
+        if request.method != "POST" and net.console(net.project_row(slug, sync=False)).matched_build is not None:
+            return {"config": None}  # (the inspector is the browser build's: this console's matched build has none)
         if request.method == "POST":
             return {"config": inspector.save(net, slug, data.get("config") or inspector.default_config()), "types": list(inspector.TYPES)}
         found = request.query_params.get("symbols")  # the editor's search box: project symbols containing the text
@@ -653,11 +676,16 @@ def register(app: App) -> None:
         from ...port.wasm import export, play
 
         kind = str(data.get("kind") or "")
+        project, matched = exporter(slug)
+        matched = matched if matched is not export else None
         if data.get("show"):
-            if kind not in export.KINDS:
+            if kind not in (matched or export).KINDS:
                 raise ValueError("Choose an exported target to open.")
-            repo, _, _ = play.game(net, slug)
-            folder = repo / "port" / "wasm" / "export" / kind
+            if matched:
+                folder = matched.folder(Path(project["root"]), kind)
+            else:
+                repo, _, _ = play.game(net, slug)
+                folder = repo / "port" / "wasm" / "export" / kind
             if not folder.is_dir():
                 raise ValueError("Nothing is exported there yet: export it first.")
             if app.web_login and not secrets.compare_digest(window.request_token(request), app.secret):
@@ -665,14 +693,24 @@ def register(app: App) -> None:
             why = hostenv.open_folder(folder)
             return {"ok": why is None, "message": why}
 
-        require_port_build(data)
-        if "targets" in data:
+        if matched:
+            kit = net.console(project).matched_build
+            if data.get("build_mode") != kit.MODE or data.get("runtime") != kit.RUNTIME:
+                raise NetworkError(kit.export.HINT)
+            targets = matched.target_selection(data.get("targets") or [kind])
+            if not targets:
+                raise ValueError("Select at least one export target.")
+            def run(log):
+                return matched.export_selected(net, slug, targets, log)
+        elif "targets" in data:
+            require_port_build(data)
             targets = export.target_selection(data["targets"])
             if not any(target in export.KINDS for target in targets):
                 raise ValueError("Select at least one export target.")
             def run(log):
                 return export.export_selected(net, slug, targets, log, release=bool(data.get("release")))
         else:
+            require_port_build(data)
             if kind not in export.KINDS:
                 raise ValueError("Choose what to export.")
             def run(log):
@@ -830,7 +868,7 @@ def register(app: App) -> None:
         except (TypeError, ValueError):
             raise NetworkError("How far to run and the tolerance are numbers") from None
         if not 700 <= tasks <= 60000:
-            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+            raise NetworkError("Run the game for 700 to 60,000 of its frames")
         if not 0 <= tolerance <= 8:
             raise NetworkError("The tolerance is 0 to 8 pixels")
         text = str(data.get("input") or "")[:20000]
@@ -877,7 +915,7 @@ def register(app: App) -> None:
         except (TypeError, ValueError):
             raise NetworkError("How far to run is a number of frames") from None
         if not 700 <= tasks <= 60000:
-            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+            raise NetworkError("Run the game for 700 to 60,000 of its frames")
         text = str(data.get("input") or "")[:20000]
         regions = str(data.get("regions") or "")[:20000]
         pointers = bool(data.get("pointers"))
@@ -896,7 +934,7 @@ def register(app: App) -> None:
         except (TypeError, ValueError):
             raise NetworkError("How far to run is a number of frames") from None
         if not 700 <= tasks <= 60000:
-            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+            raise NetworkError("Run the game for 700 to 60,000 of its frames")
         text = str(data.get("input") or "")[:20000]
         align = data.get("align") is not False
         with jobs._lock:
@@ -944,7 +982,7 @@ def register(app: App) -> None:
         except (TypeError, ValueError):
             raise NetworkError("How far to run and the tolerance are numbers") from None
         if not 700 <= tasks <= 60000:
-            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+            raise NetworkError("Run the game for 700 to 60,000 of its frames")
         if not 0 <= tolerance <= 8:
             raise NetworkError("The tolerance is 0 to 8 pixels")
         text = str(data.get("input") or "")[:20000]
@@ -1022,6 +1060,7 @@ def register(app: App) -> None:
                           "recording": running_view.get("recording") if running_view else None,
                           "replaying": running_view.get("replaying") if running_view else None,
                           "export_job": jobs.active(("play-export",), project=slug),
+                          "compile_job": jobs.active(("pc-compile",), project=slug),
                           "behaviour_job": jobs.active(("behaviour-check",), project=slug),
                           "trace_job": jobs.active(("function-trace",), project=slug),
                           "render_scan_job": jobs.active(("render-scan",), project=slug),
@@ -1488,6 +1527,16 @@ def register(app: App) -> None:
         """You file a function in a folder of the exported source (app/source_folders.py)."""
         from ..source_folders import set_folder
         return {"ok": True, "said": set_folder(net, slug, str(data.get("name", "")), str(data.get("folder", "")))}
+
+    def p_inline_asm(slug, request, data):
+        """Where you allow a little inline assembly (asm_allowance.py): what it is on for, and your switch for one
+        function (`name`) or the whole project. Only this page has it: agents have no tool that turns it on."""
+        from ... import asm_allowance
+        if request.method == "GET":
+            return asm_allowance.report(net, net.project_row(slug, sync=False))
+        if not isinstance(data.get("allow"), bool):
+            raise NetworkError("Say whether to allow it (allow: true or false).")
+        return asm_allowance.set_allowed(net, slug, data["allow"], str(data.get("name") or "") or None)
 
     def p_reopen(slug, request, data):
         """You give a set-aside function back to the agents."""
@@ -2221,7 +2270,7 @@ def register(app: App) -> None:
         "/api/code-audit-results": (g_code_audit, ["GET"]), "/api/code-audit-review": (p_code_audit_review, ["POST"]),
         "/api/delete": (p_delete, ["POST"]),
         "/api/try/status": (g_try_status, ["GET"]),
-        "/api/try": (p_try, ["POST"]), "/api/release": (p_release, ["POST"]), "/api/claim": (p_claim, ["POST"]), "/api/claim/handover": (p_claim_handover, ["POST"]), "/api/reopen": (p_reopen, ["POST"]), "/api/setaside": (p_set_aside, ["POST"]), "/api/source-folder": (p_source_folder, ["POST"]),
+        "/api/try": (p_try, ["POST"]), "/api/release": (p_release, ["POST"]), "/api/claim": (p_claim, ["POST"]), "/api/claim/handover": (p_claim_handover, ["POST"]), "/api/reopen": (p_reopen, ["POST"]), "/api/inline-asm": (p_inline_asm, ["GET", "POST"]), "/api/setaside": (p_set_aside, ["POST"]), "/api/source-folder": (p_source_folder, ["POST"]),
         "/api/recheck": (p_recheck, ["POST"]),
         "/api/finish-near": (p_finish_near, ["POST"]),
         "/api/permuter/offload": (p_offload, ["GET", "POST"]),

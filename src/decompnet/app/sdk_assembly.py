@@ -221,7 +221,8 @@ def save(net,proj,fn,proof):
         meta['sdk_display']={'name':proof['name'],'names':proof.get('names',[proof['name']]),'corpora':[proof['corpus']]}
         meta['asm_code']=(('Library code found by library detection' if proof.get('verification_method') in (*SIGNATURE_METHODS, *BUILTIN_METHODS)
                            else 'Library C your SDK archive reproduces byte for byte')+'; set aside from C matching by '
-                          'this project\'s library setting.' if proof.get('from_c') else 'Verified SDK assembly; excluded from C matching.')
+                          'this project\'s library setting.' if proof.get('from_c') else
+                          f"Verified {proof.get('third_party') or 'SDK'} assembly; excluded from C matching.")
         db.execute("UPDATE functions SET status='asm',meta=? WHERE id=?",(json.dumps(meta),fn['id']))
         # SDK code is its own event, never "assembly-verified": that is the game's own hand-written assembly, still
         # the user's to look at, where this is library code a port replaces
@@ -546,7 +547,7 @@ def classify_recovered(console, proj, fn, status, meta):
         meta['verified_assembly'] = proof
         meta['sdk_display'] = {'name': proof['name'], 'names': proof['names'], 'corpora': [proof['corpus']]}
         meta['asm_code'] = (proof['evidence'] if proof.get('from_c') else
-                            'Verified handwritten SDK assembly; no C matching required.')
+                            f"Verified handwritten {proof.get('third_party') or 'SDK'} assembly; no C matching required.")
         return 'asm', meta
     if why := console.asm_reason(fn['target']):
         meta['asm_code'] = why

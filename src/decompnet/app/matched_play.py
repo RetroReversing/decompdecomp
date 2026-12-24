@@ -73,7 +73,7 @@ def _inputs(net, proj, console) -> dict:
             fn["why"] = "another function is loaded at the same address"
         placed.add(row["vram"])
         functions.append(fn)
-    return {"rom": rom, "image": image, "functions": functions, "total": len(rows),
+    return {"rom": rom, "image": image, "rows": rows, "header": (headers.get("") or {"header": ""})["header"], "functions": functions, "total": len(rows),
             "address": net.symbols(pid).resolve, "thumb": lambda at: modes.get(at & ~1)}
 
 
@@ -123,12 +123,13 @@ def play(net, slug: str, log=print) -> dict:
             kit.offer_library(rom, folder, log)
         except kit.BuildError as error:
             raise NetworkError(str(error)) from None
+        link = kit.play_rom(rom, folder)
         off = original(root)
         switched = [f["vram"] for f in summary["built"] if f["name"] in off]
         log("Starting the game")
         output = folder / "play.log"
         with open(output, "wb") as sink:
-            proc = subprocess.Popen(kit.play_command(toolchains.binary(kit.TOOL), rom), cwd=folder, stdout=sink,
+            proc = subprocess.Popen(kit.play_command(toolchains.binary(kit.TOOL), link), cwd=folder, stdout=sink,
                                     stderr=subprocess.STDOUT, env={**os.environ, **kit.environment(folder, switched)})
         try:
             _wait_until_playing(proc, output, log, cancel)
@@ -142,7 +143,7 @@ def play(net, slug: str, log=print) -> dict:
         games.adopt(slug, proc)
     ran = len(summary["built"]) - len(switched)
     message = f"{ran:,} of the game's {summary['functions']:,} functions run from your C, the rest from the ROM."
-    log(f"Playing. {message} The game's save is {rom.with_suffix('.sav')}")
+    log(f"Playing. {message} The game's save is {link.with_suffix('.sav')}")
     return {"native": True, "message": f"The game opened in its own window: {message} Closing it stops the game."}
 
 

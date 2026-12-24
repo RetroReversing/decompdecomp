@@ -869,7 +869,9 @@ def test_old_agbcc_is_agbccs_older_build_from_the_same_install():
     assert "{tc}/bin/old_agbcc" in old.cmd[2] and "{tc}/bin/agbcc" not in old.cmd[2]
     assert [c.id for c in GBA.compilers] == ["agbcc", "old_agbcc", "agbcc_arm", "camelot-gcc", "agbcc-fe8j",
                                              "prodg-gba-2.95.2", "prodg-gba-2.95.2-arm", "gcc-arm-000512",
-                                             "alchemy-gcc", "alchemy-gcc-arm", "agbcp"]
+                                             "alchemy-gcc", "alchemy-gcc-arm",
+                                             "agbcc-2003", "agbcc_arm_patched", "agbcp-patched", "old_agbcp",
+                                             "agbcp_arm_patched", "egcs-gba-cpp", "agbcp"]
 
 
 def test_a_c_plus_plus_function_is_judged_by_the_games_name(tmp_path):
@@ -1331,3 +1333,22 @@ def test_arm_code_of_the_new_compilers_gets_an_arm_compiler():
     for thumb, arm in (("gcc-arm-000512", "agbcc_arm"), ("alchemy-gcc", "alchemy-gcc-arm")):
         ranges = GBA.initial_compiler_ranges(functions, {"toolchain": thumb, "flags": ["-O2", "-mthumb"]})
         assert [r["toolchain"] for r in ranges] == [arm]
+
+
+def test_the_patched_compilers_are_pinned_and_their_switches_are_searched(tmp_path):
+    """The variants some decompilations build with: each pinned, its patch shipped, and the switches it adds tried
+    one by one; the C++ ones stay out of routine comparisons (they build C as C++)."""
+    for name in ("agbcc_arm_prologue_return.patch", "agbcp_agbcc_options.patch"):
+        assert Path(toolchains._gba_patch(name)).read_text(encoding="latin-1").count("\n+++ b/") >= 3
+    for tid in ("agbcc-2003", "agbcc_arm_patched", "agbcp-patched", "old_agbcp", "agbcp_arm_patched", "egcs-gba-cpp"):
+        pack = toolchains.get(tid)
+        assert all(len(p["sha256"]) == 64 for p in pack.parts) and "macos-arm64" in pack.parts[0]["platforms"]
+    assert toolchains.get("old_agbcp").cc == ["{tc}/bin/old_agbcp"] and "bin/old_agbcp" in toolchains.get("old_agbcp").cmd[2]
+    assert "-fhex-asm" not in toolchains.get("agbcp_arm_patched").flags  # its ARM compiler refuses it
+    net = RomNetwork(tmp_path / "app.db", tmp_path)
+    arm = list(toolchains.get("agbcc_arm_patched").flags)
+    assert [*arm, "-mstrict-cross-jump"] in net.flag_variants("agbcc_arm_patched", arm)
+    later = list(toolchains.get("agbcc-2003").flags)
+    assert [f for f in later if f != "-f2003-patch"] in net.flag_variants("agbcc-2003", later)
+    automatic = {c.id for c in GBA.compilers if c.automatic}
+    assert not automatic & {"agbcp-patched", "old_agbcp", "agbcp_arm_patched", "egcs-gba-cpp"}

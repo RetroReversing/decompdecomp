@@ -1560,7 +1560,8 @@ platform = "Game Boy Advance"
 arch = "arm"
 license = "GPL-2.0"
 source = "SN Systems' ProDG for Game Boy Advance 1.10 (August 2001), its GNU compilers and headers only"
-description = "SN Systems' GCC 2.95.2 for Game Boy Advance, from ProDG: C and C++, Thumb and (prodg-gba-2.95.2-arm) ARM code. Windows programs, run through wibo."
+description = "SN Systems' GCC 2.95.2 for Game Boy Advance, from ProDG: C and C++, Thumb and (prodg-gba-2.95.2-arm) ARM code. Windows programs, run through wibo; on Apple Silicon, installing makes native versions of them, about four times as fast."
+build = "prodg-native"  # consoles/gba/prodg_native
 binary_name = "bin/cc1thm.exe"
 flags = ["-mthumb-interwork", "-O2"]
 requires = ["arm-gnu", "wibo"]
@@ -1673,6 +1674,81 @@ file = "alchemy-gcc-062e6b06b40f97a43cd70aa0eb70824958138958.tar.gz"
 sha256 = "9305f1a49999a496d2ccd835c491a0312410401b25142e728dd82cf1fe1620cd"
 subdir = "alchemy-gcc-062e6b06b40f97a43cd70aa0eb70824958138958"
 build = "alchemy-gcc"
+platforms = ["macos-arm64"]
+
+[agbcc-2003]
+compiler_source = "agbcc-2003-source"
+name = "agbcc (2003 patch)"
+kind = "compiler"
+platform = "Game Boy Advance"
+arch = "arm"
+license = "GPL-2.0"
+source = "jiangzhengwenjz/agbcc @ 59b966e"
+description = "agbcc with -f2003-patch, a later fix to how comparisons of shifted values combine, which some games were built with; off, it is agbcc."
+binary_name = "bin/agbcc"
+cc = ["{tc}/bin/agbcc"]
+flags = ["-mthumb-interwork", "-O2", "-f2003-patch"]
+requires = ["arm-gnu"]
+native_only = true
+own_copy = false
+cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-gnu}/bin/arm-none-eabi-cpp\" -nostdinc -undef -I \"{tc}/include\" -I \"$inc\" \"$src\" -o \"$obj.i\" && \"{tc}/bin/agbcc\" \"$@\" \"$obj.i\" -o \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -o \"$obj\" \"$obj.s\"", "agbcc", "{src}", "{obj}", "{include}", "{flags}"]
+[[agbcc-2003.parts]]
+url = "https://codeload.github.com/jiangzhengwenjz/agbcc/tar.gz/59b966ed1b8f371856dcf99f1546c2fe89c678ca"
+file = "agbcc-2003-59b966ed1b8f371856dcf99f1546c2fe89c678ca.tar.gz"
+sha256 = "7ad2e0e75061c45cd15bb6bb80877c4d71017c5a7339939f2995f7b1aeab7cc4"
+subdir = "agbcc-59b966ed1b8f371856dcf99f1546c2fe89c678ca"
+build = "agbcc"
+platforms = ["macos-arm64"]
+
+[agbcc_arm_patched]
+compiler_source = "agbcc-source"
+name = "agbcc_arm (patched)"
+kind = "compiler"
+platform = "Game Boy Advance"
+arch = "arm"
+license = "GPL-2.0"
+source = "pret/agbcc @ da598c1 with patches/gba/"
+description = "agbcc_arm with four default-off options for ARM code built by a later, unpublished build of it."
+binary_name = "bin/agbcc_arm_patched"
+cc = ["{tc}/bin/agbcc_arm_patched"]
+flags = ["-O2", "-mthumb-interwork"]
+requires = ["arm-gnu"]
+native_only = true
+own_copy = false
+cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-gnu}/bin/arm-none-eabi-cpp\" -nostdinc -undef -I \"{tc}/include\" -I \"$inc\" \"$src\" -o \"$obj.i\" && \"{tc}/bin/agbcc_arm_patched\" -quiet \"$@\" \"$obj.i\" -o \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -o \"$obj\" \"$obj.s\"", "agbcc", "{src}", "{obj}", "{include}", "{flags}"]
+[[agbcc_arm_patched.parts]]
+url = "https://codeload.github.com/pret/agbcc/tar.gz/da598c1d918402c42c0c0d7128ba14567f3175e9"
+sha256 = "f69ae187a6133b1d353a01a86c1da92a9e38df06c6d3e08e2ae360ea051c1b60"
+file = "agbcc-da598c1d918402c42c0c0d7128ba14567f3175e9.tar.gz"
+subdir = "agbcc-da598c1d918402c42c0c0d7128ba14567f3175e9"
+build = "agbcc-arm-patched"
+platforms = ["macos-arm64"]
+
+[egcs-gba-cpp]
+name = "EGCS C++ on agbcc"
+kind = "compiler"
+platform = "Game Boy Advance"
+arch = "arm"
+license = "GPL-2.0"
+source = "EGCS 1.1.2 g++/cp on pret/agbcc @ da598c1"
+description = "A second C++ compiler some GBA decompilations use: EGCS 1.1.2's front end with agbcc's back end. Thumb code."
+binary_name = "bin/cc1plus"
+cc = ["{tc}/bin/cc1plus"]
+flags = ["-mthumb-interwork", "-O2"]
+requires = ["arm-gnu"]
+native_only = true
+own_copy = false
+cplusplus = true
+source_extension = "cpp"
+cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-gnu}/bin/arm-none-eabi-cpp\" -x c++ -nostdinc -undef -I \"{tc}/include\" -I \"$inc\" \"$src\" -o \"$obj.i\" && \"{tc}/bin/cc1plus\" -quiet \"$@\" \"$obj.i\" -o \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -o \"$obj\" \"$obj.s\"", "agbcc", "{src}", "{obj}", "{include}", "{flags}"]
+[[egcs-gba-cpp.parts]]
+url = "https://codeload.github.com/pret/agbcc/tar.gz/da598c1d918402c42c0c0d7128ba14567f3175e9"
+sha256 = "f69ae187a6133b1d353a01a86c1da92a9e38df06c6d3e08e2ae360ea051c1b60"
+file = "agbcc-da598c1d918402c42c0c0d7128ba14567f3175e9.tar.gz"
+subdir = "agbcc-da598c1d918402c42c0c0d7128ba14567f3175e9"
+egcs_url = "https://gcc.gnu.org/pub/gcc/old-releases/egcs/egcs-1.1.2.tar.bz2"
+egcs_sha256 = "9d1dca503780ca9e92d9e7146f7f9427ec42893a711dff486c86959621e8fa4a"
+build = "egcs-gba-cpp"
 platforms = ["macos-arm64"]
 
 [agbcc-fe8j]
@@ -2262,6 +2338,19 @@ url = "https://codeload.github.com/PascalPixel/alchemy-gcc/tar.gz/062e6b06b40f97
 file = "alchemy-gcc-062e6b06b40f97a43cd70aa0eb70824958138958.tar.gz"
 sha256 = "9305f1a49999a496d2ccd835c491a0312410401b25142e728dd82cf1fe1620cd"
 subdir = "alchemy-gcc-062e6b06b40f97a43cd70aa0eb70824958138958"
+keep = { "gcc" = "gcc" }
+
+["agbcc-2003-source"]
+name = "agbcc source (2003 patch)"
+kind = "tool"
+license = "GPL-2.0-or-later"
+source = "jiangzhengwenjz/agbcc @ 59b966e"
+description = "Source to read for agbcc with -f2003-patch: gcc/ (combine.c holds the patch)."
+[["agbcc-2003-source".parts]]
+url = "https://codeload.github.com/jiangzhengwenjz/agbcc/tar.gz/59b966ed1b8f371856dcf99f1546c2fe89c678ca"
+file = "agbcc-2003-59b966ed1b8f371856dcf99f1546c2fe89c678ca.tar.gz"
+sha256 = "7ad2e0e75061c45cd15bb6bb80877c4d71017c5a7339939f2995f7b1aeab7cc4"
+subdir = "agbcc-59b966ed1b8f371856dcf99f1546c2fe89c678ca"
 keep = { "gcc" = "gcc" }
 
 ["agbcc-source"]

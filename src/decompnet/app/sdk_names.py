@@ -139,7 +139,7 @@ def _rename_functions(net, slug, job=None):
     candidates=[item for item in candidates if item[0]['status']!='asm' or replace and item[2].get('exact')]
     if not candidates:return 0
     agent, _ = net.local_agent('autopilot')
-    message = 'Names inferred from SDK binary signatures'
+    message = 'Names inferred from library signatures'
     if not fork:
         done = _rename_batch(net, agent, slug, [(r['name'], name) for r, name, _, _ in candidates], message, job, apart=replace)
         candidates = [c for c in candidates if (c[0]['name'], c[1]) in done]

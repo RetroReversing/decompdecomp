@@ -16,7 +16,8 @@ checksum; its built ROM isn't committed).
 - sdk_library.py: Nintendo's SDK functions and the compiler's runtime, told by their bytes with no SDK on the user's
   computer (sdk_signatures.tsv: hashes and names, made by tools/gba_sdk_signatures.py), or by their place in a whole
   library object; named and set aside on import and by Check again (app/sdk_assembly.py). The published third-party
-  libraries' own assembly is told the same way (third_party_signatures.tsv, tools/gba_third_party_signatures.py).
+  libraries' own assembly is told the same way (third_party_signatures.tsv, tools/gba_third_party_signatures.py), and
+  so are GAX's functions (gax_signatures.tsv, tools/gba_gax_signatures.py).
 - third_party.py: how the third-party libraries GBA games license name themselves in the cartridge.
 - jump_tables.py: a switch's arms, which luvdis writes as `.byte` rows, disassembled for drafts and briefs.
 - export.py, export_build.py: luvdis assembly for the functions still in assembly, the matched C built with agbcc, and
@@ -25,17 +26,22 @@ checksum; its built ROM isn't committed).
   migrated by `export.migrate_export` through app/build_tools.py.
 - emulator/: the reference emulator (mGBA's core, built from source), its `Console.emulator` part: the user's ROM run
   headless with memory dumps, pictures, breakpoints and write watches, independent of gba-recomp.
+- behaviour.py: the `Console.behaviour` part: a recorded call replayed on the ROM's code and on the matched C.
 - shiftability.py: the `Console.shiftability` part: a shifted build of the export beside the original in the emulator.
 - recomp.py: gba-recomp, its `Console.recompiler` part: the game's own instructions as C, compiled and played.
 - discover.py: the functions gba-recomp reached that the split doesn't list, offered only with proof of an entry.
 - matched/: the `Console.matched_build` part: the project's matched C compiled for this computer and played inside
   gba-recomp's machine, which runs the ROM's own code for everything else; and a player with no window for checks.
+- accuracy.py: the `Console.accuracy` part: Check pictures, state and sound, your C against mGBA with the ROM alone as control.
+- native/: the `Console.native_port` part: the project's C compiled for this 64-bit computer, with mGBA's hardware model
+  around it and no emulated processor; and what is still missing before a game can link.
 - The ARM/Thumb judge is arch/arm.py's (`ArmTarget`, `link`): each candidate is linked at its ROM address and compared
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
 
 Compilers: camelot-gcc (the patched GCC 2.96 of Camelot's role-playing games, ARM and Thumb), alchemy-gcc (the Alchemy
 decompilation's GCC 2.96, with alchemy-gcc-arm for its ARM code), gcc-arm-000512 (the Cygnus compiler agbcc is rebuilt
-from), agbcp (C++), agbcc, old_agbcc for the parts built with the older build (compiler ranges, found by matches and the
+from), agbcp (C++), the variants decompilations patch (agbcc-2003, agbcc_arm_patched, agbcp-patched with old_agbcp
+and agbcp_arm_patched, egcs-gba-cpp; their patches are in patches/gba/), agbcc, old_agbcc for the parts built with the older build (compiler ranges, found by matches and the
 judge's survey), and agbcc_arm for ARM functions (ranges set when they're split). prodg-gba-2.95.2 and
 prodg-gba-2.95.2-arm are SN Systems' GCC 2.95.2 from ProDG; another version runs from the user's copy (kits/prodggba.py).
 
@@ -52,7 +58,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import emulator, matched, recomp, sdk_library, shiftability, third_party
+from . import accuracy, behaviour, emulator, matched, native, recomp, sdk_library, shiftability, third_party
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -79,6 +85,13 @@ class GameBoyAdvance(Console):
         Compiler("gcc-arm-000512", "GCC 2.9 (arm-000512)", "a few early games, where agbcc and old_agbcc don't match"),
         Compiler("alchemy-gcc", "GCC 2.96 (Alchemy)", "Camelot's role-playing games, with a Game Boy Advance tune"),
         Compiler("alchemy-gcc-arm", "GCC 2.95.2 ARM (Alchemy)", "the ARM code of the games Alchemy's GCC builds"),
+        # compilers as particular decompilations patch them: each off-switch leaves the compiler it came from
+        Compiler("agbcc-2003", "agbcc (2003 patch)", "games built with -f2003-patch, a later fix in agbcc's combine pass"),
+        Compiler("agbcc_arm_patched", "agbcc_arm (patched)", "ARM code from a later build of agbcc_arm, per option"),
+        Compiler("agbcp-patched", "agbcp (patched)", "C++ games needing agbcc's -fprologue-bugfix", automatic=False),
+        Compiler("old_agbcp", "old_agbcp", "C++ built with old_agbcc's code generator", automatic=False),
+        Compiler("agbcp_arm_patched", "agbcp ARM (patched)", "ARM functions written in C++", automatic=False),
+        Compiler("egcs-gba-cpp", "EGCS C++ on agbcc", "C++ games agbcp doesn't match (EGCS 1.1.2's front end)", automatic=False),
         # a game written partly in C++ gives that code a compiler profile of its own. Not in routine comparisons, like
         # the N64's C++ compilers: it builds every source as C++, and most C drafts aren't valid C++
         Compiler("agbcp", "agbcp (C++)", "GBA games written in C++ (agbcc's C++ frontend with STLport)", automatic=False),
@@ -95,9 +108,12 @@ class GameBoyAdvance(Console):
     # the compiler map too: ARM has no code habits to read, so it goes by matches and the judge's survey
     own_features = frozenset({EXPORT, processors.COMPILER_MAP})
     emulator = emulator  # watching, the function trace and playthroughs, and the checks below
+    accuracy = accuracy
     recompiler = recomp
     matched_build = matched
-    emulator_checks = frozenset(("shiftability",))
+    native_port = native
+    emulator_checks = frozenset(("behaviour", "call_hints", "pictures", "state", "sound", "shiftability"))
+    behaviour = behaviour
     shiftability = shiftability
 
     def fix_rom_checksum(self, image: bytes) -> bytes:
@@ -151,7 +167,7 @@ class GameBoyAdvance(Console):
             arm, flags = own_arm, self.default_flags(own_arm, 0)
         elif any(c.id == own_arm for c in self.compilers):
             arm, flags = own_arm, compiler.get("flags") or self.default_flags(own_arm, 0)
-        elif toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc", "gcc-arm-000512"):
+        elif toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc", "gcc-arm-000512", "agbcc-2003"):
             return []
         # Camelot's GCC builds both: the project's flags without -mthumb. agbcc's ARM compiler is a program of its own
         elif toolchain == "camelot-gcc":

@@ -7,6 +7,7 @@ import pytest
 
 from decompnet.app import behaviour
 from decompnet.app.tools import tool_names
+from decompnet.consoles.n64 import behaviour as n64
 from decompnet.consoles.n64 import emulator
 
 
@@ -23,21 +24,21 @@ def test_results_and_memory_outside_the_stack_are_compared(tmp_path):
     (tmp_path / "p.rdram").write_bytes(_mem({0x80050000: 0x3F800000}))
     recomp = {"v0": 0x800, "v1": 0, "f0": 0, "f1": 0, "rdram": tmp_path / "r.rdram"}
     port = {"v0": 0, "v1": 0, "f0": 0, "f1": 0, "rdram": tmp_path / "p.rdram"}
-    found = behaviour.compare_calls(_mem({}), recomp, port, sp, lambda a: "gCarMatrix" if a == 0x80050000 else hex(a))
+    found = n64.compare_calls(_mem({}), recomp, port, sp, lambda a: "gCarMatrix" if a == 0x80050000 else hex(a))
     assert found == ["$v0: recompiled 00000800, decompiled 00000000",
                      "memory at gCarMatrix (1 words to 80050004): recompiled BF800000, decompiled 3F800000, "
                      "before the call 00000000"], "the callee's frames below $sp aren't a difference"
-    assert behaviour.compare_calls(_mem({}), {**recomp, "v0": 0, "rdram": tmp_path / "p.rdram"}, port, sp, hex) == []
+    assert n64.compare_calls(_mem({}), {**recomp, "v0": 0, "rdram": tmp_path / "p.rdram"}, port, sp, hex) == []
     # only the registers that hold what the function returns: $v1 and $f0 are scratch after a word
     noisy = {**recomp, "v0": 0, "v1": 0x13, "f0": 5, "f1": 0, "rdram": tmp_path / "p.rdram"}
     word = {**port, "f1": 0, "kind": 1}
-    assert behaviour.compare_calls(_mem({}), noisy, word, sp, hex) == []
-    assert behaviour.compare_calls(_mem({}), noisy, {**word, "kind": 2}, sp, hex) == [
+    assert n64.compare_calls(_mem({}), noisy, word, sp, hex) == []
+    assert n64.compare_calls(_mem({}), noisy, {**word, "kind": 2}, sp, hex) == [
         "$v1: recompiled 00000013, decompiled 00000000"]
     # a void function's $v0 is a result only when a caller takes it (the suspicious calls' void-result)
     void = {**word, "kind": 0, "v0": 1}
-    assert behaviour.compare_calls(_mem({}), noisy, void, sp, hex, v0_taken=False) == []
-    assert behaviour.compare_calls(_mem({}), noisy, void, sp, hex, v0_taken=True) == [
+    assert n64.compare_calls(_mem({}), noisy, void, sp, hex, v0_taken=False) == []
+    assert n64.compare_calls(_mem({}), noisy, void, sp, hex, v0_taken=True) == [
         "$v0: recompiled 00000000, decompiled 00000001"]
 
 
@@ -154,8 +155,8 @@ def game(tmp_path, monkeypatch):
                 "rdram": emulator.Path(f"{out}.rdram")}
     monkeypatch.setattr(console, "emulator", Emulator())
     monkeypatch.setattr(console, "recompiler", Recompiler())
-    monkeypatch.setattr(behaviour, "_sides", lambda *a, **k: (None, "harness", "program", "rom"))
-    monkeypatch.setattr(behaviour, "_port_call", port_call)
+    monkeypatch.setattr(n64, "prepare", lambda net, slug, proj, console, *a: n64.Side(console, "harness", "program", "rom", set()))
+    monkeypatch.setattr(n64, "_port_call", port_call)
     yield net, tmp_path, runs
     if hasattr(net, "autosave"):
         net.autosave.close()
@@ -220,7 +221,7 @@ def test_a_return_address_c_cannot_store_is_a_note_not_a_difference(tmp_path):
     recomp = {"v0": 0, "v1": 0, "f0": 0, "f1": 0, "rdram": tmp_path / "r.rdram"}
     port = {**recomp, "rdram": tmp_path / "p.rdram"}
     notes = []
-    assert behaviour.compare_calls(before, recomp, port, sp, lambda a: "gHeapCallerRa", notes=notes) == []
+    assert n64.compare_calls(before, recomp, port, sp, lambda a: "gHeapCallerRa", notes=notes) == []
     assert notes == ["gHeapCallerRa: the recompiled C stored the return address 80020008, which C doesn't have"]
     (tmp_path / "r.rdram").write_bytes(_mem({0x80050000: 0x80020010}))  # not after a call: a difference
-    assert behaviour.compare_calls(before, recomp, port, sp, hex, notes=[])
+    assert n64.compare_calls(before, recomp, port, sp, hex, notes=[])

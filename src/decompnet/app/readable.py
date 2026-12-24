@@ -26,7 +26,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import scoring
+from .. import asm_allowance, scoring
 from ..forks.csource import _blank, find
 from ..forks.project import ForkProject
 from ..network import GAME_CODE, IN_BUILD, Agent, NetworkError
@@ -511,6 +511,8 @@ class Readability:
         source = self._under_preamble(original, source, fn["name"])
         if " ".join(source.split()) == " ".join(original.split()):
             raise NetworkError("that's the C it has already: rename, type and comment it first")
+        if asm_allowance.count(self.net, proj, fn, source) > asm_allowance.count(self.net, proj, fn, original):
+            raise NetworkError("polishing adds no inline assembly: keep the C it matches with")
         from . import polish_automation
         receipt = {}
         key = polish_automation.input_key(self.net, proj, fn, original, source, receipt=receipt)

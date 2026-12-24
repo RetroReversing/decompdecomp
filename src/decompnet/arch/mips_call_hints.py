@@ -206,16 +206,17 @@ def _holds(kind, low, high):
     return lo <= low and high <= hi
 
 
-def lines(hints):
-    """The hints as sentences for the brief (empty when nothing was recorded)."""
+def lines(hints, reg='a', pointer='a pointer into RAM'):
+    """The hints as sentences for the brief (empty when nothing was recorded). `reg`: what the processor calls its
+    argument registers (arm_call_hints: r)."""
     if not hints or not hints.get('calls'):
         return []
     n = hints['calls']
     parts = []
     for item in hints['ints']:
-        name = f"a{item['arg']}"
+        name = f"{reg}{item['arg']}"
         if item['kind'] == 'pointer':
-            parts.append(f"{name} a pointer into RAM in all {n} calls" + (f" ({item['null']} null)" if item['null'] else ''))
+            parts.append(f"{name} {pointer} in all {n} calls" + (f" ({item['null']} null)" if item['null'] else ''))
         elif item['kind'] == 'zero':
             parts.append(f'{name} was 0 in all {n} calls')
         else:
@@ -227,7 +228,7 @@ def lines(hints):
     text = [f"Recorded calls ({n} real calls of this function on the console): " + '; '.join(parts) + '.'] if parts else []
     reads, writes = [], []
     for f in hints['fields']:
-        label = f"a{f['arg']}+0x{f['offset']:X} {f['width'] * 8}-bit" + (' float' if f['float'] else '')
+        label = f"{reg}{f['arg']}+0x{f['offset']:X} {f['width'] * 8}-bit" + (' float' if f['float'] else '')
         if 'load' in f['kinds'] and f.get('kind') == 'pointer':
             reads.append(label + ' a pointer')
         elif 'load' in f['kinds'] and f.get('fits'):

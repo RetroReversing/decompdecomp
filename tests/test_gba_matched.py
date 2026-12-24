@@ -171,10 +171,10 @@ def test_the_picker_offers_it_once_a_function_is_matched(small):
     net, root = small
     with net.progress.view():
         report = readiness(net, "game")
-    first, second = report["build_modes"]
+    first, second, _native = report["build_modes"]
     assert first["id"] == "recompiled" and second["id"] == "matched"
-    assert second["runtimes"][0]["playable"] and not second["runtimes"][0]["exportable"]
-    assert report["matched_build"] is None and report["matched_build_available"] and not report["calls_fixable"]
+    assert second["runtimes"][0]["playable"] and second["runtimes"][0]["exportable"]
+    assert report["matched_build"] is None and report["matched_build_available"] and report["calls_fixable"]
     with net.store.tx() as db:
         db.execute("UPDATE functions SET status='open', matched_source=NULL")
     with net.progress.view():

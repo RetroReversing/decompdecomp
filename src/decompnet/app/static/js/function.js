@@ -334,6 +334,7 @@ async function openFn(name) {
 function fnBadge(d = S.fnDetail) {
   if (!d) return;
   $("fnPolished").hidden = !(d.status === "matched" && d.polished);
+  if (d.inline_asm) renderFunctionAsm(d);  // js/inline-asm.js
   const working = S.claims.find((c) => c.name === d.name);
   const st = $("fnStatus");
   st.className = "badge " + (d.status === "matched" ? "matched" : d.not_c ? "not-c" : working ? "working" : "");
@@ -432,7 +433,7 @@ async function refreshFn(first) {
     $("fnName").textContent = d.display_name || d.name;
     $("fnNaming").hidden = d.named == null;
     $("fnNaming").textContent = d.naming?.method === "sdk_signature"
-      ? `Name inferred from SDK binary signatures · ${d.naming.source_corpora?.length || 0} signature collection(s)`
+      ? `Name inferred from library signatures · ${d.naming.source_corpora?.length || 0} signature collection(s)`
       : d.naming?.method === "exact_cross_game"
       ? `Name inferred from ${d.naming.source_project} · exact code match`
       : d.renamed ? `Renamed from ${d.naming.original_name}` : d.named ? "Named function" : "Generated name";
@@ -1078,7 +1079,7 @@ function searchFunctions(fns, q, fork) {
 
 function sdkBadge(f) {
   if (!f.sdk) return "";
-  const hint = ((f.sdk.names || []).length ? "Library identity: " + f.sdk.names.join(", ") + ". " : "") + "Identified from SDK signatures: " + f.sdk.corpora.join("; ") + (f.sdk.verified_assembly ? ". Verified SDK assembly: excluded from C agents and the permuter; no C coverage added." : ". Agents try game code first; this is not a verified C match.");
+  const hint = ((f.sdk.names || []).length ? "Library identity: " + f.sdk.names.join(", ") + ". " : "") + "Identified from library signatures: " + f.sdk.corpora.join("; ") + (f.sdk.verified_assembly ? ". Verified library assembly: excluded from C agents and the permuter; no C coverage added." : ". Agents try game code first; this is not a verified C match.");
   return ` <span class="sdk-badge" title="${esc(hint)}">SDK library</span>`;
 }
 
@@ -1126,7 +1127,7 @@ function renderList() {
     const on = starred(f), open = f.status !== "matched" && f.status !== "asm";
     const starCell = !star ? "" : `<td class="star-col">${open || on ? `<button type="button" class="star-btn${on ? " on" : ""}" data-star="${esc(f.name)}" aria-pressed="${on}" aria-label="${on ? "Agents take it first: click to stop" : "Agents take it first"}" title="${on ? "Agents take it first (click to stop)" : "Agents take it first"}">${on ? "★" : "☆"}</button>` : ""}</td>`;
     return `<tr data-fn="${esc(f.name)}" class="${S.fn === f.name ? "sel" : ""}" tabindex="0">${starCell}<td class="mono dim">${fork ? esc(f.unit || "") : romWhere(f)}</td>
-      <td class="mono name">${esc(f.display_name || f.name)}${f.display_name && f.display_name !== f.name ? ` <small class="dim">${esc(f.name)}</small>` : ""}${sdkBadge(f)}${f.boundary_review ? `<span class="badge" title="${esc(f.boundary_review)}">boundary review</span>` : ""}</td><td class="r mono">${f.insns.toLocaleString()}</td><td class="r mono">${best}</td>
+      <td class="mono name">${esc(f.display_name || f.name)}${f.display_name && f.display_name !== f.name ? ` <small class="dim">${esc(f.name)}</small>` : ""}${sdkBadge(f)}${f.inline_asm ? asmMark(f.inline_asm) : ""}${f.boundary_review ? `<span class="badge" title="${esc(f.boundary_review)}">boundary review</span>` : ""}</td><td class="r mono">${f.insns.toLocaleString()}</td><td class="r mono">${best}</td>
       <td class="r mono">${f.attempts || `<span class="dim">0</span>`}</td><td class="fn-age-improved">${functionAge(f.last_improved)}</td><td class="fn-age-checked">${functionAge(f.last_checked)}</td><td>${status}</td>${trace ? `<td class="small">${runsAt(trace, f)}</td>` : ""}</tr>`;
   }).join("") || `<tr class="none"><td colspan="${trace ? 10 : 9}">${L.filter === "first" && !q ? "No function is starred. ☆ one and agents take it before the others." : `No function matches${q ? ` “${esc(L.q)}”` : ""}.`}</td></tr>`);
   $("fnShown").textContent = rows.length > L.limit ? `${L.limit.toLocaleString()} of ${rows.length.toLocaleString()} shown` : plural(rows.length, "function");

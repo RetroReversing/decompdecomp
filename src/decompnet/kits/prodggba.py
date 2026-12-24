@@ -32,18 +32,26 @@ MODES = {"": ("cc1thm.exe", "cc1plthm.exe", "-D_THUMBEL -DSN_TARGET_AGB_THUMB -D
          "-arm": ("cc1arm.exe", "cc1plarm.exe", "-D_ARMEL -DSN_TARGET_AGB_ARM -D__arm -D__arm__ -Darm")}
 
 
-def command(bin_: str, include: str, mode: str = "", c: str = "", cxx: str = "") -> tuple[str, ...]:
+def command(bin_: str, include: str, mode: str = "", c: str = "", cxx: str = "",
+            native: bool = False) -> tuple[str, ...]:
     """The compile as one command: preprocess, compile (C, or C++ for a .cpp), give each .align its fill, assemble.
     `mode`: which of MODES; `c` and `cxx`: its compilers' names as a copy spells them. The pinned pack of the same
-    compilers (toolchains.toml, prodg-gba-2.95.2) runs by it too."""
+    compilers (toolchains.toml, prodg-gba-2.95.2) runs by it too, with `native`: the versions made for
+    a Mac when it was installed (consoles/gba/prodg_native), where there is one, and the original when it's missing or gives up (status 97)."""
     own_c, own_cxx, macros = MODES[mode]
     c, cxx = c or own_c, cxx or own_cxx
+    program, arguments = f'"{{tc}}/{bin_}/$cc"', '-quiet "$@" "$obj.i" -o "$obj.s"'
+    run = f'"{{tc:wibo}}/wibo" {program} {arguments}'
+    if native:
+        run = (f'{{ native="{{tc}}/{bin_}/${{cc%.exe}}-native"; status=97; '
+               f'if [ -x "$native" ]; then "$native" {program} {arguments}; status=$?; fi; '
+               f'if [ $status -eq 97 ]; then {run}; else [ $status -eq 0 ]; fi; }}')
     script = (
         'src="$1"; obj="$2"; inc="$3"; shift 3; '
         f'case "$src" in *.cpp) cc={cxx}; lang=c++; gnug=-D__GNUG__=2 ;; *) cc={c}; lang=c; gnug= ;; esac; '
         f'"{{tc:arm-gnu}}/bin/arm-none-eabi-cpp" -x $lang -nostdinc -undef {_COMMON} {macros} $gnug '
         f'-I "$inc" -I "{{tc}}/{include}" "$src" -o "$obj.i" && '
-        f'"{{tc:wibo}}/wibo" "{{tc}}/{bin_}/$cc" -quiet "$@" "$obj.i" -o "$obj.s" && '
+        f'{run} && '
         'sed "s/^\\([[:space:]]*\\.align[[:space:]]*[0-9][0-9]*\\).*/\\1, 0/" "$obj.s" > "$obj.fill.s" && '
         '"{tc:arm-gnu}/bin/arm-none-eabi-as" -mcpu=arm7tdmi -o "$obj" "$obj.fill.s"')
     return ("/bin/sh", "-c", script, "prodg-gba", "{src}", "{obj}", "{include}", "{flags}")

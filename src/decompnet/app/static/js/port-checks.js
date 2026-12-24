@@ -169,7 +169,7 @@ async function checkPictures(existing = null) {
   log.hidden = false; log._showJobProgress = true;
   showJobError(log, "");
   stop.hidden = false; stop.disabled = false; stop.textContent = "Stop checking";
-  const finish = beginWork(log, "Comparing the port's pictures with the console's", [$("portPictures")], "Compared.");
+  const finish = beginWork(log, `Comparing ${checkSides().ours}'s pictures with ${checkSides().reference}'s`, [$("portPictures")], "Compared.");
   if (existing?.progress) updateWorkProgress(log, existing.progress);
   try {
     const body = { slug, ...picturesBody() };
@@ -192,15 +192,25 @@ async function stopPictures() {
   catch (error) { showJobError($("portPicturesLog"), error.message); stop.disabled = false; stop.textContent = "Stop checking"; }
 }
 
+/* What Check pictures, state and sound call their two sides (report.accuracy: the GBA's are mGBA and your C). */
+function checkSides() {
+  const about = lastPortReport?.accuracy;
+  return about ? { reference: about.reference, ours: "your C", Reference: about.reference, Ours: about.ours }
+    : { reference: "the console", ours: "the port", Reference: "Console", Ours: "Port" };
+}
+
 /* The pictures that differ in the side drawer: each row opens its console | port | difference image. */
 function openPortPictures(pictures) {
+  const sides = checkSides();
+  const traced = pictures.differing.some((p) => p.function);
   const rows = pictures.differing.map((p) => `<tr><td>${p.task}</td><td>${p.differ_pct.toFixed(2)}%</td>`
     + `<td>${p.near_pct == null ? "—" : p.near_pct.toFixed(2) + "%"}</td>`
+    + (traced ? `<td>${p.function ? esc(p.function) : "—"}</td>` : "")
     + `<td><button class="ghost small-btn" type="button" data-picture="${esc(p.file)}">Show</button></td></tr>`).join("");
   const drawer = dialog("Pictures that differ",
-    `<p class="small muted">Each image is the console's picture, the port's and their difference (brightened four times).</p>`
+    `<p class="small muted">${pictures.sentence ? esc(pictures.sentence) + " " : ""}Each image is ${sides.reference}'s picture, ${sides.ours}'s and their difference (brightened four times).</p>`
     + `<table class="data-table"><thead><tr><th scope="col">Frame</th><th scope="col">Pixels that differ</th>`
-    + `<th scope="col">No match within ${pictures.settings.tolerance} px</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+    + `<th scope="col">No match within ${pictures.settings.tolerance} px</th>${traced ? '<th scope="col">Function</th>' : ""}<th></th></tr></thead><tbody>${rows}</tbody></table>`
     + `<div id="portPictureView"></div>`);
   const root = drawer;
   root.querySelectorAll("[data-picture]").forEach((button) => { button.onclick = async () => {
@@ -208,7 +218,7 @@ function openPortPictures(pictures) {
     try {
       const got = await api(`/api/picture-check/image?slug=${encodeURIComponent(S.slug)}&file=${encodeURIComponent(button.dataset.picture)}`);
       const view = root.querySelector("#portPictureView");
-      view.innerHTML = `<img alt="the console's picture, the port's and their difference" style="max-width:100%;image-rendering:pixelated" src="${got.url}">`;
+      view.innerHTML = `<img alt="${sides.reference}'s picture, ${sides.ours}'s and their difference" style="max-width:100%;image-rendering:pixelated" src="${got.url}">`;
     } catch (error) { toast(error.message); } finally { button.disabled = false; }
   }; });
 }
@@ -335,7 +345,7 @@ async function checkState(existing = null) {
   log.hidden = false; log._showJobProgress = true;
   showJobError(log, "");
   stop.hidden = false; stop.disabled = false; stop.textContent = "Stop checking";
-  const finish = beginWork(log, "Comparing the port's game state with the console's", [$("portState")], "Compared.");
+  const finish = beginWork(log, `Comparing ${checkSides().ours}'s game state with ${checkSides().reference}'s`, [$("portState")], "Compared.");
   if (existing?.progress) updateWorkProgress(log, existing.progress);
   try {
     const body = { slug, tasks: Number($("portStateTasks").value) || 6000, input: $("portStateInput").value || "",
@@ -362,7 +372,8 @@ async function stopState() {
 
 /* The fields that differ in the side drawer, sortable: the first difference leads. */
 function openPortState(state) {
-  const cols = [["frame", "Frame"], ["key", "Struct and field"], ["address", "Address"], ["console", "Console"], ["port", "Port"]];
+  const sides = checkSides();
+  const cols = [["frame", "Frame"], ["key", "Struct and field"], ["address", "Address"], ["console", sides.Reference], ["port", sides.Ours]];
   const value = (d, k) => k === "address" ? d.address : d[k];
   let sort = ["frame", 1];
   const drawer = dialog("Game state that differs",
@@ -395,7 +406,7 @@ async function checkSound(existing = null) {
   log.hidden = false; log._showJobProgress = true;
   showJobError(log, "");
   stop.hidden = false; stop.disabled = false; stop.textContent = "Stop checking";
-  const finish = beginWork(log, "Comparing the port's sound with the console's", [$("portSound")], "Compared.");
+  const finish = beginWork(log, `Comparing ${checkSides().ours}'s sound with ${checkSides().reference}'s`, [$("portSound")], "Compared.");
   if (existing?.progress) updateWorkProgress(log, existing.progress);
   try {
     const body = { slug, tasks: Number($("portSoundTasks").value) || 6000, input: $("portSoundInput").value || "",
@@ -424,13 +435,17 @@ const SOUND_KINDS = { missing: "Port silent", extra: "Port plays, console silent
 
 /* The moments the sound differs in the side drawer, sortable: the first leads. Listen loads the console's clip and the port's. */
 function openPortSound(sound) {
-  const cols = [["at", "At (s)"], ["kind", "Kind"], ["console_db", "Console (dBFS)"], ["port_db", "Port (dBFS)"], ["detail", "What differs"]];
+  const sides = checkSides();
+  const cols = [["at", "At (s)"], ["kind", "Kind"], ["console_db", `${sides.Reference} (dBFS)`], ["port_db", `${sides.Ours} (dBFS)`], ["detail", "What differs"]];
+  // the kinds and details are worded for a port and a console (port/sound_compare.py)
+  const said = (text) => text.replaceAll("the port", sides.ours).replaceAll("the console", sides.reference)
+    .replace(/\bPort\b/g, sides.Ours).replace(/\bconsole silent\b/, `${sides.reference} silent`);
   let sort = ["at", 1];
   const slug = S.slug;
-  const kinds = Object.entries(sound.by_kind).map(([k, v]) => `<li>${esc(SOUND_KINDS[k] || k)}: ${v.count.toLocaleString()}, first at ${v.first_at.toFixed(2)} s</li>`).join("");
+  const kinds = Object.entries(sound.by_kind).map(([k, v]) => `<li>${esc(said(SOUND_KINDS[k] || k))}: ${v.count.toLocaleString()}, first at ${v.first_at.toFixed(2)} s</li>`).join("");
   const drawer = dialog("Sound that differs",
     `<p class="small muted">${esc(sound.sentence || "")} ${sound.list.length < sound.differences ? `The first ${sound.list.length} of ${sound.differences.toLocaleString()} are listed. ` : ""}`
-    + `Listen plays the console's clip and the port's of the same moment, a second either side.</p>`
+    + `Listen plays ${sides.reference}'s clip and ${sides.ours}'s of the same moment, a second either side.</p>`
     + `<table class="data-table"><thead><tr>${cols.map(([k, t]) => `<th scope="col" aria-sort="none"><button class="ghost small-btn" type="button" data-sort="${k}">${t}</button></th>`).join("")}<th scope="col">Listen</th></tr></thead><tbody></tbody></table>`
     + `<h3>By kind</h3><ul>${kinds}</ul>`);
   const draw = () => {
@@ -439,8 +454,8 @@ function openPortSound(sound) {
       if (x == null) return 1; if (y == null) return -1;
       return (typeof x === "number" ? x - y : String(x).localeCompare(String(y), undefined, {numeric: true})) * sort[1];
     });
-    drawer.querySelector("tbody").innerHTML = rows.map((d, i) => `<tr><td>${d.at.toFixed(2)}</td><td>${esc(SOUND_KINDS[d.kind] || d.kind)}</td>`
-      + `<td>${d.console_db ?? ""}</td><td>${d.port_db ?? ""}</td><td>${esc(d.detail)}</td>`
+    drawer.querySelector("tbody").innerHTML = rows.map((d, i) => `<tr><td>${d.at.toFixed(2)}</td><td>${esc(said(SOUND_KINDS[d.kind] || d.kind))}</td>`
+      + `<td>${d.console_db ?? ""}</td><td>${d.port_db ?? ""}</td><td>${esc(said(d.detail))}</td>`
       + `<td>${d.clip ? `<button class="ghost small-btn" type="button" data-listen="${d.clip}">Listen</button><span class="sound-clips"></span>` : ""}</td></tr>`).join("");
     drawer.querySelectorAll("th").forEach((th) => { const b = th.querySelector("[data-sort]"); if (b) th.setAttribute("aria-sort", b.dataset.sort === sort[0] ? (sort[1] > 0 ? "ascending" : "descending") : "none"); });
     drawer.querySelectorAll("[data-listen]").forEach((b) => { b.onclick = () => listenSound(slug, b); });
@@ -456,7 +471,7 @@ async function listenSound(slug, button) {
     const urls = await Promise.all(["console", "port"].map((side) =>
       api(`/api/sound-check/clip?slug=${encodeURIComponent(slug)}&clip=${encodeURIComponent(button.dataset.listen)}&side=${side}`)));
     holder.replaceChildren(...urls.flatMap((u, i) => {
-      const label = document.createElement("span"); label.textContent = i ? "Port " : "Console ";
+      const label = document.createElement("span"); label.textContent = `${i ? checkSides().Ours : checkSides().Reference} `;
       const audio = document.createElement("audio"); audio.controls = true; audio.src = u.url;
       return [label, audio];
     }));
