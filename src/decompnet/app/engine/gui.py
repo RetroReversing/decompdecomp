@@ -13,7 +13,7 @@ import time
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from ... import compilermap, consoles, toolchains
+from ... import asm_allowance, compilermap, consoles, toolchains
 from ...network import CLAIM_ORDERS, IN_BUILD, Network, NetworkError, set_aside
 from ...project import compiler_for
 from .. import attempt_workers, saves
@@ -439,7 +439,8 @@ class GuiMixin:
 
     def _overview(self, slug: str, proj, *, room_members=True, quick=False, libultra=True) -> dict:
         if (fork := self.fork_slug(slug)):
-            return self.forks.overview(fork, room_members=room_members, quick=quick, libultra=libultra)
+            return self.forks.overview(fork, room_members=room_members, quick=quick, libultra=libultra) | {
+                "inline_asm": asm_allowance.summary(self, proj)}
         from .. import third_party
         from ..globals_view import globals_count
         cfg = self.cfg(proj)
@@ -479,6 +480,7 @@ class GuiMixin:
             "export": cfg.get("export"),
             "project_layout": cfg.get("project_layout"),
             "exportable": consoles.EXPORT in console.features,
+            "inline_asm": asm_allowance.summary(self, proj),
             "room": self._room_info(proj["slug"], refresh=room_members),
         }
 
@@ -613,7 +615,8 @@ class GuiMixin:
         from ..source_assembly import detail as assembly_detail
         proof_cfg=parsed_settings(proj['config'])  # once for the map, not three times per asm function
         proofs={r['id']:assembly_detail(proj,self._function(r['name'],slug),proof_cfg) for r in rows if r['status']=='asm' and 'verified_assembly' in (r['meta'] or '')}
-        return [{"id": r["id"], "cross_project": r["id"] in cross_project, **name_state(r), **{k: recency.get(r["id"], {}).get(k) for k in ("last_checked", "last_improved")}, "sdk": sdk.get(r["id"]), "display_name": display_name(sdk.get(r["id"]),r["name"]), "assembly_verification":proofs.get(r["id"]), "name": r["name"], "vram": r["vram"], "size": r["size"], "insns": r["n_insns"], "unit": r["unit"],
+        with_asm = asm_allowance.matches(self, proj)
+        return [{"id": r["id"], "inline_asm": with_asm.get(r["id"], 0), "cross_project": r["id"] in cross_project, **name_state(r), **{k: recency.get(r["id"], {}).get(k) for k in ("last_checked", "last_improved")}, "sdk": sdk.get(r["id"]), "display_name": display_name(sdk.get(r["id"]),r["name"]), "assembly_verification":proofs.get(r["id"]), "name": r["name"], "vram": r["vram"], "size": r["size"], "insns": r["n_insns"], "unit": r["unit"],
                  # the folder its C is exported to (app/source_folders.py): the list shows it where a fork shows its file
                  # Always present: the map's columns are the first row's keys (view_snapshots), so a game whose first
                  # function wasn't filed lost the column for every function.
@@ -761,7 +764,7 @@ class GuiMixin:
         from ..sdk_identity import display_name, identify
         sdk = identify(self,proj,self.sdk_functions(proj),include_asm=True).get(fn['id'])
         if (fork := self.fork_slug(slug)):
-            return self.forks.function_detail(fork, name, include_hints=include_hints, function=fn) | name_state(fn) | polish_detail(self.project_store(fn['project_id']),fn) | {'source_folder': None, 'sdk':sdk, 'display_name':sdk['names'][0] if sdk and len(sdk.get('names',[]))==1 else fn['name'], 'id':fn['id'], 'deep_pass': deep_pass, 'verification': bundle_status(self,fn), 'machine_draft_report': draft_report(self,fn['id'],project_id=fn['project_id'])}
+            return self.forks.function_detail(fork, name, include_hints=include_hints, function=fn) | {'inline_asm': asm_allowance.detail(self, proj, fn, fn['matched_source'] or fn['best_source'])} | name_state(fn) | polish_detail(self.project_store(fn['project_id']),fn) | {'source_folder': None, 'sdk':sdk, 'display_name':sdk['names'][0] if sdk and len(sdk.get('names',[]))==1 else fn['name'], 'id':fn['id'], 'deep_pass': deep_pass, 'verification': bundle_status(self,fn), 'machine_draft_report': draft_report(self,fn['id'],project_id=fn['project_id'])}
         proj = self.project_store(fn['project_id']).one("SELECT * FROM projects WHERE id=?", fn["project_id"])
         from ..function_history import history
         saved_history = history(self.project_store(fn['project_id']), fn, net=self)
@@ -785,6 +788,7 @@ class GuiMixin:
             **polish_detail(self.project_store(fn['project_id']),fn),
             "sdk": sdk, "display_name":display_name(sdk,fn["name"]), "assembly_verification":assembly_detail(proj,fn),
             "machine_draft_report": initial_report,
+            "inline_asm": asm_allowance.detail(self, proj, fn, fn["matched_source"] or fn["best_source"]),
             **name_state(fn), "id":fn["id"], "name": fn["name"], "vram": fn["vram"], "rom_offset": fn["rom_offset"], "size": fn["size"],
             "insns": fn["n_insns"], "status": fn["status"], "best": fn["best_score"],
             "best_differs": best_differs, **set_aside(fn),

@@ -11,7 +11,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from pathlib import Path
 
-from ... import compile_sessions, compile_timing, consoles, scoring
+from ... import asm_allowance, compile_sessions, compile_timing, consoles, scoring
 from ...candidate_work import trial
 from ...network import MACHINE_AGENTS, Agent, Network, NetworkError, large_plateau, same_source, stall_line
 from ...release_receipts import operation as release_operation
@@ -889,6 +889,7 @@ class JudgeMixin:
         header = self._context(proj["id"], fn["unit"])["header"]
         settings = {"toolchain": toolchain, "flags": flags, "timeout": 20}
         invocation = compiler_config(Path(proj['root']), {'compiler': settings})
+        invocation.inline_asm = asm_allowance.limit(self, proj, fn)
         invocation.identity = (proj['id'], fn['id'], fn['name'], fn['target'], fn['relocs'])
         result = compile_source(invocation, header, canonical_source(fn, source))
         if not result.ok:

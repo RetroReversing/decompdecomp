@@ -187,6 +187,7 @@ async function renderProjectSettings(keepRemoved = false) {
   $("reimportGame").hidden = ov.kind === "fork" && !ov.reimports;
   refreshReimport();
   renderProjectFacts(ov);
+  if (ov.inline_asm) renderProjectAsm(ov);  // js/inline-asm.js
   loadDataRegions();
   loadBlockerReviews();
   $("codeAuditPanel").hidden = !S.ov?.code_audit;

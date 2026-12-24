@@ -24,7 +24,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import agent_notes, agents, claim_routing, routing_experiment, scoring, steering
+from . import agent_notes, agents, asm_allowance, claim_routing, inline_asm, routing_experiment, scoring, steering
 from .candidate_work import trial
 from .compiler import compile_source
 from .elfobj import FunctionObj, Reloc, extract_function
@@ -1329,10 +1329,16 @@ class Network:
                                    *(identity.get(k) for k in ('id','name','vram','meta','target','relocs')))
         return cfg, invocation
 
+    def _function_invocation(self, proj, fn=None):
+        """`_invocation`, with how much inline assembly the user allows in `fn` (asm_allowance.py)."""
+        cfg, invocation = Network._invocation(proj, fn)
+        invocation.inline_asm = asm_allowance.limit(self, proj, fn)
+        return cfg, invocation
+
     @timed_build
     def _compile(self, proj, header: str, source: str, fn=None):
         """Compiled with the project's compiler, or for `fn` the one its address range is built with."""
-        cfg, invocation = Network._invocation(proj, fn)
+        cfg, invocation = self._function_invocation(proj, fn)
         try:
             result = compile_source(invocation, header, source)
         except OSError as error:
@@ -1362,7 +1368,7 @@ class Network:
         filename = "func.cpp" if getattr(result, "language", "c") == "c++" else "func.c"
 
         def twin():
-            cfg, invocation = Network._invocation(proj, fn)
+            cfg, invocation = self._function_invocation(proj, fn)
             compiler = cfg['compiler'] if isinstance(cfg['compiler'], dict) else {}
             cmd = debug_twin_cmd(list(invocation.cmd), compiler.get('toolchain', ''))
             if cmd is None:
@@ -1378,7 +1384,7 @@ class Network:
         """[CompileResult or None] for several candidates of `fn` in one compiler run (batch_compile.py), None
         where a candidate must compile alone; None when the batch can't be used at all."""
         from .batch_compile import compile_batch
-        cfg, invocation = Network._invocation(proj, fn)
+        cfg, invocation = self._function_invocation(proj, fn)
         try:
             results = compile_batch(invocation, header, sources, fn['name'])
         except OSError:
@@ -1394,7 +1400,7 @@ class Network:
         if '_compile' in getattr(self, '__dict__', {}):
             return None
         from .compiler import compile_sources_batch
-        cfg, invocation = Network._invocation(proj, fn)
+        cfg, invocation = self._function_invocation(proj, fn)
         try:
             results = compile_sources_batch(invocation, header, sources, max_concurrency=max_concurrency)
         except OSError:
@@ -2519,6 +2525,7 @@ class Network:
         lines += self.dependency_brief(fn)
         if fn["unit"] and fn["unit"] in self._unit_contexts(proj["id"]):
             lines.insert(2, f"source unit {fn['unit']}: call get_context with function=\"{fn['name']}\" for its header")
+        lines += asm_allowance.brief(self, proj, fn)
         if header == "CLAIMED":
             lines += ["", self._next_step(proj, ctx)]
         lines += candidate_quality.brief(self,fn)
@@ -2950,6 +2957,7 @@ class Network:
         now = time.time()
         compiled = score is not None if compiled is None else compiled
         improved = False
+        self._check_recorded_asm(fn, source, score, matched)
         steering = self._steering(fn, source, score, mismatch_rows, best=best)  # (compiles outside the writer)
         with store.tx(wait=write_wait) as db:
             if before_record is not None:
@@ -3066,6 +3074,17 @@ class Network:
         elif improved:
             self.on_improvement(store.one("SELECT * FROM projects WHERE id=?", fn["project_id"]), fn["id"])
 
+    def _check_recorded_asm(self, fn, source: str, score: int | None, matched: bool) -> None:
+        """No judged C with inline assembly is kept where the user didn't allow it, whichever way it came (a room
+        member's report was scored on their computer); where it is, the function is noted so its match is marked."""
+        if not source or not (matched or score is not None):
+            return
+        proj = self.project_store(fn["project_id"]).one("SELECT * FROM projects WHERE id=?", fn["project_id"])
+        # (a project-mode game's functions are checked as they are submitted, by its own rules: forkengine)
+        if settings(proj["config"]).get("kind") != "fork" and (why := asm_allowance.refusal(self, proj, fn, source)):
+            raise NetworkError(f"This C for {fn['name']} can't be kept: {why}.")
+        asm_allowance.note(self, proj, fn, source)
+
     PARENT_ROWS_KEPT = 64
 
     def _steering(self, fn, source: str, score: int | None, rows, *, best: bool = True) -> str | None:
@@ -3173,6 +3192,8 @@ class Network:
                 new_header = replace_once(header, old, new, "the header")
             else:
                 new_header = header.rstrip("\n") + "\n\n" + new.strip("\n") + "\n"
+            if inline_asm.present(new_header) and not inline_asm.present(header):
+                raise NetworkError("inline assembly doesn't go in the shared header: a match has to come from C")
             members = self._matched_using(proj, unit)
             from .context_preflight import conflicts
             incompatible=conflicts(new_header,members)
@@ -3404,6 +3425,7 @@ class Network:
         if self.store.one('SELECT 1 FROM game_variants WHERE project=?', slug):
             raise NetworkError('Detach this variant from its game before removing the project.')
         proj = self._project(slug)
+        asm_allowance.forget(self, proj["id"])
         if self._project_files is not None:
             count = self._project_files.remove(proj)
             if progress := getattr(self,"progress",None):progress.forget(slug,proj['id'])

@@ -295,6 +295,7 @@ def test_staged_include_cache_reuses_headers_invalidates_on_change_and_survives_
 
     class FakeNet:
         links = {}
+        store = types.SimpleNamespace(one=lambda *_: None)  # (no inline assembly allowed: asm_allowance)
 
         def project_row(self, slug):
             return {'id': 1, 'slug': slug, 'root': str(proj_root), 'arch': 'mips', 'config': '{"rom":{"file":"game.z64"},"segments":[]}'}
@@ -453,6 +454,7 @@ def test_rom_room_gets_native_plan_and_respects_env_flag_while_fork_room_is_decl
 
     class FakeNet:
         links = {'demo': object()}
+        store = types.SimpleNamespace(one=lambda *_: None)
 
         def project_row(self, slug):
             return {'id': 1, 'slug': slug, 'root': str(proj_root), 'arch': 'mips', 'config': '{"rom":{"file":"game.z64"},"segments":[]}'}

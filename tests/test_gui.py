@@ -693,6 +693,13 @@ def test_boundary_review_preview_shows_original_extent_and_escapes_evidence():
                    capture_output=True,text=True,timeout=GUI_TIMEOUT_SECONDS)
 
 
+def test_inline_assembly_switches_answer_at_once_and_mark_matches():
+    if NODE is None:
+        pytest.skip('needs node')
+    subprocess.run([NODE,str(Path(__file__).with_name('gui_inline_asm.js'))],check=True,
+                   capture_output=True,text=True,timeout=GUI_TIMEOUT_SECONDS)
+
+
 def test_agent_proposals_drawer_sorts_escapes_and_acknowledges_approval_at_once():
     if NODE is None:
         pytest.skip('needs node')
