@@ -2,7 +2,7 @@
 title: SN GCC 2.8.1 a dead word inside a text buffer is a store through the array
 kind: function
 compiler: SN GCC 2.8.1
-evidence: measured
+evidence: verified
 date: 2026-12-24
 ---
 
