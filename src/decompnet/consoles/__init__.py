@@ -156,6 +156,9 @@ class Console:
     # (app/behaviour.py), "call_hints", "pictures", "state", "sound" and "shiftability". Watching, the function
     # trace and playthroughs need only `emulator`
     emulator_checks: frozenset[str] = frozenset()
+    # for "pictures", "state" and "sound": what is run beside the emulator and how the two compare, a module like
+    # consoles/n64/accuracy or consoles/gba/accuracy (app/picture_check.py and its siblings keep the jobs and results)
+    accuracy: object = None
     # for a console with "behaviour" above: how one recorded call is run on the original's code and on the project's C
     # and compared (app/behaviour.py), a module like consoles/n64/behaviour (prepare, check, heading, result, UNIT, ...)
     behaviour: object = None
