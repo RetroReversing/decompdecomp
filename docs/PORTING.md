@@ -1291,9 +1291,20 @@ A short experiment decided for (b):
   function that has no C, to take an interrupt, at a frame's end), so each runs on a small stack of its own.
 - A first library of 31 functions played the homemade game's first 600 frames to the interpreted ROM's picture.
 
-What it costs: the hardware is as exact as gba-core is. It charges ROM code about half the time a console with the default wait
-states takes (a loop that never waits for the screen ran 364 rounds in 300 frames, 172 in mGBA), and it starts at line 0
-with the screen on, where the BIOS leaves a console near the vertical blank with it off.
+What it costs: the hardware is as exact as gba-core is. Its processor takes a fixed time for each instruction, the one a
+game gets after setting the cartridge's wait states as retail games do (`WAITCNT` 0x4317), and it has no model of that
+register, so nothing here can set it. It also starts at line 0 with the screen on, where the BIOS leaves a console near the
+vertical blank with it off. Measured against mGBA with homemade loops that never wait for the screen (rounds in 400 frames,
+gba-core over mGBA):
+
+| Loop | wait states as at power on | `WAITCNT` 0x4317 |
+|---|---|---|
+| counting frames by the scanline | 1.91 times as many | 1.14 times |
+| the same with loads from the ROM and multiplications | 1.97 times as many | 1.32 times |
+
+A game that waits for the screen each frame, as the homemade `demo-gba-play` does, is not affected while it finishes in
+time: its pictures and memory match mGBA's (the registers a game can't read aside). A game that is late on the console
+can be on time here.
 
 ### How a function gets there
 
