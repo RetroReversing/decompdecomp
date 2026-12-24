@@ -1304,3 +1304,15 @@ def test_jpeg_pictures_take_nothing_from_the_media_probe_budget():
 def test_a_segment_with_no_bytes_maps_nothing_instead_of_failing_the_scan():
     report = analyse(bytes(128), [mapping(end=64), mapping('empty', 64, 64)], [], [])
     assert not any(m['segment'] == 'empty' for row in report['regions'] for m in row['mappings'])
+
+
+def test_zeros_between_an_archive_files_pieces_are_padding():
+    image=bytes([7])*64+b'\1'*61+bytes(3)+b'\2'*30+b'\0\5'+bytes(32)
+    def asset(offset,size,**more):return dict(offset=offset,size=size,confidence='validated',label='piece',reason='test',**more)
+    member=asset(64,128,kind='archive file')
+    pieces=[asset(64,61,kind='image',preview_settings={}),asset(128,30,kind='image',preview_settings={})]
+    rows={r['start']:r for r in analyse(image,[],[],[],assets=[member,*pieces])['regions']}
+    assert rows[125]['kind']=='padding' and rows[125]['size']==3
+    assert rows[158]['kind']=='archive file'  # not all zeros, and longer than an alignment gap
+    alone=analyse(bytes(8)+b'\1'*56,[],[],[],assets=[asset(0,8,kind='archive file')])['regions']
+    assert alone[0]['kind']=='archive file'  # a whole file of zeros is still a file

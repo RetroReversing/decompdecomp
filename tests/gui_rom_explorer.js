@@ -28,6 +28,13 @@ function setup(){
 }
 (async()=>{
   {
+    const t=setup(),width=(w,h)=>t.run(`romPreviewWidth(${w},${h})`);
+    assert.equal(width(32,16),256);  // small: enlarged by whole steps
+    assert.equal(width(2571,203),2571);  // a level layer: as wide as the panel lets it be
+    assert.equal(width(128,1376),45);  // taller than the 480px shown: narrower, not squashed
+    assert.equal(width(1,4000),1);
+  }
+  {
     const t=setup();
     vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/decompnet/app/static/js/rom-textures.js'),'utf8'),t.context);
     t.context.region={id:'x',kind:'3d model',detected_asset:{kind:'3d model',media:'model',offset:8,size:40},evidence:[

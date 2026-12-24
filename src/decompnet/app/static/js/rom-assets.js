@@ -73,6 +73,12 @@ function romAssetOptions(body) {
   options.record_page=body._romRecordPage || 0;
   return options;
 }
+// Small pictures are enlarged by whole steps. Large ones keep their shape within the 480px the stylesheet allows for
+// height, and take the panel's full width when they have it: a level is thousands of pixels across.
+function romPreviewWidth(width,height) {
+  const scale=Math.max(1,Math.floor(256/Math.max(width,height)));
+  return Math.max(1,Math.round(width*scale*Math.min(1,480/(height*scale))));
+}
 function setupRomAsset(body,region,slug,imageHash,active,preload=false,assetView) {
   const get=key=>body.querySelector(`[data-asset-${key}]`),button=get('preview'),work=get('work'),result=get('result');
   let busy=false,previewEpoch=0,controller=null;
@@ -119,7 +125,7 @@ function setupRomAsset(body,region,slug,imageHash,active,preload=false,assetView
       if(!/^data:(image\/(png|jpeg)|audio\/wav);base64,/.test(preview.data_url))throw new Error('The preview returned an unsupported media type. Refresh the map and try again.');
       const media=document.createElement(preview.media==='audio' ? 'audio' : 'img');
       media.className='rom-preview-media';
-      if(preview.media==='audio'){media.controls=true;media.preload='none';}else{media.alt='Asset preview using the selected format and layout';const width=Number(preview.details?.width),height=Number(preview.details?.height);if(width>0 && height>0)media.width=Math.min(512,width*Math.max(1,Math.floor(256/Math.max(width,height))));}
+      if(preview.media==='audio'){media.controls=true;media.preload='none';}else{media.alt='Asset preview using the selected format and layout';const width=Number(preview.details?.width),height=Number(preview.details?.height);if(width>0 && height>0)media.width=romPreviewWidth(width,height);}
       media.src=preview.data_url;media.onerror=()=>{if(current())showJobError(work,'This browser could not decode the preview. Check its format or choose another layout.');};
       const details=document.createElement('p');details.className='small muted';
       details.textContent=Object.entries(preview.details || {}).map(([key,value])=>`${key}: ${value}`).join(' · ')+(preview.decoded ? ` · ${preview.decoded.codec} → ${preview.decoded.bytes.toLocaleString()} bytes` : '');
