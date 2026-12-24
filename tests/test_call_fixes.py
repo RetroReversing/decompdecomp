@@ -381,3 +381,9 @@ def test_wasm_gather_unwraps_stale_port_float_swap(tmp_path):
     staged = (out / "src" / "grTranslateF.c").read_text()
     assert "#if defined(PORT)" not in staged
     assert "void grTranslateF(void *mtx, f32 x)" in staged
+
+
+def test_what_a_disagreeing_call_means_names_no_one_consoles_processor():
+    """A GBA project's report said its arguments were "whatever the argument registers still hold on MIPS"."""
+    from decompnet.port.wasm import calls
+    assert not [why for _, why in calls.KINDS.values() if "MIPS" in why or "$v0" in why]
