@@ -208,10 +208,11 @@ def _mac_stub(path: Path) -> None:
         raise NetworkError(f"compiling the app's launcher failed: {done.stderr.strip()[-400:]}")
 
 
-def _sign(app: Path) -> None:
+def _sign(app: Path, code: list[Path] | None = None) -> None:
     """Sign the game, then the app around it, with an ad-hoc signature (no Apple developer identity): the bundle is
     sealed, so a Mac can tell it arrived whole, and Gatekeeper offers Open Anyway instead of calling it damaged."""
-    code = [app / "Contents" / "Frameworks" / "libSDL3.0.dylib", app / "Contents" / "Resources" / "game"]
+    if code is None:
+        code = [app / "Contents" / "Frameworks" / "libSDL3.0.dylib", app / "Contents" / "Resources" / "game"]
     for target in [*(c for c in code if c.is_file()), app]:  # inside out: what the bundle holds, then the bundle
         done = subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(target)],
                               capture_output=True, text=True, timeout=120)
@@ -450,11 +451,15 @@ def target_selection(value) -> list[str]:
     return list(dict.fromkeys(item for item in value if item != "simd" or "web" in value))
 
 
-def export_selected(net, slug: str, selected: list[str], log, release: bool = False) -> dict:
-    """Run targets in order so their build files and release workflows can be updated safely."""
+def export_selected(net, slug: str, selected: list[str], log, release: bool = False, names: dict = KINDS,
+                    one=None) -> dict:
+    """Run targets in order so their build files and release workflows can be updated safely. `names` and `one`: another
+    build's targets and how it exports one (the GBA's matched build, consoles/gba/matched/export.py)."""
     from ...app.support import job_error
 
-    kinds = [kind for kind in selected if kind in KINDS]
+    one = one or (lambda net, slug, kind, log: export(net, slug, kind, log, simd=kind == "web" and "simd" in selected,
+                                                      release=release))
+    kinds = [kind for kind in selected if kind in names]
     results, failures = [], []
 
     def export_target(index, kind):
@@ -464,7 +469,7 @@ def export_selected(net, slug: str, selected: list[str], log, release: bool = Fa
             step = value.get("step") or 1
             fraction = min(1, (value.get("done") or 0) / value["total"]) if value.get("total") else 0
             percent = (step - 1 + fraction) / steps
-            log.progress({"phase": f"{KINDS[kind]} ({index + 1}/{len(kinds)}) · {value['phase']}",
+            log.progress({"phase": f"{names[kind]} ({index + 1}/{len(kinds)}) · {value['phase']}",
                           "done": round(100 * (index + percent)), "total": 100 * len(kinds)})
 
         @wraps(log)
@@ -473,8 +478,7 @@ def export_selected(net, slug: str, selected: list[str], log, release: bool = Fa
 
         target_log.progress = progress
         progress({"phase": "Preparing export"})
-        return export(net, slug, kind, target_log, simd=kind == "web" and "simd" in selected,
-                      release=release)
+        return one(net, slug, kind, target_log)
 
     for index, kind in enumerate(kinds):
         log.check_cancel()
@@ -482,7 +486,7 @@ def export_selected(net, slug: str, selected: list[str], log, release: bool = Fa
             results.append(export_target(index, kind))
         except Exception as error:  # noqa: BLE001  another target can still finish
             log.check_cancel()
-            message = f"Could not export {KINDS[kind]}: {job_error(error)}"
+            message = f"Could not export {names[kind]}: {job_error(error)}"
             failures.append(message)
             log(message)
     if not results and failures:

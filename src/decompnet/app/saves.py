@@ -31,7 +31,7 @@ from collections import deque
 from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
-from .. import compiler, consoles, thread_status, toolchains
+from .. import asm_allowance, compiler, consoles, thread_status, toolchains
 from ..hostenv import NO_WINDOW, stop_process_tree
 from ..metadata_rows import rows as metadata_rows
 from ..network import CLAIM_ORDERS, NetworkError
@@ -1765,6 +1765,12 @@ def _judge_saved(net, slug: str, folder: Path, manifest: dict, by_name: dict, sa
     for name, row in by_name.items():
         by_vram.setdefault(row["vram"], []).append(name)
     matched, lost, best = 0, [], 0
+    asm_refused = []  # (saved C with inline assembly you haven't allowed here: a save never brings the permission)
+
+    def refused_asm(name, text) -> None:
+        fn = store.one("SELECT * FROM functions WHERE project_id=? AND name=?", pid, name)
+        if fn is not None and asm_allowance.refusal(net, proj, fn, text):
+            asm_refused.append(name)
     log(f"judging {len(saved)} saved functions again")
     reported = getattr(log, "progress", lambda **fields: None)
 
@@ -1874,6 +1880,7 @@ def _judge_saved(net, slug: str, folder: Path, manifest: dict, by_name: dict, sa
                                 matched += 1
                             elif kind == "src":
                                 lost.append(name)
+                                refused_asm(name, text)
                             else:
                                 best += 1
                             break
@@ -1936,6 +1943,7 @@ def _judge_saved(net, slug: str, folder: Path, manifest: dict, by_name: dict, sa
                             matched += bool(result.get("matched"))
                             if not result.get("matched"):
                                 lost.append(name)
+                                refused_asm(name, text)
                         else:
                             best += 1
                     break
@@ -1947,6 +1955,9 @@ def _judge_saved(net, slug: str, folder: Path, manifest: dict, by_name: dict, sa
                     prepared = request.prepare(net, check_cancel)
     update(done=len(saved), total=len(saved), function=None, matched=matched, best=best, lost=len(lost))
     log(f"restored: {matched} matched functions, {best} best attempts" + (f"; {len(lost)} no longer match" if lost else ""))
+    if asm_refused:
+        log(f"{len(asm_refused)} of them use inline assembly, which isn't allowed here: {', '.join(asm_refused[:8])}"
+            f"{'…' if len(asm_refused) > 8 else ''}. Allow it on the function's page or in Settings, then check again.")
     return {"matched": matched, "best": best, "lost": lost}
 
 

@@ -175,7 +175,7 @@ def test_the_picker_offers_it_once_a_function_is_matched(small):
         report = readiness(net, "game")
     first, second = report["build_modes"]
     assert first["id"] == "recompiled" and second["id"] == "matched"
-    assert second["runtimes"][0]["playable"] and not second["runtimes"][0]["exportable"]
+    assert second["runtimes"][0]["playable"] and second["runtimes"][0]["exportable"]
     assert report["matched_build"] is None and report["matched_build_available"] and not report["calls_fixable"]
     with net.store.tx() as db:
         db.execute("UPDATE functions SET status='open', matched_source=NULL")

@@ -47,9 +47,9 @@ def set_original(net, slug: str, name: str, on: bool) -> dict:
     return {"function": name, "original": on}
 
 
-def _inputs(net, proj, console, kit) -> dict:
+def _inputs(net, proj, console) -> dict:
     """What the build is made from: each matched function with the header it compiles with, and the project's names."""
-    cfg, pid = net.cfg(proj), proj["id"]
+    cfg, pid, kit = net.cfg(proj), proj["id"], console.matched_build
     rom = Path(proj["root"]) / cfg["rom"]["file"]
     if not rom.is_file():
         raise NetworkError(f"the game's ROM isn't at {rom} any more: import it again to play")
@@ -107,7 +107,7 @@ def build(net, slug: str, log=print, stop=lambda: False) -> dict:
         kit = console.matched_build
         if kit is None or not net.is_rom(proj):
             raise NetworkError(f"{console.name} has no build that plays your matched C this way.")
-        inputs = _inputs(net, proj, console, kit)
+        inputs = _inputs(net, proj, console)
     if not inputs["functions"]:
         raise NetworkError("No function is matched yet, so there is no C to play. Choose the build recompiled from the ROM, "
                            "or match a function first.")
@@ -145,12 +145,13 @@ def play(net, slug: str, log=print) -> dict:
             kit.offer_library(rom, folder, log)
         except kit.BuildError as error:
             raise NetworkError(str(error)) from None
+        link = kit.play_rom(rom, folder)
         off = original(root)
         switched = [f["vram"] for f in summary["built"] if f["name"] in off]
         log("Starting the game")
         output = folder / "play.log"
         with open(output, "wb") as sink:
-            proc = subprocess.Popen(kit.play_command(toolchains.binary(kit.TOOL), rom), cwd=folder, stdout=sink,
+            proc = subprocess.Popen(kit.play_command(toolchains.binary(kit.TOOL), link), cwd=folder, stdout=sink,
                                     stderr=subprocess.STDOUT, env={**os.environ, **kit.environment(folder, switched)})
         try:
             _wait_until_playing(proc, output, log, cancel)
@@ -164,7 +165,7 @@ def play(net, slug: str, log=print) -> dict:
         games.adopt(slug, proc)
     ran = len(summary["built"]) - len(switched)
     message = f"{ran:,} of the game's {summary['functions']:,} functions run from your C, the rest from the ROM."
-    log(f"Playing. {message} The game's save is {rom.with_suffix('.sav')}")
+    log(f"Playing. {message} The game's save is {link.with_suffix('.sav')}")
     return {"native": True, "message": f"The game opened in its own window: {message} Closing it stops the game."}
 
 

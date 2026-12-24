@@ -911,6 +911,7 @@ class Link:
         # kept with the link: from 0 after every restart, the room's whole history came again, twice in the feed
         self.cursor = {"e": 0, "a": 0, "v": 0} | (info.get("cursor") or {})
         self.saved = dict(self.cursor)
+        self.resync = False
         # A prior applied snapshot remains usable while reconnecting. Old clients persisted only cursors.
         self.cached = bool(info.get("cached") or any(self.cursor.values()))
         self.claims: list[dict] = []
@@ -1028,6 +1029,9 @@ class Link:
 
     def sync(self) -> None:
         with self._lock:
+            if getattr(self, 'resync', False):  # (inline assembly was allowed here: matches refused for it are asked for again)
+                self.resync = False
+                self.cursor.update(e=0, a=0, v=0)
             try:  # never synced: from the newest event, without the room's history (Room._events)
                 st = self._req("GET", "/collab/state", self.cursor | ({"fresh": 1} if not self.cursor["e"] else {}))
             except Refused as e:  # not let in yet, or out: the screen says which (status)

@@ -11,6 +11,7 @@ import secrets
 import threading
 import time
 
+from ... import asm_allowance
 from ...agent_notes import valid_inputs
 from ...network import Network, NetworkError
 from ...rom.split import saved_segments
@@ -205,9 +206,18 @@ class RoomMixin:
             row = next((r for r in rows if r['rom_offset']==rom_offset),None) if rom_offset is not None else (rows[0] if len(rows)==1 else None)
             if row is None or row["status"] == "matched":
                 return
+            full = db.execute("SELECT * FROM functions WHERE id=?", (row["id"],)).fetchone()
+            if why := asm_allowance.refusal(self, proj, full, source):
+                # never a match here, whatever the host allows: it stays open, and the user is told once
+                said = f"{full['name']}: matched in the room, not kept here: {why}"
+                if db.execute("SELECT 1 FROM events WHERE project_id=? AND kind='inline_asm' AND detail=?",
+                              (proj["id"], said)).fetchone() is None:
+                    self._event(db, proj["id"], None, "inline_asm", said)
+                return
             db.execute("UPDATE functions SET status='matched', matched_source=?, matched_agent_id=?, matched_at=?, "
                        "best_score=0, best_source=? WHERE id=?", (source, aid, time.time(), source, row["id"]))
             self._release_matched_claim(db,row["id"],aid)
+        asm_allowance.note(self, proj, full, source)
 
     def apply_remote_match_named(self, slug: str, name: str, agent_name: str) -> None:
         """A git project's room: who matched a function (the code itself arrives with the host's commits)."""
@@ -252,7 +262,8 @@ class RoomMixin:
         with store.tx() as db:
             rows=db.execute('SELECT id,rom_offset FROM functions WHERE project_id=? AND vram=?',(proj['id'],vram)).fetchall()
             row=next((r for r in rows if r['rom_offset']==rom_offset),None) if rom_offset is not None else (rows[0] if len(rows)==1 else None)
-            if row is not None:
+            full = db.execute('SELECT * FROM functions WHERE id=?', (row['id'],)).fetchone() if row is not None else None
+            if full is not None and not asm_allowance.refusal(self, proj, full, source):
                 db.execute("UPDATE functions SET best_score=?,best_source=?,last_improved=CASE WHEN ? < COALESCE(n_insns,0)*100 THEN ? ELSE last_improved END WHERE id=? AND status='open' "
                            "AND (best_score IS NULL OR best_score > ?)",(score,source,score,time.time(),row['id'],score))
 

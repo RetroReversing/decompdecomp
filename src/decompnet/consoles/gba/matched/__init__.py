@@ -9,18 +9,20 @@ runtime.c. The ROM is read when the game plays, and is in no file built here.
   each of the others doesn't.
 - `offer_library`, `play_command` and `environment` open the game in gba-recomp's window with it.
 - headless.py runs it with no window, for checks: memory, pictures, sound and calls, with the C and without.
+- export.py makes the Mac app and the folder that play it without decompdecomp, with options.py's choices.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sys
 import time
 from pathlib import Path
 
 from .. import recomp
-from . import abi, lower
+from . import abi, export, lower, options
 from .pipeline import STEPS, TOOLS, BuildError, disagreements
 from .pipeline import build as _build
 
@@ -34,7 +36,7 @@ MODE_SUMMARY = ("Compiles your matched functions for this computer and plays the
 RUNTIME_SUMMARY = "Graphics, sound, saves and controllers in gba-recomp's window. No BIOS file needed."
 READY = "decompdecomp: "  # runtime.c's line when the library is loaded, before the count
 
-__all__ = ["BuildError", "STEPS", "TOOLS", "build", "folder", "library", "load"]
+__all__ = ["BuildError", "STEPS", "TOOLS", "build", "export", "folder", "library", "load", "options"]
 
 
 def folder(root: Path) -> Path:
@@ -54,14 +56,16 @@ def load(root: Path) -> dict | None:
 
 
 def build(functions: list[dict], total: int, address, thumb, image: bytes, out: Path, log=print, stop=lambda: False,
-          step=lambda phase, done=None, total=None: None) -> dict:
+          step=lambda phase, done=None, total=None: None, *, target: Path | None = None, universal: bool = False) -> dict:
     """Build the library from the matched functions (each {name, vram, size, thumb, code, c}, or {..., "why"} when its C is
-    already known not to do) of a game with `total` functions; returns, and writes to matched.json, its summary."""
+    already known not to do) of a game with `total` functions; returns, and writes to matched.json, its summary. `target`:
+    the library's file, else `library(out)`; `universal`: for both kinds of Mac (the export's)."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "matched.json").unlink(missing_ok=True)  # an interrupted build leaves no summary
     usable = [f for f in functions if "why" not in f]
-    made = _build(usable, address, thumb, image, out, library(out), log=log, stop=stop, step=step)
+    made = _build(usable, address, thumb, image, out, target or library(out), log=log, stop=stop, step=step,
+                  universal=universal)
     why = {**{f["name"]: f["why"] for f in functions if "why" in f}, **made["why"]}
     (out / "calls.json").write_text(json.dumps(disagreements(usable, made["results"]), indent=1, sort_keys=True), encoding="utf-8")
     at = {f["name"]: f["vram"] for f in functions}
@@ -94,6 +98,28 @@ def environment(out: Path, original=()) -> dict[str, str]:
             # gba-recomp then looks for a library under another name than the ROM-only mode's (its main.rs, cache key),
             # so the two never replace each other. It changes nothing else about a library that's already made
             "RECOMP_EWRAM": "1"}
+
+
+def play_rom(rom: Path, out: Path) -> Path:
+    """The ROM as Play names it, a link in the build folder, so that gba-recomp keeps this mode's save there, not beside the
+    ROM where the ROM-only mode keeps its own (it derives the save's name from the ROM's). The first time, the save so far
+    is copied over; from then on the two go their own ways, and neither overwrites the other."""
+    rom, out = Path(rom).resolve(), Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / ".gitignore").write_text("*\n", encoding="utf-8")  # the ROM's link, or its copy: never committed
+    link = out / "game.gba"
+    link.unlink(missing_ok=True)
+    try:
+        link.symlink_to(rom)
+    except OSError:  # (Windows without the right to make links)
+        try:
+            os.link(rom, link)
+        except OSError:
+            shutil.copyfile(rom, link)
+    save, old = link.with_suffix(".sav"), rom.with_suffix(".sav")
+    if not save.exists() and old.is_file():
+        shutil.copyfile(old, save)
+    return link
 
 
 def offer_library(rom: Path, out: Path, log=print) -> None:
