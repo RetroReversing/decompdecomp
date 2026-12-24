@@ -43,12 +43,32 @@ class BuildError(RuntimeError):
     pass
 
 
-def _run(argv, cwd: Path, env=None, timeout: float = 900) -> subprocess.CompletedProcess:
+def _run(argv, cwd: Path, env=None, timeout: float = 900, stop=None) -> subprocess.CompletedProcess:
+    """Run a tool to its end. With `stop`, Stop ends the tool and what it started at once: the ROM's translation is files of
+    17 MB, each minutes of compiling on a busy computer, and Stop used to wait for the ones already begun."""
     argv = [str(a) for a in argv]
     if os.name != "nt":
         argv = ["nice", "-n", "10", *argv]
-    return subprocess.run(limits.capped(argv), cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", timeout=timeout)
+    how = dict(cwd=cwd, env=env, text=True, encoding="utf-8", errors="replace")
+    if stop is None:
+        return subprocess.run(limits.capped(argv), capture_output=True, timeout=timeout, **how)
+    proc = subprocess.Popen(limits.capped(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=os.name != "nt",
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **how)
+    limits.attach_job(proc)
+    until = time.monotonic() + timeout
+    try:
+        while not stop():
+            try:
+                out, errors = proc.communicate(timeout=0.3)
+                return subprocess.CompletedProcess(argv, proc.returncode, out, errors)
+            except subprocess.TimeoutExpired:
+                if time.monotonic() > until:
+                    raise BuildError(f"{Path(argv[-1]).name} took more than {timeout / 60:.0f} minutes and was ended.") from None
+        raise BuildError("Stopped.")
+    finally:
+        if proc.returncode is None:
+            limits.stop_group(proc)
+            proc.communicate()
 
 
 def _first_error(text: str) -> str:
@@ -346,7 +366,7 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
         listed.write_text("\n".join([*(f'"{p.as_posix()}"' for p in wanted),  # (quoted: a folder may have spaces)
                                      *(f"--export=gba_entry_{_entry(f)}" for f in built)]),
                           encoding="utf-8")
-        done = _run([zig, "wasm-ld", *LINK_FLAGS, f"@{listed}", "-o", module], out, env)
+        done = _run([zig, "wasm-ld", *LINK_FLAGS, f"@{listed}", "-o", module], out, env, stop=stop)
         if done.returncode:
             raise BuildError("The matched functions don't link: " + done.stderr.strip()[-600:])
         step(STEPS[2])
@@ -380,7 +400,7 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
             return unit, _run([*host, "-O2", "-fPIC", "-std=gnu11", "-w", "-DWASM_RT_MEMCHECK_BOUNDS_CHECK=1", "-DWASM_RT_USE_MMAP=0",
                                "-DWASM_RT_NONCONFORMING_UNCHECKED_STACK_EXHAUSTION=1",
                                *(rom_flags if unit.name.startswith("rom-") else defined if unit.name == "runtime.c" else []),
-                               "-I", generated, "-I", wabt / "include", "-c", unit, "-o", unit.with_suffix(".o")], out, env)
+                               "-I", generated, "-I", wabt / "include", "-c", unit, "-o", unit.with_suffix(".o")], out, env, 3600, stop)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(JOBS, os.cpu_count() or 1)) as pool:
             for n, (unit, done) in enumerate(pool.map(compile_unit, units), 1):
@@ -392,7 +412,7 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
         pending = library.with_name("pending-" + library.name)
         # (or the library records the folder it was built in, the user's home among it, and an export would carry that)
         name = [f"-Wl,-install_name,@rpath/{library.name}"] if sys.platform == "darwin" else []
-        done = _run([*host, "-shared", *name, *(u.with_suffix(".o") for u in units), "-o", pending], out, env)
+        done = _run([*host, "-shared", *name, *(u.with_suffix(".o") for u in units), "-o", pending], out, env, stop=stop)
         if done.returncode:
             raise BuildError("The library didn't link: " + done.stderr.strip()[-600:])
         pending.replace(library)
