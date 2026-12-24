@@ -349,16 +349,17 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
     at. `saves`: a folder the game's save is read from and written to (<rom name>.sav); without one the run starts
     with a blank save and leaves none. `patches`: {address: word} held from the first frame; `writes`: [(vi, address,
     size, value)] written once. `first_only`: each break is reported once and then switched off; `scenes`: frames at
-    which every break is switched on again. `timeout` and `stop` end the run early, keeping what it reported.
+    which every break is switched on again. `audio_log`: the sound, a record a frame, as port/sound_compare.read_log reads it (16-bit
+    stereo at 65,536 Hz). `timeout` and `stop` end the run early, keeping what it reported.
 
     `record=(folder, calls)`: the state at each of the first `calls` calls of each break, as `read_recording` reads it
     (Run.recorded); the run ends once all are taken. `on_record(path)` is told of each as it comes, and `pending`
     makes the emulation wait while that many are untaken.
 
-    The N64's `expansion_pak` and `controller_pak` are ignored. Its other N64-only arguments (call streaming, graphics task dumps, the sound log, the "frames" input clock) are refused."""
+    The N64's `expansion_pak` and `controller_pak` are ignored. Its other N64-only arguments (call streaming, graphics task dumps,
+    the "frames" input clock) are refused."""
     refused = [name for name, value in (("on_call", on_call), ("on_call_progress", on_call_progress),
-                                        ("frame_dumps", frame_dumps), ("vi_frame_dumps", vi_frame_dumps),
-                                        ("audio_log", audio_log)) if value]
+                                        ("frame_dumps", frame_dumps), ("vi_frame_dumps", vi_frame_dumps)) if value]
     if input_clock != "vi":
         refused.append(f"input_clock={input_clock!r}")
     if refused:
@@ -379,6 +380,8 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
     for key, wanted in (("EMU_DUMP", dumps), ("EMU_PICTURE", pictures)):
         if wanted:
             env[key] = "\n".join(f"{int(vi)}:{Path(p).resolve()}" for vi, p in sorted(wanted.items()))
+    if audio_log is not None:
+        env["EMU_AUDIO"] = str(Path(audio_log).resolve())
     if watches:
         env["EMU_WATCH"] = ",".join(f"{a & 0xFFFFFFFF:X}:{n:X}" for a, n in watches)
     if patches:

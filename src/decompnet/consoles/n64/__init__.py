@@ -55,6 +55,7 @@ from pathlib import Path
 from ...rom import Picked, RomError
 from .. import EXPORT, RECOMMENDED, ROM, Compiler, Console
 from . import (
+    accuracy,
     behaviour,
     emulator,
     profile_probes,
@@ -131,6 +132,7 @@ class Nintendo64(Console):
     emulator = emulator
     behaviour = behaviour
     emulator_checks = frozenset(("behaviour", "call_hints", "pictures", "state", "sound", "shiftability"))
+    accuracy = accuracy
     shiftability = shiftability
 
     def fix_rom_checksum(self, image: bytes) -> bytes:

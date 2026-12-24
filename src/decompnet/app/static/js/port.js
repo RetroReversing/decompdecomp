@@ -189,6 +189,7 @@ function renderPortReadiness(report) {
   lastPortReport = report;
   renderPortBuildChoices(report.build_modes || []);
   renderPortSteps(report);
+  renderCheckSides(report);
   renderPortNextAction(report);
   renderScreenshotSheet(report);
   renderPlaythrough(report);
@@ -284,6 +285,7 @@ function portSteps(report) {
     : code.game_asm ? `${code.game_asm} still in assembly` : code.open ? `${code.open} not matched yet` : "";
   const hasRemainingNames = !!((report.names?.open?.length || 0) + (report.names?.game_asm?.length || 0));
   if (report.shiftability_available) shiftSections(report);
+  const accuracy = report.accuracy;  // what Check pictures, state and sound compare, where it isn't the port and the console
   const romStale = !!report.rom_data?.stale;
   // A console whose recompiler plays the game (GBA) has no WebAssembly build, which these steps read or run.
   const wasm = !recompilerOf(report).plays;
@@ -324,9 +326,11 @@ function portSteps(report) {
       buttons: ["portScan", "portScanStop", "portScanSettings"], logs: ["portScanLog"] }]),
     { title: "Pictures match the console", stage: "verify", eta: "~1–3 min", pct: pictures ? pct(pictures.same, pictures.compared) : null,
       detail: !report.pictures_available ? "not checked on this console yet"
-        : !pictures ? "not checked yet: Check pictures draws the console's frames and the port's from memory and compares them"
+        : !pictures ? accuracy?.pictures || "not checked yet: Check pictures draws the console's frames and the port's from memory and compares them"
         : `${pictures.same.toLocaleString()} of ${pictures.compared.toLocaleString()} pictures match (${pictures.exact} identical, `
-          + `${pictures.shifted} within ${pictures.settings.tolerance} px)` + (pictures.differ ? `, ${pictures.differ} differ` : ""),
+          + `${pictures.shifted} within ${pictures.settings.tolerance} px)` + (pictures.differ ? `, ${pictures.differ} differ` : "")
+          + (pictures.machine ? `; ${pictures.machine} can't be judged (they depend on the machine or its timing)` : "")
+          + (pictures.sentence ? `. ${pictures.sentence}` : ""),
       drawer: pictures?.differing?.length ? {label: `${pictures.differ} differ`,
         title: "Show the pictures that differ: the console's, the port's and their difference", open: () => openPortPictures(pictures)} : null,
       buttons: report.pictures_available ? ["portPictures", "portPicturesStop", "portPicturesSettings"] : [],
@@ -342,18 +346,20 @@ function portSteps(report) {
       logs: ["portBehaviourLog"] },
     { title: "Game state matches the console", stage: "verify", eta: "~1–3 min", pct: state ? pct(state.frames - state.differing_frames, state.frames) : null,
       detail: !stateChecked ? "not checked on this console yet"
-        : !state ? "not checked yet: Check state reads the structs you name from the console's memory and the port's at the same frames and names the first that differs"
+        : !state ? accuracy?.state || "not checked yet: Check state reads the structs you name from the console's memory and the port's at the same frames and names the first that differs"
         : state.first ? state.sentence + ` (${state.differences.toLocaleString()} differences in ${state.differing_frames} of ${state.frames} frames)`
-        : `the ${state.frames} frames read hold the same state`,
+        : `the ${state.frames} frames read hold the same state`
+          + (state.machine ? ` (${state.machine.toLocaleString()} fields not judged: they depend on the machine or its timing)` : ""),
       drawer: state?.list?.length ? {label: `${state.differences.toLocaleString()} differ`,
         title: "Show every field that differs, first frame first", open: () => openPortState(state)} : null,
       buttons: stateChecked ? ["portState", "portStateStop", "portStateSettings"] : [],
       logs: ["portStateLog"] },
     { title: "Sound matches the console", stage: "verify", eta: "~1–3 min", pct: sound?.sounding ? pct(sound.same, sound.sounding) : sound ? 100 : null,
       detail: !soundChecked ? "not checked on this console yet"
-        : !sound ? "not checked yet: Check sound logs the sound both sides play through the same controller script and compares them quarter second by quarter second"
+        : !sound ? accuracy?.sound || "not checked yet: Check sound logs the sound both sides play through the same controller script and compares them quarter second by quarter second"
         : sound.first ? sound.sentence + ` (${sound.differences.toLocaleString()} differences in ${sound.sounding.toLocaleString()} quarter seconds that sound)`
-        : `the ${sound.sounding.toLocaleString()} quarter seconds that sound agree (${Math.round(sound.seconds)} seconds compared)`,
+        : `the ${(sound.machine ? sound.same : sound.sounding).toLocaleString()} quarter seconds that sound agree (${Math.round(sound.seconds)} seconds compared)`
+          + (sound.machine ? `; ${sound.machine} can't be judged (they depend on the machine or its timing)` : ""),
       drawer: sound?.list?.length ? {label: `${sound.differences.toLocaleString()} differ`,
         title: "Show every moment the sound differs, and listen to the console and the port side by side", open: () => openPortSound(sound)} : null,
       buttons: soundChecked ? ["portSound", "portSoundStop", "portSoundSettings"] : [],
@@ -667,7 +673,7 @@ function recommendedPortAction(report) {
   if (!report.calls && portBuildAvailable()) return { title: "Build & Play", why: "Build the compatibility port to play it now and unlock call & runtime checks.", button: "portPlay" };
   if (report.calls?.calls) return { title: "Make calls agree", why: `${report.calls.calls.toLocaleString()} calls disagree with their callee's C signature.`, button: "portFixCalls" };
   if (!report.render_scan) return { title: "Scan for rendering faults", why: "Run a quick automated smoke test of the port's rendering.", button: "portScan" };
-  if (report.pictures_available && !report.pictures) return { title: "Check pictures", why: "Compare the port's rendered frames pixel-for-pixel against the console emulator.", button: "portPictures" };
+  if (report.pictures_available && !report.pictures) return { title: "Check pictures", why: report.accuracy ? "Compare your C's screens with the ROM's and mGBA's." : "Compare the port's rendered frames pixel-for-pixel against the console emulator.", button: "portPictures" };
   if (report.shiftability_available && !report.shiftability) return { title: "Check shiftability", why: "Verify the game survives code and data size changes.", button: "portShiftability" };
   return null;
 }
@@ -686,6 +692,30 @@ function renderPortNextAction(report) {
   go.textContent = next.title;
   go.onclick = () => { const target = $(next.button); if (target && !target.disabled) target.click(); };
   banner.replaceChildren(text, go);
+}
+
+/* The settings and tooltips of Check pictures, state and sound for the console's two sides (report.accuracy, from its
+   Console.accuracy part); without one they read as index.html wrote them, for the port and the console. */
+function renderCheckSides(report) {
+  const about = report.accuracy;
+  const set = (element, key, value) => {
+    if (!element) return;
+    const kept = `own${key}`;
+    if (element.dataset[kept] === undefined) element.dataset[kept] = element[key] ?? "";
+    element[key] = value ?? element.dataset[kept];
+  };
+  set($("portPictures"), "title", about?.titles.pictures);
+  set($("portState"), "title", about?.titles.state);
+  set($("portSound"), "title", about?.titles.sound);
+  set($("portPicturesTasksHelp"), "textContent", about && `${about.frames} Moments spread over this run are compared.`);
+  set($("portStateTasksHelp"), "textContent", about && `${about.frames} Moments spread over this run are read.`);
+  set($("portPicturesInputHelp"), "textContent", about && `"frame:BUTTON+BUTTON,frame:..." timed in frames (${report.pad}).`);
+  // the dev boot and lockstep are the port's: hidden and off where there is none
+  for (const id of ["portPicturesDevBoot", "portStateDevBoot", "portSoundDevBoot", "portPicturesLockstep"]) {
+    const field = $(id), label = field?.closest?.("label");
+    if (label) label.hidden = !!about;
+    if (about && field) field.checked = false;
+  }
 }
 
 function updatePortStageEmphasis() {

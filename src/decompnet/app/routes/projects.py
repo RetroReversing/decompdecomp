@@ -868,7 +868,7 @@ def register(app: App) -> None:
         except (TypeError, ValueError):
             raise NetworkError("How far to run and the tolerance are numbers") from None
         if not 700 <= tasks <= 60000:
-            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+            raise NetworkError("Run the game for 700 to 60,000 of its frames")
         if not 0 <= tolerance <= 8:
             raise NetworkError("The tolerance is 0 to 8 pixels")
         text = str(data.get("input") or "")[:20000]
@@ -915,7 +915,7 @@ def register(app: App) -> None:
         except (TypeError, ValueError):
             raise NetworkError("How far to run is a number of frames") from None
         if not 700 <= tasks <= 60000:
-            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+            raise NetworkError("Run the game for 700 to 60,000 of its frames")
         text = str(data.get("input") or "")[:20000]
         regions = str(data.get("regions") or "")[:20000]
         pointers = bool(data.get("pointers"))
@@ -934,7 +934,7 @@ def register(app: App) -> None:
         except (TypeError, ValueError):
             raise NetworkError("How far to run is a number of frames") from None
         if not 700 <= tasks <= 60000:
-            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+            raise NetworkError("Run the game for 700 to 60,000 of its frames")
         text = str(data.get("input") or "")[:20000]
         align = data.get("align") is not False
         with jobs._lock:
@@ -982,7 +982,7 @@ def register(app: App) -> None:
         except (TypeError, ValueError):
             raise NetworkError("How far to run and the tolerance are numbers") from None
         if not 700 <= tasks <= 60000:
-            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+            raise NetworkError("Run the game for 700 to 60,000 of its frames")
         if not 0 <= tolerance <= 8:
             raise NetworkError("The tolerance is 0 to 8 pixels")
         text = str(data.get("input") or "")[:20000]

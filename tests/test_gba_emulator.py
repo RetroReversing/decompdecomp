@@ -112,7 +112,7 @@ def test_a_run_cut_short_keeps_what_it_said_and_a_failed_one_says_why(stand_in, 
         emulator.run(stand_in, 5)
 
 
-@pytest.mark.parametrize("asked", [{"audio_log": Path("x")}, {"frame_dumps": {1: Path("x")}},
+@pytest.mark.parametrize("asked", [{"frame_dumps": {1: Path("x")}},
                                    {"input_clock": "frames"}])
 def test_what_only_the_n64_emulator_does_is_refused(stand_in, asked):
     with pytest.raises(emulator.EmulatorError, match="can't do this yet"):
@@ -120,7 +120,7 @@ def test_what_only_the_n64_emulator_does_is_refused(stand_in, asked):
 
 
 def test_only_what_works_on_the_console_is_offered():
-    assert GBA.emulator_checks == {"behaviour", "call_hints", "shiftability"}
+    assert GBA.emulator_checks == {"behaviour", "call_hints", "pictures", "state", "sound", "shiftability"}
     n64 = consoles.get("n64")
     assert n64.emulator_checks == {"behaviour", "call_hints", "pictures", "state", "sound", "shiftability"}
     for name in ("watch_in_emulator", "get_function_trace", "compare_behaviour", "get_call_hints"):

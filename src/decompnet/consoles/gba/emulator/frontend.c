@@ -19,12 +19,15 @@
                 deletes them as it goes)
    EMU_PATCH    "addr:word,...": words held in memory (ROM once, RAM again at every frame)
    EMU_WRITES   "vi:addr:size:value,...": written once, at that frame
+   EMU_AUDIO    the sound, a record a frame: three little-endian words (frame, sample rate, bytes) and that many bytes
+                of 16-bit stereo, as port/sound_compare.py reads
    EMU_SAVE     the save file (created when missing); without it the save is in memory and lost
 
    Output: "watch|break vi pc lr r0 r1 r2 r3 r0 thumb via addr value w0 w1 w2 w3" (hex but vi; via 0 CPU, 1 DMA,
    2 a BIOS routine, whose pc is the SWI that called it), "dumped vi path", "pictured vi path",
    "recorded vi n path" (the two files at path.state and path.mem), "stopped vi",
    "frame vi" (every 60th, so a run cut short says how far it got), "error text". */
+#include <mgba/core/blip_buf.h>
 #include <mgba/core/core.h>
 #include <mgba/core/interface.h>
 #include <mgba/core/log.h>
@@ -266,7 +269,7 @@ static int record(uint32_t pc) {
     if (++w->taken < record_most) return 0;
     if (--recording_left == 0) {
         printf("stopped %u\n", frames);
-        fflush(stdout);
+        fflush(NULL); /* stdout, and the sound log when one is written */
         _exit(0);
     }
     return 1;
@@ -285,6 +288,35 @@ static void at_frame(const char *list, void (*write)(const char *)) {
             free(name);
         }
         list = stop ? stop + 1 : NULL;
+    }
+}
+
+/* ------------------------------------------------------------------ sound */
+
+/* The rate gba-core's player writes (consoles/gba/matched/headless.py), so the two need no resampling against each other. */
+#define SOUND_RATE 65536
+#define SOUND_FRAMES 0x2000 /* the most one frame's samples can be, with room */
+static FILE *sound;
+
+static void put_word(FILE *out, uint32_t v) {
+    for (int i = 0; i < 4; i++) fputc((v >> (8 * i)) & 0xFF, out);
+}
+
+/* What the channels made during the frame just run (number `frames - 1`). */
+static void drain_sound(void) {
+    static int16_t samples[SOUND_FRAMES * 2];
+    struct blip_t *left = core->getAudioChannel(core, 0), *right = core->getAudioChannel(core, 1);
+    int n = blip_samples_avail(left);
+    if (n > SOUND_FRAMES) n = SOUND_FRAMES;
+    if (n <= 0) return;
+    blip_read_samples(left, samples, n, 1);
+    blip_read_samples(right, samples + 1, n, 1);
+    put_word(sound, frames - 1);
+    put_word(sound, SOUND_RATE);
+    put_word(sound, (uint32_t)n * 4);
+    for (int i = 0; i < n * 2; i++) {
+        fputc((uint16_t)samples[i] & 0xFF, sound);
+        fputc((uint16_t)samples[i] >> 8, sound);
     }
 }
 
@@ -368,9 +400,11 @@ static void begin(void) {
 static void frame_ended(void *context) {
     (void)context;
     frames++;
+    if (sound) drain_sound();
     at_frame(getenv("EMU_DUMP"), dump);
     at_frame(getenv("EMU_PICTURE"), picture);
     if (frames >= limit) {
+        if (sound) fflush(sound);
         printf("stopped %u\n", frames);
         fflush(stdout);
         _exit(0); /* the save, if any, is a mapped file: what the game wrote is in it */
@@ -381,6 +415,7 @@ static void frame_ended(void *context) {
 
 static void crashed(void *context) {
     (void)context;
+    if (sound) fflush(sound);
     printf("error the emulated processor stopped at frame %u\n", frames);
     printf("stopped %u\n", frames);
     fflush(stdout);
@@ -440,6 +475,14 @@ int main(int argc, char **argv) {
     callbacks.coreCrashed = crashed;
     core->addCoreCallbacks(core, &callbacks);
 
+    value = getenv("EMU_AUDIO");
+    if (value) {
+        sound = fopen(value, "wb");
+        if (!sound) { fprintf(stderr, "error cannot write %s\n", value); return 1; }
+        core->setAudioBufferSize(core, SOUND_FRAMES);
+        blip_set_rates(core->getAudioChannel(core, 0), core->frequency(core), SOUND_RATE);
+        blip_set_rates(core->getAudioChannel(core, 1), core->frequency(core), SOUND_RATE);
+    }
     value = getenv("EMU_WATCH");
     while (value && *value && n_watches < 64) {
         char *end;
