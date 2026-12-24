@@ -313,6 +313,7 @@ async function showExport(state, kind, button) {
 /* Reattach to the project's running Play or behaviour job from the readiness report. */
 function attachPlay(play) {
   if (!play) return;
+  if (play.compile_job && !compileJob) compileForPc(play.compile_job);
   if (play.behaviour_job && !behaviourJob) checkBehaviour(play.behaviour_job);
   if (play.render_scan_job && !scanJob) scanRenderFaults(play.render_scan_job);
   if (play.pictures_job && !picturesJob) checkPictures(play.pictures_job);

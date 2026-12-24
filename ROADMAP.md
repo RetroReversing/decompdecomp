@@ -1118,7 +1118,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Indexed SDK object assembly proof | ✓ MIPS ROM | ✓ MIPS ROM | ✓ MIPS ROM | — | — | ✓ MIPS ROM | — | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
 | Library C that library detection finds set aside (opt-in, Libraries for this game; linked when your SDK has it) | ✓ MIPS ROM, built-in ultralib table; port glue and replaced, and n_audio (no public source) | ✓ MIPS ROM | ✓ MIPS ROM | — | — | ✓ MIPS ROM | ✓ ROM, built-in AGB SDK 3.0 and compiler runtime table; no archive linking (no `.a` import for ARM yet) | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
 | Built-in exact SDK assembly detection before claims | ✓ exact libultra bodies | — pack planned | — pack planned | — | — | — pack planned | ✓ AGB SDK 3.0 bodies and BIOS stubs, hashes only | — pack planned | — pack planned | — | — | — pack planned | ✓ N64 self-contained ELF references and validated makerom entry relocations; other packs planned |
-| Third-party libraries recognised by their own version text, shown in Settings and briefs | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua, GAX, Krawall, LS_Play and GBAModPlay, Sonix, Maxmod; functions of Krawall's mixer and Maxmod | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua, where the project has its original image |
+| Third-party libraries recognised by their own version text, shown in Settings and briefs | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua, GAX, Krawall, LS_Play and GBAModPlay, Sonix, Maxmod; functions of GAX (2.01 to 3.05), Krawall's mixer and Maxmod | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua (shared code, not yet run on a game) | ✓ zlib, Lua, where the project has its original image |
 | Exact C / verified source assembly / verified SDK assembly / other assembly / open counts | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ counts | ✓ counts | — | — | ✓ counts | ✓ counts |
 | Local mapped source preparation | ✓ | ✓ | ✓ | — | — | ✓ | — | body only¹ | body only¹ | — | — | body only¹ | body only¹ |
 | Verified neighbour context hypotheses and separate body/header bundles | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — own build adapter planned | — own build adapter planned | — | — | — own build adapter planned | — own build adapter planned |
@@ -1224,10 +1224,10 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 |Scan for rendering faults (Porting tab, `port/render_scan.py`: the port's frames searched for static, flat colour, streaked textures and half-drawn frames)| ✓ (the native port run headless with a scripted controller; its findings name the graphics task for `n64_frame_compare.py`)| — no native port yet| — no native port yet| — no native port yet| — no native port yet| — no native port yet| — no native port yet| — no native port yet| — no native port yet| — no native port yet| — | — no ROM to run |
 | Port readiness report (docs/PORTING.md, phase 0) | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available | ✓ shared, not run on a game | ✓ shared ROM/project report; kit where available | ✓ shared ROM/project report; kit where available |
 | Data in C, judged by bytes (`compile_data`, docs/PORTING.md phase 1) | ✓ (data after the last code segment, `.bss`; Start agents → Write data as C) | — no `bss_start` reader | — no `bss_start` reader | — | — | — no `bss_start` reader | — | — project mode: data is in the project's sources | — project mode | — | — | — project mode | — |
-| The game's C compiled for a PC (Porting → Compile for PC, docs/PORTING.md phase 3) | ✓ (pinned Zig's clang, 64-bit x86 Linux target; nothing linked yet) | — no port kit yet | — no port kit yet | — | — | — no port kit yet | — | — project mode not read yet | — project mode not read yet | — | — | — project mode not read yet | — |
+| The game's C compiled for a PC (Porting → Compile for PC, docs/PORTING.md phase 3) | ✓ (pinned Zig's clang, 64-bit x86 Linux target; nothing linked yet) | — no port kit yet | — no port kit yet | — | — | — no port kit yet | ✓ (64-bit Mac target, pinned Zig's clang; linked and played natively on macOS when nothing is missing: the demo; no real game yet) | — project mode not read yet | — project mode not read yet | — | — | — project mode not read yet | — |
 | The ROM's data as the kit's extractor config (Porting → Write asset map, docs/PORTING.md phase 2) | ✓ (Torch YAML, one BLOB per resource; typed textures and display lists not yet) | — no port kit yet | — no port kit yet | — | — | — no port kit yet | — | — project mode not read yet | — project mode not read yet | — | — | — project mode not read yet | — |
 | The ROM's data extracted and checked (Porting → Extract with Torch) | ✓ macOS and Linux (Torch built from pinned source with pinned CMake); — Windows: Torch's MSVC build isn't driven yet | — no port kit yet | — no port kit yet | — | — | — no port kit yet | — | — project mode not read yet | — project mode not read yet | — | — | — project mode not read yet | — |
-| What stops the C linking for a PC (Porting, from Compile for PC's objects, docs/PORTING.md phase 3) | ✓ (undefined and twice-defined symbols, sorted by what fixes each; nothing linked yet) | — no port kit yet | — no port kit yet | — | — | — no port kit yet | — | — project mode not read yet | — project mode not read yet | — | — | — project mode not read yet | — |
+| What stops the C linking for a PC (Porting, from Compile for PC's objects, docs/PORTING.md phase 3) | ✓ (undefined and twice-defined symbols, sorted by what fixes each; nothing linked yet) | — no port kit yet | — no port kit yet | — | — | — no port kit yet | ✓ (what the game reaches from its start and has no C, address or readable layout, `consoles/gba/native`) | — project mode not read yet | — project mode not read yet | — | — | — project mode not read yet | — |
 | Port fixes judged twice (Start agents → Fix C for the PC, `fix_for_pc`, docs/PORTING.md phase 4) | ✓ (console match by the function judge, PC build by the pinned Zig's clang) | — no port kit yet | — no port kit yet | — | — | — no port kit yet | — | — project mode not read yet | — project mode not read yet | — | — | — project mode not read yet | — |
 | Port: a native build of a finished game (docs/PORTING.md) | — planned: libultraship, Torch | — planned: PsyCross | — | — | — | — | — | — | — | — | — | — | — |
 | RT64 compatibility Play (Porting → N64ModernRuntime) | ✓ macOS preview, verified on a partial demo; — retail validation, exports and other systems | — | — | — | — | — | — | — | — | — | — | — | — |
@@ -3261,7 +3261,7 @@ functions as C. What's left:
   saved-layout joining work at 2-byte boundaries.
 - **Porting.** gba-recomp recompiles and plays the ROM (docs/PORTING.md, "GBA: gba-recomp"), and the project's matched C
   plays inside its machine, function by function (docs/PORTING.md, "GBA: your matched C"; `consoles/gba/matched`). Not yet for
-  the matched build: a run on a real game, Windows and Linux; the accuracy checks and playthrough scripts through its
+  the matched build: Windows and Linux; the accuracy checks and playthrough scripts through its
   windowless player (`matched/headless.py`, which has what they need: RAM, pictures, sound, one function's calls); Make
   calls agree; the ROM's part translated instead of interpreted; C++ (GCC 2.95's C++ ABI isn't clang's); small structs returned
   by value by a compiler other than agbcc's family; soft-float functions kept as the game's own. The
@@ -3269,6 +3269,13 @@ functions as C. What's left:
   (`consoles/gba/discover.py`); not offered yet: ones that never return, ARM ones reached only through a pointer, and
   ones only reached by a tail call or a computed address. Not yet for the ROM alone: an export; and a run on Windows
   and Linux.
+- **Native port.** The C compiles for a 64-bit Mac with mGBA's hardware model around it and no emulated processor
+  (docs/PORTING.md, "GBA: a native port"; `consoles/gba/native`). Done: the report of what doesn't compile and what's missing,
+  and play in a window, on the homemade demo. Not yet: a real game (none has all its C), linking on Windows and Linux, a C
+  stand-in for the SDK's sound mixer and interrupt handler, functions reached only through untyped tables in the missing
+  list, unions that hold pointers, assignments to a cast between a pointer and a 32-bit integer, static variables at the
+  console's addresses, an export, and the accuracy checks through its
+  windowless program.
 - **Size changes.** Check shiftability runs on the export (docs/PORTING.md, "Survives size changes"), and a real game is
   expected to fail it: luvdis writes every literal pool, data table and the start-up code's jump as plain numbers. Next:
   write the pool words that point exactly at a function or a named variable as that name (the build stays identical),
@@ -5468,10 +5475,14 @@ similarity alone is insufficient. Their ordinary assembly classifications still 
   (`consoles/gba/third_party.py`). That names the library and its version, never its functions. The
   functions of Krawall's mixer and of Maxmod are told by their bytes, from their published source
   (`consoles/gba/third_party_signatures.tsv`, `tools/gba_third_party_signatures.py`).
+- Done: 66 of the GAX sound engine's functions, C included, with the names two community decompilations gave them
+  (`consoles/gba/gax_signatures.tsv`, `tools/gba_gax_signatures.py`: hashes and names, no code). A body is kept only if
+  games that carry GAX's version text have it and no other game does. Versions 2.01 and 3.02 to 3.05 are covered
+  best, 1.99 and 2.3 only in part.
 - Planned for third-party libraries: the lines of those made for the other consoles (each needs one
   seen in a game or its published source), Krawall's C (its compiler, GCC 3.0.2, isn't among the
-  packs), and the other files on a disc (only the program is read). GAX's source was never published, so its
-  functions can't be told without a copy of the library.
+  packs), the other files on a disc (only the program is read), and the rest of GAX (its player and note code differ
+  from version to version, and the decompilation of 3.05A isn't exact for them yet).
 - Planned for the GBA: other SDK releases, the ARM SDT libraries (`.alf`), functions told
   apart by what they call where their object isn't whole (stop/continue pairs of another
   sound driver), and SDK code no function of the project covers (crt0's `intr_main`).

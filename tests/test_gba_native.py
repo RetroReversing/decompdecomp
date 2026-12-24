@@ -1,0 +1,379 @@
+"""A GBA game compiled for this computer itself (consoles/gba/native, app/native_port.py): what the C, its layouts and the report
+become without any tool; and, where the tools are installed (CI has none), what a check reports and, on a Mac, a homemade game
+(projects/demo-gba-play) played beside the reference emulator."""
+import bisect
+import sys
+import time
+
+import pytest
+from starlette.testclient import TestClient
+
+from decompnet import toolchains
+from decompnet.app import matched_play, native_port, window
+from decompnet.app.server import build as build_app
+from decompnet.consoles.gba import emulator, native
+from decompnet.consoles.gba.native import lower, pipeline
+from decompnet.consoles.gba.native.place import Placement, bios_call
+from decompnet.network import NetworkError
+from decompnet.port.readiness import readiness
+from decompnet.port.wasm import play as games
+from tests.test_gba_matched import DEMO, FRAMES, INPUT, change_c, demo_builder, make_project, quiet
+
+# ---- with no tool ----
+
+
+def test_long_is_the_consoles_32_bits():
+    assert pipeline.words("unsigned long a; long long b; long int c = 5L; unsigned long long d = 1ULL; long unsigned e = 0x10UL;") == \
+        "unsigned int a; long long b; int c = 5; unsigned long long d = 1ULL; unsigned int e = 0x10U;"
+    assert pipeline.words('char *s = "long 5L"; long double x;') == 'char *s = "long 5L"; double x;'
+
+
+def test_a_layout_knows_both_computers():
+    shapes = lower.Shapes("%struct.N = type { ptr, i8, i32 }\n%struct.P = type { i16, i8 }\n%union.U = type { ptr }\n"
+                          "%struct.L = type { i32, i64 }\n%struct.A = type { [2 x %struct.N], i16 }")
+    n = shapes.shape("%struct.N")
+    assert (n["size"], n["size32"], n["same"]) == (16, 12, False)
+    assert n["fields"] == [(0, 0, 4, True), (4, 8, 1, False), (8, 12, 4, False)]
+    assert shapes.shape("%struct.P")["same"] and shapes.shape("%struct.P")["size"] == 4
+    assert shapes.shape("%union.U")["fields"] is None, "another member may have its pointer elsewhere"
+    wide = shapes.shape("%struct.L")
+    assert (wide["size"], wide["size32"], wide["same"]) == (16, 12, False), "agbcc aligns eight bytes to a word"
+    assert (shapes.shape("%struct.A")["size"], shapes.shape("%struct.A")["size32"]) == (40, 28)
+
+
+def test_a_bios_stub_is_read_from_its_bytes():
+    assert bios_call(bytes.fromhex("0022 05df 7047"), True) == [("set", 2, 0), ("swi", 5)]
+    assert bios_call(bytes.fromhex("06df 081c 7047"), True) == [("swi", 6), ("result",)]
+    assert bios_call(bytes.fromhex("0121 7047"), True) is None, "it calls nothing"
+    assert bios_call(bytes.fromhex("05df 0168 7047"), True) is None
+
+
+def test_the_games_start_is_where_the_start_up_code_jumps():
+    word = lambda v: v.to_bytes(4, "little")  # noqa: E731
+    image = word(0xEA00002E) + bytes(0xBC) + word(0xE59F1008) + word(0xE1A0E00F) + word(0xE12FFF11) + word(0) + word(0x08000201) + bytes(0x200)
+    assert pipeline.entered(image) == 0x08000201
+    assert pipeline.entered(bytes(64)) is None
+
+
+def test_the_save_is_this_modes_own(tmp_path):
+    rom, out = tmp_path / "rom.gba", tmp_path / "build"
+    out.mkdir()
+    rom.with_suffix(".sav").write_bytes(b"first")
+    assert native.save(out, rom).read_bytes() == b"first"
+    rom.with_suffix(".sav").write_bytes(b"later")
+    assert native.save(out, rom).read_bytes() == b"first"
+
+
+def placed(data, functions=(), addresses=None, image=bytes(0x200)):
+    addresses = {"start": 0x08000000, **(addresses or {})}
+    facts = {"start.c": {"data": data, "defines": ["start"], "signatures": {"start": {"params": [], "extends": [], "returns": "void",
+                                                                                     "returned": "void"}}, "calls": ["helper"]}}
+    rows = [{"name": "start", "vram": 0x08000000, "size": 4, "thumb": True, "code": image[:4], "status": "matched"}, *functions]
+    order = sorted(addresses.values())
+    return Placement(facts, rows, addresses.get, lambda at: next((a for a in order if a > at), None), image)
+
+
+def datum(**over):
+    return {"size": 4, "size32": 4, "align": 4, "same": True, "fields": [], "open": False, "how": "needs", **over}
+
+
+def test_data_stays_moves_or_is_missing_and_says_why():
+    pointers = datum(size=8, align=8, same=False, fields=[(0, 0, 4, True)])
+    place = placed({"g_plain": datum(), "g_table": {**pointers, "open": True}, "g_union": datum(size=8, same=False, fields=None),
+                    "g_lost": datum()},
+                   [{"name": "helper", "vram": 0x08000010, "size": 4, "thumb": True, "code": b"\1\2\3\4", "status": "asm"}],
+                   {"g_plain": 0x02000000, "g_table": 0x08000100, "g_end": 0x08000110, "g_union": 0x02000010})
+    assert place.data("g_plain") == f"inttoptr (i64 {0x02000000} to ptr)"
+    assert place.data("g_table") == "@game__g_table" and place.moved["g_table"]["count"] == 4, "up to the next name"
+    place.needed(["start"])
+    assert {n: m["kind"] for n, m in place.missing.items() if m["needed"]} == {"g_union": "union", "g_lost": "address", "helper": "asm"}
+
+
+# ---- the app's side ----
+
+ROWS = [{"name": "one", "vram": 0x08000000, "size": 4, "thumb": True, "c": "int one(void) { return 1; }"},
+        {"name": "two", "vram": 0x08000004, "size": 4, "thumb": True, "c": None}]
+
+
+def symbol_table(net, symbols):
+    order = sorted(set(symbols.values()))
+    table = type("Symbols", (), {"resolve": staticmethod(symbols.get), "by_name": {},
+                                 "next_after": staticmethod(lambda at: next(iter(order[bisect.bisect_right(order, at):]), None))})()
+    net.symbols = lambda pid: table
+
+
+@pytest.fixture
+def small(tmp_path, monkeypatch):
+    net, root = make_project(tmp_path, bytes(64), ROWS, {}, "typedef int s32;")
+    symbol_table(net, {})
+    monkeypatch.setattr(native, "refusal", lambda: None)
+    yield net, root
+    games.stop("game")
+    if hasattr(net, "autosave"):
+        net.autosave.close()
+
+
+def result(undefined=0, linked=True):
+    missing = [{"name": "two", "kind": "open", "why": "it isn't matched yet", "users": 1, "example": "one"}] * undefined
+    return {"pc": {"target": "x", "total": 1, "ok": 1, "warned": 0, "failed": 0, "kinds": [], "failures": []},
+            "link": {"functions": 1, "unread": 0, "zeroed": 0, "undefined": undefined, "provided": 0, "duplicates": [], "missing": missing,
+                     "groups": [{"kind": "open", "about": "functions not matched yet", "symbols": 1, "examples": ["two"], "users": 1}] * undefined},
+            "data": {}, "linked": linked}
+
+
+def direct(net):
+    with net.progress.view():
+        report = readiness(net, "game")
+    [mode] = [m for m in report["build_modes"] if m["id"] == "direct"]
+    return report, mode["runtimes"][0]
+
+
+def test_the_mode_is_offered_once_nothing_is_missing(small, monkeypatch):
+    net, root = small
+    report, runtime = direct(net)
+    assert report["native_port"] and report["pc"] is None and not runtime["playable"]
+    assert runtime["missing"] == ["Compiles for a PC (Compile for PC)"] and not runtime["exportable"]
+    assert not any("kit" in line for line in report["blockers"]), report["blockers"]
+    seen = {}
+
+    def stand_in(project, out, **how):
+        seen["project"] = project
+        return result(*seen["answer"])
+
+    monkeypatch.setattr(native, "_build", stand_in)
+    (root / "port" / "native").mkdir(parents=True)
+    (root / "port" / "native" / "own.c").write_text("void two(void) {}")
+    seen["answer"] = (1, False)
+    assert "1 functions not matched yet" in native_port.check(net, "game", quiet)["message"]
+    assert [(f["name"], "c" in f, f["status"]) for f in seen["project"].functions] == [("one", True, "matched"), ("two", False, "open")]
+    assert seen["project"].extra == {"own.c": "typedef int s32;\nvoid two(void) {}\n"}, "with the game's header"
+    report, runtime = direct(net)
+    assert report["pc"]["ok"] == 1 and report["link"]["missing"][0]["name"] == "two" and runtime["missing"] == ["Links for a PC"]
+    with pytest.raises(NetworkError, match="can't be linked for this computer yet: 1 functions not matched yet"):
+        native_port.play(net, "game", quiet)
+    seen["answer"] = (0, True)
+    assert native_port.check(net, "game", quiet)["linked"] and direct(net)[1]["playable"]
+    monkeypatch.setattr(native, "refusal", lambda: "Only on macOS.")
+    seen["answer"] = (0, False)
+    assert native_port.check(net, "game", quiet)["message"].endswith("Everything the game reaches is there. Only on macOS.")
+    assert direct(net)[1]["missing"] == ["Only on macOS"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a script")
+def test_play_opens_the_program_and_the_page_asks_for_it(small, tmp_path, monkeypatch):
+    net, root = small
+    program = tmp_path / "game-program"
+    program.write_text(f"#!{sys.executable}\nimport time\nprint('STATUS playing', flush=True); time.sleep(60)\n")
+    program.chmod(0o755)
+    monkeypatch.setattr(native, "_build", lambda project, out, **how: result())
+    monkeypatch.setattr(native, "program", lambda out, window=False: program)
+    (tmp_path / ".decomp").mkdir()
+    mcp, _, security, _ = build_app(net, tmp_path / ".decomp", 6497, "secret")
+    client = TestClient(mcp.streamable_http_app(transport_security=security, host="127.0.0.1"), base_url="http://127.0.0.1:6497",
+                        headers={"User-Agent": f"Mozilla/5.0 {window.TOKEN_AGENT}secret", "X-Decomp": "1"})
+
+    def finished(url, body):
+        job = client.post(url, json=body).json()["job"]
+        for _ in range(200):
+            state = client.get(f"/api/job?id={job}").json()
+            if state["state"] != "running":
+                return state
+            time.sleep(0.05)
+        raise AssertionError(f"the job didn't end: {state}")
+
+    assert finished("/api/pc-compile", {"slug": "game"})["result"]["linked"]
+    played = finished("/api/play", {"slug": "game", "runtime": "gba-native", "build_mode": "direct"})
+    assert "program of this computer" in played["result"]["message"], played
+    assert games.running_result("game") == {"url": None, "native": True}
+    assert client.post("/api/play", json={"slug": "game", "stop": True}).json()["stopped"]
+
+
+# ---- a homemade game, checked and played ----
+
+needs_tools = pytest.mark.skipif(any(toolchains.installed(t) is None for t in (*pipeline.CHECK_TOOLS, "mgba")),
+                                 reason="needs agbcc, Arm GNU, Zig and the reference emulator")
+needs_mac = pytest.mark.skipif(sys.platform != "darwin", reason="the native port links on macOS only so far")
+STACK = (0x03007C00, 0x03007FF0)
+# sums over sizeof(g_balls), which has pointers in it; and a line the game waits for, reached or not by a few cycles
+TIMED = {0x02000018, 0x02000019, 0x0200001A, 0x0200001B, 0x02000014}
+
+
+@pytest.fixture(scope="module")
+def demo(tmp_path_factory):
+    from elftools.elf.elffile import ELFFile
+
+    from decompnet.forks import csource
+    folder = tmp_path_factory.mktemp("native")
+    image = demo_builder().build(folder / "demo").read_bytes()
+    text, header = (DEMO / "play.c").read_text(), (DEMO / "play.h").read_text()
+    with open(folder / "demo" / "demobounce.elf", "rb") as f:
+        found = [s for s in ELFFile(f).get_section_by_name(".symtab").iter_symbols() if s.name]
+    symbols = {s.name: s["st_value"] & ~1 for s in found}
+    order = sorted(set(symbols.values()))
+    rows = []
+    for s in found:
+        at = s["st_value"] & ~1
+        if at >> 24 == 8 and (s["st_info"]["type"] == "STT_FUNC" or s.name == "irq_handler"):
+            rows.append({"name": s.name, "vram": at, "size": s["st_size"] or order[bisect.bisect_right(order, at)] - at,
+                         "thumb": bool(s["st_value"] & 1), "c": csource.get(text, s.name) if csource.find(text, s.name) else None})
+    # data for `tricks`: two nodes in the ROM that point at each other, and room in RAM
+    nodes = 0x08000000 + (len(image) + 3 & ~3)
+    image = image.ljust(nodes - 0x08000000, b"\0")
+    image += b"".join(v.to_bytes(4, "little") for v in (nodes + 12, 3, 100, nodes, 4, 200)) + b"SRAM_V113\0\0\0"
+    symbols |= {"rom_nodes": nodes, "rom_after": nodes + 24, "g_nodes": 0x02030000, "g_node": 0x02030020, "g_after": 0x02030024}
+    net, root = make_project(folder, image, rows, symbols, header)
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET status='asm' WHERE status='open'")
+    symbol_table(net, symbols)
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setenv("DECOMP_EMULATOR", "1")
+    yield net, root, folder
+    monkeypatch.undo()
+    if hasattr(net, "autosave"):
+        net.autosave.close()
+
+
+def own_c(root, name="interrupt.c"):
+    (root / "port" / "native").mkdir(parents=True, exist_ok=True)
+    (root / "port" / "native" / name).write_text((DEMO / "port" / "native" / name).read_text())
+
+
+def run_native(root, out, *arguments, **how):
+    """The windowless program, built beside the window's."""
+    out.mkdir(exist_ok=True)
+    program = pipeline.program(native.folder(root))
+    done = pipeline._run([program, root / "rom.gba", *arguments], out, timeout=120)
+    return done
+
+
+def headless_build(net):
+    result = native_port._build(net, "game", quiet, lambda: False, False)
+    assert result["linked"], result["link"]["missing"]
+    return result
+
+
+@needs_tools
+def test_a_check_says_exactly_what_is_missing(demo):
+    net, root, _ = demo
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET matched_source=replace(matched_source,'u16 now','asm(\"nop\"); u16 now') WHERE name='read_keys'")
+        db.execute("UPDATE functions SET status='open' WHERE name='rgb'")
+    try:
+        report = native_port._build(net, "game", quiet, lambda: False, False)
+        assert [f["name"] for f in report["pc"]["failures"]] == ["read_keys"] and report["pc"]["failures"][0]["kinds"] == ["assembly"]
+        assert {m["name"]: m["kind"] for m in report["link"]["missing"]} == {"irq_handler": "asm", "read_keys": "refused", "rgb": "open"}
+        assert not report["linked"], "the handler too, which only the start-up code names"
+    finally:
+        with net.store.tx() as db:
+            db.execute("UPDATE functions SET status='matched' WHERE name='rgb'")
+        change_c(net, "read_keys", 'asm("nop"); u16 now', "u16 now")
+
+
+@needs_tools
+@needs_mac
+def test_the_demo_draws_and_remembers_what_the_reference_emulator_does(demo):
+    net, root, folder = demo
+    own_c(root)
+    headless_build(net)
+    frames, out = (30, 300, FRAMES), folder / "played"
+    wanted = [x for n in frames for x in ("--dump", f"{n}:{out / f'{n}.ram'}", "--picture", f"{n}:{out / f'{n}.picture'}")]
+    done = run_native(root, out, "--frames", FRAMES, "--input", INPUT, "--audio", out / "sound", *wanted)
+    assert done.returncode == 0 and "error" not in done.stdout and "finding" not in done.stdout, done.stdout
+    emulator.run(root / "rom.gba", FRAMES, inputs=INPUT, dumps={n: folder / f"{n}.ram" for n in frames},
+                 pictures={n: folder / f"{n}.picture" for n in frames})
+    for n in frames:
+        assert (out / f"{n}.picture").read_bytes() == (folder / f"{n}.picture").read_bytes(), n
+        ours, theirs = (out / f"{n}.ram").read_bytes(), (folder / f"{n}.ram").read_bytes()
+        different = {emulator.address_of(i) for i in range(len(ours)) if ours[i] != theirs[i]}
+        assert {a for a in different if not STACK[0] <= a < STACK[1]} <= TIMED, n
+    assert any((out / "sound").read_bytes())
+
+
+@needs_tools
+def test_an_assigned_to_cast_compiles_here_too(demo):
+    """The matched build's rewrite (matched/pipeline.clang) is this port's as well."""
+    net, root, _ = demo
+    change_c(net, "read_keys", "u16 now", "u8 *at = 0, *end = ((u16 *)at += 1); u16 now")
+    try:
+        report = native_port._build(net, "game", quiet, lambda: False, False)
+        assert not report["pc"]["failures"], report["pc"]["failures"]
+    finally:
+        change_c(net, "read_keys", "u8 *at = 0, *end = ((u16 *)at += 1); u16 now", "u16 now")
+
+
+@needs_tools
+@needs_mac
+def test_wrong_c_shows(demo):
+    net, root, folder = demo
+    own_c(root)
+    change_c(net, "move_ball", "* 15 / 16", "* 14 / 16")
+    try:
+        headless_build(net)
+        out = folder / "wrong"
+        run_native(root, out, "--frames", 300, "--input", INPUT, "--picture", f"300:{out / 'picture'}")
+        emulator.run(root / "rom.gba", 300, inputs=INPUT, pictures={300: folder / "right"})
+        assert (out / "picture").read_bytes() != (folder / "right").read_bytes()
+    finally:
+        change_c(net, "move_ball", "* 14 / 16", "* 15 / 16")
+
+
+TRICKS = """
+struct Node { struct Node *next; u8 tag; u32 value; };
+extern const struct Node rom_nodes[];
+extern struct Node g_nodes[2];
+extern struct Node *g_node;
+#define OUT ((volatile u32 *)0x02038000)
+static u32 twice(u32 x) { return x * 2; }
+u32 shifted(u32 x, u32 by) { return x << by; }
+s32 divided(s32 a, s32 b) { return a / b; }
+int main(void) {
+    u32 raw, words[4], copied[4]; s32 i; struct Node *heap = (struct Node *)0x02031000; const struct Node *n = rom_nodes;
+    OUT[0] = n->next->value + n->next->next->tag;                      /* pointers in the ROM's own data */
+    g_nodes[0] = rom_nodes[0]; g_nodes[1] = *g_nodes[0].next;          /* whole structs, pointers and all */
+    OUT[1] = g_nodes[0].value + (g_nodes[1].next == rom_nodes);
+    raw = (u32)&g_nodes[1]; g_node = (struct Node *)raw; g_node->value = 7;   /* a pointer kept in 32 bits */
+    OUT[2] = g_nodes[1].value;
+    *(struct Node **)0x02030200 = &g_nodes[0];                         /* and in the console's own memory */
+    OUT[3] = (*(struct Node **)0x02030200)->tag;
+    heap->next = heap + 1; heap[1].value = 9; OUT[4] = heap->next->value;
+    for (i = 0; i < 4; i++) words[i] = i + 40;                         /* DMA from the stack, to the stack */
+    dma_copy(words, copied, 4);
+    OUT[5] = copied[0] + copied[3];
+    OUT[6] = shifted(1, 33) + shifted(3, 32);                          /* the ARM gives 0 */
+    OUT[7] = divided(-7, 2);
+    OUT[8] = ((u32 (*)(u32))twice)(21);
+    OUT[9] = ((u32)irq_table[0] & ~1) == ((u32)on_vblank & ~1);
+    for (i = 0; i < 8; i++) ((volatile u8 *)0x0E000000)[i] += i + 1;   /* the save */
+    OUT[10] = ((volatile u8 *)0x0E000000)[7];
+    for (;;) vblank_intr_wait();
+}
+"""
+
+
+@needs_tools
+@needs_mac
+def test_pointers_and_the_save_work_as_on_the_console(demo):
+    net, root, folder = demo
+    own_c(root)
+    (root / "port" / "native" / "tricks.c").write_text(TRICKS.replace("for (;;) vblank_intr_wait();", "IE = 1; DISPSTAT = 8; IME = 1; for (;;) vblank_intr_wait();"))
+    try:
+        headless_build(net)
+        out, save = folder / "tricks", folder / "game.sav"
+        for expected in (7, 15):  # the second game reads the first one's save
+            done = run_native(root, out, "--frames", 5, "--dump", f"5:{out / 'ram'}", "--save", save)
+            assert done.returncode == 0, done.stdout
+            memory = (out / "ram").read_bytes()
+            values = [int.from_bytes(emulator.read(memory, 0x02038000 + 4 * i, 4), "little") for i in range(11)]
+            assert values == [203, 101, 7, 3, 9, 83, 0, 0xFFFFFFFD, 42, 1, values[10]]
+        assert save.stat().st_size == 0x8000 and values[10] == (first := save.read_bytes()[7]) and first % 8 == 7
+        assert int.from_bytes(emulator.read(memory, 0x02030000, 4), "little") >> 24 == 8, "a dump has the console's own pointers"
+    finally:
+        (root / "port" / "native" / "tricks.c").unlink()
+
+
+@needs_tools
+def test_the_matched_build_still_reads_its_inputs(demo):
+    net, _, _ = demo
+    proj = net.project_row("game", sync=False)
+    inputs = matched_play._inputs(net, proj, net.console(proj))
+    assert len(inputs["rows"]) == inputs["total"] and "struct Ball" in inputs["header"]

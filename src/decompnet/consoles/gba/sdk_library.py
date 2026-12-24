@@ -23,8 +23,10 @@ proven and every byte of the whole object lies around it, the others are that ob
 And the divisions call one routine of a known name, __div0.
 
 Two third-party sound libraries whose source is published are told the same way, by what of them is assembly and so has
-the same bytes in every game: Krawall's mixer and all of Maxmod (third_party_signatures.tsv). Which others a game links
-is known only from their text (third_party.py).
+the same bytes in every game: Krawall's mixer and all of Maxmod (third_party_signatures.tsv). GAX was never published:
+its functions, C included, have the names community decompilations gave them (gax_signatures.tsv), and a body is in that
+table only if games that carry GAX's version text have it and no other game does. Which other libraries a game links is
+known only from their text (third_party.py).
 """
 
 from __future__ import annotations
@@ -41,7 +43,10 @@ from . import libgcc
 TABLE = Path(__file__).with_name("sdk_signatures.tsv")
 # the same for third-party libraries whose source is published (tools/gba_third_party_signatures.py)
 THIRD_PARTY_TABLE = Path(__file__).with_name("third_party_signatures.tsv")
-THIRD_PARTY = ("Krawall", "Maxmod")  # that table's libraries: never called the SDK's
+# the same for GAX, which nobody published: names from community decompilations, each body proven in games that say they
+# have GAX (tools/gba_gax_signatures.py)
+GAX_TABLE = Path(__file__).with_name("gax_signatures.tsv")
+THIRD_PARTY = ("GAX Sound Engine", "Krawall", "Maxmod")  # those tables' libraries: never called the SDK's
 PADDING = (b"", b"\0\0", b"\xc0\x46")  # what a split may leave after the body, up to the next word
 OBJECT = "object\t"  # how a whole object's line starts
 ABS, THUMB, ARM = "a", "t", "b"  # a linked field: an address, a Thumb `bl`, an ARM `b`/`bl`
@@ -117,7 +122,7 @@ def parse_objects(lines) -> tuple[Whole, ...]:
 def _lines() -> list[str]:
     """The app's tables, less any whose file a copy of the app lacks."""
     out = []
-    for table in (TABLE, THIRD_PARTY_TABLE):
+    for table in (TABLE, THIRD_PARTY_TABLE, GAX_TABLE):
         try:
             out += table.read_text(encoding="utf-8").splitlines()
         except OSError:

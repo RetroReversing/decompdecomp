@@ -26,5 +26,4 @@ COMPILER_MATCHING_LEARNINGS.md because guides, code comments and the skill cite 
 
 The levels, as that file defines them: `verified` (the judge accepted exact bytes; one case is not a universal rule),
 `controlled` (undo one aspect of a known solution and a generated repair recovers it), `observation` (the output
-changed, the mechanism isn't isolated), `hypothesis` (worth trying, no controlled test yet). Keep game data private:
-describe a function by its kind ("a 34-instruction object placer"), never by the game.
+changed, the mechanism isn't isolated), `hypothesis` (worth trying, no controlled test yet). Keep game data private.

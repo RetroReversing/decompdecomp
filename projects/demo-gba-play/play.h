@@ -40,7 +40,7 @@ struct Three { u8 r, g, b; };            /* through a pointer */
 union Mix { u32 word; u16 half; };       /* in r0 */
 union Bytes { u32 word; u8 b[4]; };      /* an array member: through a pointer */
 struct Wide { u32 tag; u64 big; };       /* 12 bytes with agbcc, which aligns 8-byte fields to 4 */
-#define OVERLAY 0x03000200               /* twice and thrice take turns here, as overlays do */
+#define OVERLAY 0x03000200               /* doubled and tripled take turns here, as overlays do */
 
 extern struct Ball g_balls[BALLS];
 extern struct Sprite g_sprites[128];
@@ -101,8 +101,8 @@ u32 sum_wide(const struct Wide *wide);
 u32 tally(u32 v);
 const u8 *label_of(u32 v);
 u32 recast(u32 v);
-u32 twice(u32 v);
-u32 thrice(u32 v);
+u32 doubled(u32 v);
+u32 tripled(u32 v);
 void run_overlays(u32 v);
 void extras(void);
 int main(void);

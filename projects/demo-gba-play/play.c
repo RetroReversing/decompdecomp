@@ -18,8 +18,10 @@ const u8 g_shapes[4][8] = {
     {0xFF, 0x81, 0xBD, 0xA5, 0xA5, 0xBD, 0x81, 0xFF}, {0x18, 0x18, 0x18, 0xFF, 0xFF, 0x18, 0x18, 0x18}};
 const u16 g_notes[8] = {1046, 1155, 1253, 1297, 1379, 1452, 1517, 1546};
 void (*const irq_table[3])(void) = {on_vblank, on_hblank, on_line};
+#ifdef MATCHED_CASES /* build.py --cases: what the matched build's tests add (the native port's don't have it) */
 u32 g_small[8], g_tally, g_cast, g_over;
 struct Wide g_wide[2];
+#endif
 
 void on_vblank(void) {
     g_vblanks++;
@@ -283,6 +285,7 @@ u32 checksum(const u8 *data, s32 size) {
 }
 
 /* ---- what the matched build has to take from agbcc: struct returns, statics, 8-byte fields, casts, overlays ---- */
+#ifdef MATCHED_CASES
 
 struct Pair make_pair(u32 v) {
     struct Pair p;
@@ -392,20 +395,20 @@ u32 recast(u32 v) {
     return words[0] + words[2] * 3 + words[3] * 5 + at;
 }
 
-u32 twice(u32 v) {
+u32 doubled(u32 v) {
     return v + v + 1;
 }
 
-u32 thrice(u32 v) {
+u32 tripled(u32 v) {
     return v * 3 - 7;
 }
 
 void run_overlays(u32 v) {
     u32 (*at)(u32) = (u32 (*)(u32))(OVERLAY | 1);
 
-    cpu_set((void *)((u32)twice & ~1), (void *)OVERLAY, 0x04000000 | 32 / 4);
+    cpu_set((void *)((u32)doubled & ~1), (void *)OVERLAY, 0x04000000 | 32 / 4);
     g_over += at(v);
-    cpu_set((void *)((u32)thrice & ~1), (void *)OVERLAY, 0x04000000 | 32 / 4);
+    cpu_set((void *)((u32)tripled & ~1), (void *)OVERLAY, 0x04000000 | 32 / 4);
     g_over ^= at(v + 1) << 7;
 }
 
@@ -419,6 +422,7 @@ void extras(void) {
     g_cast += recast(g_vblanks);
     run_overlays(g_scroll);
 }
+#endif /* MATCHED_CASES */
 
 void setup_video(void) {
     u32 zero = 0;
@@ -464,7 +468,9 @@ int main(void) {
         draw_sprites();
         draw_score();
         g_scroll++;
+#ifdef MATCHED_CASES
         extras();
+#endif
         g_sum = checksum((const u8 *)g_balls, sizeof(g_balls));
         g_fast_sum = ((u32 (*)(const u8 *, s32))(FAST_CHECKSUM | 1))((const u8 *)g_sprites, sizeof(g_sprites));
         wait_line(40);
