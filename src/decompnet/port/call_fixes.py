@@ -29,9 +29,6 @@ WebAssembly build reads the new definitions, and its list of disagreeing calls s
 A console with its own build of the matched C (Console.matched_build: the GBA's, which writes the same list) has its
 list put right the same way and that build is the one rebuilt; it has no such macro, so a rewrite its compiler builds
 other bytes from is refused.
-
-A console with its own build of the matched C (Console.matched_build: the GBA's, which writes the same list) has no
-such macro, so a rewrite its compiler can't take is only refused there, and that build is the one rebuilt.
 """
 
 from __future__ import annotations
