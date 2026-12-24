@@ -1471,6 +1471,31 @@ build = "agbcc"
 recipe = 2  # agbcc_arm's floating-point constants (toolchains.py, _AGBCC_ARM_EDITS)
 platforms = ["macos-arm64"]  # (arm-gnu, which it needs, has no Intel Mac build)
 
+[camelot-gcc]
+compiler_source = "camelot-gcc-source"
+name = "GCC 2.96 (Camelot)"
+kind = "compiler"
+platform = "Game Boy Advance"
+arch = "arm"
+license = "GPL-2.0"
+source = "Coaltergeist/camelot-gcc @ 1197a54 (gcc 2.96 20000731 for arm-elf)"
+description = "The patched GCC 2.96 snapshot Camelot's GBA role-playing games were built with, as recreated by their decompilers; Thumb and ARM code."
+binary_name = "bin/xgcc"
+cc = ["{tc}/bin/xgcc"]
+# -fcall-used-r4 is Camelot's own calling convention: r4 is the caller's to save
+flags = ["-O2", "-mthumb", "-mthumb-interwork", "-mcpu=arm7tdmi", "-fno-builtin", "-ffreestanding", "-fcall-used-r4", "-fno-strict-aliasing"]
+requires = ["arm-gnu"]
+native_only = true  # built from source on the computer itself: there's no build to run in WSL
+# the compiler to assembly, then Arm's assembler, like the decompilation's build
+cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc}/bin/xgcc\" \"-B{tc}/bin/\" -nostdinc -I \"{tc}/include\" -I \"$inc\" \"$@\" -S \"$src\" -o \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -mthumb-interwork -o \"$obj\" \"$obj.s\"", "camelot-gcc", "{src}", "{obj}", "{include}", "{flags}"]
+[[camelot-gcc.parts]]
+url = "https://codeload.github.com/Coaltergeist/camelot-gcc/tar.gz/1197a543c49b70d6a9935498b233c2adb1f242d5"
+sha256 = "41100c70ff2d52f69f13cb27849a0ea4b6ce6961c7cc6bfa362a20dbff395d09"
+file = "camelot-gcc-1197a543c49b70d6a9935498b233c2adb1f242d5.tar.gz"
+subdir = "camelot-gcc-1197a543c49b70d6a9935498b233c2adb1f242d5"
+build = "camelot-gcc"
+platforms = ["macos-arm64", "linux-x86_64"]
+
 [agbcp]
 name = "agbcp (GBA C++ with STLport 4.1)"
 kind = "compiler"
@@ -2031,6 +2056,18 @@ sha256 = "1cf7adf8ff4b5aa49041c8734bbcf1ad18cc4c94d0029aae0f4e48841088479a"
 subdir = "gcc-7.2.0"
 keep = { "gcc" = "gcc", "include" = "include", "libcpp" = "libcpp" }
 drop = ["gcc/testsuite", "gcc/ada", "gcc/go", "gcc/fortran", "gcc/java", "gcc/objc", "gcc/objcp", "gcc/brig", "gcc/jit", "gcc/po", "gcc/doc"]
+
+["camelot-gcc-source"]
+name = "GCC 2.96 source (camelot-gcc)"
+kind = "tool"
+license = "GPL-2.0"
+source = "Coaltergeist/camelot-gcc @ 1197a54"
+description = "Source to read for Camelot's GCC 2.96: gcc-2.96/gcc."
+[["camelot-gcc-source".parts]]
+url = "https://codeload.github.com/Coaltergeist/camelot-gcc/tar.gz/1197a543c49b70d6a9935498b233c2adb1f242d5"
+sha256 = "41100c70ff2d52f69f13cb27849a0ea4b6ce6961c7cc6bfa362a20dbff395d09"
+file = "camelot-gcc-1197a543c49b70d6a9935498b233c2adb1f242d5.tar.gz"
+subdir = "camelot-gcc-1197a543c49b70d6a9935498b233c2adb1f242d5"
 
 ["agbcc-source"]
 name = "agbcc source (pret/agbcc)"

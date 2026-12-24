@@ -32,6 +32,10 @@ Matching agbcc
   and flash save routines, and some early games. When natural C stays close but registers differ,
   `try_compiler(function, "old_agbcc")`; if it matches, suggest it for that function. `compiler_map` shows which
   parts of the game use which.
+- Camelot's role-playing games were built with their own patched GCC 2.96 (`camelot-gcc`), not agbcc. The sign is r4
+  used as a scratch register: a function that writes r4 across no call without pushing it. Its flags include
+  `-fcall-used-r4 -fno-strict-aliasing`; `search_flags` tries each off, as the game's library code (soft floats) is
+  built without them. Its sound engine and flash code are still `old_agbcc`.
 - Declaration order and first use decide register allocation. Reorder before rewriting.
 - Narrow types matter: every `u8`/`s16` local or parameter gets truncation shifts after arithmetic; `int` doesn't.
 - Loop shape (`for`, `while`, `do {} while`), `if (a) { if (b) }` against `if (a && b)`, and early returns against

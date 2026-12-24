@@ -8,6 +8,9 @@ right but won't match, `search_flags` tries -O1/-O3/-Os, thumb interwork on or o
 `-fomit-frame-pointer` (agbcc_arm) and a few GCC options; agbcc refuses the scheduling switches
 (`-fno-schedule-insns2`) other GCCs take.
 
+A game built with Camelot's GCC 2.96 (`camelot-gcc`) takes the advice below too, with these differences: it has the
+scheduling switches, r4 is caller-saved, and it multiplies by constants with shifts and adds more often.
+
 What moves the output
 - Local declaration order and first use change register allocation. Reorder before rewriting.
 - Narrow types: every `u8`/`s16` local or parameter gets truncation shifts after arithmetic; `int` locals don't.

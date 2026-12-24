@@ -21,7 +21,7 @@ checksum; its built ROM isn't committed).
 - The ARM/Thumb judge is arch/arm.py's (`ArmTarget`, `link`): each candidate is linked at its ROM address and compared
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
 
-Compilers: agbcc, old_agbcc for the parts built with the older build (compiler ranges, found by matches and the
+Compilers: camelot-gcc (the patched GCC 2.96 of Camelot's role-playing games, ARM and Thumb), agbcc, old_agbcc for the parts built with the older build (compiler ranges, found by matches and the
 judge's survey), and agbcc_arm for ARM functions (ranges set when they're split).
 
 Not yet (ROADMAP.md): finding ARM functions that save nothing on the stack (a split or added function is read as ARM),
@@ -56,6 +56,7 @@ class GameBoyAdvance(Console):
         Compiler("agbcc", "agbcc", "most Game Boy Advance games (pret's rebuild of GCC 2.95)", guess="AGBCC"),
         Compiler("old_agbcc", "old_agbcc", "some early games, and Nintendo's SDK sound and flash code"),
         Compiler("agbcc_arm", "agbcc_arm", "functions built as ARM code; the others only make Thumb"),
+        Compiler("camelot-gcc", "GCC 2.96 (Camelot)", "Camelot's GBA role-playing games (their own patched GCC)"),
         # a game written partly in C++ gives that code a compiler profile of its own
         Compiler("agbcp", "agbcp (C++)", "GBA games written in C++ (agbcc's C++ frontend with STLport)"),
     )
@@ -106,8 +107,14 @@ class GameBoyAdvance(Console):
     def initial_compiler_ranges(self, functions: list, compiler: dict) -> list[dict]:
         """agbcc and old_agbcc only make Thumb: each run of ARM functions gets a range built with agbcc_arm, or
         their drafts and matches could never succeed. (A user's own compiler may build both: left alone.)"""
-        if compiler.get("toolchain") not in ("agbcc", "old_agbcc"):
+        toolchain = compiler.get("toolchain")
+        if toolchain not in ("agbcc", "old_agbcc", "camelot-gcc"):
             return []
+        # Camelot's GCC builds both: the project's flags without -mthumb. agbcc's ARM compiler is a program of its own
+        if toolchain == "camelot-gcc":
+            arm, flags = toolchain, [f for f in compiler.get("flags") or self.default_flags(toolchain, 0) if f != "-mthumb"]
+        else:
+            arm, flags = "agbcc_arm", self.default_flags("agbcc_arm", 0)
         ranges, run = [], None
         for fn in sorted(functions, key=lambda f: f.vram):
             if self.function_meta(fn)["thumb"]:
@@ -115,8 +122,7 @@ class GameBoyAdvance(Console):
             elif run:
                 run["end"] = fn.vram + fn.size
             else:
-                run = {"start": fn.vram, "end": fn.vram + fn.size, "toolchain": "agbcc_arm",
-                       "flags": self.default_flags("agbcc_arm", 0)}
+                run = {"start": fn.vram, "end": fn.vram + fn.size, "toolchain": arm, "flags": list(flags)}
                 ranges.append(run)
         return ranges
 
