@@ -39,13 +39,9 @@ from ..read_cache import ReadPending
 from ..readme_links import DECOMPDECOMP, START_YOUR_OWN
 from ..request_timing import phase
 from ..scoring import percent_text
-from . import save_readme
+from . import save_readme, source_scope
 from .restore_effects import batched as restore_batch
-
-# Headers that belong to one function, not to a source file: an exact match's (app/exact_match_inputs.py) and the
-# declarations source preparation wrote for it (app/source_preparation.py). A save that kept only the first kind
-# lost the second, and three of an N64 game's matches stopped compiling against the shared header.
-PRIVATE_HEADERS = ("exact_match_", "local_source_")
+from .source_scope import PRIVATE_HEADERS
 
 # Format 2 keeps a manifest's agents' notes and its verification records in files of their own (SIDE_FILES): on a
 # 2,000-function game they were 25 MB of a 27 MB decompdecomp.json, rewritten whole for every new best score. The app
@@ -2042,7 +2038,7 @@ def _join_saved_layout(net, proj, layout: list[dict], report=None, saved_at=None
     tails' attempts on the joined function: they are work agents did, not something a layout change may delete.
 
     A join is planned for the layout entry's own function (same name and address, and only pieces in its own source
-    unit), so two overlays that share an address are never joined. Every plan is checked before the first write; a gap
+    unit, or in its segment's when its own is private), so two overlays that share an address are never joined. Every plan is checked before the first write; a gap
     or a matched function among the pieces refuses the whole layout instead of deleting work.
 
     A boundary decision (trim_start, a cut, padding: `boundary_decision` in meta) made after the manifest was saved
@@ -2064,9 +2060,15 @@ def _join_saved_layout(net, proj, layout: list[dict], report=None, saved_at=None
             head = candidates[0]
         if (head["size"] or 0) >= entry["size"]:
             continue  # already the saved function: there is no split to undo
-        rows = store.all("SELECT * FROM functions WHERE project_id=? AND vram>=? AND vram<? AND unit=? "
-                             "ORDER BY vram, id", pid, start, end, head["unit"])
-        if len(rows) < 2 or rows[0]["id"] != head["id"]:
+        rows = store.all("SELECT * FROM functions WHERE project_id=? AND vram>=? AND vram<? ORDER BY vram, id",
+                         pid, start, end)
+        # The tail of a function with a private header is in the segment's unit (source_scope.py): the same load
+        # mapping tells it from an overlay twin, which has other ROM offsets.
+        rows = [row for row in rows if row["unit"] == head["unit"] or (
+            source_scope.private(head["unit"]) and not source_scope.private(row["unit"])
+            and None not in (row["rom_offset"], head["rom_offset"])
+            and row["vram"] - row["rom_offset"] == head["vram"] - head["rom_offset"])]
+        if len(rows) < 2 or rows[0]["id"] != head["id"] or source_scope.common_unit(rows) is None:
             continue
         tails = rows[1:]
         if any(_decided_after(row, saved_at) for row in rows):

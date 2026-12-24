@@ -13,8 +13,10 @@ import time
 
 from ...agent_notes import valid_inputs
 from ...network import Network, NetworkError
+from ...rom.split import saved_segments
 from ...rom.symbols import Symbol
 from ...search_notes import boilerplate
+from .. import source_scope
 
 log = logging.getLogger(__name__)
 
@@ -361,6 +363,9 @@ class RoomMixin:
             syms = self.symbols(pid)
             syms.add(Symbol(f["name"], f["vram"], tail.size, "func"))
             th, tt = self._make_target(proj, head, syms), self._make_target(proj, tail, syms)
+            unit = owner["unit"]
+            if source_scope.private(unit):  # the head's own header; the tail is another function
+                unit = source_scope.unit_at(store, pid, saved_segments(self.cfg(proj)), f["vram"], tail.rom)
             with store.tx() as db:
                 db.execute("UPDATE functions SET size=?, n_insns=?, target=?, relocs=?, asm=?, seed=NULL WHERE id=?",
                            (head.size, console.function_insns(head), th.code, json.dumps(th.to_json()),
@@ -370,14 +375,14 @@ class RoomMixin:
                     "INSERT INTO functions(project_id,name,size,n_insns,target,relocs,asm,seed,unit,vram,rom_offset,"
                     "status,meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (pid, f["name"], tail.size, console.function_insns(tail), tt.code,
-                     json.dumps(tt.to_json()), console.function_asm(tail), None, owner["unit"], f["vram"], tail.rom,
+                     json.dumps(tt.to_json()), console.function_asm(tail), None, unit, f["vram"], tail.rom,
                      console.function_status(tail), json.dumps(meta) if meta else None)).lastrowid
                 db.execute("INSERT OR REPLACE INTO symbols(project_id,name,address,size,kind) VALUES(?,?,?,?,?)",
                            (pid, f["name"], f["vram"], tail.size, "func"))
                 from ..boundary_repairs import _invalidate_shared_entries
                 _invalidate_shared_entries(db, pid)
             local[owner["id"]] = {**owner, "size": head.size}
-            local[tail_id] = {**owner, "id": tail_id, "name": f["name"], "vram": f["vram"], "size": tail.size}
+            local[tail_id] = {**owner, "id": tail_id, "name": f["name"], "unit": unit, "vram": f["vram"], "size": tail.size}
             by_vram.setdefault(f["vram"], []).append(local[tail_id])
         self._xrefs.pop(pid, None)
         for sym in symbols:
