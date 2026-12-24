@@ -20,7 +20,7 @@ from pathlib import Path
 import capstone
 
 from ... import toolchains
-from ...arch.arm import arm_b_dest, thumb_bl_dest
+from ...arch.arm import arm_b_dest, hand_written, thumb_bl_dest
 from ...limits import capped, killed_for_memory
 from ...rom import RomError
 from ...rom.split import Segment, SplitResult
@@ -535,6 +535,8 @@ def split(rom_path: Path, workdir: Path, log=print) -> list[GbaFunction]:
 
 def _completed(rom: bytes, functions: list[GbaFunction], log) -> list[GbaFunction]:
     """`functions` with the starts that are none left out, the ones cut short whole, and the missed ones (missed.py)."""
+    from ...arch import arm_flow
+
     false, grown, added = missed.complete(rom, [(f.vram, f.size, f.thumb) for f in functions])
     out = [f for f in functions if f.vram not in false and f.vram not in grown]
     names = {f.name for f in out}
@@ -549,6 +551,9 @@ def _completed(rom: bytes, functions: list[GbaFunction], log) -> list[GbaFunctio
         if fn.name in names:  # a second copy of a helper, as in `split`
             fn.name = f"{fn.name}_{address:08X}"
         names.add(fn.name)
+        if not thumb:  # startup code, and routines that take what their caller left in any register
+            fn.asm_only = hand_written(fn.code) is not None or \
+                arm_flow.entry_note(arm_flow.read(fn.code, address, False)) is not None
         out.append(fn)
     if added:
         log(f"found {len(added)} more functions by following calls, pointers and what stands between the others")

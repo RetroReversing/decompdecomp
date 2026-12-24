@@ -146,6 +146,8 @@ class _Search:
             size = extent(self.rom, address, thumb, limit, sure or opens, self.owned)
             if size is None or not sure and size < (4 if thumb else 8):
                 return 0
+            if not thumb and not sure and _word(self.rom, address - BASE) >> 28 != 0xE:
+                return 0  # small numbers in a table read as instructions that hardly ever run (`..eq`)
             flow = self.flow(address, size, thumb)
             if framed and not _framed(flow, size):
                 return 0

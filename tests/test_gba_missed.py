@@ -89,6 +89,9 @@ def test_the_entry_point_is_listed():
     crt0 = word(0xE3A00012, 0xE129F000, 0xEAFFFFFC)  # mov r0, #0x12; msr cpsr_fc, r0; b back to the start
     image = rom({0: word(0xEA00002E), 0xC0: crt0, 0x200: half(0x2001, BX_LR)})
     assert added(image, (0x200, 4, True))[0xC0] == (12, False)
+    out = gba_split._completed(image, [gba_split.GbaFunction("f", BASE + 0x200, 0x200, image[0x200:0x204], "", 2)],
+                               lambda *_: None)
+    assert [(f.vram - BASE, f.asm_only) for f in out] == [(0xC0, True), (0x200, False)]  # no C makes it
 
 
 def test_a_function_cut_short_is_completed_and_a_start_in_its_pool_is_none():

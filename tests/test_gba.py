@@ -448,7 +448,10 @@ def test_the_demo_imports_and_its_functions_are_found(gba_project):
     assert net.overview(slug)["platform"] == "gba"
     assert net.overview(slug)["compiler"]["toolchain"] == "agbcc"
     assert len(real) >= 120 and len(rows) >= 110
-    assert len(found) >= 110 and not (set(rows) - set(real.values()))
+    # (the startup code has no C: listed, and set aside)
+    entry = rows.pop(header.BASE + 0xC0)
+    assert entry["status"] == "asm" and json.loads(entry["meta"])["thumb"] is False
+    assert len(found) >= 120 and not (set(rows) - set(real.values()))
     for name in ("abs_s32", "game_tick", "entity_spawn", "player_take_damage", "count_alive_entities"):
         assert real[name] in rows, name
     assert all(json.loads(row["meta"] or "{}").get("thumb") is True for row in rows.values())
@@ -517,11 +520,16 @@ def test_splits_and_adds_fix_the_merged_and_missed_demo_functions(gba_project):
     # exit's row runs on into clamp_s32: cut the real clamp_s32 out as a function of its own.
     said = net.split_function(agent, slug, "exit", "0x80004E0", "clamp_s32")
     assert said.startswith("✅ split:"), said
-    # The rest are functions luvdis never started; add each after its neighbour (or before the first row).
+    # The rest are functions luvdis never started: the import finds the ones that are called or stand after another
+    # (missed.py); add each of the others after its neighbour (or before the first row).
     # An address outside any function is added against any open function; _call_via_r1 is asm (never matched).
     anchor = "_call_via_r1"
+    listed = {r["vram"] for r in net.store.all("SELECT vram FROM functions WHERE project_id=?", proj["id"])}
+    assert 0x80054A8 in listed
     for name, addr in (("_call_via_r0", 0x800013C), ("zError", 0x80054A8), ("rng_next", 0x800052C),
                        ("lerp", 0x800068C), ("deflate_stored", 0x8001504), ("inflate_blocks", 0x80022F4)):
+        if addr in listed:
+            continue
         said = net.split_function(agent, slug, anchor, f"0x{addr:08X}", name)
         assert said.startswith("✅ new function"), (name, said)
     # A boundary report is the agents' other editor: its 2-byte check must accept this Tail and the user can dismiss it.
@@ -1148,7 +1156,7 @@ def test_an_arm_function_is_split_matched_with_agbcc_arm_and_rebuilds(tmp_path):
         shndx, offset, size = _function_symbols(elf)[name]
         at.append((header.BASE + len(rom), size))
         rom += elf.get_section(shndx).data()[offset:offset + size]
-    leaf = header.BASE + len(rom)  # add r0, r0, r1; bx lr: nothing saved, so no prologue to find it by
+    leaf = header.BASE + len(rom)  # add r0, r0, r1; bx lr: nothing saved, no prologue
     rom += _arm_words(0xE0800001, 0xE12FFF1E)
     patched = tmp_path / "arm.gba"
     patched.write_bytes(rom)
@@ -1164,7 +1172,7 @@ def test_an_arm_function_is_split_matched_with_agbcc_arm_and_rebuilds(tmp_path):
     source = _ARM_C.format(name=name, factor=7)
     # agbcc only makes Thumb: the import gave the ARM functions (next to each other here) a range of their own
     assert [(r["start"], r["end"], r["toolchain"]) for r in net.cfg(net.project_row(slug))["compiler_ranges"]] == \
-        [(at[0][0], at[1][0] + at[1][1], "agbcc_arm")]
+        [(at[0][0], leaf + 8, "agbcc_arm")]
     assert net.try_compiler(agent, slug, name, "agbcc", source=source, structured=True)["exact"] is False
     assert "score     0  -mthumb-interwork -O2" in net.search_flags(agent, slug, name, "agbcc_arm", source)
     variants = net.flag_variants("agbcc_arm", flags)
@@ -1176,10 +1184,8 @@ def test_an_arm_function_is_split_matched_with_agbcc_arm_and_rebuilds(tmp_path):
     assert net.redraft(slug, name, "extern int unused;").count(name) >= 1
     result = net.attempt(agent, name, source, slug)
     assert result["matched"], result["text"]
-    # one the split couldn't see, added by an agent: read as ARM, with a range of its own too
-    assert net.split_function(agent, slug, rows[1]["name"], hex(leaf), "arm_leaf").startswith("✅ new function")
-    assert [r["toolchain"] for r in net.cfg(net.project_row(slug))["compiler_ranges"]] == ["agbcc_arm"] * 2
-    added = net.store.one("SELECT meta,target FROM functions WHERE name='arm_leaf'")
+    # the leaf after them saves nothing: found by its place (missed.py)
+    added = net.store.one("SELECT meta,target FROM functions WHERE project_id=? AND vram=?", proj["id"], leaf)
     assert json.loads(added["meta"]) == {"thumb": False} and added["target"] == bytes(rom[leaf - header.BASE:])
     exported = net.export_rom(slug, log=lambda *_: None)
     assert exported["identical"] and exported["matched"] == 1, (exported.get("log"), exported.get("fallback"))

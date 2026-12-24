@@ -178,6 +178,8 @@ class GameBoyAdvance(Console):
             arm, flags = "agbcc_arm", self.default_flags("agbcc_arm", 0)
         ranges, run = [], None
         for fn in sorted(functions, key=lambda f: f.vram):
+            if getattr(fn, "asm_only", False) and not self.function_meta(fn)["thumb"]:
+                continue  # hand-written (the startup code): nothing compiles it
             if self.function_meta(fn)["thumb"]:
                 run = None
             elif run:
