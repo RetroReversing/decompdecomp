@@ -2,7 +2,7 @@
 title: KMC 2.7.2 -O2 -g keeps a list pointer's second copy and shared loop counts in their own registers
 kind: function
 compiler: gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2 -g
-evidence: exact
+evidence: verified
 date: 2026-12-24
 ---
 
