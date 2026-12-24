@@ -867,7 +867,8 @@ def test_old_agbcc_is_agbccs_older_build_from_the_same_install():
     assert old.runtime_from == "agbcc" and old.parts == new.parts and old.supported == new.supported
     assert toolchains.path("old_agbcc") == toolchains.path("agbcc")
     assert "{tc}/bin/old_agbcc" in old.cmd[2] and "{tc}/bin/agbcc" not in old.cmd[2]
-    assert [c.id for c in GBA.compilers] == ["agbcc", "old_agbcc", "agbcc_arm", "camelot-gcc", "agbcc-fe8j", "agbcp"]
+    assert [c.id for c in GBA.compilers] == ["agbcc", "old_agbcc", "agbcc_arm", "camelot-gcc", "agbcc-fe8j",
+                                            "prodg-gba-2.95.2", "prodg-gba-2.95.2-arm", "agbcp"]
 
 
 def test_a_c_plus_plus_function_is_judged_by_the_games_name(tmp_path):
