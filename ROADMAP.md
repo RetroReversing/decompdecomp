@@ -3263,8 +3263,8 @@ functions as C. What's left:
   plays inside its machine, function by function (docs/PORTING.md, "GBA: your matched C"; `consoles/gba/matched`). Not yet for
   the matched build: a run on a real game, Windows and Linux; the accuracy checks and playthrough scripts through its
   windowless player (`matched/headless.py`, which has what they need: RAM, pictures, sound, one function's calls); Make
-  calls agree; the ROM's part translated instead of interpreted; C++, static variables whose address isn't known, small structs
-  returned by value and structs with 8-byte fields; soft-float functions kept as the game's own. The
+  calls agree; the ROM's part translated instead of interpreted; C++ (GCC 2.95's C++ ABI isn't clang's); small structs returned
+  by value by a compiler other than agbcc's family; soft-float functions kept as the game's own. The
   functions gba-recomp's analysis or run reaches that the split lacks are offered, as N64Recomp's discoveries are
   (`consoles/gba/discover.py`); not offered yet: ones that never return, ARM ones reached only through a pointer, and
   ones only reached by a tail call or a computed address. Not yet for the ROM alone: an export; and a run on Windows

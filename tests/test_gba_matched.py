@@ -2,6 +2,7 @@
 the C and its LLVM IR become, the switches and the report without any tool; and, where the tools are installed (CI has
 none), a homemade game (projects/demo-gba-play) built and run beside the ROM alone."""
 import array
+import hashlib
 import importlib.util
 import json
 import os
@@ -251,7 +252,9 @@ def make_project(folder: Path, image: bytes, rows: list[dict], symbols: dict[str
     root = folder / "game"
     root.mkdir()
     (root / "rom.gba").write_bytes(image)
-    cfg = dict(kind="rom", platform="gba", rom=dict(file="rom.gba"), segments=[], compiler={"toolchain": "agbcc", "flags": list(toolchains.get("agbcc").flags)})
+    # the cartridge as the GBA's split lists it: one segment, which the judge reads constants from
+    cfg = dict(kind="rom", platform="gba", rom=dict(file="rom.gba", sha1=hashlib.sha1(image).hexdigest()),
+               segments=[dict(name="rom", rom_start=0, rom_end=len(image), vram=0x08000000)], compiler={"toolchain": "agbcc", "flags": list(toolchains.get("agbcc").flags)})
     with net.store.tx() as db:
         pid = db.execute("INSERT INTO projects(slug,name,arch,big_endian,root,config) VALUES(?,?,?,?,?,?)",
                          ("game", "game", "arm", 0, str(root), json.dumps(cfg))).lastrowid

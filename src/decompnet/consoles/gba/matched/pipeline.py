@@ -232,9 +232,14 @@ def compile_function(fn: dict, folder: Path, tools: dict, address, thumb, rom: R
         done = _run([tools["zig"], "cc", *OBJECT_FLAGS, ir, "-o", obj], folder, env)
         if done.returncode:
             raise lower.Refused("its lowered form doesn't compile: " + _first_error(done.stderr))
+        returns = work.signature["returns"]
+        returns = "void" if re.search(r"\bvoid\s*$", returns) else returns.split()[-1]
+        for p in work.signature["params"]:
+            if p["sret"] and work.in_register(p["sret"]):  # a struct in r0 is a result all the same
+                returns = {1: "i8", 2: "i16"}.get(work.size(p["sret"]), "i32")
         out.update(calls=work.calls, params=[work.kind(p) for p in work.signature["params"]
                                              if not (p["sret"] and work.in_register(p["sret"]))],
-                   returns="void" if re.search(r"\bvoid\s*$", work.signature["returns"]) else work.signature["returns"].split()[-1])
+                   returns=returns)
     except lower.Refused as why:
         out["why"] = str(why)
     record.write_text(json.dumps(out), encoding="utf-8")
