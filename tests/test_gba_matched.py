@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -380,3 +381,9 @@ def test_one_functions_calls_are_recorded_the_same_both_ways(demo):
                 for library in (None, matched.library(matched.folder(root))))
     assert len(alone) == len(c) == 24
     assert [(x["args"], x["stack"][:2]) for x in alone] == [(x["args"], x["stack"][:2]) for x in c]
+
+
+def test_the_port_build_can_be_the_first_module_loaded():
+    """It imports the consoles, and this console's build imports it back: whichever comes first has to load."""
+    done = subprocess.run([sys.executable, "-c", "import decompnet.port.wasm.build"], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

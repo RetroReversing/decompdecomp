@@ -20,7 +20,7 @@ import subprocess
 from pathlib import Path
 
 from .... import limits, toolchains
-from ....port.wasm.build import _digest, _fresh, _stamp, host_compiler
+from ....port.wasm import build as wasm_build  # (as a module: it imports the consoles, so it may be half loaded here)
 from . import lower, source
 
 HERE = Path(__file__).parent
@@ -136,8 +136,8 @@ def compile_function(fn: dict, folder: Path, tools: dict, address, thumb, rom: R
     used = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
     # the names it uses are part of what it is made from: a symbol that moved places it again
     now = {n: address(n) for n in used.get("names", {})}
-    key = _digest(fn["c"], fn["name"], fn["vram"], fn["thumb"], fn["code"], json.dumps(now, sort_keys=True), tools["key"])
-    if _fresh(record, key) and ("why" in used or obj.is_file()):
+    key = wasm_build._digest(fn["c"], fn["name"], fn["vram"], fn["thumb"], fn["code"], json.dumps(now, sort_keys=True), tools["key"])
+    if wasm_build._fresh(record, key) and ("why" in used or obj.is_file()):
         return used
     out: dict = {"names": {}}
 
@@ -176,7 +176,7 @@ def compile_function(fn: dict, folder: Path, tools: dict, address, thumb, rom: R
     except lower.Refused as why:
         out["why"] = str(why)
     record.write_text(json.dumps(out), encoding="utf-8")
-    _stamp(record, _digest(fn["c"], fn["name"], fn["vram"], fn["thumb"], fn["code"],
+    wasm_build._stamp(record, wasm_build._digest(fn["c"], fn["name"], fn["vram"], fn["thumb"], fn["code"],
                            json.dumps(out["names"], sort_keys=True), tools["key"]))
     return out
 
@@ -210,7 +210,7 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
     exe = ".exe" if os.name == "nt" else ""
     tools = {"zig": zig, "agbcc": toolchains.path("agbcc"),
              "cpp": toolchains.path("arm-gnu") / "bin" / f"arm-none-eabi-cpp{exe}",
-             "key": _digest(*(toolchains.fingerprint(toolchains.get(t)) for t in TOOLS), (HERE / "lower.py").read_bytes(),
+             "key": wasm_build._digest(*(toolchains.fingerprint(toolchains.get(t)) for t in TOOLS), (HERE / "lower.py").read_bytes(),
                             (HERE / "source.py").read_bytes(), Path(__file__).read_bytes(),
                             Path(lower.beir.__file__).read_bytes())}
     rom, results = Rom(image), {}
@@ -234,11 +234,11 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
                          + "".join(f" {n}: {w}." for n, w in list(why.items())[:3]))
     log(f"{len(built):,} matched functions compiled, {len(why):,} left to the ROM's own code")
 
-    host = host_compiler(zig)
+    host = wasm_build.host_compiler(zig)
     wanted = [objects / f"{f['vram']:08x}.o" for f in built]
     table = "".join(_table_row(f) for f in built)
-    key = _digest(table, *(p.read_bytes() for p in wanted), (HERE / "runtime.c").read_bytes(), tools["key"], *host)
-    if not _fresh(library, key):
+    key = wasm_build._digest(table, *(p.read_bytes() for p in wanted), (HERE / "runtime.c").read_bytes(), tools["key"], *host)
+    if not wasm_build._fresh(library, key):
         generated = out / "c"
         shutil.rmtree(generated, ignore_errors=True)
         generated.mkdir()
@@ -278,7 +278,7 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
         if done.returncode:
             raise BuildError("The library didn't link: " + done.stderr.strip()[-600:])
         pending.replace(library)
-        _stamp(library, key)
+        wasm_build._stamp(library, key)
     return {"built": [f["name"] for f in built], "why": why, "results": results}
 
 
