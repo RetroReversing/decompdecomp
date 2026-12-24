@@ -283,7 +283,7 @@ project restored from them), `app/readable.py` (polishing matched code), `app/kn
 shared once two models agree), `app/drafts.py` + `app/permute.py` (background drafts and the permuter),
 `structs.py` (struct layouts from loads and stores), `app/guide/*.md` and `consoles/<id>/guides/*.md` (know-how agents read through `guide(topic)`), `app/static/` (GUI: `index.html`, `app.css`, and `js/*.js`, plain scripts loaded in order; `js/base.js` says which is which).
 
-## A reference for what the console does (N64)
+## A reference for what the console does (N64, GBA)
 
 There is a reference emulator: mupenRE, RetroReversing's mupen64plus core with its debugger
 (`src/decompnet/consoles/n64/emulator/`, pinned as `[mupenre]` in toolchains.toml and installed under the toolchains
@@ -299,6 +299,11 @@ the renderer is wrong: it runs the user's own ROM headless with a scripted contr
   time and never drops a frame), so pair moments by their images (`--port-vis`, `--port-input`).
 - It found, for example, that a racing game's upside-down world was its anti-piracy reacting to the port's boot,
   and that a purple patch on its island is the game's own decal.
+The GBA's is mGBA (`src/decompnet/consoles/gba/emulator/`, pinned as `[mgba]`), run the same way: `python -m
+decompnet.consoles.gba.emulator ROM --vis N ...`, with `--watch`, `--break`, `--dump` and `--picture`; its HLE BIOS
+only, and never gba-recomp as the reference for gba-recomp. A console with an emulator gets watching, the function
+trace and playthrough scripts; each check that compares against it is switched on in `Console.emulator_checks`.
+
 Its frontend and plugins (`frontend.c`, `input.c`, `video.c`) are rebuilt in the installed folder when they change,
 and that folder is the user's live app's too: test a change to them against a copy (`DECOMPNET_TOOLCHAINS=<scratch>`
 holding a copy of `mupenre/`), as with any other experiment.

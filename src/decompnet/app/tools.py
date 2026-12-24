@@ -885,13 +885,13 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "get_playthrough": lambda net, agent, slug: _playthrough_agents().get(net, slug, agent=agent),
     "list_polished_globals": lambda net, agent, slug, query="", limit=60, polished_only=False:
         _playthrough_agents().list_globals(net, slug, query, limit, polished_only),
-    "test_controller_script": lambda net, agent, slug, inputs, sample_vis=None, watch_globals=None, target="port",
+    "test_controller_script": lambda net, agent, slug, inputs, sample_vis=None, watch_globals=None, target="",
         expansion_pak=False, sample_range="": _playthrough_agents().test_script(
             net, agent, slug, inputs, sample_vis, watch_globals, target, expansion_pak, sample_range),
     "record_playthrough_milestone": lambda net, agent, slug, name, inputs, vi, checks, note="", final=False,
-        target="port", expansion_pak=False, cross_check=False, verify_repeat=2: _playthrough_agents().record_milestone(
+        target="", expansion_pak=False, cross_check=False, verify_repeat=2: _playthrough_agents().record_milestone(
             net, agent, slug, name, inputs, vi, checks, note, final, target, expansion_pak, cross_check, verify_repeat),
-    "probe_input_effect": lambda net, agent, slug, inputs, button, at_vi, hold=6, settle=20, target="port",
+    "probe_input_effect": lambda net, agent, slug, inputs, button, at_vi, hold=6, settle=20, target="",
         expansion_pak=False: _playthrough_agents().probe_input(
             net, agent, slug, inputs, button, at_vi, hold, settle, target, expansion_pak),
     "capture_playthrough_frames": lambda net, agent, slug, inputs="", count=4, interval=2.0, cols=2, from_vi=0:
@@ -998,10 +998,10 @@ def _supports(console, name: str, fork: bool) -> bool:
         return console.joins_functions if fork else _rom_joins()
     if name == "report_boundary":
         return console.reports_boundaries if fork else arch.BOUNDARIES in console.features
-    if name == "compare_candidate_behaviour":
-        return not fork and console.emulator is not None and console.recompiler is not None
+    if name in ("compare_behaviour", "compare_candidate_behaviour"):
+        return not fork and "behaviour" in console.emulator_checks and console.recompiler is not None
     if name == "get_call_hints":
-        return not fork and console.emulator is not None
+        return not fork and "call_hints" in console.emulator_checks
     if name == "get_class":
         return console.reads_classes
     if name == "guess_struct":
@@ -2005,9 +2005,10 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
 
     @tool
     async def test_controller_script(ctx: Context, inputs: str, sample_vis: list[int] | None = None,
-                                     watch_globals: list[str] | None = None, target: str = "port",
+                                     watch_globals: list[str] | None = None, target: str = "",
                                      expansion_pak: bool = False, sample_range: str = "") -> str:
         """Playthrough agents: run a controller script headless and inspect watched RAM globals at each sampled VI.
+        `target` is "port" or "emulator"; empty is the port where the console has one, else its emulator.
         `inputs` may start with `SAVED` or `SAVED@<vi>` to extend/branch the saved script, and may use
         `until(gSymbol==2;max=600):A` and `+30:A` entries; `sample_range` is `start-end/step`."""
         return await run(ctx, "test_controller_script", inputs=inputs, sample_vis=sample_vis,
@@ -2016,7 +2017,7 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
 
     @tool
     async def probe_input_effect(ctx: Context, inputs: str, button: str, at_vi: int, hold: int = 6, settle: int = 20,
-                                 target: str = "port", expansion_pak: bool = False) -> str:
+                                 target: str = "", expansion_pak: bool = False) -> str:
         """Playthrough agents: press `button` at `at_vi` after `inputs` (may start with `SAVED` or `SAVED@<vi>`) and
         name the RAM that changed, against the same run without it. Finds the variables a button drives."""
         return await run(ctx, "probe_input_effect", inputs=inputs, button=button, at_vi=at_vi, hold=hold,
@@ -2024,7 +2025,7 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
 
     @tool
     async def record_playthrough_milestone(ctx: Context, name: str, inputs: str, vi: int, checks: list[dict],
-                                           note: str = "", final: bool = False, target: str = "port",
+                                           note: str = "", final: bool = False, target: str = "",
                                            expansion_pak: bool = False, cross_check: bool = False,
                                            verify_repeat: int = 2) -> str:
         """Playthrough agents: verify RAM assertions at `vi` (run `verify_repeat` times, must agree) and save the
@@ -2216,12 +2217,14 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
     async def watch_in_emulator(ctx: Context, target: str, kind: str = "write", vis: int = 600, from_vi: int = 0,
                                 input: str = "", length: int = 4, max_hits: int = 40,
                                 expansion_pak: bool = False) -> str:
-        """Run the user's own ROM in its console's reversing emulator (N64 for now) and see what the real game does:
+        """Run the user's own ROM in its console's reversing emulator (N64, Game Boy Advance) and see what the real game does:
         kind="write": which code writes target (a data symbol or hex address; length bytes from it), with its
-        caller; kind="call": each call of target (a function), from where, its a0-a3 and the words a0 points at.
+        caller; kind="call": each call of target (a function), from where, its argument registers (MIPS a0-a3, ARM
+        r0-r3) and the words the first points at.
         For C that matches but behaves differently in a port, or values a function really gets. vis: how far to run,
-        in vertical interrupts (60 a second); from_vi: report hits from then on. input: controller script,
-        "vi:BUTTON+BUTTON,vi:..." (A B Z START L R UP DOWN LEFT RIGHT CU CD CL CR, SX=n SY=n for the stick; a
+        in vertical interrupts (GBA: frames, about 60 a second); from_vi: report hits from then on. input: controller script,
+        "vi:BUTTON+BUTTON,vi:..." (N64: A B Z START L R UP DOWN LEFT RIGHT CU CD CL CR, SX=n SY=n for the stick;
+        GBA: A B SELECT START L R UP DOWN LEFT RIGHT; a
         game drawing 30 frames a second takes 2 VIs a frame); without it a game sits at its title. A long run
         answers "still running": call again with the same arguments. Changes nothing."""
         return await run(ctx, "watch_in_emulator", target=target, kind=kind, vis=vis, from_vi=from_vi, input=input,

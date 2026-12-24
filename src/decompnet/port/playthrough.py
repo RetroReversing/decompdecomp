@@ -20,6 +20,7 @@ import struct
 import tempfile
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from ..app import globals_view
 from ..network import NetworkError
@@ -149,6 +150,31 @@ def _load_file(path: Path, playthrough_id: str) -> dict:
         }
     except (OSError, ValueError):
         return default
+
+
+def machine(net, slug: str):
+    """What a playthrough needs to know of the game's console: the buttons a script may press, where an address is in
+    a memory dump, and whether there is a port to run it in (else only the reference emulator). A console's emulator
+    says the first two; without them it is the N64's."""
+    with net.progress.view():
+        console = net.console(_project(net, slug))
+    emu = getattr(console, "emulator", None)
+    kit = getattr(console, "port_kit", None)
+    return SimpleNamespace(
+        console=console, emulator=emu, port=kit is not None and getattr(kit, "wasm", None) is not None,
+        buttons=frozenset(getattr(emu, "BUTTONS", VALID_BUTTONS)), sticks=getattr(emu, "STICKS", True),
+        offset_of=getattr(emu, "offset_of", None) or _offset_of,
+        address_of=getattr(emu, "address_of", None) or (lambda offset: 0x80000000 | offset),
+        ram_bytes=getattr(emu, "RAM_BYTES", None))
+
+
+def _offset_of(address: int) -> int:
+    return int(address) & 0x00FFFFFF
+
+
+def _resolve_target(net, slug: str, target: str) -> str:
+    """"" is the port where the console has one, else the reference emulator."""
+    return target or ("port" if machine(net, slug).port else "emulator")
 
 
 def _project(net, slug: str):
@@ -481,7 +507,7 @@ def add_visual_issue(
         raise NetworkError("`severity` must be 'low', 'medium', or 'high'.")
     pid = _clean_id(playthrough_id)
     expanded = expand_saved_prefix(net, slug, inputs, playthrough_id=pid) if str(inputs or "").strip() else read(net, slug, pid)["inputs"]
-    norm_inputs = _normalize_inputs(expanded) if expanded else ""
+    norm_inputs = _normalize_inputs(expanded, machine(net, slug)) if expanded else ""
 
     with net.progress.view():
         proj = _project(net, slug)
@@ -653,14 +679,15 @@ def resolve_watch(net, slug: str, specs: list[str] | None) -> list[dict]:
         return out
 
 
-def read_ram_value(ram: bytes, address: int, width: int | str = "s32", big_endian: bool = True) -> int | float | None:
+def read_ram_value(ram: bytes, address: int, width: int | str = "s32", big_endian: bool = True,
+                   offset_of=_offset_of) -> int | float | None:
     """Read a scalar integer or float from a RAM dump at a virtual/physical address."""
     spec = VALID_WIDTHS.get(width)
     if spec is None:
         raise NetworkError(f"Unsupported width `{width}`; choose one of 1, 2, 4, s8, u8, s16, u16, s32, u32, f32.")
     fmt, nbytes = spec
-    offset = int(address) & 0x00FFFFFF
-    if offset < 0 or offset + nbytes > len(ram):
+    offset = offset_of(int(address))
+    if offset is None or offset < 0 or offset + nbytes > len(ram):
         return None
     endian = ">" if big_endian else "<"
     val = struct.unpack_from(endian + fmt, ram, offset)[0]
@@ -705,12 +732,13 @@ def parse_checks(net, slug: str, checks: list[dict]) -> list[dict]:
         return parsed
 
 
-def evaluate_checks(ram: bytes, checks: list[dict], big_endian: bool = True) -> tuple[bool, list[dict]]:
+def evaluate_checks(ram: bytes, checks: list[dict], big_endian: bool = True,
+                    offset_of=_offset_of) -> tuple[bool, list[dict]]:
     """Evaluate parsed RAM checks against a RAM dump."""
     results = []
     all_ok = True
     for c in checks:
-        actual = read_ram_value(ram, c["address"], c["width"], big_endian=big_endian)
+        actual = read_ram_value(ram, c["address"], c["width"], big_endian=big_endian, offset_of=offset_of)
         expected = c["value"]
         op = c["op"]
         if actual is None:
@@ -735,7 +763,7 @@ def evaluate_checks(ram: bytes, checks: list[dict], big_endian: bool = True) -> 
     return all_ok, results
 
 
-def _normalize_inputs(inputs: str) -> str:
+def _normalize_inputs(inputs: str, pad=None) -> str:
     """Validate and normalize a controller script like `120:START,150:,240:A+SX=60,260:`.
 
     Each comma-separated entry must be `<numeric_vi>:<buttons>` in ascending VI order (empty after `:` releases all
@@ -777,18 +805,18 @@ def _normalize_inputs(inputs: str) -> str:
             rest = ""
         if rest:
             tokens = [t.strip().upper() for t in rest.split("+") if t.strip()]
+            buttons = pad.buttons if pad else VALID_BUTTONS
+            sticks = pad.sticks if pad else True
             for tok in tokens:
-                if tok in VALID_BUTTONS:
+                if tok in buttons:
                     continue
-                if m := _STICK_RE.match(tok):
+                if sticks and (m := _STICK_RE.match(tok)):
                     val = int(m.group(1))
                     if -128 <= val <= 127:
                         continue
                     raise NetworkError(f"Stick value `{tok}` out of range (-128..127).")
-                raise NetworkError(
-                    f"Unknown button `{tok}` in `{item}`. Valid buttons: {', '.join(sorted(VALID_BUTTONS))}, "
-                    "plus SX=<n> and SY=<n> (-128..127)."
-                )
+                raise NetworkError(f"Unknown button `{tok}` in `{item}`. Valid buttons: {', '.join(sorted(buttons))}"
+                                   + (", plus SX=<n> and SY=<n> (-128..127)." if sticks else "."))
             cleaned.append(f"{vi}:{'+'.join(tokens)}")
         else:
             cleaned.append(f"{vi}:")
@@ -835,6 +863,7 @@ def _number(text: str) -> int | float:
 
 def _wait_until(net, slug, match, prefix: str, start: int, runner, big_endian: bool) -> int:
     sym, op, raw, max_vis = match.groups()
+    offset_of = machine(net, slug).offset_of
     check = parse_checks(net, slug, [{"symbol": sym, "op": op, "value": _number(raw)}])
     limit = min(MAX_VI, start + int(max_vis or WAIT_DEFAULT_MAX))
     first = max(1, start)
@@ -847,7 +876,7 @@ def _wait_until(net, slug, match, prefix: str, start: int, runner, big_endian: b
             ram = dumps.get(v)
             if not ram:
                 raise NetworkError(f"The run produced no RAM dump at VI {v} while waiting for `{sym} {op} {raw}`.")
-            ok, res = evaluate_checks(ram, check, big_endian=big_endian)
+            ok, res = evaluate_checks(ram, check, big_endian=big_endian, offset_of=offset_of)
             last_seen = res[0]["actual"]
             if not ok:
                 prev = v
@@ -857,7 +886,7 @@ def _wait_until(net, slug, match, prefix: str, start: int, runner, big_endian: b
                 fine = runner(prefix, between)
                 for w in between:
                     fram = fine.get(w)
-                    if fram and evaluate_checks(fram, check, big_endian=big_endian)[0]:
+                    if fram and evaluate_checks(fram, check, big_endian=big_endian, offset_of=offset_of)[0]:
                         return w
             return v
         first = (prev if prev is not None else first) + WAIT_STRIDE
@@ -894,7 +923,7 @@ def expand_script(net, slug: str, inputs: str, runner, big_endian: bool = True) 
                     f"Invalid wait `{head}`: write `until(gSymbol==3)` or `until(gSymbol>=3;max=600)` "
                     "(ops: == != > >= < <=; value a number)."
                 )
-            prefix = _normalize_inputs(",".join(resolved))
+            prefix = _normalize_inputs(",".join(resolved), machine(net, slug))
             hit = _wait_until(net, slug, m, prefix, clock, runner, big_endian)
             notes.append(f"`{head}` resolved to VI {hit}")
             clock = hit
@@ -910,7 +939,7 @@ def expand_script(net, slug: str, inputs: str, runner, big_endian: bool = True) 
                 "(example: `120:START,150:,240:A,260:`, NOT literal `vi:`)."
             )
         resolved.append(f"{clock}:{rest.strip()}")
-    return _normalize_inputs(",".join(resolved)), notes
+    return _normalize_inputs(",".join(resolved), machine(net, slug)), notes
 
 
 def expand_sample_range(spec: str) -> list[int]:
@@ -944,7 +973,7 @@ def _prepare(net, slug, inputs, runner_factory, big_endian, *, playthrough_id: s
     """Validate (and, for a conditional script, resolve) `inputs`; returns (script, notes, runner or None)."""
     inputs = expand_saved_prefix(net, slug, inputs, playthrough_id=playthrough_id)
     if not is_conditional(inputs):
-        return _normalize_inputs(inputs), [], None
+        return _normalize_inputs(inputs, machine(net, slug)), [], None
     runner = runner_factory()
     script, notes = expand_script(net, slug, inputs, runner, big_endian=big_endian)
     return script, notes, runner
@@ -1076,6 +1105,8 @@ def _pick_runner(net, slug: str, target: str, expansion_pak: bool = False, *, us
     if target == "emulator":
         return emulator_runner(net, slug, expansion_pak=expansion_pak, use_dev_boot=use_dev_boot, log=log)
     if target == "port":
+        if not (m := machine(net, slug)).port:
+            raise NetworkError(f"{m.console.name} has no port to run a script in: use target='emulator'.")
         return port_runner(net, slug, use_dev_boot=use_dev_boot, log=log)
     raise NetworkError("`target` must be 'port' or 'emulator'.")
 
@@ -1087,7 +1118,7 @@ def test_script(
     sample_vis: list[int] | None,
     watch_globals: list[str] | None = None,
     *,
-    target: str = "port",
+    target: str = "",
     expansion_pak: bool = False,
     run=None,
     log=print,
@@ -1101,6 +1132,8 @@ def test_script(
     with net.progress.view():
         proj = _project(net, slug)
         big_endian = bool(proj["big_endian"])
+    target = _resolve_target(net, slug, target)
+    pad = machine(net, slug)
     wanted = list(sample_vis or []) + (expand_sample_range(sample_range) if sample_range else [])
     points = _normalize_vis(wanted)
     watched = resolve_watch(net, slug, watch_globals)
@@ -1121,7 +1154,8 @@ def test_script(
         vals = {}
         for vi in points:
             ram = dumps.get(vi)
-            vals[vi] = read_ram_value(ram, g["address"], g["width"], big_endian=big_endian) if ram else None
+            vals[vi] = (read_ram_value(ram, g["address"], g["width"], big_endian=big_endian, offset_of=pad.offset_of)
+                        if ram else None)
         distinct = {v for v in vals.values() if v is not None}
         series.append({**g, "values": vals, "changed": len(distinct) > 1})
 
@@ -1140,7 +1174,7 @@ def test_script(
             lines.append(f"| `{row['name']}` | `0x{row['address']:08X}` | `{row['width']}` | {cells} | {mark} |")
 
     have = [v for v in points if dumps.get(v)]
-    activity = [(b, _pages_changed(dumps[a], dumps[b])) for a, b in zip(have, have[1:])]
+    activity = [(b, _pages_changed(dumps[a][:pad.ram_bytes], dumps[b][:pad.ram_bytes])) for a, b in zip(have, have[1:])]
     warnings: list[str] = []
     freeze_detected = False
     if activity:
@@ -1195,7 +1229,7 @@ def _capture_milestone_screenshot(
     prefix = "" if pid == DEFAULT_ID else f"{pid}_"
     dest = folder(root) / f"{prefix}milestone_vi{vi}.png"
     try:
-        fn = capture_fn or screenshot_sheet.capture
+        fn = capture_fn or (screenshot_sheet.capture if machine(net, slug).port else emulator_capture)
         kwargs = {"count": 1, "interval": 0.5, "cols": 1, "inputs": norm_inputs, "from_seconds": vi / 60.0}
         if use_dev_boot:
             kwargs["dev_boot"] = True
@@ -1220,7 +1254,7 @@ def record_milestone(
     note: str = "",
     *,
     final: bool = False,
-    target: str = "port",
+    target: str = "",
     expansion_pak: bool = False,
     playthrough_id: str = DEFAULT_ID,
     run=None,
@@ -1244,6 +1278,8 @@ def record_milestone(
         proj = _project(net, slug)
         big_endian = bool(proj["big_endian"])
     parsed = parse_checks(net, slug, checks)
+    target = _resolve_target(net, slug, target)
+    offset_of = machine(net, slug).offset_of
     use_dev_boot = bool(read(net, slug, playthrough_id).get("dev_boot"))
     cache: list = []
 
@@ -1262,7 +1298,7 @@ def record_milestone(
             "results": [],
             "message": f"Refused: the {target} run did not produce a RAM dump at VI {vi}.",
         }
-    ok, results = evaluate_checks(ram, parsed, big_endian=big_endian)
+    ok, results = evaluate_checks(ram, parsed, big_endian=big_endian, offset_of=offset_of)
     detail_lines = [
         f"- `{r['symbol']}` (0x{r['address']:08X}, {r['width']}): expected {r['op']} {r['value']}, got {r['actual']} "
         f"({'PASS' if r['passed'] else 'FAIL'})"
@@ -1277,7 +1313,8 @@ def record_milestone(
 
     for attempt in range(2, max(1, min(int(verify_repeat or 1), 4)) + 1):
         again = runner(norm_inputs, [vi]).get(vi)
-        ok2, results2 = evaluate_checks(again, parsed, big_endian=big_endian) if again else (False, [])
+        ok2, results2 = (evaluate_checks(again, parsed, big_endian=big_endian, offset_of=offset_of)
+                         if again else (False, []))
         if not ok2 or [r["actual"] for r in results2] != [r["actual"] for r in results]:
             seen = [r["actual"] for r in results2] or "no RAM dump"
             return {
@@ -1301,7 +1338,7 @@ def record_milestone(
             if not other_ram:
                 extra.append(f"Cross-check on `{other}` skipped: no RAM dump at VI {vi}.")
             else:
-                ok3, res3 = evaluate_checks(other_ram, parsed, big_endian=big_endian)
+                ok3, res3 = evaluate_checks(other_ram, parsed, big_endian=big_endian, offset_of=offset_of)
                 if ok3:
                     extra.append(f"✓ Cross-check: `{other}` reads the same at VI {vi}.")
                 else:
@@ -1353,7 +1390,8 @@ def record_milestone(
     }
 
 
-def _symbol_index(net, slug: str):
+def _symbol_index(net, slug: str, offset_of=_offset_of):
+    """The data symbols a memory dump holds, by their place in it."""
     with net.progress.view():
         proj = _project(net, slug)
         rows = net.project_store(proj["id"]).all(
@@ -1361,8 +1399,9 @@ def _symbol_index(net, slug: str):
             "ORDER BY address",
             proj["id"],
         )
-    starts = [r["address"] & 0x00FFFFFF for r in rows]
-    return starts, rows
+    placed = sorted(((offset, r) for r in rows if (offset := offset_of(r["address"])) is not None),
+                    key=lambda pair: pair[0])
+    return [offset for offset, _ in placed], [r for _, r in placed]
 
 
 def probe_input(
@@ -1374,7 +1413,7 @@ def probe_input(
     *,
     hold: int = 6,
     settle: int = 20,
-    target: str = "port",
+    target: str = "",
     expansion_pak: bool = False,
     run=None,
     log=print,
@@ -1392,12 +1431,15 @@ def probe_input(
     hold, settle = int(hold), int(settle)
     if not 1 <= hold <= 120 or not 0 <= settle <= 300:
         raise NetworkError("`hold` must be 1..120 VIs and `settle` 0..300 VIs.")
+    target = _resolve_target(net, slug, target)
+    pad = machine(net, slug)
     tokens = [t.strip().upper() for t in str(button or "").split("+") if t.strip()]
     if not tokens:
         raise NetworkError("Name the button(s) to press, e.g. `A` or `A+SX=60`.")
     for tok in tokens:
-        if tok not in VALID_BUTTONS and not _STICK_RE.match(tok):
-            raise NetworkError(f"Unknown button `{tok}`. Valid buttons: {', '.join(sorted(VALID_BUTTONS))}, SX=<n>, SY=<n>.")
+        if tok not in pad.buttons and not (pad.sticks and _STICK_RE.match(tok)):
+            raise NetworkError(f"Unknown button `{tok}`. Valid buttons: {', '.join(sorted(pad.buttons))}"
+                               + (", SX=<n>, SY=<n>." if pad.sticks else "."))
     use_dev_boot = bool(read(net, slug, playthrough_id).get("dev_boot"))
     cache: list = []
 
@@ -1417,6 +1459,7 @@ def probe_input(
 
     changed: list[int] = []
     capped = False
+    base, probe = base[:pad.ram_bytes], probe[:pad.ram_bytes]  # the game's own memory, not the hardware's
     for off in range(0, min(len(base), len(probe)), PAGE):
         if base[off:off + PAGE] == probe[off:off + PAGE]:
             continue
@@ -1427,7 +1470,7 @@ def probe_input(
             capped = True
             break
     endian = ">" if big_endian else "<"
-    starts, rows = _symbol_index(net, slug)
+    starts, rows = _symbol_index(net, slug, pad.offset_of)
     named: dict[str, dict] = {}
     unnamed: list[int] = []
     for w in changed:
@@ -1453,7 +1496,7 @@ def probe_input(
             new = struct.unpack_from(endian + "i", probe, w)[0]
             tag = "" if info["polished"] else " (not polished)"
             more = f", {len(info['words'])} words" if len(info["words"]) > 1 else ""
-            lines.append(f"- `{name}` @0x{0x80000000 | w:08X}: {old} → {new}{tag}{more}")
+            lines.append(f"- `{name}` @0x{pad.address_of(w):08X}: {old} → {new}{tag}{more}")
         if len(ordered) > limit:
             lines.append(f"- … and {len(ordered) - limit} more named globals.")
     if unnamed:
@@ -1468,11 +1511,46 @@ def probe_input(
             w = c[0]
             old = struct.unpack_from(endian + "i", base, w)[0]
             new = struct.unpack_from(endian + "i", probe, w)[0]
-            lines.append(f"- 0x{0x80000000 | w:08X}..0x{0x80000000 | c[-1]:08X} ({len(c)} words): first {old} → {new}")
+            lines.append(f"- 0x{pad.address_of(w):08X}..0x{pad.address_of(c[-1]):08X} ({len(c)} words): "
+                         f"first {old} → {new}")
     if not changed:
         lines.append("\nNothing changed: the game ignored that input at that moment (or it was waiting on a timer).")
     return {"changed": len(changed), "named": {k: v["words"] for k, v in named.items()}, "unnamed": unnamed[:200],
             "text": "\n".join(lines)}
+
+
+def emulator_capture(net, slug: str, *, count: int = 4, interval: float = 2.0, cols: int = 2, inputs: str = "",
+                     from_seconds: float = 0.0, dev_boot: bool = False, log=print) -> dict:
+    """screenshot_sheet.capture's sheet drawn by the reference emulator, for a console with no port: a frame every
+    `interval` seconds, after `from_seconds`. It is written where the port's sheet is."""
+    from . import screenshot_sheet
+
+    m = machine(net, slug)
+    if m.emulator is None or not hasattr(m.emulator, "png"):
+        raise NetworkError(f"{m.console.name} has no port or emulator that draws pictures yet.")
+    if dev_boot:
+        raise NetworkError("A dev boot needs a port: capture without it.")
+    settings = screenshot_sheet.normalize_settings(count=count, interval=interval, cols=cols, inputs=inputs)
+    with net.progress.view():
+        proj = _project(net, slug)
+    rom = _project_rom_path(net, proj)
+    if rom is None:
+        raise NetworkError("Original ROM file not found for this project.")
+    skip = max(0, math.floor(from_seconds / settings["interval"])) if from_seconds > 0 else 0
+    points = [max(1, round((skip + i + 1) * settings["interval"] * 60)) for i in range(settings["count"])]
+    out = screenshot_sheet.folder(Path(proj["root"]))
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="playthrough-emu-") as tmp:
+        wanted = {vi: Path(tmp) / f"{vi}.raw" for vi in points}
+        m.emulator.run(rom, points[-1], inputs=inputs, pictures=wanted)
+        frames = [p.read_bytes() for _, p in sorted(wanted.items()) if p.is_file()]
+    if not frames:
+        raise NetworkError("The emulator drew no frame.")
+    (out / "sheet.png").write_bytes(m.emulator.png(frames, settings["cols"]))
+    cols = max(1, min(settings["cols"], len(frames)))
+    rows = -(-len(frames) // cols)
+    return {"tiles": len(frames), "cols": cols, "rows": rows,
+            "width": cols * m.emulator.WIDTH, "height": rows * m.emulator.HEIGHT}
 
 
 def capture_frames(
@@ -1498,9 +1576,9 @@ def capture_frames(
     saved = read(net, slug, playthrough_id)
     use_dev_boot = bool(saved.get("dev_boot"))
     raw_inputs = expand_saved_prefix(net, slug, inputs, playthrough_id=playthrough_id) if str(inputs or "").strip() else saved["inputs"]
-    script = _normalize_inputs(raw_inputs) if raw_inputs else ""
+    script = _normalize_inputs(raw_inputs, machine(net, slug)) if raw_inputs else ""
     from_seconds = round(from_vi / 60.0, 2) if from_vi else 0.0
-    runner = capture_fn or screenshot_sheet.capture
+    runner = capture_fn or (screenshot_sheet.capture if machine(net, slug).port else emulator_capture)
     kwargs = {"count": count, "interval": interval, "cols": cols, "inputs": script, "log": log}
     if from_seconds > 0:
         kwargs["from_seconds"] = from_seconds

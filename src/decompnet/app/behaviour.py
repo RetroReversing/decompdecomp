@@ -165,9 +165,9 @@ def _project(net, slug: str):
         proj = net.project_row(slug)
         console = net.console(proj)
         symbols = net.symbols(proj["id"])
-    if console.emulator is None or console.recompiler is None:
-        raise NetworkError(f"{console.name} has no reversing emulator and static recompiler in decompdecomp yet: "
-                           "behaviour is checked on N64 games for now")
+    if "behaviour" not in console.emulator_checks or console.recompiler is None:
+        raise NetworkError(f"{console.name} has no behaviour check in decompdecomp yet (it needs a reversing emulator "
+                           "that records calls and a static recompiler): behaviour is checked on N64 games for now")
     if not net.is_rom(proj):
         raise NetworkError("Behaviour is checked on projects imported from a ROM")
     return proj, console, symbols

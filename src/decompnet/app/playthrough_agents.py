@@ -312,7 +312,7 @@ def test_script(
     inputs: str,
     sample_vis: list[int],
     watch_globals: list[str] | None = None,
-    target: str = "port",
+    target: str = "",
     expansion_pak: bool = False,
     sample_range: str = "",
     *,
@@ -358,7 +358,7 @@ def record_milestone(
     checks,
     note: str = "",
     final: bool = False,
-    target: str = "port",
+    target: str = "",
     expansion_pak: bool = False,
     cross_check: bool = False,
     verify_repeat: int = 2,
@@ -438,7 +438,7 @@ def probe_input(
     at_vi: int,
     hold: int = 6,
     settle: int = 20,
-    target: str = "port",
+    target: str = "",
     expansion_pak: bool = False,
     *,
     run=None,
@@ -506,6 +506,11 @@ def prompt(net, session) -> str:
         wish = net.instructions(session.slug)
     pid = str(session.options.get("playthrough_id") or playthrough.DEFAULT_ID)
     text = PROMPT.format(title=title, count=session.options.get("per_session", DEFAULT_PER_SESSION))
+    game = playthrough.machine(net, session.slug)
+    if not game.port:  # the workflow above is written for a console with a port: what differs on this one
+        text += (f"\n\nThis is a {game.console.name} game. It has no port: leave `target` out (the reference emulator), "
+                 f"never ask for target='port' or cross_check. Its buttons are {' '.join(game.emulator.BUTTONS)}"
+                 + ("" if game.sticks else ", with no stick (no SX or SY)") + ". There is no expansion_pak.\n")
     saved = playthrough.read(net, session.slug, pid)
     if saved["inputs"] or saved["milestones"] or saved.get("notes") or saved.get("issues") or pid != playthrough.DEFAULT_ID:
         text += "\n\nCurrent saved playthrough state (from previous sessions):\n" + get(net, session.slug, playthrough_id=pid) + "\n"
