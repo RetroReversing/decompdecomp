@@ -24,7 +24,7 @@ Why compiled C cannot have it (read from the agbcc source the app installs):
 - So something at L must be an active insn that emits no bytes. A same-register move is deleted by
   `delete_noop_moves` before the loop; the thumb port's `blockage` and pool `unspec_volatile`s are emitted only in the
   epilogue and in pools; `combine.c`'s leftovers are USEs. No simple jump had a note before its barrier in any dump
-  of about 700 structural variants. What remains is `asm` (`ASM_INPUT` / `asm_operands`).
+  of about 220 structural variants (each at -O1, -O2 and -O3). What remains is `asm` (`ASM_INPUT` / `asm_operands`).
 
 What reproduces it (local compile only: the judge refuses inline assembly):
 
