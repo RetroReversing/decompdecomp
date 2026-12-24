@@ -5423,11 +5423,17 @@ similarity alone is insufficient. Their ordinary assembly classifications still 
   the sample modules games copied) and the compiler's runtime, from
   `consoles/gba/sdk_signatures.tsv`: hashes of whole bodies with exactly the fields a linker
   writes cleared, and names; no code. `tools/gba_sdk_signatures.py` rebuilds it from your own
-  SDK. Exact hand-written bodies are SDK assembly; C, and bodies with linked fields, are
+  SDK and agbcc's libgcc.a and libc.a. Exact hand-written bodies are SDK assembly; C, and bodies with linked fields, are
   library code and follow the project's library setting. Functions the SDK holds twice under
-  different names, apart only in what they refer to, are left out.
-- Planned for the GBA: other SDK releases, the ARM SDT libraries (`.alf`), and functions told
-  apart by what they call (stop/continue pairs, the flash and EEPROM timers).
+  different names, apart only in what they refer to, and the very short ones are told by their
+  place: where a whole library object lies unbroken around a proven function, or (`__div0`)
+  by what every division calls. A recognised function takes the SDK's name even where an
+  agent gave it another (`Console.sdk_names_replace`); a name the user chose stays.
+- Planned for the GBA: other SDK releases, the ARM SDT libraries (`.alf`), functions told
+  apart by what they call where their object isn't whole (stop/continue pairs of another
+  sound driver), and SDK code no function of the project covers (crt0's `intr_main`).
+- Planned for the N64 and the other consoles: the SDK's name in place of an agent's. Their
+  fingerprints ignore what a function refers to, so a name needs the full linker proof first.
 - Planned: additional independently verified reference-free SDK bodies and other-console
   adapters. Relocated code still needs the full linker proof; partial SDK signatures
   never establish handwritten assembly.

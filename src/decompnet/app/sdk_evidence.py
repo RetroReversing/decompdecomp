@@ -46,7 +46,7 @@ def identities(net, proj, *, include_asm=False, selected=True):
         if not isinstance(hint, dict):
             continue
         target = prints.get(row['id'])
-        if (target is None or multiplicity[target.key] != 1 or target.key != hint.get('fingerprint') or target.size != hint.get('size')
+        if (target is None or multiplicity[target.key] != 1 and not hint.get('placed') or target.key != hint.get('fingerprint') or target.size != hint.get('size')
                 or row['size'] != target.size or (target.asm and not include_asm) or len(hint.get('names', [])) != 1
                 or (selected and selection is not None and not set(hint['corpora']) & set(selection))):
             continue
