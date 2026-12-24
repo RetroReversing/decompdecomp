@@ -58,3 +58,39 @@ same game (the one matched sibling checked, which pushes `r7`, is exact with the
 What to do with a function like this: if it pushes `r8`/`r9` but not `r7` and has a null-checked `ldrh`/`adds` resolve,
 do not keep respelling it. Note this entry and move on until the project decides whether such a macro may appear in
 matched source.
+
+## Follow-up: the same macro explains most of the other long-stuck functions
+
+Same game, compiler and flags. Each open function's saved C (216 had one) was compiled locally; where it had a resolve
+the script or a hand edit recognised, the C `if` was replaced by the asm statement above. "Exact" means every byte of
+the function equals the ROM, each relocation's destination checked (not the app's judge; nothing was submitted).
+
+38 functions had a resolve rewritten: **19 became exact**, 8 closer, 3 unchanged, 8 worse (those 8 were only rewritten
+by script, never tuned by hand, so they say little either way).
+
+- Branch onto a lone `b` (the only differing row): all 6 tried of that kind became exact, and 2 more found by the
+  same diff shape; a seventh function with several differences got closer (10-11 rows to 5).
+- Only the resolve's base or handle register differing: all 6 tried became exact.
+- 5 more became exact, two of them from saved scores of 955 and 1290.
+
+Some needed tidying besides the macro: dropping `do {} while (0)` fences or junk `if (x & 0x10000)` lines added by
+earlier searches, and in two cases a hand-rewritten resolve helper. Control: the same tidied source with the statement
+swapped back to a C `if` was exact in none of the 19.
+
+Mechanism of the branch case (inference from the diffs): the C `if`'s branch is threaded through the unconditional
+`b` that follows it, straight to the final target. A branch inside an asm statement cannot be retargeted.
+
+Evidence that the original used such a macro:
+
+- The ROM has 334 sites of `cmp rX,#0; beq; ldrh rX,[rX]; adds rX,rX,rY` and none of the same test with the load or
+  the sum in another register, although C resolves compiled here often give `ldrh rZ,[rX]; adds rX,rZ,rY`.
+- In 30 of those sites (20 open functions) the `beq` lands on a lone `b`. In the 178 sites of functions already
+  matched in plain C, not one does.
+
+Evidence against, or limits:
+
+- Most resolve sites also match from plain C, so they do not tell the two apart. Of 119 matched functions recompiled
+  with the statement in place of their C resolve, 101 stayed exact and 18 did not (not investigated: their C may be
+  tuned around the `if`, or the script's rewrite was wrong for them).
+- A C spelling nobody has found cannot be ruled out, nor could the original have used another statement that emits the
+  same bytes. It has been tried on one game only.
