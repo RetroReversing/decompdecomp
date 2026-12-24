@@ -153,6 +153,10 @@ def test_the_mode_is_offered_once_nothing_is_missing(small, monkeypatch):
         native_port.play(net, "game", quiet)
     seen["answer"] = (0, True)
     assert native_port.check(net, "game", quiet)["linked"] and direct(net)[1]["playable"]
+    monkeypatch.setattr(native, "refusal", lambda: "Only on macOS.")
+    seen["answer"] = (0, False)
+    assert native_port.check(net, "game", quiet)["message"].endswith("Everything the game reaches is there. Only on macOS.")
+    assert direct(net)[1]["missing"] == ["Only on macOS"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a script")

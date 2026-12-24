@@ -366,15 +366,14 @@ def program(out: Path, window: bool = False) -> Path:
 
 def build(project: Project, out: Path, *, window: bool = False, log=print, stop=lambda: False,
           step=lambda phase, done=None, total=None: None) -> dict:
-    """The check and, when nothing is missing, the program: the report, with "linked". """
+    """The check and, when nothing is missing and this computer can run it, the program with no window (`window`: the window's too): the
+    report, with "linked"."""
     out = Path(out)
     found, place, needed, use, env = check(project, out, log=log, stop=stop, step=step)
     result = report(project, found, place, needed)
     result["linked"] = False
-    if result["link"]["undefined"]:
+    if result["link"]["undefined"] or refusal():
         return result
-    if why := refusal():
-        raise BuildError(why)
     lacking = {n for n, m in place.missing.items() if m["kind"] in ("address", "union", "conflict") and n not in place.byname}
     linked = {f for f, facts in place.files.items() if f in needed or not lacking & {*facts["data"], *facts["calls"]}}
     costs = {f["name"]: shared.original_cost(f["code"], f["thumb"]) for f in project.functions if f["name"] in place.home and f["code"]}
@@ -420,18 +419,19 @@ def build(project: Project, out: Path, *, window: bool = False, log=print, stop=
     host = wasm_build.host_compiler(use["zig"])
     listed = out / "objects.txt"
     listed.write_text("\n".join(str(objects / f"{s}.o") for s in sorted(linked)), encoding="utf-8")
-    sources, extra = [HERE / "runtime.c", out / "tables.c"], []
-    if window:
-        sdl = toolchains.ensure("sdl3", log=log)
-        sources.append(HERE / "window.c")
-        extra = ["-DPORT_WINDOW=1", "-I", sdl / "include", sdl / "libSDL3.0.dylib", f"-Wl,-rpath,{sdl}"]
-    pending = program(out, window).with_name("pending-game")
-    done = _run([*host, "-O2", "-std=gnu11", "-w", *(core / emulator.DEFINES).read_text(encoding="utf-8").split(), "-I", core / "include", "-I", HERE,
-                 *sources, *extra, f"@{listed}", core / emulator.LIBRARY, "-lm", *(x for f in FRAMEWORKS for x in ("-framework", f)),
-                 f"-Wl,-segaddr,__GDATA,0x{WINDOW:x}", "-o", pending], out, env)
-    if done.returncode:
-        raise BuildError("The port didn't link: " + (_first_error(done.stderr) + "\n" + done.stderr.strip()[-900:]))
-    pending.replace(program(out, window))
+    for shown in (False, True) if window else (False,):
+        sources, extra = [HERE / "runtime.c", out / "tables.c"], []
+        if shown:
+            sdl = toolchains.ensure("sdl3", log=log)
+            sources.append(HERE / "window.c")
+            extra = ["-DPORT_WINDOW=1", "-I", sdl / "include", sdl / "libSDL3.0.dylib", f"-Wl,-rpath,{sdl}"]
+        pending = out / "pending-game"
+        done = _run([*host, "-O2", "-std=gnu11", "-w", *(core / emulator.DEFINES).read_text(encoding="utf-8").split(), "-I", core / "include",
+                     "-I", HERE, *sources, *extra, f"@{listed}", core / emulator.LIBRARY, "-lm",
+                     *(x for f in FRAMEWORKS for x in ("-framework", f)), f"-Wl,-segaddr,__GDATA,0x{WINDOW:x}", "-o", pending], out, env)
+        if done.returncode:
+            raise BuildError(f"The port didn't link: {_first_error(done.stderr)}\n{done.stderr.strip()[-900:]}")
+        pending.replace(program(out, shown))
     shutil.copyfile(core / "LICENSE", out / "mGBA-LICENSE.txt")
     result["linked"] = True
     result["files"] = len(linked)

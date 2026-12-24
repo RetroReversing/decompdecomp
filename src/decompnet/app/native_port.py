@@ -77,7 +77,8 @@ def check(net, slug: str, log=print) -> dict:
         result = _build(net, slug, log, cancel.is_set, window=kit.refusal() is None)
     pc, link = result["pc"], result["link"]
     message = f"{pc['ok']:,} of {pc['total']:,} functions compile for 64-bit. "
-    message += "Everything the game reaches is there: it can be played." if result["linked"] else f"It can't link yet: {_missing(link)}."
+    message += (f"It can't link yet: {_missing(link)}." if link["undefined"] else "Everything the game reaches is there"
+                + (": it can be played." if result["linked"] else f". {kit.refusal()}"))
     log(message)
     return {"message": message, "ok": pc["ok"], "failed": pc["failed"], "undefined": link["undefined"], "linked": result["linked"]}
 

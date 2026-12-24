@@ -1428,8 +1428,8 @@ On an Apple Silicon Mac (macOS 27):
 
 ### What it stands on
 
-The platform layer of [pokeemerald-expansion-native](https://github.com/Lebrijay02/pokeemerald-expansion-native) (commit e28583b) was read as a base and
-not used. It is honest work, MIT for its own files, but it links its memory at the console's addresses, which macOS refuses; it draws video modes 0 and 1 only; a register
+The platform layer of [a community native port of a GBA role-playing game](https://github.com/Lebrijay02/pokeemerald-expansion-native) (commit e28583b)
+was read as a base and not used. It is honest work, MIT for its own files, but it links its memory at the console's addresses, which macOS refuses; it draws video modes 0 and 1 only; a register
 write is a plain store, with DMA started by that game's own macros; and several files (the sound driver, decompression, the interrupt and clock code) follow the
 decompiled game's or the SDK's, so their origin isn't clear enough to take.
 
@@ -1446,7 +1446,7 @@ arithmetic and decompression. Its processor never runs. `runtime.c` is ours: add
 
 **C only the port needs** goes in `port/native/*.c` in the project's folder. It is compiled with the game's shared header, and a function there stands in for the project's own. The demo's interrupt handler is one (`projects/demo-gba-play/port/native`).
 
-`build/gba-native/game ROM --frames N [--input "30:RIGHT,60:A,61:"] [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--save FILE]` plays without a window (Compile for PC makes the window's program, `game-window`). Dumps and pictures are the reference emulator's kind, with moved data written back in the console's layout. A `finding` line
+`build/gba-native/game ROM --frames N [--input "30:RIGHT,60:A,61:"] [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--save FILE]` plays without a window; Compile for PC makes it beside the window's program, `game-window`. Dumps and pictures are the reference emulator's kind, with moved data written back in the console's layout. A `finding` line
 names a function that reads moved data by its console address.
 
 **Checked** on the homemade game (`tests/test_gba_native.py`): at frames 30, 300 and 600 of a scripted run the picture is mGBA's pixel for pixel, and all RAM, registers and video memory agree outside the stack, but for a checksum over data with pointers in it and one
@@ -1454,7 +1454,8 @@ variable that depends on a few cycles. Frame 2, while the game still sets up, di
 function made wrong on purpose shows. In a window it held 60 frames a second.
 
 **Measured** on a real, unfinished 1,158-function game: 339 of its 342 matched functions compile for 64-bit (the other three assign to a cast, which GCC 2.9 allowed), and all 339 also lower and compile to
-this computer's code. It can't link: 221 functions it reaches have no usable C, 214 not matched, 5 library functions and 2 of the three above.
+this computer's code. It can't link: from its start it reaches 221 functions with no usable C, 210 not matched, 9 library functions (its sound engine's and
+the SDK's save code) and 2 of the three above.
 
 **Limits**: links and plays on macOS only (the check works elsewhere, untested). Memory a game hands out itself in fixed-size blocks may be too small for a struct whose pointers grew. A game
 that depends on exact cycles inside a frame may draw differently. No real game has been played this way.
