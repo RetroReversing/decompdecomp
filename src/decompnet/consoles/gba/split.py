@@ -131,11 +131,13 @@ def find_functions(rom_path: Path, workdir: Path, log=lambda *_: None,
 
 
 def call_via(code: bytes) -> str | None:
-    """libgcc's `_call_via_rN` thunks (`bx rN` and a nop): hand-written assembly no C compiles to."""
+    """libgcc's `_call_via_rN` thunks (`bx rN` and a nop, `bx sp` among them): hand-written assembly no C compiles to."""
     if len(code) in (2, 4) and code[1] == 0x47 and code[0] & 0x87 == 0 and code[2:] in (b"", b"\xc0\x46", b"\0\0"):
         reg = (code[0] >> 3) & 0xF
         if reg < 13:  # `bx lr` alone is also an empty C function
             return f"_call_via_r{reg}"
+        if reg == 13:
+            return "_call_via_sp"
     return None
 
 

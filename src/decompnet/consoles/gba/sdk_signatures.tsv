@@ -1,0 +1,280 @@
+# AGB SDK 3.0, fingerprints by tools/gba_sdk_signatures.py (hashes, sizes and names; no code): blib_sample/crt0 sha256:608a0950426e; font_sample/crt0 sha256:d65399691ba7; functional_sample/crt0 sha256:965a814bd3c8; ir_sample/crt0 sha256:d65399691ba7; libagbbackup sha256:7d82ca92917c; libagbir sha256:3bbcf864b029; libagbsyscall sha256:126d2569a6de; libisagbprn sha256:5d711a10a38a; m4aLibOD1 sha256:d3f7015b93ad; m4aLibUSC sha256:dfcfec33da7b; multi_boot/MultiBoot sha256:3f9dd1f6a4f4; multi_boot/MultiSio sha256:13630e6f801b; multi_boot/MultiSioAsm sha256:673138838a66; multi_boot/crt0 sha256:1a66151ae1cf; multi_boot/crt0_demo sha256:45bb4b254d4d; multi_boot/crt0_multi_boot sha256:e657ca83ac27; multi_boot_sync/MultiBoot sha256:5944ce7c2f0d; multi_boot_sync/MultiSio sha256:80a0b08902fb; multi_boot_sync/MultiSioAsm sha256:ff0ef8e2236f; multi_boot_sync/crt0 sha256:795c0b365962; multi_boot_sync/crt0_demo sha256:283102cf83bb; multi_boot_sync/crt0_multi_boot sha256:e657ca83ac27; multi_sio/MultiSio sha256:ef8bc68beb69; multi_sio/MultiSioAsm sha256:673138838a66; multi_sio/crt0 sha256:d4e3fdbc94cd; multi_sio_sync/MultiSio sha256:bdcc30a73455; multi_sio_sync/MultiSioAsm sha256:ff0ef8e2236f; multi_sio_sync/crt0 sha256:73c8f4c365d2; overlay/crt0 sha256:920fcd1e7118; reintr/crt0 sha256:fb813350a98a; simple/crt0 sha256:d65399691ba7; sio32_multi_load/MultiBoot sha256:ffa8bfa26ae2; sio32_multi_load/MultiSio sha256:d53508d012ba; sio32_multi_load/MultiSioAsm sha256:673138838a66; sio32_multi_load/Sio32MultiLoad sha256:50207a302014; sio32_multi_load/crt0 sha256:38f78509ce15; sio32_multi_load/crt0_demo sha256:fbcf91eef248; sio32_multi_load/crt0_loader sha256:753819d38bd6; sio32_multi_load/crt0_multi_boot sha256:c808a4805876; sio32_multi_load_sync/MultiBoot sha256:5e454b099037; sio32_multi_load_sync/MultiSio sha256:0287e859498a; sio32_multi_load_sync/MultiSioAsm sha256:c4065761ce8a; sio32_multi_load_sync/Sio32MultiLoad sha256:bb6a13dd98cd; sio32_multi_load_sync/crt0 sha256:38f78509ce15; sio32_multi_load_sync/crt0_demo sha256:fbcf91eef248; sio32_multi_load_sync/crt0_loader sha256:753819d38bd6; sio32_multi_load_sync/crt0_multi_boot sha256:c808a4805876
+# sha256	size	name	made from	linked fields (offset:kind:reference:addend)	libraries
+7fafddadad4daf7cd86cafe8d017b070c877eee9d3440cd395846a0466b3e1be	68	AGBAssert	c	28:t:0:0,32:t:1:0,40:a:2:0,52:t:0:0,64:a:3:0	libisagbprn
+55e9e8ad2c63a45e519f876814099b839a4ca14af14b084e35d773f627f548f7	92	AGBPrint	c	62:t:0:0	libisagbprn
+e648f81c6f99165464f856520e4d7013311b405f09873707271e3a2be99ba947	136	AGBPrintInit	c	-	libisagbprn
+0f60fbfb051c96f1a9fc42272afd80069ce0f6b121a337ddacbca74e42968f8a	216	AGBPrintTransferDataInternal	c	136:t:0:0,178:t:0:0	libisagbprn
+8d654d0208c501a6bea3ab9a7bb9c820d405e04218185b3acfc26d5eb328f693	66	AGBPrintf	c	44:t:0:0,52:t:1:0	libisagbprn
+d85d936c55742a1e2cdcc36ad2bf55128d01802e859b519b579e99c79ff6fafe	96	AGBPutc	c	40:t:0:0,76:t:1:0	libisagbprn
+8381271c41a128ae547ed5fca32b816c968fbb41184dbfd62851c0ba1e242749	234	AGBPutcInternal	c	-	libisagbprn
+8911c2f5cca009dc112aed3996c2516b5949669109b1c79881bfb940b0f14e7c	4	ArcTan	asm	-	libagbsyscall
+d0c2ec82c5f5d65a013e773fd2f3eb012f5930f37efbf594d8e08b2afd3c3154	4	ArcTan2	asm	-	libagbsyscall
+7db5376a9255b6f3b335a2a0553165e6f8fb14695e62f9b3797fb876191ee72a	4	BgAffineSet	asm	-	libagbsyscall
+6e20b0803117ba9fffba8ee7e11d8d62b4ddf8fe18230eb3f90251c58614806e	4	BitUnPack	asm	-	libagbsyscall
+584762a3caa5fe9d71f2afd7fe58f2e5a8d2ef8efb2c4d68df84a621b84c9b88	104	CgbModVol	c	-	m4aLibOD1,m4aLibUSC
+67a2670376360f300df5a7d18b458792da50002de9bcde7580342dcf8c366fcf	80	CgbOscOff	c	-	m4aLibOD1,m4aLibUSC
+9aee3c841c56ded00f282d53c82896b43110b0e39f7b1a67592f4060f1493841	1092	CgbSound	c	246:t:0:0,482:t:1:0,576:t:0:0,1008:a:2:0	m4aLibOD1,m4aLibUSC
+04988bf8e911a12b477d9aafa24342b68e83960a06796e555869cc67b24bd4d2	48	ChnVolSetAsm	asm	-	m4aLibOD1,m4aLibUSC
+6ccf425deb67eeba97fb562021c950e0f300baa78c1c9a9a5ac7c129ea139a7f	22	Clear64byte	asm	-	m4aLibOD1
+c3d23903d0b87a7b19fcd84aa0234c674e3014a9a2835853727defeaad3422dc	32	ClearChain	asm	-	m4aLibOD1
+8d12ce27b648377bde333c9b28acdc86a55bb2ad06f304677a55b95eb223138a	80	ControllBlockLock	c	28:t:0:0,46:t:1:0,56:t:2:0,68:a:3:0,76:a:4:0	libagbbackup
+dedc152a89df8aadc9dc9526881c29e92f681504cf9bf438bbac1c6362fd9b42	4	CpuFastSet	asm	-	libagbsyscall
+07967ebdc3979cd4fd4de37fd22b3e6de8965b00dae4ac5585577c9709839652	4	CpuSet	asm	-	libagbsyscall
+387a9ce63afad8cacf5412c00319cba5da7766333734dc7e1e25aa130df2dfa6	4	Diff16bitUnFilter	asm	-	libagbsyscall
+baf367639ba1dec461c625c7ce3ec2935d5bbbcd3b108a09b607ddd1e3add9b1	4	Diff8bitUnFilterVram	asm	-	libagbsyscall
+d0777b21e93c0555f6bc41adf6360a9bf1b80927dc08de0b09658769f1e84a9e	4	Diff8bitUnFilterWram	asm	-	libagbsyscall
+8e93a1720c694e06005b83e2dbaf36a800649ab8948fc4e15efa39309f4c5ce6	4	Div	asm	-	libagbsyscall
+f47450347adc489fe0d8ad2217177e1eeeee6f90a15e3c347ded6a65d7d51a18	4	DivArm	asm	-	libagbsyscall
+1c50ce564627611b05bf22725884549a8a49d2df0edebd4b2026c00366e8c0d1	6	DivRem	asm	-	libagbsyscall
+830adaf1669e0ba029f2c6d4a13693468d1d6ac999f34bdc0ce736b31f4a54fc	6	DivRemArm	asm	-	libagbsyscall
+17a2d03c7178eec59dd7816f11d2e73bd1362b9381733ad4faecacd2c03d3bae	128	Dma3Transmit	c	108:a:0:0	libagbbackup
+3a52ce444e7fb3382c34a5ecd064cad0fe31358585ae6601d7cf4fe0db4dba8a	60	EraseDacsChip	c	12:a:0:0,34:t:1:0,56:a:0:0	libagbbackup
+49f6931b2c18421336f843bb255b0f271a172a1d46559cf93e900894d37075f8	216	EraseDacsSector	c	20:a:0:0,54:t:1:0,92:a:0:0,130:t:2:0,148:t:3:0,156:t:4:0,166:t:1:0,196:a:0:0,200:a:5:0,204:a:6:0	libagbbackup
+91eca75313bb2fb118effb35dc8833c7151ba9d9f2106fa756a63749b3ac64fa	140	EraseFlash4KB_AT	c	22:t:0:0,60:a:1:0,76:t:2:0	libagbbackup
+c6c631a210c87dedc40dca27859275e6c803596b75e5b779188fadb32c98b98c	112	EraseFlashChip_AT	c	6:t:0:0,62:t:1:0,96:a:2:0,108:a:3:0	libagbbackup
+fe9d1f60680dd1d808e6c76ddb042597d797f3dd0340e2cd6d80fb114de34c03	116	EraseFlashChip_LE	c	48:t:0:0,64:t:1:0,100:a:2:0,112:a:3:0	libagbbackup
+28fe43406bc1f21f790d99c7ad57353f2d14d5f427c3a6749ef953feb06e5c2d	132	EraseFlashSector_AT	c	80:t:0:0,112:a:1:0,128:a:2:0	libagbbackup
+e2c038ba10ef5bb0e3a1119c803d0282c35fd44035580cc59fb5c5fff1a19c4e	156	EraseFlashSector_LE	c	74:t:0:0,88:t:1:0,120:a:2:0,132:a:3:0	libagbbackup
+ad3ccdb605225eb3eb6c981e6e73a10b6999ec59a66988ce9f7ecb37acf66252	108	ExchangePhysAdrToSector	c	24:a:0:0,64:a:0:0,104:a:0:0	libagbbackup
+bd5a0126f879deee8023336f194157d824b791f220a1f1c862ef0aff4271354a	88	ExchangeSectorToPhysAdr	c	20:a:0:0,48:a:0:0,84:a:0:0	libagbbackup
+e9192eaf2e4942b88c9d58ab99589fc8f77b52dbd50dcc341b3ba0776bca0f4f	128	FadeOutBody_rev01	c	54:t:0:0	m4aLibOD1,m4aLibUSC
+5ddd00df23725c9cd951fd1dece9520d33ed375c60c591526e2ad82688d0a108	32	HsLedHi	c	-	libagbir
+6f60ae217f4bca5053cbb060d3927260ca950e3fda49650c28311d325ab5858e	4	HuffUnComp	asm	-	libagbsyscall
+dca5d36b43084cf2c102ae03e3c0c37482add3a8e8d3604c339fc2edc6b5cd88	136	IdentifyDacs	c	46:t:0:0,60:a:1:0,64:a:2:0,124:a:3:0	libagbbackup
+0dfe7e5416426fa8d9e7a590522179b1a87123d53ea8fc35a97bbde4425dae34	68	IdentifyEeprom	c	20:a:0:0,24:a:1:0,40:a:0:0,44:a:2:0,60:a:0:0,64:a:1:0	libagbbackup
+65b71708c51ff5d6d71d2160d893c0cb0758e7031fa190f0fae902ea559e2b3d	148	IdentifyFlash	c	16:t:0:0,40:a:1:0,124:a:2:0,128:a:3:0,132:a:4:0,136:a:5:0,140:a:6:0,144:a:7:0	libagbbackup
+3dd4eebc40bd87cc0de55467f8599cb95247e48c37de8164fa34085d2c6d35ba	6	IntrWait	asm	-	libagbsyscall
+4f32a5a0727704ed8cc1e46af9875d484bb379b73cdd4ae15086deeb7426b8a0	4	LZ77UnCompVram	asm	-	libagbsyscall
+ec6d14bbc6d782be7f74aa1a98008404ecc1d3324187a7989458b17708869e80	4	LZ77UnCompWram	asm	-	libagbsyscall
+770e00e9dbd651c0d8bd12cf25a2b18beba695b3dff17b165b5a011ddf74fbff	88	LedLo	c	76:a:0:0	libagbir
+ec04df3304ea60f8995704674f7b7e1f8c4535df3f73eafbb641e8124a076c3f	292	MPlayExtender	c	146:t:0:0,232:a:1:0,236:a:2:0,240:a:3:0,244:a:4:0,248:a:5:0,252:a:6:0,256:a:7:0,260:a:8:0,264:a:9:0,268:a:10:0,272:a:11:0,276:a:12:0,280:a:13:0,284:a:14:0	m4aLibOD1,m4aLibUSC
+553b88b198b86c49e5953210b44ee855c22b42df8aa72838d4f28089033a5d25	32	MPlayFadeOut	c	-	m4aLibOD1
+16dd00ff7cff376f470b84e157c85ab4c5e99a74360649341c72b9af77eb0dde	116	MPlayLFOSpeedSet	c	78:t:0:0	m4aLibOD1,m4aLibUSC
+2bdb2a48e9576b5139c18e8312ff4fea10f9395dd5b3982bb6b988814065c672	608	MPlayMain_rev01	asm	596:a:0:0	m4aLibOD1
+a5e1d0de4151e62d6483d30e4a6da77fda8bda51d9de7569be4aa40e570ef89c	608	MPlayMain_rev01	asm	544:t:0:0,596:a:1:0	m4aLibUSC
+b21c29f2cfaa221b217f43bd27a01e5eefcef3b53d67229c66bd7572207f1312	116	MPlayModDepthSet	c	78:t:0:0	m4aLibOD1,m4aLibUSC
+a468800ed305ebbcfceee45f94ffa20a63fbd7be83cb96fc65138177851cf12d	120	MPlayOpen_rev01	c	38:t:0:0,116:a:1:0	m4aLibOD1,m4aLibUSC
+8eee5bad24be8f122263e0d3e0334513fc8319f695b5b3641cc7a0abfbb16579	104	MPlayPanpotControl	c	-	m4aLibOD1,m4aLibUSC
+2af3000563a4006a21b5644b6aa2d41b5ec8fdf438747c087056180be21d0665	116	MPlayPitchControl	c	-	m4aLibOD1,m4aLibUSC
+e0a7a99f09a5085d3727506e5d3d935aa6a0fe9bf091a194064c56e1e6b6c47b	180	MPlayStart_rev01	c	74:t:0:0,128:t:0:0,158:t:1:0	m4aLibOD1,m4aLibUSC
+2ec452e956d6d4ddd33f4d077d74f56b11ff951489252fbb9c56600c13a40278	64	MPlayStop_rev01	c	38:t:0:0	m4aLibOD1,m4aLibUSC
+573c9762a8b2761efaac8d9bbc8dc4d56679ac8a8fd3babc32c15dbe147ee4d8	40	MPlayTempoControl	c	-	m4aLibOD1,m4aLibUSC
+d87a26db12feb1b2f91d2ede099eeb9b94af33d8eadffaa421a7c279b1631a30	104	MPlayVolumeControl	c	-	m4aLibOD1,m4aLibUSC
+b3e78e4b0b693bbbdc2ddb4f4953fd4480c71aa849d8c23f8b2f27323c846964	24	MPlyJmpTblCopy	asm	-	m4aLibOD1
+f0cd7f3810b558a1f02224b781e0fd944046718b085cd158d8079a23ae7e81ad	168	MidiKey2CgbFr	c	52:a:0:0,160:a:1:0,164:a:2:0	m4aLibOD1,m4aLibUSC
+e59808bf8a70cc80a163ae55d7b7fea947c1a9bdd30d86ffbd518abf44c3a74b	4	MidiKey2Freq	asm	-	libagbsyscall
+7f372d245fefa253b610066067efaf68de1fd6e1473f0594a278f559a6499b35	100	MidiKey2fr	c	72:t:0:0,82:t:0:0,92:a:1:0,96:a:2:0	m4aLibOD1
+1a0c04e017cf4403e3b9453e951104a6a7f633f89aab670cde478cc915c58a78	6	MultiBoot	asm	-	libagbsyscall
+64ab533723b8572d2c2e28b67ceac9613f9ec36532efd80650daf2785183dbf3	234	MultiBootHandShake	c	128:t:0:0,218:t:1:0	multi_boot/MultiBoot,multi_boot_sync/MultiBoot,sio32_multi_load/MultiBoot,sio32_multi_load_sync/MultiBoot
+f618c9f477e57c39d99c17f21e74750a2eddf5d008a8cc95d16c01217f79b9f1	60	MultiBootInit	c	-	multi_boot/MultiBoot,multi_boot_sync/MultiBoot,sio32_multi_load/MultiBoot,sio32_multi_load_sync/MultiBoot
+28c9b15f9a6df4f0110a834b538a263efad5df807e5572b7b714d37339e089ff	1006	MultiBootMain	c	12:t:0:0,70:t:1:0,92:t:2:0,122:t:0:0,134:t:0:0,152:t:1:0,366:t:3:0,476:a:4:0,552:a:4:0,652:t:5:0,660:a:4:0,708:t:5:0,754:t:6:0,782:t:1:0,910:t:1:0,954:t:5:0,974:t:7:0,982:t:1:0	multi_boot/MultiBoot,multi_boot_sync/MultiBoot,sio32_multi_load/MultiBoot,sio32_multi_load_sync/MultiBoot
+1f82c0abfe843615ea1b5f036549f0c75cf206911a7713358794fe71ef966a34	74	MultiBootSend	c	58:t:0:0	multi_boot/MultiBoot,multi_boot_sync/MultiBoot,sio32_multi_load/MultiBoot,sio32_multi_load_sync/MultiBoot
+0de4cbbc1aed1e089d955ee0d9b8dfdf182190d78e3845afdedbbd07462c3bd0	194	MultiBootStartMaster	c	60:t:0:0,104:a:1:108,108:a:1:144,112:a:1:144,116:a:1:144,120:a:1:144,124:a:1:154,128:a:1:160,132:a:1:160,136:a:1:160,140:a:1:160	multi_boot/MultiBoot,multi_boot_sync/MultiBoot,sio32_multi_load/MultiBoot,sio32_multi_load_sync/MultiBoot
+f24d1b2049b613d8c0ad94e89eb9e65d5a459d02e35cba80ef15fcb0d3c7ce5b	60	MultiBootWaitSendDone	c	40:t:0:0	multi_boot/MultiBoot,multi_boot_sync/MultiBoot,sio32_multi_load/MultiBoot,sio32_multi_load_sync/MultiBoot
+a20cb7143b6e671437b7c6489bd0bff5a3aafb5badfed9ed5f741e3bf5806091	272	MultiSioInit	c	66:t:0:0,76:t:0:0,86:t:0:0,240:a:1:0,248:a:2:0,252:a:3:0,260:a:4:0,264:a:5:0	sio32_multi_load/MultiSio
+b814a254289b0b9604812a3bbe68d483b657642803938d0e01e07ea0acf6a4d4	192	MultiSioInit	c	66:t:0:0,76:t:0:0,86:t:0:0,160:a:1:0,168:a:2:0,172:a:3:0,180:a:4:0,184:a:5:0	multi_boot_sync/MultiSio,multi_sio_sync/MultiSio
+e7016c43006d90c6cfbe106adf9255b84209ed70aa2eed56ce186d1f3c4e0eb8	268	MultiSioInit	c	64:t:0:0,74:t:0:0,84:t:0:0,236:a:1:0,244:a:2:0,248:a:3:0,256:a:4:0,260:a:5:0	multi_boot/MultiSio,multi_sio/MultiSio
+fa14b0a4e678bcb1ecc5bdbb3e95112393d6f5f5eb02eef1d765bcc48a7c833c	212	MultiSioInit	c	72:t:0:0,82:t:0:0,92:t:0:0,180:a:1:0,188:a:2:0,192:a:3:0,200:a:4:0,204:a:5:0	sio32_multi_load_sync/MultiSio
+a7692f0a4096bbda94794ed88ff67481618ad7b6aedc374886cd52b5ac648d0f	276	MultiSioIntr	asm	268:a:0:0	multi_boot/MultiSioAsm,multi_sio/MultiSioAsm,sio32_multi_load/MultiSioAsm
+f5f7277bf752e9387b7e8754791c64e8e6a04a458e2c95d611e1984deea31a11	212	MultiSioIntr	c	68:a:0:0	multi_boot_sync/MultiSio,multi_sio_sync/MultiSio,sio32_multi_load_sync/MultiSio
+17f64c0fbc507ae72b31fa45f656e446731deeb301a7ee4d2534cd6078d1f20b	210	MultiSioMain	c	24:a:0:0,128:t:1:0,134:t:2:0,192:a:0:0	multi_boot_sync/MultiSio,multi_sio_sync/MultiSio
+48947ea04f84425dc4605b2a60e1a70aefca4c03602340323ed1c1f2afc6203c	248	MultiSioMain	c	28:a:0:0,144:t:1:0,152:t:2:0,228:a:0:0	sio32_multi_load/MultiSio
+bc4fe8053c1936e5daf412b0a00561af9239662f72ba251cd3b494010652931e	214	MultiSioMain	c	24:a:0:0,132:t:1:0,138:t:2:0,196:a:0:0	multi_boot/MultiSio,multi_sio/MultiSio
+ce0f62d1865efcbf3903ce9743804c44c43f63d98b6dca0722eb3914a7e34ec8	240	MultiSioMain	c	28:a:0:0,132:t:1:0,140:t:2:0,220:a:0:0	sio32_multi_load_sync/MultiSio
+664ea5cc45d962c8394d8a6fe6d663bcbf6d4db9157798b1f865aa7d65fd7d41	64	MultiSioRecvBufChange	asm	60:a:0:0	multi_boot_sync/MultiSioAsm,multi_sio_sync/MultiSioAsm,sio32_multi_load_sync/MultiSioAsm
+d34de6df8d53158af7d554093e6c2d4923cf7bcb8a52d6382b185febcbd15a91	64	MultiSioRecvBufChange	asm	60:a:0:0	multi_boot/MultiSioAsm,multi_sio/MultiSioAsm,sio32_multi_load/MultiSioAsm
+42dfe85d8b25706b612ac47947204080a7f0189ab39c6d6d90f9b03bdbaec2e8	192	MultiSioRecvDataCheck	c	20:t:0:0,106:t:1:0,138:t:1:0,176:a:2:0,180:a:3:0	multi_boot/MultiSio,multi_sio/MultiSio
+78dc8ba499c190d6ce20d3f65c835c9b1c84cad1b6ce852dc098c90de5cb7270	366	MultiSioRecvDataCheck	c	20:t:0:0,140:t:1:0,154:t:1:0,276:a:2:0,280:a:3:0	sio32_multi_load_sync/MultiSio
+d9f1992e5e507250bf6628e9cf5ebcdb18ca9c7c99546e844895af188cc07554	358	MultiSioRecvDataCheck	c	20:t:0:0,158:t:1:0,178:t:1:0,264:a:2:0,268:a:3:0	sio32_multi_load/MultiSio
+f45aacaf281bdc55fa45211ea857c486dc80645646d2dc023e1c90a49224fab8	176	MultiSioRecvDataCheck	c	20:t:0:0,96:t:1:0,120:t:1:0,160:a:2:0,164:a:3:0	multi_boot_sync/MultiSio,multi_sio_sync/MultiSio
+1d038e3c4a1b375d81e1c97503843e4260a81036ffdb1b75e63f0e1727c69cf2	116	MultiSioSendDataSet	c	32:t:0:0,104:a:1:0	multi_boot/MultiSio,multi_sio/MultiSio
+5e10926c14c382eed3ee847898ba41aa9ee936850c69ba68cf3c63376405319b	152	MultiSioSendDataSet	c	108:t:0:0,140:a:1:0,144:a:2:0	sio32_multi_load_sync/MultiSio
+68d73bbcc8239ca68be88eff3bc596a707987d9e63e68aa54ead6f570bbdefc7	72	MultiSioSendDataSet	c	34:t:0:0,64:a:1:0	multi_boot_sync/MultiSio,multi_sio_sync/MultiSio
+fd5fee83ec21139c581ca00f9d2add5e29b272f3129da615d8d5cce4b287ca26	208	MultiSioSendDataSet	c	116:t:0:0,192:a:1:0,196:a:2:0	sio32_multi_load/MultiSio
+22631d58aebf45c5bc5ed3608a173b6b12c6da145fbfb2cc067d632c6688fa7f	80	MultiSioStop	c	76:a:0:0	multi_boot/MultiSio,multi_sio/MultiSio
+90785035e64784909531e7daffb864dab455a0d27075c2aa3335186e857ab20e	80	MultiSioStop	c	76:a:0:0	multi_boot_sync/MultiSio,multi_sio_sync/MultiSio
+94975308f4ee75fd95a1fe39d7410f7c4c6b9ce2df9c83b95f5fbd837f7df748	80	MultiSioStop	c	76:a:0:0	sio32_multi_load_sync/MultiSio
+c9b188011e699f332bb8916cbd05097b72ca6e56b40b7cc1ccadbcba9952ea65	80	MultiSioStop	c	76:a:0:0	sio32_multi_load/MultiSio
+40e2aa3417741e36abcd349fb91342073a6056e9e239b70d9d72f9b7a9aa68f0	52	MultiSioVSync	c	36:a:0:0	multi_boot_sync/MultiSio,multi_sio_sync/MultiSio
+4274b36f2272fadb18ed5d595cda9182a45381ceae27bf47c6ca95c1ebb78fbe	56	MultiSioVSync	c	40:a:0:0	sio32_multi_load_sync/MultiSio
+a48e08ac49640852a325a0f73384f44f93bca9264b2bbada1145e411297bc4dd	4	MusicPlayerContinue	asm	-	libagbsyscall
+6a7906c8d257c9de0ce419bfd294e48bf713ed072fe16d9a3f3c0a7d8421f055	4	MusicPlayerFadeOut	asm	-	libagbsyscall
+171cea1d387958b384c232723c60352704403c4a539995e8ccff2eb564c52727	4	MusicPlayerJumpTableCopy	c	-	m4aLibOD1,m4aLibUSC
+9d8da681dd05ed86cae24a5bebfa677b935dffcedb42405cb1006c305dd37a34	4	MusicPlayerOpen	asm	-	libagbsyscall
+387cf2cf16a0ee0195545c438ea0637e732cb094718fcc82b5ab9dc2ffe726c7	4	MusicPlayerStart	asm	-	libagbsyscall
+d006aac0bf8359ec80f64871895fc4eb1cdca49c03f3042c8deaac0cc80408da	4	MusicPlayerStop	asm	-	libagbsyscall
+9f004ab9239029bc7e051e24763751da64c47109e542f1d19f241ac89ceccb39	4	ObjAffineSet	asm	-	libagbsyscall
+ab0403cfbff771fe84dd8f6ab2ab0bf0cc0ad94f64a6ecf2878d261aae08d28f	116	PollingDacsSR	c	56:a:0:0,60:a:1:0,108:a:0:0	libagbbackup
+aaa55cc3f90d54d7fc6ffe756a0356c0690c0b080f0ead9465156c97d3eed317	140	PollingSR_COMMON	c	24:t:0:0,40:a:1:0,68:a:2:0,84:t:3:0,108:t:3:0,120:t:4:0,136:a:5:0	libagbbackup
+744d746e0744587d5f597d3038cd3f17c1e90d307aa9c7088c5bfc90e1d1d48c	60	ProgramDacsHword	c	10:t:0:0,28:t:1:0,38:t:2:0,52:a:3:0,56:a:4:0	libagbbackup
+404f9c0c85b58bd6ff3000cfa10fe50e27eb2d6db019ffad8f36f01b51ce4f93	96	ProgramDacsSector	c	24:a:0:0,34:t:1:0,60:a:0:0,76:t:2:0,92:a:0:0	libagbbackup
+e13a4835b4ab0f678c4d24436ec908b1a25fff3abf5650ae28e2708759fc190b	220	ProgramDacs_NE	c	30:t:0:0,64:a:1:0,68:a:2:0,96:t:3:0,120:a:2:0,124:a:1:0,158:t:4:0,176:t:3:0,216:a:2:0	libagbbackup
+ed4cc8cca659f261599475205f62d7c095167a97598558da3c6d865504b9076f	228	ProgramEepromDword	c	24:a:0:0,96:a:0:0,152:t:1:0,158:t:2:0,198:t:3:0,212:a:0:0,216:a:4:0,220:a:5:0	libagbbackup
+ebbc4b6db745b6f5184baaef94fe9f187b15325408756bcf82b8418e02c45cf3	196	ProgramFlash4KB_AT	c	30:t:0:0,76:a:1:0,80:a:2:0,84:a:3:0,124:a:1:0,142:t:4:0	libagbbackup
+93231733845be249339358590246f71feb0503b4fb5aa32b6cdd0f10bbab8da9	56	ProgramFlashByte_LE	c	30:t:0:0,52:a:1:0	libagbbackup
+4bcbae4571cd77efd764dbfaa0291b4c790974fbf4631debe1f2807c7e3168cf	120	ProgramFlashSector_AT	c	86:t:0:0,100:a:1:0,116:a:2:0	libagbbackup
+25ce9e0eade340f69935190f4f8b633c50ba743965892424c805080f5d1d5964	292	ProgramFlashSector_LE	c	64:a:0:0,68:a:1:0,72:a:2:0,110:t:3:0,128:t:4:0,156:t:3:0,172:t:5:0,212:a:0:0,216:a:6:0,242:t:7:0	libagbbackup
+31cd0d61e99b93e1e5adc0d928ee6cebb4b7530ca25e1a1656efa03bb4debdb2	164	ProgramFlashSector_MX	c	26:t:0:0,40:t:1:0,92:a:2:0,96:a:3:0,120:t:4:0	libagbbackup
+92180fdd5a99d438bbf8c27c41c529abc571a5cd47d4e6d10311a84b4c44859c	4	RLUnCompVram	asm	-	libagbsyscall
+f1048b99d6e37687865f22863a77e61648b8054a57ca380b03dad2594796b86d	4	RLUnCompWram	asm	-	libagbsyscall
+624d5f182c3b3d8f4b39cf80bf453b93f15cd27c05bfa30efd3c7cc1a7d908d0	96	ReadDacs	c	42:t:0:0,88:a:1:0	libagbbackup
+17b36bf00810af52ab93022f1f5841439349a9c9d8c61aa2eb167cfad7ff1990	184	ReadEepromDword	c	24:a:0:0,106:t:1:0,116:t:1:0,180:a:0:0	libagbbackup
+916923b64d010aaa64fe5263ec944f797580dfed271f82c72d3ddab32fdc5b26	124	ReadFlash	c	56:a:0:0,60:a:1:0,106:t:2:0,120:a:3:0	libagbbackup
+6d648c585b33b2f1591386dcb4b8a15bf69958e2f05594dd1bd327094f32af2a	150	ReadFlashID	c	6:t:0:0,66:t:1:0,78:t:1:0	libagbbackup
+a5b8a6c85bf16c91b32df93d4517e859308e0a007f96b27311b947992526a690	100	ReadSram	c	52:a:0:0,56:a:1:0,88:t:2:0	libagbbackup
+46bee86d70deb60480fb25dfebb26507822059e391d7ed40bcd177a9ff9e71df	474	Recv	c	92:a:0:0,324:a:0:0,452:a:0:0	libagbir
+d3aaa14bc61aa67fec74d4138e06ce57d0b7cb63ef95ccededd9765ddb811d43	672	RecvA	c	140:b:0:0,156:b:1:0,300:b:2:0,336:b:1:0,384:b:3:0,440:b:4:0,476:b:5:0,480:a:6:0,528:b:7:0,616:b:8:0	libagbir
+be83efc9175d398e437cd01b3943750ecc0700157e0f99aa356d8e56de2694bd	4	RegisterRamReset	asm	-	libagbsyscall
+037028dded06e8ac72a53534e6d9fd37a81e7448818480af37eb55cf663b3d3e	110	SI_guardian	c	-	libagbir
+e7b11cee4e48624a95af0222925f37893ce2f4b167fcdcee3b7d3d542b3488f6	164	SampFreqSet_rev01	c	38:t:0:0,54:t:0:0,66:t:0:0,86:t:0:0,94:t:1:0,132:a:2:0	m4aLibOD1,m4aLibUSC
+432b5d8a8760645945340a6cd73acd960c1671437a4e25a998e68f9b4e7a00fe	408	Send	c	252:a:0:0,388:a:0:0	libagbir
+80a3b34e6e0cc15a3ea2bfd3edf206ebe00a9c29da3c5acb75d0c3b5192d9925	724	SendA	c	236:b:0:0,396:b:1:0,468:b:2:0,500:b:3:0,504:a:4:0,576:b:5:0,620:b:6:0,708:b:7:0,712:a:4:0	libagbir
+2ca114c842b1676754a1b7635ec9ebcc630bd5a8724cd74d8073eddcf0a70626	116	SetDacsTimerIntr	c	84:a:0:0,88:a:1:0,96:a:2:0,100:a:3:0,104:a:4:0,108:a:5:0,112:a:6:0	libagbbackup
+c5912d5245a575175a47f5652de1c3a9f7fddbfec62d4dd30d5b2598547eb474	56	SetReadFlash1	c	24:a:0:0,28:a:1:0,32:a:2:0	libagbbackup
+4343d213027a313300301182c3bf470d85aaf54a6b431d837ec3ecc217c26cad	152	SetSramFastFunc	c	20:a:0:0,24:a:1:0,28:a:2:0,76:a:3:0,80:a:4:0,84:a:5:0,88:a:6:0,92:a:7:0,136:a:8:0,140:a:9:0	libagbbackup
+126b900efee8bc87f3265a355589df5ed48a952dceee5721c8a8b7f1de031024	176	Sio32MultiLoadInit	c	44:t:0:0,54:t:0:0,144:a:1:0,152:a:2:0,156:a:3:0	sio32_multi_load_sync/Sio32MultiLoad
+29b921e5badcdd70e604a3a1e7303d131b8ea6d344e248a92bdefd65d4eceb35	176	Sio32MultiLoadInit	c	44:t:0:0,54:t:0:0,144:a:1:0,152:a:2:0,156:a:3:0	sio32_multi_load/Sio32MultiLoad
+bf6fd3e6e64ce02aaed46ec5a6c3bc4aec8112232362ab67978e6c545a54b779	200	Sio32MultiLoadIntr	c	40:a:0:0	sio32_multi_load/Sio32MultiLoad,sio32_multi_load_sync/Sio32MultiLoad
+5da6640c44502ffed501f41ccbafc9ba54818f95a58188f1362e42d07d478996	480	Sio32MultiLoadMain	c	28:a:0:0,32:a:1:36,36:a:1:56,40:a:1:80,44:a:1:236,48:a:1:350,52:a:1:456	sio32_multi_load/Sio32MultiLoad,sio32_multi_load_sync/Sio32MultiLoad
+13b9651ba27c9de04f893d61d57e71dc6a082222331b7b5fec029b8f7ce6e0d3	24	SoftReset	asm	-	libagbsyscall
+0b1c5f2e7917acbe73581e213c1d5916487c6c9cf8bace6b67a9bb753f5f5b27	32	SoftResetExram	asm	-	libagbsyscall
+db9e196e2017f65966801dc2de56caec130721776e440457c6b56c36ceee4fd1	28	SoftResetRom	asm	-	libagbsyscall
+18226648544d0f2a5f7ed189e3c6390aee6ea620c9442f596427012181506001	4	SoundBiasChange	asm	-	libagbsyscall
+89ed81f3d67c463142475d0d669efac9b40109239639c479d4b9644a00a7cf43	6	SoundBiasReset	asm	-	libagbsyscall
+8a9379b4bb10a7c68fbdd0456039740b9bb030f8754e14600355c88fb93d2129	6	SoundBiasSet	asm	-	libagbsyscall
+b7feca553cc62bf11baa992c3b939738ecece9b3a7f9a5accbc15358adc87194	4	SoundChannelClear	asm	-	libagbsyscall
+4a41318811650fa4150b4183b4d5f96ca048934302ff64935a6d1de2a6a75398	84	SoundClear_rev01	c	52:t:0:0	m4aLibOD1,m4aLibUSC
+59acb58ea0de911cf141fda61e347316ca891b09762c25cf97095365fab29706	4	SoundDriverInit	asm	-	libagbsyscall
+aa20b849f28d5b100dae0362382c03ef102c03e45872d4d43870036320c9af72	4	SoundDriverMain	asm	-	libagbsyscall
+7271d14bed32db9f0181acee85f016c7089d603139a42d6e113e35f43d876ab4	4	SoundDriverMode	asm	-	libagbsyscall
+c3120c3c4e03564d5943304b881b6d1b1f6a1bd7d5cd74f2672c9c8741a242ff	4	SoundDriverVSync	asm	-	libagbsyscall
+c7fd3927ee641efb311240536800d23c1344b1be94175d8a04bc924022bc02d0	4	SoundDriverVSyncOff	asm	-	libagbsyscall
+0b8c4fdc1c8acfacce5b053c96c062c14ba224637e9ce354b1a60a0faf7659fb	4	SoundDriverVSyncOn	asm	-	libagbsyscall
+369fde3fcd4dbaed3e5c29a576f8bcb72635e298d6aa6a949e37a62df8a5ac60	204	SoundInit_rev01	c	94:t:0:0,124:t:1:0,134:t:2:0,188:a:3:0,192:a:4:0,196:a:5:0	m4aLibOD1
+d8e49efa33450d966ae86cfb05ca627c2d9bf28fdef4c22da973fe0b7c796809	248	SoundInit_rev01	c	128:t:0:0,158:t:1:0,168:t:2:0,232:a:3:0,236:a:4:0,240:a:5:0	m4aLibUSC
+7c871cc12be7301aaa434f9bbca74ff6db4a8fe6f6b8cc642412073bdeb83b49	132	SoundMain	asm	116:a:0:0	m4aLibOD1
+8145ef1845d7904246c5eb02dfb108e02b0cd68cd1e5f9e3a6a6d0b109a2cf81	816	SoundMainRAM	asm	-	m4aLibOD1
+a61e73b43ad5d582433ed58630e7e410d942180dffcff025bdc2039191babe35	152	SoundMode_rev01	c	120:t:0:0,126:t:1:0	m4aLibOD1,m4aLibUSC
+31672b404451fb6f738a2a204ddbb5634689c294fd3e4a08e232de87189bcf3a	124	SoundVSyncOff_rev01	c	84:t:0:0	m4aLibUSC
+9f4e680e6d4c464011c8af071faf9a91c4a07dd021dd3eb78568f4a0b429f95a	100	SoundVSyncOff_rev01	c	66:t:0:0	m4aLibOD1
+59d17e54b556d1591eabd345ff1945350724dc7ff883c4c4f949ac37abe0679d	56	SoundVSyncOn_rev01	c	-	m4aLibOD1
+c244c321133c00d7b2e322a7ac6429d6ed9b795048de82983e79a915c1d6a404	60	SoundVSyncOn_rev01	c	-	m4aLibUSC
+082074f54e6253fc9f206e9b119917f67e5c3c1e8a4bbd15979d47d979a55b1b	60	SoundVSync_rev01	asm	-	m4aLibOD1
+5de26379d6f2eeda994ce64a3c3b3656a9f7dc850031776d969e2e5aaf387aa8	76	SoundVSync_rev01	asm	-	m4aLibUSC
+de4a71d0d630472b454682d19fb9bad740be092c8543ac383d1aab54f492cff4	4	Sqrt	asm	-	libagbsyscall
+e7ac072fca03d2210111dae60d9a6cd35e87d08bfbc7cea6b65bd7ec3a8ce257	108	StartDacsTimer	c	76:a:0:0,84:a:1:0,92:a:2:0,96:a:3:0,100:a:4:0,104:a:5:0	libagbbackup
+7e54c137a3d5c72d28e8df48bfa7449ce7be1d133609fd73f6f64384710ad18c	100	StartEepromTimer	c	72:a:0:0,84:a:1:0,88:a:2:0,92:a:3:0,96:a:4:0	libagbbackup
+0f6ff9cf348b7cc738505d1c132fc37605fa4bdb0f6c6e217bf743f0e404bb41	120	StartFlashTimer	c	88:a:0:0,92:a:1:0,104:a:2:0,108:a:3:0,112:a:4:0,116:a:5:0	libagbbackup
+b2758753de8deb86e216923e63314f237c40fb76ef0d1959f30a52fba2f16da2	60	StopDacsTimer	c	40:a:0:0,52:a:1:0,56:a:2:0	libagbbackup
+42f0896ed58bb911bad7a16413ced7798e23955b043d5f728b5e3385d3ee37e0	68	TrackStop_rev01	asm	-	m4aLibOD1,m4aLibUSC
+00879cc3e04cd6caf909a6f1763a16ae1ceff8b9f40b83afea83b283b3dc35f5	180	TrkVolPitSet_rev01	c	-	m4aLibOD1,m4aLibUSC
+bf9fc420439437739d9c6b74b51fbe54a172af5a3d24fd499ba4acd0bc9c4050	6	VBlankIntrWait	asm	-	libagbsyscall
+5aef72d8016a729a1e018e12f12fc98c1e701520b317944de9785f4d03d16069	88	VerifyDacs	c	44:t:0:0,56:t:1:0,76:a:2:0	libagbbackup
+5edb4f574a4856c67a8df6085ef8e35d5a6cbeb07eb324ec954d9b1d4fc58fd4	46	VerifyDacsCore	c	-	libagbbackup
+4c885c01e0996bd9856df16b428830df717faddc407338e62c60647d848ab8c0	52	VerifyDacsSector	c	24:a:0:0,38:t:1:0,48:a:0:0	libagbbackup
+f6a2e3eeeaa744609829bc62862d7133cd90884f18d8f0f7bc40b68778ef36c7	86	VerifyEepromDword	c	28:a:0:0,40:t:1:0	libagbbackup
+33c3e9f6143198f649c155f2f4872b57f19f9d82101c638a8674ddd845eefe89	116	VerifyFlashSector	c	52:a:0:0,56:a:1:0,100:t:2:0,112:a:3:0	libagbbackup
+583bb401b6c740b8293523e3ae7559ae7ed2bc95a63031b5216c51bc2ce752ea	66	VerifyFlashSector_Core	c	-	libagbbackup
+f30db5cdf9f0ff6bb75f83cebb3e122bcb66fc4acaaf57459a6aca9feef0525d	100	VerifySram	c	52:a:0:0,56:a:1:0,88:t:2:0	libagbbackup
+5decd131111076fa91cb2b9c9aac81028fc1baf5f536d90fa2feacbf337fd30f	74	VerifySramFast_Core	c	-	libagbbackup
+548326bfc816720989b8bee58969bce1d484f8881d1051147fae57884c0a86e9	46	VerifySram_Core	c	-	libagbbackup
+2520cbe759e30a49acc9769675f4dad70f7513d26dfe90e4c80f6d885cab3a94	26	clear_modM	asm	-	m4aLibOD1,m4aLibUSC
+03dc7a80f4c488405b85fd9f37a611358d23298fe02235eecc1ad6c183980f85	300	intr_main	asm	288:a:0:0,296:a:1:0	reintr/crt0
+3ecf6f1ca838cfbf1b23db7cef438185d9aa97687611e52b896892731e1d6d6e	248	intr_main	asm	240:a:0:0,244:a:1:0	multi_boot_sync/crt0,multi_sio_sync/crt0
+3f6c6e8a6084a9923bc9b0b0506b0064fdbcf373ee3353958d171df11ddb2538	296	intr_main	asm	288:a:0:0,292:a:1:0	multi_boot_sync/crt0_demo
+42c5ce9e4b3c3b75d3c34cbfe3432b98b6f1ae060092fb1b82139dc1b130ee84	220	intr_main	asm	212:a:0:0,216:a:1:0	blib_sample/crt0
+82a1972d91cd88888e049546cfa5fb0f1d40699abc83d6c9671df809ec84b649	176	intr_main	asm	168:a:0:0,172:a:1:0	multi_sio/crt0
+89b414df9f05ccaf50a17cc80adfa3f4b6f39878620430278c13133dac6f2620	208	intr_main	asm	200:a:0:0,204:a:1:0	font_sample/crt0,functional_sample/crt0,ir_sample/crt0,simple/crt0
+afba804c2a5f22f8bd399a6afbed03b55e7ebf1ed7027913ef8f3f21cbb45479	212	intr_main	asm	204:a:0:0,208:a:1:0	overlay/crt0
+ff403b70a4f610e1e395b236851d2da3f9082c9ff81b2c78826b0efc0200c6e4	164	intr_main	asm	156:a:0:0,160:a:1:0	multi_boot/crt0,multi_boot/crt0_demo
+80dec8ec3c8e071605cbe128d3d6386bc86e6eb9e0639d5cee1eca40282e1507	152	irBegin	c	90:t:0:0,104:t:1:0,120:a:2:0,148:a:3:0	libagbir
+383f6c187887b6bc71255b6e733cb13c095470b9fd6ac15f6c87cede96ff13bf	56	irContinue	c	52:a:0:0	libagbir
+e6b85502b36a9653974fe38959500a814537cd1dc6ece5f909eb726435a86ad1	304	irDetection	c	20:t:0:0,48:a:1:0,68:t:0:0,80:t:0:0,106:t:0:0,126:t:2:0,198:t:0:0,288:a:3:0,292:a:1:0	libagbir
+a55db927f140f16af02221360336966f6b5a9075a0de298b533104dced59b587	36	irDisconnect	c	28:a:0:0	libagbir
+5976196f9b61a58e25acddb4c359feffa1d3809e498b9a801ca59201f884956e	60	irEnd	c	48:a:0:0	libagbir
+f9a7177462d530127896ca8e3cc777c3e147cccffdb2b58111bf890ace130163	40	irInit	c	18:t:0:0,36:a:1:0	libagbir
+c249c669d2dafdd983cf7c48764829604a118e491ead544b66c1f278cf6df9ab	48	irRamCopy	c	32:a:0:0,40:a:1:0	libagbir
+5d05ce4c9b1b52217132b9187391903dc3aa0eb9fd1ee49d98569384ae4f2c4d	364	irRecvConnect	c	22:t:0:0,64:a:1:0,286:t:2:0,340:a:1:0	libagbir
+6ee4334815cab43a86beace70faab9e181238536d3e8b0a1c955f9dbf0d11004	180	irRecvPacket	c	26:t:0:0,56:a:1:0,82:t:0:0,116:t:0:0,144:t:2:0,156:t:0:0	libagbir
+e71a0b6a9df9b4e044a43daa1008613fdd1816646ed96c314cf94879174da441	332	irSendConnect	c	28:t:0:0,48:t:1:0,72:t:2:0,110:t:2:0,204:a:3:0,320:a:3:0	libagbir
+2981fb3836104a4218496f586e1cbb21aab79425534b9f025f6a706d84621043	116	irSendPacket	c	32:t:0:0,42:t:1:0,52:t:1:0,70:t:1:0,82:t:1:0,96:a:2:0	libagbir
+8266b0888f0ef740acf3e549200cbec1a7cb51635717f35ae32b95cac4c171bf	48	irWait	c	40:a:0:0	libagbir
+703628ffafd74581d6e5eed9d3ea9c078aae80a1dd36bdf0000a1e002fea2ff0	72	m4aMPlayImmInit	c	34:t:0:0	m4aLibOD1,m4aLibUSC
+74e04d9516ecf36943ee8458da7f94d36fff0d3d89c540260ecee73f08c84435	44	m4aSongNumStart	c	28:t:0:0,36:a:1:0,40:a:2:0	m4aLibOD1,m4aLibUSC
+33c929761050257c99e94e221f5e0363c57d37fc467996660a4e0969576cb1dd	76	m4aSongNumStartOrChange	c	36:t:0:0,44:a:1:0,48:a:2:0,68:t:0:0	m4aLibOD1,m4aLibUSC
+38c4e686fed207bc5e81fcfbdefcdfe287576b2de3baafff06687b372e3c6a59	84	m4aSongNumStartOrContinue	c	36:t:0:0,44:a:1:0,48:a:2:0,64:t:0:0,76:t:3:0	m4aLibOD1,m4aLibUSC
+7a5c500d85d410213180441ecbc15b9c3df9c940be100ba2a22deb803c17d568	112	m4aSoundInit	c	8:t:0:0,14:t:1:0,20:t:2:0,58:t:3:0,88:a:4:0,92:a:5:0,96:a:6:0,100:a:7:0,104:a:8:0,108:a:9:0	m4aLibUSC
+fa576550d42dfbb3a745085bdaf1d21413f4e933ff2551486a8ecb5842594814	140	m4aSoundInit	c	18:t:0:0,24:t:1:0,30:t:2:0,36:t:3:0,74:t:4:0,104:a:5:0,108:a:6:0,116:a:7:0,120:a:8:0,124:a:9:0,128:a:10:0,132:a:11:0,136:a:12:0	m4aLibOD1
+a03c6e7fde99f32f9aae42d4efaa7411d29c388c83abe3cca4bc1b9defffb126	20	ply_bend	asm	-	m4aLibOD1
+4ed7e5641406532ef3ff993fdd13cd62356807f6f2a4e3384b3766f55d217596	18	ply_bendr	asm	-	m4aLibOD1
+3e069790b65fccbf8336f5eea85d29e3fbc9fc91a2d6dcd363df78663584ad9d	64	ply_endtie_rev01	asm	-	m4aLibOD1,m4aLibUSC
+49e914d35ce8968142045997aa487942f1fb4df4e80872b9ecfd2d4608fa8ed4	46	ply_fine	asm	-	m4aLibOD1
+b4c137a9f8b801e7515565fbc485668d66b21ef58290b1d063fc3714543789df	32	ply_goto	asm	-	m4aLibOD1
+b24929e50f097935778cb91761d2c26d52d6fd4f96ad45c8848e430ca6431f70	18	ply_keysh	asm	-	m4aLibOD1
+1b358d97d45e5b7fbb55e123d8ed45900d32110bb836f0734aff4ec69de05582	18	ply_lfos_rev01	asm	-	m4aLibOD1,m4aLibUSC
+b19ecf3a7c1b49b08f892476fa1bd78180a1b00e4c73ba26cba58361b9a0e94a	344	ply_memacc	c	48:a:0:52,52:a:0:124,56:a:0:128,60:a:0:136,64:a:0:144,68:a:0:154,72:a:0:168,76:a:0:182,80:a:0:190,84:a:0:198,88:a:0:206,92:a:0:214,96:a:0:222,100:a:0:230,104:a:0:244,108:a:0:258,112:a:0:272,116:a:0:286,120:a:0:300,320:t:1:0,328:a:2:4	m4aLibOD1,m4aLibUSC
+8eedd3703e7dcd47ea7d7a040bd1ee2a65de573b0da29399688bd1dc711282db	18	ply_mod_rev01	asm	-	m4aLibOD1,m4aLibUSC
+c734d511a1b0ea4d505481fc760e8dbdcc7d0e3c3c3b601d08d15a6e7c8e2012	24	ply_modt	asm	-	m4aLibOD1
+2d074c2f77823fb06bb281b4065112c8125f88e10173f1ff75664a8babc1c14a	512	ply_note_rev01	asm	508:a:0:0	m4aLibOD1
+bb3ed4f41141247ece6740cb6d6f06e72d8675bd60f3800398955c0080d8ca7c	512	ply_note_rev01	asm	468:t:0:0,508:a:1:0	m4aLibUSC
+68a4e0b54f0eb4c2b49158921dd7ddf4d04c225ecf84df794ec351e30680d6db	20	ply_pan	asm	-	m4aLibOD1
+fe24bd249877601e9cbeb96dd62edb2b1e5d24a3abe6dc020b2136b80fa40856	26	ply_patt	asm	-	m4aLibOD1
+ef262893b794449af48fcfa195da908bfb53beaa56c74bcf0b4da5ca3747a84b	20	ply_pend	asm	-	m4aLibOD1
+3d9067b73920a3d56ed65fd9885a2c9182b5882ede1c618c0c3b279f669e3feb	24	ply_port	asm	-	m4aLibOD1
+669e321a01141436b68e67958aa0c618c515d34ba30f63ffc995233e9608ff3b	46	ply_rept	asm	-	m4aLibOD1
+2abfa6f07745a554cfcf025d33b9610f0aa334209ef5a71d68a9da327a15a761	20	ply_tempo	asm	-	m4aLibOD1
+4e96fbb359b181f6b7735b9f7a21a7a020589d161c418add086baf01f2bba781	20	ply_tune	asm	-	m4aLibOD1
+044d0a4560fe47e556e3da12bf7ea87d0dc0188520653647c687b0c04391770e	46	ply_voice	asm	-	m4aLibOD1
+11defa40b26dd10d50fa96d8d32342e53b9a1cefa69eefe025293140837d551c	18	ply_vol	asm	-	m4aLibOD1
+5eef43134c3fc0ec9dbd8bede2ed1646674d2223a1c50791b2880100985b7270	72	ply_xwave	c	-	m4aLibOD1,m4aLibUSC
+1addb8be644cbaa9421a91f6cd6d91407907e9c92320f56ae49804b98fc29a81	16	umul3232H32	asm	-	m4aLibOD1,m4aLibUSC
+36e230c02d60cc46e0161469491345e68185a3fdb428d1b5994754b53159f0e8	84	waitusec	c	-	libagbir
+a109d3f61209158e96869b0e7e995047097c50a043ac3cf8be1eb9c9336dae42	88	LedLo	c	76:a:0:0	linked in ir_sample
+ec04df3304ea60f8995704674f7b7e1f8c4535df3f73eafbb641e8124a076c3f	292	MPlayExtender	c	146:t:0:0,232:a:1:0,236:a:2:0,240:a:3:0,244:a:4:0,248:a:5:0,252:a:6:0,256:a:7:0,260:a:8:0,264:a:9:0,268:a:10:0,272:a:11:0,276:a:12:0,280:a:13:0	linked in blib_sample,linked in yoshi
+5be523a1984f303e61c3db371ea368f843110831e5eb27d4c2f27e59259f2831	620	MPlayMain_rev01	asm	60:t:0:0,132:t:1:0,152:t:2:0,432:t:3:0,452:t:1:0,556:t:4:0,608:a:5:0	linked in yoshi
+ea553d5dedd1ea28134f214bd033f3e339566e0968c3df56acdf23916937b4d5	608	MPlayMain_rev01	asm	60:t:0:0,132:t:1:0,152:t:2:0,432:t:3:0,452:t:1:0,472:t:4:0,544:t:5:0,596:a:6:0	linked in blib_sample
+150c8fe7f2a368f8232cccfa15beae6849a036a711ed411d88551f51e9cc68aa	200	SoundInit_rev01	c	90:t:0:0,120:t:1:0,130:t:2:0,184:a:3:0,188:a:4:0,192:a:5:0	linked in yoshi
+4db900c499556783aed231a3c09910f198f24e1fdf55313094fa0839017c4da9	132	SoundMain	asm	60:t:0:0,68:t:0:0,116:a:1:0	linked in blib_sample,linked in yoshi
+721a858ea3e7d0ada8940f2c716c9449b6b5c0e5eaa214b03d9895624976717f	932	SoundMainRAM	asm	-	linked in yoshi
+7a8d26ddfd8503e5c587cb4abf6114d2d261ffaac5c384969b57357048f46653	932	SoundMainRAM	asm	-	linked in blib_sample
+2a9e612106feee86a7c28f1f56de9f6c92a78567edfa6b1be872ae2202002b03	76	SoundVSyncOff_rev01	c	48:t:0:0	linked in yoshi
+c664472441f035d5980dfad2f821d56b1899f6a2030eae1b7d3a3b9102dde79e	56	SoundVSync_rev01	asm	-	linked in yoshi
+6d01d6d2ac48739c122328d3201215afeaaa7c401f54639e1204338eee1b5bdf	200	TrkVolPitSet_rev01	c	-	linked in yoshi
+ccb83c45985cf7b41729ba349756a93301256f27e0c4ed61669c70df220adf26	48	__adddf3	c	16:t:0:0,26:t:0:0,36:t:1:0,40:t:2:0	compiler runtime
+1d9e38adf65e5a21295a97dfc0a7e97c63d731695c7c45e49226a67c7c566b32	392	__divdf3	c	16:t:0:0,26:t:0:0,116:a:1:0,374:t:2:0	compiler runtime
+d1da2a85984dccba73c18fc6a7a9d6975d442f70834d01a9722dfc4de66d8843	234	__divsf3	c	12:t:0:0,22:t:0:0,112:a:1:0,226:t:2:0	compiler runtime
+30cb02fb6092deddcdd702a4bf3f3a43fc0e4cdb2e2929b57a7852cad7b90427	44	__extendsfdf2	c	10:t:0:0,36:t:1:0	compiler runtime
+7ee67d545900eae658d884eb3a58dbf99698971d0997b2b26a21d7eb5c454ac7	114	__fixdfsi	c	12:t:0:0,94:t:1:0	compiler runtime
+bf4346a0ef322a0980404e4f001e2185529be704ed498ce4b89467c58f0a87f2	104	__fixsfsi	c	10:t:0:0	compiler runtime
+61fe4eb8a56cbd2b72ff6b637da90867d4570dedbcc461edcf5010077bf3dbcf	52	__fixunssfsi	c	6:t:0:0,16:t:1:0,32:t:2:0,36:t:1:0	compiler runtime
+6cadf1378480dd1945e79b5e2dee3f7fa03afffadbbb875c5fc9c5517f173d50	124	__floatsidf	c	112:t:0:0	compiler runtime
+3f2aa0ea225d93c969ec858f3d55cdb2d827e690db61ef3509f3be26e778ece9	96	__floatsisf	c	82:t:0:0	compiler runtime
+730917dddda817839a7818395c65195502ff88961f631f92ef8222d581edf006	254	__fpcmp_parts_d	c	-	compiler runtime
+cd743bbe32f62c570690ff1594cff1097803400a084f4e43b57de52e84e58574	228	__fpcmp_parts_f	c	-	compiler runtime
+3022a16223d7da1f368535c7c9425de6f8ffe36c5a8adbdf3660a752b5bbea23	50	__lshrdi3	c	-	compiler runtime
+2fcf95076f52164e98aff45c12ec3c4911fae1596ac1f7f63ce19f4cb538439e	38	__make_dp	c	24:t:0:0	compiler runtime
+d92199ce7ad3a71854565b552f92ac4f87a7c2a1d426c956668a7910c821d23f	680	__muldf3	c	24:t:0:0,34:t:0:0,132:a:1:0,240:t:2:0,256:t:2:0,272:t:2:0,288:t:2:0,646:t:3:0	compiler runtime
+d857546c6b037216853d139ba1d164c2a71b81b8d73a96fb15ff7e29fe79d669	112	__muldi3	c	-	compiler runtime
+7f9fb09f2d3b3ae6021d94e28fb85b714b6c1afdbaf4f2cbf7beb265eea8a65c	356	__mulsf3	c	18:t:0:0,28:t:0:0,128:a:1:0,200:t:2:0,338:t:3:0	compiler runtime
+2a43606793e18431950ca4b69b192246d4b6f2e2b573d411b540c2330e9a03a0	328	__pack_d	c	124:t:0:0	compiler runtime
+39571ffb82d1ceeae9535483590def8f7337fb38c5917b4236cdbd67d54ae0e9	184	__pack_f	c	-	compiler runtime
+df37ebd7ed71200183588409aa223e288b61f498ab89a5bb21b8a943ca4e6887	56	__subdf3	c	16:t:0:0,26:t:0:0,44:t:1:0,48:t:2:0	compiler runtime
+37a10f806339722f4c755f23f42feb693b9beee4819c153320f785846a37fdf6	52	__subsf3	c	12:t:0:0,22:t:0:0,40:t:1:0,44:t:2:0	compiler runtime
+e36af9be03a4f04736c334f7f9fbae9f58116d1808bb124a9d7f066095ff3757	68	__truncdfsf2	c	12:t:0:0,56:t:1:0	compiler runtime
+7b833891486194bc30de4f10571bc5c22d185f311a730df629a6405d067b7500	216	__unpack_d	c	-	compiler runtime
+d48492bdafbd5babaa99980ee7a92da4ffbfb10f0e4fb77aa3dfab20733959b3	122	__unpack_f	c	-	compiler runtime
+3b1931f026945e7ee4cc21e45b6d1b2f07a8ce5a2a271b1a92ce008b9d28c2ed	620	_fpadd_parts	c	88:a:0:0,372:t:1:0,438:t:1:0	compiler runtime
+681433e432ed52ca31451b1a2a4b618c3bd5aaecb7f11b77e99cba111f4301c6	378	_fpadd_parts	c	80:a:0:0	compiler runtime
+5f4106d95463339dcc5f13d1659f1d1558c0ccf9021d96856999871271528c37	26	chk_adr_r2	asm	-	linked in blib_sample
+63947b830121b27a9f19cf3421802e668491d87ffa6ead91c5d963387d04e441	26	chk_adr_r2	asm	-	linked in yoshi
+04e351899ebd038f5291fa6099a96b38ab572233ffde83487891dc47527acb12	156	intr_main	asm	152:a:0:0	linked in demo,linked in loader,linked in sio32_multi_load
+8897fd427d5d579d9813a113aeffd2fe8302ffc7c575625e16280bbd704399dc	240	intr_main	asm	236:a:0:0	linked in demo,linked in loader,linked in sio32_multi_load
+b7bc5ce0a00edf069e363d1707c1c3a756443ede3eba9275b79c319882b5ae75	56	irContinue	c	52:a:0:0	linked in ir_sample
+d4756dd6ea3bcc037ea0498e42c4c3f3d190ba5de5666cfa03754914776f1958	52	irInit	c	28:t:0:0,44:a:1:0	linked in ir_sample
+ff167a49b5263daf1a8b1a567da3497e937626655c5b3bdda10e5b22dc05e623	364	irRecvConnect	c	22:t:0:0,64:a:1:0,286:t:2:0,340:a:1:0	linked in ir_sample
+b9fe9bc34e78d381285c41b9a118c4274dfec3c3bf495ea533e5d8f488d9d8eb	336	irSendConnect	c	28:t:0:0,48:t:1:0,74:t:2:0,112:t:2:0,208:a:3:0,324:a:3:0	linked in ir_sample
+a700777c90fef9c50dae0515536dd0ba8e0fffa34cb06971b0fd578982160cc4	140	m4aSoundInit	c	18:t:0:0,24:t:1:0,30:t:2:0,36:t:3:0,74:t:4:0,104:a:5:0,108:a:6:0,116:a:7:0,120:a:8:0,132:a:9:0,136:a:10:0	linked in yoshi
+d1b644a8ba79f71325c7597631d33d2046dcf1ea0b88cdd61aa2f012e49893dc	140	m4aSoundInit	c	18:t:0:0,24:t:1:0,30:t:2:0,36:t:3:0,74:t:4:0,104:a:5:0,108:a:6:0,116:a:7:0,120:a:8:0,132:a:9:0,136:a:10:0	linked in blib_sample
+8e7cfc589c83bae793a94cf85f766bb3eb938c85151c8002b14966cc1f2ef825	94	memcpy	c	-	compiler runtime
+32c6e99c395a61a686f757d404c190695ae69782694c140ce9275f38c32239bc	536	ply_note_rev01	asm	318:t:0:0,350:t:1:0,378:t:2:0,482:t:3:0,494:t:4:0,532:a:5:0	linked in yoshi
+ae5b2dd255741e679a91e2ccd60485eb9081e6adb38c02b4d5b84184bd0775a3	512	ply_note_rev01	asm	322:t:0:0,354:t:1:0,362:t:2:0,400:t:3:0,456:t:4:0,468:t:5:0,508:a:6:0	linked in blib_sample

@@ -90,7 +90,7 @@ def _state(net, slug):
         from . import sdk_assembly
         out['set_aside_c'] = sdk_assembly.enabled(net, proj)
         out['set_aside_c_count'] = sdk_assembly.set_aside_c(net, proj)
-        out['set_aside_c_available'] = bool(proj['arch'] == 'mips' and net.is_rom(proj) and not net.fork_slug(slug))
+        out['set_aside_c_available'] = bool((proj['arch'] == 'mips' or net.console(proj).sdk_assembly_sizes) and net.is_rom(proj) and not net.fork_slug(slug))
     return out
 
 
