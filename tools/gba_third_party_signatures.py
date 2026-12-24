@@ -11,8 +11,8 @@ game has; its C depends on the compiler the library was built with, and is left 
   assembly differs between the published version and the one games have, and its C needs GCC 3.0.2.
 - Maxmod (Mukunda Johnson, ISC licence, maxmod.org): the GBA half, all assembly (source/*.s, source_gba/*.s).
 
-Nothing here comes from a game. A library nobody published has no place in this table: its bytes could only be read
-from a commercial game.
+Nothing here comes from a game. A library nobody published has no place in this table: its bytes can only be read from
+games, as GAX's are, which has a table and a tool of its own (gba_gax_signatures.py).
 """
 
 from __future__ import annotations

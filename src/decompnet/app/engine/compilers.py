@@ -43,7 +43,10 @@ def machine_draft(store, fn, source: str | None) -> bool:
     return False
 
 # Flag search (search_flags): the flags of each compiler family worth trying
-FLAG_FAMILIES = (("gcc-arm-000512", "old_agbcc"),  # it takes agbcc's flags, not a later GCC's
+# patches/gba/agbcc_arm_prologue_return.patch's four options
+ARM_PATCH_FLAGS = ("-mleaf-no-lr-save", "-minterwork-return-lr", "-mno-cond-return", "-mstrict-cross-jump")
+FLAG_FAMILIES = (("agbcc_arm_patched", "agbcc_arm"), ("agbcp_arm_patched", "agbcc_arm"), ("agbcp-patched", "agbcc"),
+                 ("old_agbcp", "old_agbcc"), ("egcs-gba-cpp", "agbcc"), ("gcc-arm-000512", "old_agbcc"),  # it takes agbcc's flags, not a later GCC's
                  ("alchemy-gcc-arm", "agbcc_arm"), ("alchemy-gcc", "camelot"), ("ido", "ido"), ("mwcps2", "mwcps2"), ("mwccpsp", "mwcps2"), ("ee-gcc", "ee"), ("gcc", "gcc"),
                  ("psp-gcc", "gcc"), ("pspsnc", "snc"), ("agbcc_arm", "agbcc_arm"), ("agbcc", "agbcc"), ("old_agbcc", "old_agbcc"),
                  ("camelot-gcc", "camelot"), ("prodg-gba-", "agbcc-sn"))
@@ -1184,8 +1187,11 @@ class CompilerMixin:
         elif family in ("agbcc", "old_agbcc", "agbcc_arm", "agbcc-sn"):  # whether the game's Thumb code can be called from ARM code changes every return
             interwork = "-mthumb-interwork"
             out.append([f for f in base if f != interwork] if interwork in base else [interwork, *base])
-        if toolchain == "agbcc-fe8j":  # its own switches, each on or off
-            for flag in ("-mjp-promote", "-mjp-nocrossjump", "-mjp-regorder"):
+        # the switches a patched or forked compiler adds, each on or off
+        own = {"agbcc-fe8j": ("-mjp-promote", "-mjp-nocrossjump", "-mjp-regorder"), "agbcc-2003": ("-f2003-patch",),
+               "agbcc_arm_patched": ARM_PATCH_FLAGS, "agbcp_arm_patched": ARM_PATCH_FLAGS}.get(toolchain, ())
+        if own:
+            for flag in own:
                 out.append([f for f in base if f != flag] if flag in base else [*base, flag])
         if family == "camelot":
             # a game's library code uses the standard calling convention and aliasing, and returns without interworking
