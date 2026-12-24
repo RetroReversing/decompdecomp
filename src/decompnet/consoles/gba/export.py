@@ -21,6 +21,7 @@ from ...rom import export_workers
 from ...rom.export_process import progress_step
 from ...rom.export_process import verify as verify_build
 from ...rom.symbols import AUTO_NAME
+from . import pointers
 from .split import BASE
 
 SEGMENT = "game"  # the one segment a cartridge's code is listed under: repository sync and ByteMatch name a function `seg/name`
@@ -116,6 +117,19 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
     progress_step(log, 3, 'Writing data and layout')
     names = {f["name"] for f in functions}
     symbols = {s.name: s.address for s in syms.by_name.values() if s.name not in names and not AUTO_NAME.match(s.name)}
+    log("finding which words of the game are addresses, so they can be written as names")
+    proof = pointers.analyze(image, [(f["addr"], f["size"], f["thumb"]) for f in functions], check,
+                             named=symbols.values())
+    by_name = {f["name"]: f for f in functions}
+    for row in rows:
+        f = by_name[row["name"]]
+        if not f.get("c"):
+            continue
+        check()
+        text = _with_names(net, proj, row, f, image, proof.words, functions, headers[net._effective_unit(row, units)]["header"])
+        if text is not None:
+            (out / f["c"]).write_text(f'#include "common.h"\n\n{text.strip()}\n', encoding="utf-8")
+
     # luvdis writes the project's names: every function by name, ARM or Thumb
     (out / "functions.cfg").write_text("# [arm_func|thumb_func] <address> <name>: read by luvdis in build.py\n" + "".join(
         f"{'thumb_func' if f['thumb'] else 'arm_func'} 0x{f['addr']:X} {f['name']}\n" for f in functions), encoding="utf-8")
@@ -124,6 +138,9 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
         "sha1": hashlib.sha1(image).hexdigest(), "base": BASE, "compiler": cfg["compiler"],
         "compiler_ranges": cfg.get("compiler_ranges") or [], "function_compilers": cfg.get("function_compilers") or {},
         "functions": functions, "symbols": dict(sorted(symbols.items(), key=lambda kv: kv[1])),
+        # words proven to be addresses (written as names), where no padding can go, and what stayed a number (pointers.py)
+        "pointers": sorted(proof.words), "ends": sorted(proof.ends), "loaded": sorted(proof.loaded),
+        "fixed_ram": sorted(proof.fixed_ram), "glued": proof.glued, "calls": sorted(proof.calls.items()),
     }
     (out / "build.json").write_text(json.dumps(build, indent=1), encoding="utf-8")
     (out / "objdiff.json").write_text(objdiff_json(functions), encoding="utf-8")
@@ -140,6 +157,28 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
         log((proc.stdout + proc.stderr)[-3000:])
     return {"path": str(out), "identical": identical, "matched": matched, "functions": len(functions),
             "fallback": fallback, "log": (proc.stdout + proc.stderr)[-3000:]}
+
+
+def _with_names(net, proj, row, f: dict, image: bytes, proven: set[int], functions: list[dict],
+                header: str) -> str | None:
+    """A matched function's C with the proven addresses it writes as numbers (`*(s32 *)0x083C0780`) written as names,
+    so they move with what they point at. Kept only if it still compiles to the game's bytes; None otherwise."""
+    entries = {g["addr"] | (1 if g["thumb"] else 0): g["name"] for g in functions}
+    values = {int.from_bytes(image[at - BASE:at - BASE + 4], "little")
+              for at in proven if f["addr"] <= at < f["addr"] + f["size"]}
+    source, declared = row["matched_source"], []
+    for value in sorted(v for v in values if v >= BASE):
+        name = entries.get(value) or f"D_{value:08X}"
+        source, count = re.subn(rf"\b0[xX]0*{value:X}[uU]?[lL]?\b", f"((u32){name})", source, flags=re.IGNORECASE)
+        if count:
+            declared.append(f"extern void {name}(void);" if value in entries else f"extern u8 {name}[];")
+    if not declared:
+        return None
+    # (a header that already declares one of them refuses a second, different declaration: try without)
+    for text in ("\n".join(declared) + "\n\n" + source, source):
+        if _check_c(net, proj, {**dict(row), "matched_source": text}, f["thumb"], header) is None:
+            return text
+    return None
 
 
 def _check_c(net, proj, row, thumb: bool, header: str) -> str | None:

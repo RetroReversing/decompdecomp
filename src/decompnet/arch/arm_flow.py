@@ -199,8 +199,25 @@ def _thumb_table(flow: Flow, jump: Ins) -> tuple[int, list[int]] | None:
     loads = [i for a, i in flow.reached.items() if a < jump.address and i.literal in flow.pool]
     for load in sorted(loads, key=lambda i: -i.address):
         table = flow.word(load.literal)
-        if jump.address < table < flow.end and table % 4 == 0 and table not in flow.tables and (cases := _cases(flow, table)):
-            return table, cases
+        if jump.address < table < flow.end and table % 4 == 0 and table not in flow.tables:
+            if cases := _cases(flow, table) or _guarded_cases(flow, table, jump):
+                return table, cases
+    return None
+
+
+def _guarded_cases(flow: Flow, table: int, jump: Ins) -> list[int] | None:
+    """The table's entries counted by the switch's range check (`cmp rN, #9` before the jump: ten), for a table that
+    code of no case follows."""
+    for at in range(jump.address - 2, jump.address - 24, -2):
+        ins = flow.reached.get(at)
+        if ins is None or ins.mnemonic != "cmp" or not (found := _IMMEDIATE.search(ins.operands)):
+            continue
+        count = int(found[1], 0) + 1
+        if table + 4 * count > flow.end:
+            return None
+        cases = [flow.word(table + 4 * i) for i in range(count)]
+        ok = all(flow.start <= case < flow.end and not case % 2 and not table <= case < table + 4 * count for case in cases)
+        return cases if ok else None
     return None
 
 

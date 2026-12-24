@@ -1249,7 +1249,7 @@ crashes (SIGBUS, v0.4), so a Mac needs the Xcode Command Line Tools. The release
 port makes it. It exports the rebuildable tree to a temporary folder, rebuilds it once per section with padding
 (`python build.py shift text=0x1000 out.rom info.json`), runs each shifted ROM in the reference emulator beside the
 original with the same buttons, and reports the sections that still run the same. The addresses written as plain numbers
-don't move with what they point at; they're listed as **pinned**, and they are what to turn into names.
+don't move with what they point at; they're listed as **pinned**.
 
 What is run and compared is the console's part (`Console.shiftability`; `app/shiftability_check.py` has the rest):
 
@@ -1265,10 +1265,40 @@ What is run and compared is the console's part (`Console.shiftability`; `app/shi
 The GBA's padding is filled with an undefined instruction (0xDE), not zeros: zeros are a Thumb no-op, and a jump left
 pointing at a function's old place slid along them into the moved function and seemed to work.
 
-A GBA export is luvdis's assembly, which writes literal pools and data tables as numbers, and the start-up code as
-bytes. So today's check of a GBA game finds where it breaks and lists what's pinned rather than passing: padding the
-code leaves the start-up code calling `main`'s old address. The matched C's own references, and calls between
-functions, do move.
+### What moves in a GBA export
+
+luvdis writes literal pools and data tables as numbers and the ARM start-up code as bytes, so nothing that isn't C would
+move. The export finds which words are addresses (`consoles/gba/pointers.py`) and writes those as names: in the
+assembly, the start-up code (each instruction a word with what it is beside it), the data, and the matched C that writes
+such an address as a number (`*(s32 *)0x083C0780`, only when it still compiles to the same bytes). The unshifted tree
+rebuilds byte for byte.
+
+**A number that only looks like an address stays a number**: a wrong name would silently corrupt a modded build. A word
+is a name only when
+
+- code loads it and reads or writes through it, calls or branches to it, or hands it to a function, a BIOS call, a DMA
+  register or the interrupt vector that does; or compares it with such an address (where a loop stops);
+- it sits in a table that code reads an entry of and then uses, including through a pointer kept in a RAM variable or a
+  table in `.data` that the start-up code copies; it is a case of a switch; or it is one of a run of function addresses
+  or strings where code takes an address;
+- code loads it and it is a Thumb function's address, an address proven elsewhere or named by the project, or where a
+  string starts.
+
+The rest is listed as pinned, saying whether code loads it or no code was seen using it. The usual reason is a struct
+field filled at run time and read through another pointer: nothing follows that. Padding also only goes where nothing
+reaches across it by distance (a branch, a literal-pool load), and RAM at or below an address an instruction or the C
+spells out stays where it is (the check's note says which).
+
+Measured (2026-12):
+
+| Game | Text | Read-only data | RAM variables |
+| :-- | :-- | :-- | :-- |
+| `demo-gba` | passes (9 words pinned, unused by the run) | passes (7 pinned) | passes (8 pinned) |
+| `demo-gba-play` | same screen; 1 RAM word differs, the game's checksum of structs that hold function pointers | passes | passes |
+| a 4 MiB game, 342 of 1,158 functions in C | runs 1,800 frames with a wrong screen (before: stops at frame 0) | the same (before: stops at frame 3) | passes, screen and RAM exact (before: nothing moved) |
+
+That game has 2,803 words written as names. About 2,900 more in its data stay numbers: with every look-alike moved by
+hand its screen came out nearly right, so that is where the rest of the work is.
 
 ## GBA: your matched C
 
