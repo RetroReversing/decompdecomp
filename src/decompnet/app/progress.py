@@ -928,6 +928,21 @@ def _reconcile_renames(store, pid, saved, rendered, disk, before, pending, remov
     return True
 
 
+def _unpolished_copies(store, pid: int, rendered: dict[str, str], disk: dict[str, str], changed) -> dict[str, str]:
+    """The saved files, with the database's C for each, that still hold a match's C from before its polish.
+
+    Nobody edited them (they aren't in `changed`): a save missed the polish. A queued check of that match judged the
+    file as a contribution, it matched, and a GBA game's function lost its polished C to it."""
+    stale = [name for name, text in rendered.items()
+             if name.startswith("src/") and name not in changed and name in disk and disk[name] != text]
+    if not stale:
+        return {}
+    rows = store.all("SELECT name,unpolished_source FROM functions WHERE project_id=? AND status='matched' "
+                     "AND unpolished_source IS NOT NULL", pid)
+    before = {f"src/{saves._source_file(row['name'])}": row["unpolished_source"] for row in rows}
+    return {name: rendered[name] for name in stale if saves._same_saved(before.get(name), disk[name])}
+
+
 def _initial_merge(manifest: dict, projected: dict[str, str], disk: dict[str, str]) -> tuple[dict, dict[str, str]]:
     """A first sync has no deletion history, so keep database work while adding saved contributions."""
     local = json.loads(projected[saves.MANIFEST])
@@ -3167,6 +3182,7 @@ class Progress:
                            and not (name.startswith("best/") and "src/"+name[5:] in changed)
                            and name != "README.md"}
                 pending.update(initial_pending)
+                pending.update(_unpolished_copies(store, pid, rendered, disk, changed))
                 # (a header the save names but the folder lacks is written again, whatever the last sync recorded:
                 # the record said it was written, the folder had no such file, and every sync after refused the
                 # folder: "header 'common_local_source_….h' is not a file in include/")
@@ -3527,6 +3543,13 @@ class Progress:
                      if (name in judged_files and name in disk or name in changed_drafts)
                      and (name not in disk or saves._source_text(disk[name]) != saves._source_text(text))}
             foreground_files.update(moved)
+            # A match polished while this ran, and not judged by it (automatic rechecks are paused, or its check is
+            # queued): the same trap. The folder kept the C from before the polish, recorded as published, and when
+            # the queued check ran it judged that file as somebody's edit and put it over the polished C. Only where
+            # the folder holds what the database had: a different file is an edit whose check still waits.
+            foreground_files.update({name: text for name, text in rendered.items()
+                                     if name.startswith(("src/", "best/")) and name in disk
+                                     and disk[name] == database_files.get(name) != text})
             # (and a header the save names but the folder lacks: see the merge above)
             missing_headers = {name: text for name, text in rendered.items()
                                if name.startswith("include/") and name not in disk}
