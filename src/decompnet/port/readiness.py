@@ -204,6 +204,67 @@ def readiness(net, slug: str) -> dict:
         return _readiness(net, slug)
 
 
+def console_facts(net, proj) -> dict:
+    """What the report says because of the project's console and this version of the app: cheap, and never taken
+    from a saved report, whose copy may be older than the console's support (a GBA report saved before GBA had a
+    recompiler and a native port drew "no port kit yet" until the fresh one arrived)."""
+    from ..app.recompile import about
+
+    rom_mode = net.is_rom(proj)
+    console = net.console(proj)
+    kit = console.port_kit
+    return {
+        "mode": "rom" if rom_mode else "project",
+        "console": console.name or "Unknown platform",
+        "kit": {"name": kit.name, "summary": kit.summary} if kit else None,
+        "calls_fixable": rom_mode,  # (Make calls agree reads the list of the build that plays the C: port/call_fixes.py)
+        "matched_build_available": rom_mode and console.matched_build is not None,
+        "native_port": rom_mode and console.native_port is not None,
+        "recomp_available": rom_mode and console.recompiler is not None,
+        "recompiler": about(console) if rom_mode else None,
+        "behaviour_available": rom_mode and console.behaviour is not None and "behaviour" in console.emulator_checks,
+        "behaviour_unit": console.behaviour.UNIT if rom_mode and console.behaviour is not None else None,
+        "trace_available": rom_mode and console.emulator is not None,
+        # the buttons a controller script of this console may press (None: the N64's, which the page lists itself)
+        "pad": " ".join(console.emulator.BUTTONS) if hasattr(console.emulator, "BUTTONS") else None,
+        "pictures_available": rom_mode and "pictures" in console.emulator_checks,
+        "state_available": rom_mode and "state" in console.emulator_checks,
+        "sound_available": rom_mode and "sound" in console.emulator_checks,
+        # what those three compare, where it isn't the port against the console (None: it is, as the page's texts say)
+        "accuracy": console.accuracy.ABOUT if rom_mode and console.accuracy is not None else None,
+        "shiftability_available": rom_mode and "shiftability" in console.emulator_checks and "export" in console.features,
+        "shiftability_sections": ([*console.shiftability.SECTIONS, *(["port_data"] if kit and kit.wasm else [])]
+                                  if rom_mode and console.shiftability is not None else []),
+        "screenshot_sheet_available": rom_mode and kit is not None and kit.wasm is not None,
+        "playthrough_available": rom_mode and (kit is not None or console.emulator is not None),
+        # whether there is a port a playthrough can run, record and replay in (else only the emulator)
+        "playthrough_port": rom_mode and kit is not None and kit.wasm is not None,
+    }
+
+
+def _verdicts(net, proj, report: dict) -> dict:
+    """The blockers and build choices the report's facts add up to."""
+    console = net.console(proj)
+    kit = console.port_kit
+    report["blockers"] = blockers(report)
+    report["ready"] = not report["blockers"]
+    report["runtimes"] = runtimes(kit, report)
+    report["build_modes"] = build_modes(kit, report) + (
+        recompiled_mode(console.recompiler) + matched_mode(console.matched_build, report)
+        + native_mode(console.native_port, report) if report["mode"] == "rom" else [])
+    return report
+
+
+def refreshed(net, proj, saved: dict) -> dict:
+    """A saved report with what is true of the console now, so the tab's first drawing never says of this version
+    what was only true of an older one. The counts stay the saved ones until the fresh report replaces them."""
+    report = saved | console_facts(net, proj)
+    try:
+        return _verdicts(net, proj, report)
+    except (KeyError, TypeError):  # a saved report too old to judge: say nothing until the fresh one
+        return {"cache_miss": True}
+
+
 def checklist(net, slug: str) -> dict:
     """Only what STEPS and the runtimes need (mode, code, pc, link, assets, runtimes): a save's README shows that
     checklist, and a save may write it while holding the project's lock. The full report also reads the whole image,
@@ -215,7 +276,6 @@ def checklist(net, slug: str) -> dict:
 
 def _readiness(net, slug: str, full: bool = True) -> dict:
     from ..app.matched_play import summary as matched_build
-    from ..app.recompile import about
     from ..app.sdk_identity import display_name, identify
 
     proj = net.project_row(slug)
@@ -275,7 +335,7 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
             code["open"].append(r["name"])
 
     if not full:
-        report = {"mode": "rom" if rom_mode else "project",
+        report = console_facts(net, proj) | {
                   "code": {k: (v if isinstance(v, int) else len(v)) for k, v in code.items()},
                   "pc": _pc(net, proj) if rom_mode else None,
                   "link": _link(net, proj) if rom_mode else None,
@@ -333,13 +393,10 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "play": "Play and Export need a port-build adapter for this project's source tree; "
                 "a matching console build alone is not a runnable port (ROADMAP.md, Ports).",
     }
-    report = {
-        "mode": "rom" if rom_mode else "project",
+    report = console_facts(net, proj) | {
         "limitations": limitations,
         "source": ({"files": len(project_source["files"]), "inferred": len(project_source["inferred"]),
                     "problem": project_source["problem"]} if project_source is not None else None),
-        "console": console.name or "Unknown platform",
-        "kit": {"name": kit.name, "summary": kit.summary} if kit else None,
         "code": {k: (v if isinstance(v, int) else len(v)) for k, v in code.items()},
         "names": {k: v[:_LIMIT] for k, v in code.items() if isinstance(v, list)},
         "graphics": graphics,
@@ -355,47 +412,19 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "link": _link(net, proj) if rom_mode else None,
         "assets": _assets(net, slug) if rom_mode else None,
         "calls": _calls(net, slug) if rom_mode else None,
-        "calls_fixable": rom_mode,  # (Make calls agree reads the list of the build that plays the C: port/call_fixes.py)
         "matched_build": matched_build(net, proj) if rom_mode else None,
-        "matched_build_available": rom_mode and console.matched_build is not None,
-        "native_port": rom_mode and console.native_port is not None,
         "recomp": _recomp(net, proj) if rom_mode else None,
-        "recomp_available": rom_mode and console.recompiler is not None,
-        "recompiler": about(console) if rom_mode else None,
         "behaviour": _behaviour(net, proj) if rom_mode else None,
         "render_scan": _render_scan(proj) if rom_mode else None,
         "byte_order": _byte_order(proj) if rom_mode else None,
-        "behaviour_available": rom_mode and console.behaviour is not None and "behaviour" in console.emulator_checks,
-        "behaviour_unit": console.behaviour.UNIT if rom_mode and console.behaviour is not None else None,
-        "trace_available": rom_mode and console.emulator is not None,
-        # the buttons a controller script of this console may press (None: the N64's, which the page lists itself)
-        "pad": " ".join(console.emulator.BUTTONS) if hasattr(console.emulator, "BUTTONS") else None,
         "pictures": _pictures(net, proj) if rom_mode else None,
-        "pictures_available": rom_mode and "pictures" in console.emulator_checks,
-        "state_available": rom_mode and "state" in console.emulator_checks,
-        "sound_available": rom_mode and "sound" in console.emulator_checks,
-        # what those three compare, where it isn't the port against the console (None: it is, as the page's texts say)
-        "accuracy": console.accuracy.ABOUT if rom_mode and console.accuracy is not None else None,
         "state": _state(net, proj) if rom_mode else None,
         "sound": _sound(net, proj) if rom_mode else None,
         "shiftability": _shiftability(net, proj) if rom_mode else None,
-        "shiftability_available": rom_mode and "shiftability" in console.emulator_checks and "export" in console.features,
-        "shiftability_sections": ([*console.shiftability.SECTIONS, *(["port_data"] if kit and kit.wasm else [])]
-                                  if rom_mode and console.shiftability is not None else []),
         "screenshot_sheet": _screenshot_sheet(proj) if rom_mode else None,
-        "screenshot_sheet_available": rom_mode and kit is not None and kit.wasm is not None,
         "playthrough": _playthrough(net, slug) if rom_mode else None,
-        "playthrough_available": rom_mode and (kit is not None or console.emulator is not None),
-        # whether there is a port a playthrough can run, record and replay in (else only the emulator)
-        "playthrough_port": rom_mode and kit is not None and kit.wasm is not None,
     }
-    report["blockers"] = blockers(report)
-    report["ready"] = not report["blockers"]
-    report["runtimes"] = runtimes(kit, report)
-    report["build_modes"] = build_modes(kit, report) + (
-        recompiled_mode(console.recompiler) + matched_mode(console.matched_build, report)
-        + native_mode(console.native_port, report) if rom_mode else [])
-    return report
+    return _verdicts(net, proj, report)
 
 
 # The checklist steps a native runtime waits for, as the Porting tab names them (js/port.js)

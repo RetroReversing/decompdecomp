@@ -1048,13 +1048,14 @@ def register(app: App) -> None:
     def g_port_readiness(slug, request, data):
         """What stands between the game and a port, and its Play build: still building (the job, for the panel to
         follow again after navigating away) or running (its address)."""
-        from ...port.readiness import readiness
+        from ...port.readiness import readiness, refreshed
         from ...port.wasm import play
         from .. import view_cache
         proj = net.project_row(slug)
         # The tab asks for its last saved report first so it opens at once, then for a fresh one (#cache).
         if request.query_params.get("cached"):
-            report = view_cache.load(net, proj, "port-readiness") or {"cache_miss": True}
+            saved = view_cache.load(net, proj, "port-readiness")
+            report = refreshed(net, proj, saved) if saved else {"cache_miss": True}
         else:
             report = readiness(net, slug)
             view_cache.save(net, proj, "port-readiness", report)
