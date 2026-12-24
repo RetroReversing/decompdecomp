@@ -22,6 +22,7 @@ checksum; its built ROM isn't committed).
   made by `build.py targets`) lets a repository sync report progress to ByteMatch like an N64 one; an older export is
   migrated by `export.migrate_export` through app/build_tools.py.
 - recomp.py: gba-recomp, its `Console.recompiler` part: the game's own instructions as C, compiled and played.
+- discover.py: the functions gba-recomp reached that the split doesn't list, offered only with proof of an entry.
 - The ARM/Thumb judge is arch/arm.py's (`ArmTarget`, `link`): each candidate is linked at its ROM address and compared
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
 
@@ -213,6 +214,23 @@ class GameBoyAdvance(Console):
         from .split import function_at
 
         return function_at(rom, addr, limit, name)
+
+    def discovery_alignment(self, entry: dict) -> int:
+        return 2 if entry.get("thumb") else 4
+
+    def discovered_function(self, image: bytes, offset: int, size: int, vram: int, name: str, segment: str,
+                            entry: dict):
+        from .split import discovered_function
+
+        return discovered_function(image, offset, size, name, segment, bool(entry["thumb"]))
+
+    def discovered_listing(self, image: bytes, offset: int, size: int, vram: int, name: str, segment: str,
+                           entry: dict) -> list[str]:
+        from ...arch import arm_flow
+
+        facts = arm_flow.boundary_facts(image[offset:offset + size], vram, False, bool(entry["thumb"]))
+        return [f"{'Thumb' if entry['thumb'] else 'ARM'} code"] + [
+            f"{line['address']:08X}  {line['instruction']}" for line in facts["lines"]]
 
     def join_saved_functions(self, rows: list[dict], start: int, end: int, read):
         from .split import join_saved_functions

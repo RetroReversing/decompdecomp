@@ -95,6 +95,7 @@ def _recomp(net, proj) -> dict | None:
             "runtime": len(s["runtime"]), "errors": s["error_count"], "files": s["files"], "at": s["at"],
             "folder": s["folder"], "available": net.console(proj).recompiler is not None,
             "tool": about(net.console(proj))["name"], "blocks": s.get("blocks"), "check": s.get("check"),
+            "ram_blocks": s.get("ram_blocks"),
             "discoveries": findings(net, proj, s),
             "error_examples": s.get("errors", [])[:5],
             "stub_examples": [f"{r['name']} ({r['why']})" for r in s["refused"][:8]],
@@ -624,6 +625,9 @@ def describe(report: dict) -> str:
             lines.append("- set aside: " + ", ".join(recomp["stub_examples"]))
         if recomp["found_examples"]:
             lines.append("- not in the split: " + ", ".join(recomp["found_examples"]))
+        if recomp.get("ram_blocks"):
+            lines.append(f"- {recomp['ram_blocks']} translated blocks are code copied to RAM: no ROM address, so none "
+                         "is offered for the split")
     calls = report.get("calls")
     if calls and calls["calls"]:
         lines.append(f"Matched but suspicious, from the last WebAssembly build: {calls['calls']} calls in "

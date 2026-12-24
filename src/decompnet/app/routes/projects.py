@@ -698,7 +698,8 @@ def register(app: App) -> None:
                 revision = float(request.query_params.get("revision", ""))
                 address = int(request.query_params["preview"])
             except ValueError:
-                raise NetworkError("Choose a function from the latest N64Recomp report.") from None
+                name = net.console(project).recompiler.NAME
+                raise NetworkError(f"Choose a function from the latest {name} report.") from None
             return recompile_review.preview(net, project, revision, address)
         with jobs._lock:
             running = jobs.active(("recompile", "recompile-review"), project=slug)

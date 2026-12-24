@@ -1213,9 +1213,21 @@ computer's C compiler and plays it in its own window, with sound, saves and cont
   save is the ROM's name with `.sav`, in the project's folder. No BIOS file is needed or used.
 
 It plays the ROM, not the project: matched or edited C isn't in it, so it says nothing about how the decompiled C
-behaves, and there is no export. It doesn't report functions the split missed, as N64Recomp's discoveries do. The
+behaves, and there is no export. The
 first build is slow: a 4 MiB game becomes about 150 MB of C (kept in the build folder) and took four minutes on a
 busy Mac mini; its picture after 600 frames was the interpreted one's, with 105 instructions interpreted.
+
+**Missing functions.** After a run, Porting lists the functions gba-recomp reached that the split doesn't have, to
+review and add (`consoles/gba/discover.py`, `app/recompile_review.py`). gba-recomp translates blocks, not functions,
+and takes literal-pool words for code pointers, so a translated address is offered only with all of: it is outside
+every listed function and literal pool; listed code calls it with `bl` (or an offered function does), loads its Thumb
+address, or a table outside any function holds the address of code that opens by saving its return address; and the
+code from there returns or branches within itself on every path, with no boundary note and no bytes shared with
+another offer. Each comes with its evidence, its range, its ARM or Thumb mode and a listing. Adding goes the same way
+as N64Recomp's: the report's revision and the ROM are checked again, the bytes stay the ROM's, an ARM function gets
+its `agbcc_arm` range, and a reimport keeps it. Left out on purpose: a function that never returns, one only reached
+through a computed address or a tail call, an ARM function only reached through a pointer, one gba-recomp didn't
+reach (a table in data it never ran through), and code copied to IWRAM or EWRAM (counted; it has no ROM address).
 
 gba-recomp compiles with `cc`, `clang` or `gcc`, and falls back to a TinyCC it carries. On Apple Silicon that TinyCC
 crashes (SIGBUS, v0.4), so a Mac needs the Xcode Command Line Tools. The release has no build for Linux on Arm.
