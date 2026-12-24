@@ -1,14 +1,18 @@
 """Shiftability check (app/shiftability_check.py, rom/export_build.py shift mode, consoles/n64/crc.py)."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import shutil
 import struct
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from decompnet import toolchains
 from decompnet.app import shiftability_check
 from decompnet.consoles import get as get_console
 from decompnet.consoles.n64 import crc as n64_crc
@@ -391,7 +395,6 @@ def test_the_n64_check_still_runs_frames_and_compares_graphics_tasks(tmp_path, m
     """check() through the N64's part: every section exported, built with `shift`, checksummed, run for the game's
     frames and drawn beside the original by the port's renderer."""
     import contextlib
-    import subprocess
 
     from decompnet.app import analysis_image
     from decompnet.port import frame_compare
@@ -434,3 +437,123 @@ def test_the_n64_check_still_runs_frames_and_compares_graphics_tasks(tmp_path, m
     assert counts["passed"] == 5 and counts["probes"][0]["detail"] == "All 1 pictures match the original ROM."
     assert ran[0] == ("rom.z64", "frames", "300:START") and ran[1] == ("shifted_text.z64", "frames", "300:START")
     assert compared[0] == ("renderer", "text_", 3) and len(fixed) == 5
+
+
+# ------------------------------------------------------------------------- a homemade cartridge in the real emulator
+
+def _cartridge(tmp_path: Path, *, table: str, variable: str, entry: str) -> Path:
+    """An export tree of a tiny homemade program, laid out as the GBA export's: the start-up code calls main through
+    `entry`, and main reads a colour through `table` (data after it), keeps it in a RAM variable and draws it through
+    `variable`. Each is a name (which moves with what it names) or the address as a number (which stays behind)."""
+    from decompnet.consoles.gba import export as gba_export
+
+    header = f""".syntax unified
+.text
+.arm
+_start:
+    b start
+    .space 0xAE
+    .byte 0x96
+    .space 0x0A
+    .byte 0x51, 0, 0
+start:
+    ldr r0, to_main
+    bx r0
+to_main: .4byte {entry}
+    .space 4
+"""
+    main = f""".syntax unified
+.text
+    .align 2, 0
+    .global main
+    .thumb
+    .thumb_func
+    .type main, %function
+main:
+    ldr r0, display
+    movs r1, #4
+    lsls r1, r1, #8
+    adds r1, #3
+    strh r1, [r0]
+    ldr r2, from_table
+    ldrh r3, [r2]
+    ldr r4, keep
+    strh r3, [r4]
+    ldr r5, take
+    ldrh r6, [r5]
+    ldr r0, screen
+    strh r6, [r0]
+loop:
+    b loop
+    .align 2, 0
+display: .4byte 0x04000000
+from_table: .4byte {table}
+keep: .4byte counter
+take: .4byte {variable}
+screen: .4byte 0x06000000
+    .2byte 0x001F, 0x7C00
+"""
+    bin_dir = toolchains.path("arm-gnu") / "bin"
+    tree = tmp_path / "tree"
+    (tree / "asm").mkdir(parents=True)
+    (tree / "asm" / "rom_header.s").write_text(header)
+    (tree / "asm" / "main.s").write_text(main)
+    (tree / "asm" / "pieces.json").write_text(json.dumps([
+        {"addr": 0x08000000, "src": "asm/rom_header.s", "name": "rom_header"},
+        {"addr": 0x080000D0, "src": "asm/main.s", "name": "main"}]))
+    # the original: the same program assembled in one piece, its names at their first addresses
+    whole = header + main.replace(".syntax unified\n.text\n", "") + ".set counter, 0x02000000\n.set table, 0x08000100\n"
+    (tmp_path / "whole.s").write_text(whole)
+    for argv in (["as", "-mcpu=arm7tdmi", "-o", "whole.o", "whole.s"],
+                 ["ld", "-Ttext=0x08000000", "-e", "0x08000000", "-o", "whole.elf", "whole.o"],
+                 ["objcopy", "-O", "binary", "whole.elf", "tree/baserom.gba"]):
+        subprocess.run([str(bin_dir / f"arm-none-eabi-{argv[0]}"), *argv[1:]], cwd=tmp_path, check=True)
+    image = (tree / "baserom.gba").read_bytes()
+    (tree / "build.json").write_text(json.dumps({
+        "platform": "gba", "image": "baserom.gba", "output": "build/game.gba", "base": 0x08000000,
+        "sha1": hashlib.sha1(image).hexdigest(), "compiler": {"toolchain": "agbcc", "flags": []},
+        "symbols": {"counter": 0x02000000, "table": 0x08000100},
+        "functions": [{"name": "main", "addr": 0x080000D0, "size": 0x30, "thumb": True}]}))
+    (tree / "build").mkdir()
+    shutil.copyfile(Path(gba_export.__file__).with_name("export_build.py"), tree / "build.py")
+    built = subprocess.run([sys.executable, "build.py"], cwd=tree, capture_output=True, text=True)
+    assert built.returncode == 0 and "identical" in built.stdout, built.stdout + built.stderr
+    return tree
+
+
+def _probe_in_the_emulator(tree: Path, section: str, tmp_path: Path) -> dict:
+    console = get_console("gba")
+    part = console.shiftability
+    out, told = tree / "build" / "s.gba", tree / "build" / "s.json"
+    subprocess.run([sys.executable, "build.py", "shift", f"{section}=0x1000", str(out), str(told)], cwd=tree,
+                   check=True, capture_output=True, text=True)
+    info = json.loads(told.read_text())
+    session = part.Session(console, tmp_path, inputs="", tolerance=0, stop=lambda: False, log=lambda *_: None)
+    runs = []
+    for name, rom in (("original", tree / "baserom.gba"), ("shifted", out)):
+        (tmp_path / section / name).mkdir(parents=True)
+        runs.append(session.run(rom, [5, 30], tmp_path / section / name))
+    pictures = session.compare(*runs, [5, 30], tmp_path, tmp_path / section, prefix="", info=info)
+    probe = shiftability_check.classify_probe(section, 0x1000, pictures, info=info)
+    return {**probe, "pinned": info["pinned"]}
+
+
+@pytest.mark.skipif(toolchains.installed("arm-gnu") is None or toolchains.installed("mgba") is None,
+                    reason="needs arm-gnu and the GBA reference emulator (mgba)")
+def test_the_real_emulator_tells_a_name_from_a_pinned_pointer(tmp_path, monkeypatch):
+    """Addresses written as names survive each shift; the same one written as a number is caught, in that section."""
+    monkeypatch.delenv("DECOMP_EMULATOR", raising=False)  # (tests don't run games; this one runs its own cartridge)
+    named = {"entry": "main", "table": "table", "variable": "counter"}
+    (tmp_path / "good").mkdir()
+    tree = _cartridge(tmp_path / "good", **named)
+    for section in ("text", "rodata", "bss"):
+        probe = _probe_in_the_emulator(tree, section, tmp_path / "good")
+        assert probe["status"] == "passed" and probe["pinned"] == [], (section, probe)
+        assert "flat colour" not in probe["detail"], "the screen has the colour drawn on it, so it was compared"
+    for section, pinned in (("text", {"entry": "0x080000D1"}), ("rodata", {"table": "0x08000100"}),
+                            ("bss", {"variable": "0x02000000"})):
+        folder = tmp_path / f"bad_{section}"
+        folder.mkdir()
+        probe = _probe_in_the_emulator(_cartridge(folder, **{**named, **pinned}), section, folder)
+        assert probe["status"] == "differs" and not probe["passed"], (section, probe)
+        assert probe["pinned"], section

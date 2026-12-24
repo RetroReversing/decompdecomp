@@ -399,7 +399,8 @@ def check(net, slug: str, *, delta: int = DEFAULT_DELTA, sections=None, tasks: i
                             raise NetworkError("Stopped: no shiftability results were kept for this run.")
                         sub, _ = _run_one(sec, shift_after=vram, save_diffs=False)
                         log(f"  bisect .{sec} after 0x{vram:08X}: {sub['status']}")
-                        return bool(sub["passed"])
+                        # (a boundary past everything that can move leaves the original: nothing fails from there)
+                        return bool(sub["passed"]) or sub["status"] == "not_shifted"
 
                     found = bisect_boundary(info["candidates"], _probe_after)
                     if found:

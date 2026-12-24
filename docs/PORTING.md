@@ -1249,6 +1249,9 @@ What is run and compared is the console's part (`Console.shiftability`; `app/shi
   moved (no name refers to it) is reported as not tested, never as passed. There is no `.data` probe: the export can't
   tell the RAM data's ROM copy from the read-only data, and `rodata` moves both.
 
+The GBA's padding is filled with an undefined instruction (0xDE), not zeros: zeros are a Thumb no-op, and a jump left
+pointing at a function's old place slid along them into the moved function and seemed to work.
+
 A GBA export is luvdis's assembly, which writes literal pools and data tables as numbers, and the start-up code as
 bytes. So today's check of a GBA game finds where it breaks and lists what's pinned rather than passing: padding the
 code leaves the start-up code calling `main`'s old address. The matched C's own references, and calls between
