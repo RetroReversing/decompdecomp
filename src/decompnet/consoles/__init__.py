@@ -156,6 +156,9 @@ class Console:
     # (app/behaviour.py), "call_hints", "pictures", "state", "sound" and "shiftability". Watching, the function
     # trace and playthroughs need only `emulator`
     emulator_checks: frozenset[str] = frozenset()
+    # Check shiftability (app/shiftability_check.py), for a console with "shiftability" above: how a shifted image is run and compared with the original, a module
+    # like consoles/n64/shiftability (its export's build.py has `shift` for the module's SECTIONS)
+    shiftability: object = None
     runtime_asset_script: bool = False  # ROM Explorer can observe a user-directed controller sequence
     runtime_controller_pak: bool = False  # the observation can use an isolated empty controller pak
     # its static recompiler: a module with TOOL, recompile(program, rom, segments, functions, out, log, stop),
