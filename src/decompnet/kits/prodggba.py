@@ -1,6 +1,7 @@
 """SN Systems' ProDG for Game Boy Advance, the user's own copy: SN's builds of GCC 2.95.2 (C and C++, Thumb and ARM),
 which some Game Boy Advance games were built with instead of Nintendo's agbcc (GCC 2.9-arm-000512). Read from version
-1.10 (August 2001), whose compilers call themselves "2.95.2 SN BUILD v1.02 for Gameboy Advance".
+1.10 (August 2001), whose compilers call themselves "2.95.2 SN BUILD v1.02 for Gameboy Advance". Those GNU compilers are also a pinned pack
+(toolchains.toml, prodg-gba-2.95.2), so this kit is for another version, or for using a copy one has.
 
 A copy is the folder that holds the compilers and their headers, in either layout:
 - installed: `bin` and `include` ("C:\\Program Files\\SN Systems\\AGB");
@@ -31,8 +32,12 @@ MODES = {"": ("cc1thm.exe", "cc1plthm.exe", "-D_THUMBEL -DSN_TARGET_AGB_THUMB -D
          "-arm": ("cc1arm.exe", "cc1plarm.exe", "-D_ARMEL -DSN_TARGET_AGB_ARM -D__arm -D__arm__ -Darm")}
 
 
-def _command(bin_: str, include: str, c: str, cxx: str, macros: str) -> tuple[str, ...]:
-    """The compile as one command: preprocess, compile (C, or C++ for a .cpp), give each .align its fill, assemble."""
+def command(bin_: str, include: str, mode: str = "", c: str = "", cxx: str = "") -> tuple[str, ...]:
+    """The compile as one command: preprocess, compile (C, or C++ for a .cpp), give each .align its fill, assemble.
+    `mode`: which of MODES; `c` and `cxx`: its compilers' names as a copy spells them. The pinned pack of the same
+    compilers (toolchains.toml, prodg-gba-2.95.2) runs by it too."""
+    own_c, own_cxx, macros = MODES[mode]
+    c, cxx = c or own_c, cxx or own_cxx
     script = (
         'src="$1"; obj="$2"; inc="$3"; shift 3; '
         f'case "$src" in *.cpp) cc={cxx}; lang=c++; gnug=-D__GNUG__=2 ;; *) cc={c}; lang=c; gnug= ;; esac; '
@@ -93,15 +98,15 @@ class ProdgGba(Kit):
         # (another program that calls itself the same build, or names none, is told by its hash)
         tag = build if build and digest in self.known else "-".join(filter(None, (build, digest[:8])))
         out = []
-        for suffix, (c, cxx, macros) in MODES.items():
+        for suffix, (c, cxx, _) in MODES.items():
             exe, plus = find(folder, f"{bin_}/{c}"), find(folder, f"{bin_}/{cxx}")
             if exe is None:
                 continue
             code = "ARM" if suffix else "Thumb"
             out.append(OwnCompiler(
-                f"{self.id}-{tag}{suffix}", f"ProDG GCC 2.95.2 (SN {build or 'unknown build'}, {code})", exe,
+                f"{self.id}-{tag}{suffix}", f"ProDG GCC 2.95.2 (SN {build or 'unknown build'}, {code}, your copy)", exe,
                 (folder / include,), build=build or "", root=folder.resolve(), flags=("-mthumb-interwork", "-O2"),
-                cmd=_command(bin_, include, exe.name, (plus or exe).name, macros), requires=("arm-gnu", "wibo"),
+                cmd=command(bin_, include, suffix, exe.name, (plus or exe).name), requires=("arm-gnu", "wibo"),
                 cplusplus=plus is not None))
         return out
 

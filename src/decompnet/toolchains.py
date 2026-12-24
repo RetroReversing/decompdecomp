@@ -168,6 +168,14 @@ def _registry_data() -> dict:
                           "description": "agbcc's ARM compiler, installed with it: Game Boy Advance functions built as "
                                          "ARM code rather than Thumb.",
                           "cmd": [a.replace('"{tc}/bin/agbcc" ', '"{tc}/bin/agbcc_arm" -quiet ') for a in agbcc["cmd"]]}
+    # ProDG's Thumb compiler and, in the same install, its ARM one: run as the kit runs a user's own copy
+    from .kits import prodggba
+    prodg = specs["prodg-gba-2.95.2"]
+    specs["prodg-gba-2.95.2-arm"] = {**prodg, "name": "ProDG GCC 2.95.2 (ARM)", "runtime_from": "prodg-gba-2.95.2",
+                                     "description": "ProDG's ARM compiler, installed with its Thumb one: Game Boy "
+                                                    "Advance functions built as ARM code.",
+                                     "cmd": list(prodggba.command("bin", "include", "-arm"))}
+    specs["prodg-gba-2.95.2"] = {**prodg, "cmd": list(prodggba.command("bin", "include"))}
     return {**specs, **{k.id: k.toolchain() for k in kits.KITS}}
 
 
