@@ -153,9 +153,10 @@ def unescape(body):
 
 
 class Image:
-    """A global's initial bytes, big-endian, with expressions the linker fills."""
+    """A global's initial bytes, in the console's byte order, with expressions the linker fills."""
 
-    def __init__(self):
+    def __init__(self, order="big"):
+        self.order = order
         self.parts = []  # bytes or (type, expr)
         self.size = 0
 
@@ -175,13 +176,13 @@ class Image:
             self.raw(bytes(n))
 
 
-def float_bytes(t, v):
+def float_bytes(t, v, order="big"):
     v = v.strip()
     if v.startswith("0x"):
         d = struct.unpack(">d", bytes.fromhex(v[2:].rjust(16, "0")))[0]
     else:
         d = float(v)
-    return struct.pack(">f" if t == "float" else ">d", d)
+    return struct.pack((">" if order == "big" else "<") + ("f" if t == "float" else "d"), d)
 
 
 def address(types, v):
@@ -233,17 +234,17 @@ def emit(types, img, t, v):
         if re.fullmatch(r"-?\d+", v) or v in ("true", "false"):
             x = {"true": 1, "false": 0}.get(v, None)
             x = int(v) if x is None else x
-            img.raw((x & ((1 << (8 * n)) - 1)).to_bytes(n, "big"))
+            img.raw((x & ((1 << (8 * n)) - 1)).to_bytes(n, img.order))
         elif (a := address(types, v)) is not None:
-            img.raw((a & ((1 << (8 * n)) - 1)).to_bytes(n, "big"))
+            img.raw((a & ((1 << (8 * n)) - 1)).to_bytes(n, img.order))
         else:
             img.expr(t, v, size)  # a constant expression (an address as a number): the linker fills it
     elif t in ("float", "double"):
-        img.raw(float_bytes(t, v))
+        img.raw(float_bytes(t, v, img.order))
     elif t == "ptr":
         a = address(types, v)
         if a is not None:
-            img.raw(a.to_bytes(4, "big"))
+            img.raw(a.to_bytes(4, img.order))
         else:
             img.expr("ptr", v, 4)
     else:

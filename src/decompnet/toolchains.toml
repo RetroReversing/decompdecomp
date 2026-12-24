@@ -1380,6 +1380,22 @@ sha256 = "4fed667dbccccd8f573f2037a79dcfd832acfcb47c2979d376f57dbab01ced96"
 subdir = "gba-recomp-cli-0.4-x86_64-pc-windows-msvc"
 platforms = ["windows-x86_64"]
 
+[gba-core]
+name = "gba-core, gba-recomp's Game Boy Advance hardware model"
+kind = "tool"
+license = "MIT OR Apache-2.0"
+source = "JRickey/gba-recomp v0.4 (its source, commit de4edf59), with libloading (ISC) and libc (MIT OR Apache-2.0) from crates.io"
+description = "Runs your own Game Boy Advance ROM with no window, with your matched C or without it, to compare memory, pictures and sound. Built here with your computer's Rust (rustup.rs); only checks need it, not Play (consoles/gba/matched/headless.py)."
+binary_name = "gba-headless"
+build = "gba-headless"
+[[gba-core.parts]]
+url = "https://github.com/JRickey/gba-recomp/archive/de4edf59b872d887046d6a3b005e2df551b6d44c.tar.gz"
+sha256 = "729790b1c7e681c310039f0b8758a5131f88b7425ea71e88904911975d808985"
+file = "gba-recomp-source-de4edf59b872d887046d6a3b005e2df551b6d44c.tar.gz"
+subdir = "gba-recomp-de4edf59b872d887046d6a3b005e2df551b6d44c"
+into = "source"
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64", "windows-x86_64"]
+
 [binutils-mips]
 name = "GNU binutils for MIPS (decompals)"
 kind = "tool"

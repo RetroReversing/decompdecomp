@@ -1,0 +1,317 @@
+"""Build a GBA game's matched C into the library gba-recomp plays (consoles/gba/matched).
+
+Each function on its own, so one that can't be built costs only itself:
+1. its C with the shared header, preprocessed as agbcc's builds do (the Arm GNU preprocessor), made ready for clang (source.py);
+2. compiled by the pinned Zig's clang to wasm32 LLVM IR, unoptimised, and lowered to the machine's terms (lower.py);
+3. compiled to a WebAssembly object.
+Then all of them: linked into one module, translated to C by wasm2c, its memory pointed at the machine's bus, and compiled
+with runtime.c into one library by this computer's compiler.
+
+Every file keeps the hash of what it was made from beside it (`.key`), so a rebuild redoes only what changed.
+"""
+from __future__ import annotations
+
+import concurrent.futures
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+from .... import limits, toolchains
+from ....port.wasm.build import _digest, _fresh, _stamp, host_compiler
+from . import lower, source
+
+HERE = Path(__file__).parent
+STEPS = ("Compiling the matched C", "Linking", "Translating to C (wasm2c)", "Building the library")
+TOOLS = ("arm-gnu", "agbcc", "zig", "wabt")
+JOBS = 4  # compiles at once: the user's helpers go on working
+CLANG = ["-target", "wasm32-freestanding"]
+IR_FLAGS = [*CLANG, "-x", "c", "-std=gnu89", "-O0", "-g0", "-fno-sanitize=all", "-ffreestanding", "-fno-builtin", "-funsigned-char",
+            "-fno-strict-aliasing", "-fwrapv", "-fno-delete-null-pointer-checks", "-ftrivial-auto-var-init=zero", "-Wno-everything",
+            "-Wno-error=implicit-function-declaration", "-Wno-error=int-conversion", "-Wno-error=incompatible-pointer-types",
+            "-Xclang", "-disable-O0-optnone", "-S", "-emit-llvm"]
+OBJECT_FLAGS = [*CLANG, "-mcpu=mvp+nontrapping_fptoint+sign_ext", "-O2", "-Wno-everything", "-c"]
+LINK_FLAGS = ["--no-check-features", "--no-entry", "--allow-undefined", "--import-memory", "--export=__stack_pointer",
+              "-z", "stack-size=65536"]
+
+
+class BuildError(RuntimeError):
+    pass
+
+
+def _run(argv, cwd: Path, env=None, timeout: float = 900) -> subprocess.CompletedProcess:
+    argv = [str(a) for a in argv]
+    if os.name != "nt":
+        argv = ["nice", "-n", "10", *argv]
+    return subprocess.run(limits.capped(argv), cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=timeout)
+
+
+def _first_error(text: str) -> str:
+    line = next((x for x in text.splitlines() if " error: " in x), (text.strip().splitlines() or ["no message"])[-1])
+    return re.sub(r"^.*? error: ", "", line)[:200]
+
+
+def guard_hash(code: bytes) -> int:
+    """gba-recomp's hash of code in RAM (capi.rs, rt_guard)."""
+    h = 0xCBF29CE484222325
+    for b in code:
+        h = (h ^ b) * 0x100000001B3 & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def _table_row(f: dict) -> str:
+    in_rom = 8 <= f["vram"] >> 24 < 14
+    length, checked = (0, 0) if in_rom else (len(f["code"]), guard_hash(f["code"]))
+    return (f'{{0x{f["vram"] | int(f["thumb"]):08x}u, {length}u, 0x{checked:x}ull, {json.dumps(f["name"])}, '
+            f'w2c_game_gba_entry_{f["vram"]:08x}}},\n')
+
+
+def original_cost(code: bytes, thumb: bool) -> int:
+    """About how many cycles one straight run through a function's instructions takes from ROM, as gba-recomp counts them
+    (machine.rs, instr_cost). Its literal pool isn't code."""
+    if not thumb:
+        cost = 0
+        for i in range(0, len(code) - 3, 4):
+            op = int.from_bytes(code[i:i + 4], "little")
+            cost += 4 + (2 if (op >> 26) & 3 == 1 or (op >> 25) & 7 == 5 else 1 + bin(op & 0xFFFF).count("1") if (op >> 25) & 7 == 4 else 0)
+        return cost
+    pool, cost = set(), 0
+    for i in range(0, len(code) - 1, 2):
+        if i in pool:
+            continue
+        op = int.from_bytes(code[i:i + 2], "little")
+        top = op >> 12
+        if op >> 11 == 9:  # ldr rN, [pc, #n]
+            at = ((i + 4) & ~3) + (op & 0xFF) * 4
+            pool |= {at, at + 2}
+        if 4 < top <= 9 or op >> 11 == 9:
+            cost += 2
+        elif top == 12 or top == 11 and op & 0x600 == 0x400:
+            cost += 1 + bin(op & 0x1FF).count("1")
+        elif top >= 13 or op >> 8 == 0x47:
+            cost += 2
+        cost += 2
+    return cost
+
+
+class Rom:
+    """Where the ROM holds some bytes: a function's own strings and tables, which its C defines again."""
+
+    def __init__(self, image: bytes, base: int = 0x08000000):
+        self.image, self.base = image, base
+
+    def finder(self, code: bytes):
+        """find(data, align) for the function with this code: the copy its own instructions point at, else the first."""
+        named = {int.from_bytes(code[i:i + 4], "little") - self.base for i in range(0, len(code) - 3, 4)}
+
+        def find(data: bytes, align: int) -> int | None:
+            if not data:
+                return self.base
+            for at in sorted(named):
+                if at >= 0 and at % align == 0 and self.image.startswith(data, at):
+                    return self.base + at
+            at = self.image.find(data)
+            while at >= 0 and at % align:
+                at = self.image.find(data, at + 1)
+            return None if at < 0 else self.base + at
+
+        return find
+
+
+def compile_function(fn: dict, folder: Path, tools: dict, address, thumb, rom: Rom, env: dict) -> dict:
+    """One function's object: {"object", "calls", "signature"} or {"why"}. `fn`: name, vram, size, code, thumb and c (its
+    source with the header it compiles with)."""
+    stem = f"{fn['vram']:08x}"
+    src, record, obj = folder / f"{stem}.c", folder / f"{stem}.json", folder / f"{stem}.o"
+    used = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
+    # the names it uses are part of what it is made from: a symbol that moved places it again
+    now = {n: address(n) for n in used.get("names", {})}
+    key = _digest(fn["c"], fn["name"], fn["vram"], fn["thumb"], fn["code"], json.dumps(now, sort_keys=True), tools["key"])
+    if _fresh(record, key) and ("why" in used or obj.is_file()):
+        return used
+    out: dict = {"names": {}}
+
+    def known(name):
+        out["names"][name] = address(name)
+        return out["names"][name]
+
+    try:
+        src.write_text(fn["c"], encoding="utf-8")
+        done = _run([tools["cpp"], "-nostdinc", "-undef", "-P", "-I", tools["agbcc"] / "include", src], folder)
+        if done.returncode:
+            raise lower.Refused("its C doesn't preprocess: " + _first_error(done.stderr))
+        if why := source.refusal(done.stdout):
+            raise lower.Refused(why)
+        text = source.portable(done.stdout)
+        if re.search(rf"\bstatic\b[^;{{}}()]*\b{re.escape(fn['name'])}\s*\(", text):  # or clang leaves it out
+            text += f"\nstatic __typeof__({fn['name']}) {fn['name']} __attribute__((used));\n"
+        src.write_text(text, encoding="utf-8")
+        ir = folder / f"{stem}.ll"
+        done = _run([tools["zig"], "cc", *IR_FLAGS, src, "-o", ir], folder, env)
+        if done.returncode:
+            raise lower.Refused("a current compiler refuses its C: " + _first_error(done.stderr))
+        work = lower.Function(ir.read_text(encoding="utf-8"), fn["name"], fn["vram"], original_cost(fn["code"], fn["thumb"]),
+                              known, thumb, rom.finder(fn["code"]))
+        try:
+            ir.write_text(work.lower(), encoding="utf-8")
+        except (ValueError, KeyError, IndexError, AttributeError, TypeError) as error:
+            if isinstance(error, lower.Refused):
+                raise
+            raise lower.Refused(f"its compiled form couldn't be read ({type(error).__name__}: {error})") from error
+        done = _run([tools["zig"], "cc", *OBJECT_FLAGS, ir, "-o", obj], folder, env)
+        if done.returncode:
+            raise lower.Refused("its lowered form doesn't compile: " + _first_error(done.stderr))
+        out.update(calls=work.calls, params=[work.kind(p) for p in work.signature["params"]],
+                   returns="void" if re.search(r"\bvoid\s*$", work.signature["returns"]) else work.signature["returns"].split()[-1])
+    except lower.Refused as why:
+        out["why"] = str(why)
+    record.write_text(json.dumps(out), encoding="utf-8")
+    _stamp(record, _digest(fn["c"], fn["name"], fn["vram"], fn["thumb"], fn["code"],
+                           json.dumps(out["names"], sort_keys=True), tools["key"]))
+    return out
+
+
+def _patch(header: Path) -> None:
+    """Point wasm2c's loads and stores at the machine's bus (runtime.c)."""
+    text = header.read_text(encoding="utf-8")
+    load = re.compile(r"wasm_rt_memcpy\(&result, MEM_ADDR_MEMOP\(mem, addr, sizeof\(t1\)\),\s*\\\n\s*sizeof\(t1\)\);")
+    store = re.compile(r"wasm_rt_memcpy\(MEM_ADDR_MEMOP\(mem, addr, sizeof\(t1\)\), &wrapped,\s*\\\n\s*sizeof\(t1\)\);")
+    text, loads = load.subn("gba_load(&result, (u32)addr, sizeof(t1), _Generic((t1)0, f64: 1, default: 0));", text)
+    text, stores = store.subn("gba_store((u32)addr, &wrapped, sizeof(t1), _Generic((t1)0, f64: 1, default: 0));", text)
+    if loads != 1 or stores != 1:
+        raise BuildError("wasm2c's loads and stores changed: the matched build can't place the game's memory.")
+    text = text.replace("#define DEFINE_LOAD(", "void gba_load(void *, u32, unsigned, int);\nvoid gba_store(u32, const void *, unsigned, int);\n"
+                        "#define DEFINE_LOAD(", 1)
+    header.write_text(text, encoding="utf-8")
+
+
+def build(functions: list[dict], address, thumb, image: bytes, out: Path, library: Path, *, log=print,
+          stop=lambda: False, step=lambda phase, done=None, total=None: None) -> dict:
+    """Build every function of `functions` (compile_function) into `library`: {"built": [names], "why": {name: reason},
+    "results": {name: record}}."""
+    out = Path(out)
+    objects = out / "o"
+    objects.mkdir(parents=True, exist_ok=True)
+    for tool in TOOLS:
+        toolchains.ensure(tool, log=log)
+    zig, wabt = toolchains.binary("zig"), toolchains.path("wabt")
+    cache = Path(os.environ.get("DECOMPNET_ZIG_CACHE") or out / "zig-cache")
+    env = {**os.environ, "ZIG_GLOBAL_CACHE_DIR": str(cache), "ZIG_LOCAL_CACHE_DIR": str(cache)}
+    exe = ".exe" if os.name == "nt" else ""
+    tools = {"zig": zig, "agbcc": toolchains.path("agbcc"),
+             "cpp": toolchains.path("arm-gnu") / "bin" / f"arm-none-eabi-cpp{exe}",
+             "key": _digest(*(toolchains.fingerprint(toolchains.get(t)) for t in TOOLS), (HERE / "lower.py").read_bytes(),
+                            (HERE / "source.py").read_bytes(), Path(__file__).read_bytes(),
+                            Path(lower.beir.__file__).read_bytes())}
+    rom, results = Rom(image), {}
+    step(STEPS[0], 0, len(functions))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(JOBS, os.cpu_count() or 1)) as pool:
+        work = {pool.submit(compile_function, fn, objects, tools, address, thumb, rom, env): fn for fn in functions}
+        try:
+            for n, future in enumerate(concurrent.futures.as_completed(work), 1):
+                if stop():
+                    raise BuildError("Stopped.")
+                results[work[future]["name"]] = future.result()
+                step(STEPS[0], n, len(functions))
+        except BaseException:
+            for future in work:
+                future.cancel()
+            raise
+    why = {name: r["why"] for name, r in results.items() if "why" in r}
+    built = sorted((f for f in functions if f["name"] not in why), key=lambda f: f["vram"])
+    if not built:
+        raise BuildError("None of the matched functions can run from C yet, so there is nothing to play this way."
+                         + "".join(f" {n}: {w}." for n, w in list(why.items())[:3]))
+    log(f"{len(built):,} matched functions compiled, {len(why):,} left to the ROM's own code")
+
+    host = host_compiler(zig)
+    wanted = [objects / f"{f['vram']:08x}.o" for f in built]
+    table = "".join(_table_row(f) for f in built)
+    key = _digest(table, *(p.read_bytes() for p in wanted), (HERE / "runtime.c").read_bytes(), tools["key"], *host)
+    if not _fresh(library, key):
+        generated = out / "c"
+        shutil.rmtree(generated, ignore_errors=True)
+        generated.mkdir()
+        step(STEPS[1])
+        module, listed = out / "game.wasm", out / "objects.txt"
+        listed.write_text("\n".join([*(str(p) for p in wanted), *(f"--export=gba_entry_{f['vram']:08x}" for f in built)]),
+                          encoding="utf-8")
+        done = _run([zig, "wasm-ld", *LINK_FLAGS, f"@{listed}", "-o", module], out, env)
+        if done.returncode:
+            raise BuildError("The matched functions don't link: " + done.stderr.strip()[-600:])
+        step(STEPS[2])
+        parts = max(1, min(32, len(built) // 60))
+        done = _run([wabt / "bin" / f"wasm2c{exe}", module, "-n", "game", *(["--num-outputs", parts] if parts > 1 else []),
+                     "-o", generated / "game.c"], out)
+        if done.returncode:
+            raise BuildError("wasm2c failed: " + done.stderr.strip()[-600:])
+        _patch(generated / "game-impl.h" if parts > 1 else generated / "game.c")
+        (generated / "functions.inc").write_text(table, encoding="utf-8")
+        shutil.copyfile(HERE / "runtime.c", generated / "runtime.c")
+        units = sorted(generated.glob("*.c"))
+        step(STEPS[3], 0, len(units))
+
+        def compile_unit(unit: Path):
+            return unit, _run([*host, "-O2", "-fPIC", "-std=gnu11", "-w", "-DWASM_RT_MEMCHECK_BOUNDS_CHECK=1", "-DWASM_RT_USE_MMAP=0",
+                               "-DWASM_RT_NONCONFORMING_UNCHECKED_STACK_EXHAUSTION=1",
+                               "-I", generated, "-I", wabt / "include", "-c", unit, "-o", unit.with_suffix(".o")], out, env)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(JOBS, os.cpu_count() or 1)) as pool:
+            for n, (unit, done) in enumerate(pool.map(compile_unit, units), 1):
+                if stop():
+                    raise BuildError("Stopped.")
+                if done.returncode:
+                    raise BuildError(f"The library didn't compile ({unit.name}): " + _first_error(done.stderr))
+                step(STEPS[3], n, len(units))
+        pending = library.with_name("pending-" + library.name)
+        done = _run([*host, "-shared", *(u.with_suffix(".o") for u in units), "-o", pending], out, env)
+        if done.returncode:
+            raise BuildError("The library didn't link: " + done.stderr.strip()[-600:])
+        pending.replace(library)
+        _stamp(library, key)
+    return {"built": [f["name"] for f in built], "why": why, "results": results}
+
+
+# how wide each kind of value is; None: not a plain value
+_WIDTH = {"i1": 1, "i8": 1, "i16": 2, "i32": 4, "ptr": 4, "float": 4, "i64": 8, "double": 8}
+
+
+def _disagreements(caller: str, call: dict, callee: dict) -> list[dict]:
+    """How one call disagrees with the function its C defines, as port/wasm/calls.py names the kinds."""
+    base = {"caller": caller, "callee": call["callee"]}
+    declared, passed = callee["params"], call["passed"]
+    out, takes = [], call["result"] != "void"
+    variadic = "..." in declared
+    if takes and callee["returns"] == "void":
+        out.append({**base, "kind": "void-result"})
+    elif takes and _WIDTH.get(call["result"]) != _WIDTH.get(callee["returns"]):
+        out.append({**base, "kind": "result-type", "passed": call["result"], "declared": callee["returns"]})
+    if variadic != call["variadic"]:
+        out.append({**base, "kind": "variadic-declared-fixed" if variadic else "fixed-declared-variadic"})
+    if variadic:
+        return out
+    if len(passed) != len(declared):
+        out.append({**base, "kind": "missing-arguments" if len(passed) < len(declared) else "extra-arguments",
+                    "passed": len(passed), "declared": len(declared)})
+    for n, (mine, theirs) in enumerate(zip(passed, declared), 1):
+        if mine.startswith("struct ") and theirs.startswith("struct "):
+            if mine != theirs:
+                out.append({**base, "kind": "by-value-size", "argument": n, "passed": int(mine[7:]), "declared": int(theirs[7:])})
+        elif _WIDTH.get(mine, mine) != _WIDTH.get(theirs, theirs):
+            out.append({**base, "kind": "argument-type", "argument": n, "passed": mine, "declared": theirs})
+    return out
+
+
+def disagreements(functions: list[dict], results: dict) -> dict[str, list[dict]]:
+    """{caller: [records]} for calls.json: every call from C to a function in C whose two sides disagree."""
+    at = {f["vram"]: results[f["name"]] for f in functions if "params" in results.get(f["name"], {})}
+    out = {}
+    for f in functions:
+        records = [r for call in results.get(f["name"], {}).get("calls", ()) if call["address"] in at
+                   for r in _disagreements(f["name"], call, at[call["address"]])]
+        if records:
+            out[f["name"]] = records
+    return out

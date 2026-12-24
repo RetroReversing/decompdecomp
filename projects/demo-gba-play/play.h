@@ -1,0 +1,79 @@
+/* Demo Bounce: what its functions share. Written for decompdecomp (CC0). */
+typedef unsigned char u8;
+typedef signed char s8;
+typedef unsigned short u16;
+typedef signed short s16;
+typedef unsigned int u32;
+typedef signed int s32;
+typedef unsigned long long u64;
+
+#define REG16(a) (*(volatile u16 *)(0x04000000 + (a)))
+#define REG32(a) (*(volatile u32 *)(0x04000000 + (a)))
+#define DISPCNT REG16(0x000)
+#define DISPSTAT REG16(0x004)
+#define VCOUNT REG16(0x006)
+#define KEYINPUT REG16(0x130)
+#define IE REG16(0x200)
+#define IME REG16(0x208)
+
+#define KEY_A 1
+#define KEY_B 2
+#define KEY_START 8
+#define KEY_RIGHT 0x10
+#define KEY_LEFT 0x20
+#define KEY_UP 0x40
+#define KEY_DOWN 0x80
+#define BALLS 12
+
+struct Color { u8 r, g, b; };   /* 4 bytes with agbcc, which rounds a struct up to a word */
+struct Point { s16 x, y; };
+struct Sprite { u16 attr0, attr1, attr2, unused; };
+struct Ball { struct Point at; struct Point speed; struct Color color; u8 kind; u8 hits; u16 age; void (*bounce)(struct Ball *); };
+struct Box { s32 left, top, right, bottom; };
+
+extern struct Ball g_balls[BALLS];
+extern struct Sprite g_sprites[128];
+extern struct Point g_player;
+extern volatile u32 g_vblanks;
+extern volatile u16 g_line;
+extern u16 g_keys, g_pressed;
+extern u32 g_seed, g_score, g_sum;
+extern u64 g_total;
+extern u8 g_scroll;
+extern u8 g_text[32];
+extern const u8 g_shapes[4][8];
+extern const u16 g_notes[8];
+extern void (*const irq_table[3])(void);
+
+void vblank_intr_wait(void);
+void cpu_set(const void *from, void *to, u32 control);
+void on_vblank(void);
+void on_hblank(void);
+void on_line(void);
+u32 next_random(void);
+u16 rgb(struct Color c);
+void dma_copy(const void *from, void *to, u16 words);
+void load_tiles(void);
+void load_palette(void);
+void draw_board(void);
+void draw_text(s32 x, s32 y, const u8 *text);
+u8 *write_number(u8 *to, u32 value);
+void draw_score(void);
+void read_keys(void);
+s32 inside(struct Box box, s32 x, s32 y);
+void bounce_plain(struct Ball *ball);
+void bounce_loud(struct Ball *ball);
+void place_ball(struct Ball *ball, s32 x, s32 y, s32 dx, s32 dy, u8 kind);
+void make_balls(void);
+void move_ball(struct Ball *ball);
+void move_player(void);
+s32 points_for(u8 kind);
+void hit_balls(void);
+void put_sprite(s32 slot, s32 x, s32 y, u8 tile, s8 palette);
+void draw_sprites(void);
+void beep(u16 note, u8 length);
+void wait_line(u16 line);
+u32 checksum(const u8 *data, s32 size);
+void setup_video(void);
+void one_frame(void);
+int main(void);

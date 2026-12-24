@@ -1,0 +1,331 @@
+"""A GBA game played with its own matched C, the ROM's code for the rest (consoles/gba/matched, app/matched_play.py): what
+the C and its LLVM IR become, the switches and the report without any tool; and, where the tools are installed (CI has
+none), a homemade game (projects/demo-gba-play) built and run beside the ROM alone."""
+import array
+import importlib.util
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+from elftools.elf.elffile import ELFFile
+
+from decompnet import toolchains
+from decompnet.app import matched_play
+from decompnet.app.engine import RomNetwork
+from decompnet.consoles.gba import matched, recomp
+from decompnet.consoles.gba.matched import headless, lower, pipeline, source
+from decompnet.forks import csource
+from decompnet.network import NetworkError
+from decompnet.port.readiness import readiness
+from decompnet.port.wasm import calls as call_check
+from decompnet.port.wasm import play as games
+
+DEMO = Path(__file__).parent.parent / "projects" / "demo-gba-play"
+quiet = lambda *a: None  # noqa: E731
+
+
+# ---- the C and its IR, with no tool ----
+
+def test_the_c_keeps_agbccs_struct_sizes_and_loses_only_register_choices():
+    text = ('struct A { u8 r; }; struct B { u8 x; } __attribute__((packed));\nunion { int a; char b; } u;\n'
+            'void f(void) { register u32 x asm("r4"); asm("" : : : "r5", "memory"); asm("" : "=r" (x) : "0" (x)); g("struct {"); }')
+    out = source.portable(text)
+    assert "struct __attribute__((aligned(4))) A { u8 r; }" in out
+    assert "struct B { u8 x; } __attribute__((packed))" in out, "a packed struct keeps its size"
+    assert "union __attribute__((aligned(4))) {" in out
+    assert "register u32 x ;" in out and '"r5"' not in out and '"memory"' in out
+    assert '"=r" (x) : "0" (x)' in out and 'g("struct {")' in out
+    assert source.refusal(text) is None
+    assert source.refusal('void f(void) { asm("swi 5"); }') == "it has assembly instructions in its C"
+    assert source.refusal('int y asm("r3"); void f(void) { asm(""); }') is None
+
+
+IR = '''%struct.P = type { i16, i16 }
+@g_seed = external global i32, align 4
+@table = internal constant [2 x i16] [i16 1, i16 2], align 2
+
+define i32 @game(i8 zeroext %0, ptr byval(%struct.P) align 4 %1) #0 {
+  %3 = load i32, ptr @g_seed, align 4
+  %4 = shl i32 %3, 4
+  %5 = shl i32 %3, %4
+  %6 = sdiv i32 %5, %4
+  %7 = call signext i16 @other(i8 zeroext %0, i32 %6, i32 1, i32 2, i32 3) #1
+  %8 = call i32 @other(i32 1)
+  store i32 %6, ptr @table, align 4
+  %9 = sext i16 %7 to i32
+  ret i32 %9
+}
+
+declare signext i16 @other(i8 zeroext, i32, i32, i32, i32) #0
+'''
+
+
+def lowered(text=IR, **over):
+    addresses = {"g_seed": 0x03001234, "other": 0x08000100, **over}
+    work = lower.Function(text, "game", 0x08000200, 40, addresses.get, lambda at: at >= 0x08000000, pipeline.Rom(
+        b"\x00\x00\x01\x00\x01\x00\x02\x00").finder(b""))
+    return work, work.lower()
+
+
+def test_names_calls_and_arithmetic_become_the_consoles():
+    work, out = lowered()
+    assert f"load volatile i32, ptr inttoptr (i32 {0x03001234} to ptr)" in out
+    assert "%4 = shl i32 %3, 4" in out and "@arm.shl(i32 %3, i32 %4)" in out, "only a shift the ARM does otherwise changes"
+    assert "@arm.sdiv.i32(i32 %5, i32 %4)" in out
+    assert out.count("call void @gba_w(") == 6 and f"call i64 @gba_call(i32 {0x08000101}, i32 5)" in out, "Thumb: bit 0"
+    assert f"ptr inttoptr (i32 {0x08000004} to ptr)" in out, "a table of its own is the ROM's copy"
+    assert "define void @gba_entry_08000200()" in out and "define internal i32 @game(" in out
+    assert "@gba_tick(" in out
+    assert [c["result"] for c in work.calls] == ["i16", "void"], "a result nobody reads isn't one"
+
+
+@pytest.mark.parametrize("change, over, why", [
+    (("", ""), {"g_seed": None}, "doesn't say where g_seed is"),
+    (("internal constant", "internal global"), {}, "keeps a variable of its own"),
+    (("i16 1, i16 2", "i16 7, i16 2"), {}, "isn't in the ROM"),
+    (("{ i16, i16 }", "{ i64, i16 }"), {}, "8-byte field"),
+])
+def test_what_cant_run_from_c_says_why(change, over, why):
+    with pytest.raises(lower.Refused, match=why):
+        lowered(IR.replace(*change), **over)
+
+
+def test_calls_that_disagree_are_the_shared_checks_kinds():
+    functions = [{"name": n, "vram": at} for n, at in (("a", 0x08000000), ("b", 0x08000100))]
+    def call(passed, result, variadic=False):
+        return {"address": 0x08000100, "callee": "b", "passed": passed, "result": result, "variadic": variadic}
+    results = {"a": {"params": [], "returns": "void", "calls": [
+        call(["i32", "ptr"], "void"), call(["i8", "i32"], "i32"), call(["i32"], "void", True)]},
+        "b": {"params": ["i32", "i32"], "returns": "void", "calls": []}}
+    found = pipeline.disagreements(functions, results)
+    assert [r["kind"] for r in found["a"]] == ["void-result", "argument-type", "fixed-declared-variadic", "missing-arguments"]
+    assert call_check.summary(found)["calls"] == 4
+
+
+def test_a_button_script_is_the_players_masks():
+    assert headless.keys("0:A, 10:right+b,20:") == "0:1,10:12,20:0"
+    with pytest.raises(headless.HeadlessError, match="isn't a button press"):
+        headless.keys("0:Z_TRIG")
+
+
+def test_the_hardware_model_is_the_played_releases_source():
+    assert toolchains.get("gba-core").source.startswith("JRickey/gba-recomp v0.4 ")
+    assert toolchains.get("gba-recomp").source.startswith("JRickey/gba-recomp v0.4 "), "update both together"
+
+
+# ---- the app's side ----
+
+def demo_builder():
+    spec = importlib.util.spec_from_file_location("demo_gba_play", DEMO / "build.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def make_project(folder: Path, image: bytes, rows: list[dict], symbols: dict[str, int], header: str):
+    net = RomNetwork(folder / "app.db", folder)
+    root = folder / "game"
+    root.mkdir()
+    (root / "rom.gba").write_bytes(image)
+    cfg = dict(kind="rom", platform="gba", rom=dict(file="rom.gba"), segments=[], compiler={"toolchain": "agbcc", "flags": []})
+    with net.store.tx() as db:
+        pid = db.execute("INSERT INTO projects(slug,name,arch,big_endian,root,config) VALUES(?,?,?,?,?,?)",
+                         ("game", "game", "arm", 0, str(root), json.dumps(cfg))).lastrowid
+        db.execute("INSERT INTO context_versions(project_id,version,unit,header) VALUES(?,?,?,?)", (pid, 1, "", header))
+        for r in rows:
+            db.execute("INSERT INTO functions(project_id,name,size,n_insns,vram,rom_offset,status,meta,matched_source) "
+                       "VALUES(?,?,?,?,?,?,?,?,?)", (pid, r["name"], r["size"], r["size"] // 2, r["vram"], r["vram"] - 0x08000000,
+                                                     "matched" if r["c"] else "open", json.dumps({"thumb": r["thumb"]}), r["c"]))
+    table = type("Symbols", (), {"resolve": staticmethod(symbols.get), "by_name": {}})()
+    net.symbols = lambda pid: table
+    return net, root
+
+
+def change_c(net, name: str, old: str, new: str) -> None:
+    with net.store.tx() as db:
+        [text] = db.execute("SELECT matched_source FROM functions WHERE name=?", (name,)).fetchone()
+        assert old in text
+        db.execute("UPDATE functions SET matched_source=? WHERE name=?", (text.replace(old, new), name))
+
+
+@pytest.fixture
+def small(tmp_path, monkeypatch):
+    rows = [{"name": "one", "vram": 0x08000000, "size": 4, "thumb": True, "c": "int one(void) { return 1; }"},
+            {"name": "two", "vram": 0x08000004, "size": 4, "thumb": True, "c": None}]
+    net, root = make_project(tmp_path, bytes(64), rows, {}, "typedef int s32;")
+    monkeypatch.setattr(recomp, "cache_folder", lambda: tmp_path / "cache")
+    yield net, root
+    games.stop("game")
+    if hasattr(net, "autosave"):
+        net.autosave.close()
+
+
+def test_the_picker_offers_it_once_a_function_is_matched(small):
+    net, root = small
+    with net.progress.view():
+        report = readiness(net, "game")
+    first, second = report["build_modes"]
+    assert first["id"] == "recompiled" and second["id"] == "matched"
+    assert second["runtimes"][0]["playable"] and not second["runtimes"][0]["exportable"]
+    assert report["matched_build"] is None and report["matched_build_available"] and not report["calls_fixable"]
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET status='open', matched_source=NULL")
+    with net.progress.view():
+        [runtime] = readiness(net, "game")["build_modes"][1]["runtimes"]
+    assert not runtime["playable"] and runtime["missing"] == ["a matched function"]
+    with pytest.raises(NetworkError, match="No function is matched yet"):
+        matched_play.build(net, "game", quiet)
+
+
+def test_play_counts_what_runs_from_c_and_a_switch_needs_no_build(small, tmp_path, monkeypatch):
+    if os.name == "nt":
+        pytest.skip("the stand-in is a script")
+    net, root = small
+    program = tmp_path / "recomp"
+    program.write_text(f"#!{sys.executable}\nimport os, pathlib, time\n"
+                       "if pathlib.Path(__file__).with_name('says').exists(): print(\"decompdecomp: 1 functions run from the project's C\")\n"
+                       "pathlib.Path('env').write_text(os.environ['DECOMP_GBA_ORIGINAL'])\n"
+                       "pathlib.Path(os.environ['DECOMP_GBA_COUNTS']).write_text('08000001 7 one\\n')\n"
+                       "print('STATUS playing', flush=True); time.sleep(60)\n")
+    program.chmod(0o755)
+    monkeypatch.setattr(toolchains, "ensure", lambda tid, log=print: tmp_path)
+    monkeypatch.setattr(toolchains, "binary", lambda tid: program)
+
+    def stand_in(functions, address, thumb, image, out, library, **how):
+        assert [f["name"] for f in functions] == ["one"] and functions[0]["c"].startswith("typedef int s32;")
+        library.write_bytes(b"library")
+        return {"built": ["one"], "why": {}, "results": {"one": {"params": [], "returns": "i32", "calls": []}}}
+
+    monkeypatch.setattr(matched, "_build", stand_in)
+    with pytest.raises(NetworkError, match="started without your C"):
+        matched_play.play(net, "game", quiet)
+    assert games.running_result("game") is None, "that game is closed again"
+    (tmp_path / "says").touch()
+    result = matched_play.play(net, "game", quiet)
+    assert result["native"] and "1 of the game's 2 functions run from your C" in result["message"]
+    assert games.running_result("game") == {"url": None, "native": True}
+    [place] = (tmp_path / "cache").glob("*-e.*")
+    assert place.read_bytes() == b"library", "beside the ROM-only translation, never over it"
+    assert games.stop("game")
+
+    with net.progress.view():
+        report = readiness(net, "game")
+    assert report["matched_build"]["from_c"] == 1 and report["matched_build"]["reached"] == 1
+    assert report["calls"]["calls"] == 0
+    assert matched_play.set_original(net, "game", "one", True) == {"function": "one", "original": True}
+    assert matched_play.listing(net, "game")["functions"] == [
+        {"name": "one", "c": True, "original": True, "why": "", "calls": 7}]
+    matched_play.play(net, "game", quiet)
+    assert (matched.folder(root) / "env").read_text() == "08000000"
+    with pytest.raises(NetworkError, match="no function named"):
+        matched_play.set_original(net, "game", "three", True)
+
+
+# ---- a homemade game, built and run ----
+
+needs_tools = pytest.mark.skipif(
+    any(toolchains.installed(t) is None for t in (*matched.TOOLS, "gba-core")) or not (shutil.which("cc") or shutil.which("xcrun")),
+    reason="needs agbcc, Arm GNU, Zig, wabt, gba-core and a C compiler")
+FRAMES = 600
+INPUT = ("30:RIGHT,60:,70:RIGHT+A,71:RIGHT,90:DOWN,120:DOWN+A,121:,150:LEFT,180:A,181:LEFT+B,200:,250:START,251:,300:A,301:,"
+         "310:UP,340:A,341:,360:A,361:,400:RIGHT+DOWN,430:A,431:,460:A,461:,500:START,501:,540:A,541:")
+STACK = (0x03007C00, 0x03008000)  # where the original keeps saved registers the C has none of
+
+
+@pytest.fixture(scope="module")
+def demo(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("matched")
+    rom = demo_builder().build(folder / "demo")
+    image = rom.read_bytes()
+    text, header = (DEMO / "play.c").read_text(), (DEMO / "play.h").read_text()
+    with open(folder / "demo" / "demobounce.elf", "rb") as f:
+        symbols = [s for s in ELFFile(f).get_section_by_name(".symtab").iter_symbols() if s.name]
+    rows = [{"name": s.name, "vram": s["st_value"] & ~1, "size": s["st_size"] or 4, "thumb": bool(s["st_value"] & 1),
+             "c": csource.get(text, s.name) if csource.find(text, s.name) else None}
+            for s in symbols if s["st_info"]["type"] == "STT_FUNC" and s["st_value"] >> 24 == 8]
+    net, root = make_project(folder, image, rows, {s.name: s["st_value"] & ~1 for s in symbols}, header)
+    alone = play_headless(root, folder / "alone", None)
+    yield net, root, rows, alone, folder
+    if hasattr(net, "autosave"):
+        net.autosave.close()
+
+
+def play_headless(root: Path, out: Path, library, **how):
+    out.mkdir(exist_ok=True)
+    run = headless.run(root / "rom.gba", FRAMES, library=library, inputs=INPUT, dumps={300: out / "300", FRAMES: out / "ram"},
+                       pictures={FRAMES: out / "picture"}, audio=out / "sound", log=quiet, **how)
+    return run, *((out / name).read_bytes() for name in ("300", "ram", "picture", "sound"))
+
+
+def differing(a: bytes, b: bytes) -> list[int]:
+    """The addresses, outside the stack, where two dumps differ."""
+    assert len(a) == len(b) == headless.DUMP_SIZE
+    return [at + i for at, size, offset in headless.REGIONS for i in range(size)
+            if a[offset + i] != b[offset + i] and not STACK[0] <= at + i < STACK[1]]
+
+
+@needs_tools
+def test_the_demo_plays_from_its_c_as_the_rom_does(demo):
+    net, root, rows, (alone, early, ram, picture, sound), folder = demo
+    summary = matched_play.build(net, "game", quiet)
+    in_c = {r["name"] for r in rows if r["c"]}
+    assert len(in_c) > 25 and {f["name"] for f in summary["built"]} == in_c and not summary["refused"]
+    assert summary["functions"] == len(rows)
+    run, early_c, ram_c, picture_c, sound_c = play_headless(root, folder / "c", matched.library(matched.folder(root)))
+    assert not alone.counts, "the ROM alone ran none of it"
+    reached = {f["name"] for f in summary["built"] if run.counts[f["vram"]]}
+    # that interrupt is never switched on; and C multiplies 64-bit numbers itself, where agbcc calls a function
+    assert in_c - reached == {"on_hblank", "__muldi3"}, "every other function ran from its C"
+    assert run.counts[next(r["vram"] for r in rows if r["name"] == "move_ball")] == 12 * 599
+    assert differing(early, early_c) == [] and differing(ram, ram_c) == []
+    assert picture == picture_c and len(set(array.array("H", picture))) > 4
+    a, b = array.array("h", sound), array.array("h", sound_c)
+    assert len(a) == len(b) and any(a)
+    wrong = longest = 0
+    for x, y in zip(a, b):
+        wrong = wrong + 1 if x != y else 0
+        longest = max(longest, wrong)
+    assert longest <= 256, "the C takes other cycles, so a note may start a moment (at most 2 ms) off, never be another"
+
+
+@needs_tools
+def test_broken_c_shows_and_its_switch_puts_the_rom_back(demo):
+    net, root, rows, (_, _, ram, picture, _), folder = demo
+    change_c(net, "move_ball", "* 15 / 16", "* 14 / 16")
+    try:
+        matched_play.build(net, "game", quiet)
+        library = matched.library(matched.folder(root))
+        _, _, wrong, wrong_picture, _ = play_headless(root, folder / "wrong", library)
+        assert differing(ram, wrong) and wrong_picture != picture
+        at = next(r["vram"] for r in rows if r["name"] == "move_ball")
+        run, _, right, right_picture, _ = play_headless(root, folder / "right", library, original=[at])
+        assert run.counts[at] == 0 and differing(ram, right) == [] and right_picture == picture
+    finally:
+        change_c(net, "move_ball", "* 14 / 16", "* 15 / 16")
+
+
+@needs_tools
+def test_a_function_that_cant_run_from_c_runs_from_the_rom(demo):
+    net, root, rows, (_, _, ram, picture, _), folder = demo
+    change_c(net, "read_keys", "u16 now", 'asm("nop"); u16 now')
+    try:
+        summary = matched_play.build(net, "game", quiet)
+        assert [(f["name"], f["why"]) for f in summary["refused"]] == [("read_keys", "it has assembly instructions in its C")]
+        _, _, mixed, mixed_picture, _ = play_headless(root, folder / "mixed", matched.library(matched.folder(root)))
+        assert differing(ram, mixed) == [] and mixed_picture == picture
+    finally:
+        change_c(net, "read_keys", 'asm("nop"); u16 now', "u16 now")
+
+
+@needs_tools
+def test_one_functions_calls_are_recorded_the_same_both_ways(demo):
+    net, root, rows, _, folder = demo
+    matched_play.build(net, "game", quiet)
+    at = next(r["vram"] for r in rows if r["name"] == "place_ball") | 1
+    alone, c = (headless.run(root / "rom.gba", 260, library=library, inputs=INPUT, record=(at, 50), log=quiet).calls
+                for library in (None, matched.library(matched.folder(root))))
+    assert len(alone) == len(c) == 24
+    assert [(x["args"], x["stack"][:2]) for x in alone] == [(x["args"], x["stack"][:2]) for x in c]

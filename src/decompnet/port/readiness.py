@@ -73,14 +73,17 @@ def _calls(net, slug: str) -> dict | None:
     from ..app import saves
     from .wasm import calls
     from .wasm.play import save_repository
-    try:
-        repo = save_repository(saves.default_folder(net, slug))
-    except NetworkError:
-        return None
     proj = net._project(slug)
+    if (kit := net.console(proj).matched_build) is not None:
+        build = kit.folder(Path(proj["root"]))
+    else:
+        try:
+            build = save_repository(saves.default_folder(net, slug)) / "port" / "wasm" / "build"
+        except NetworkError:
+            return None
     matched = {r["name"] for r in net.project_store(proj["id"]).all(
         "SELECT name FROM functions WHERE project_id=? AND status='matched' AND gone_mark IS NULL", proj["id"])}
-    return calls.load(repo / "port" / "wasm" / "build", matched=matched)
+    return calls.load(build, matched=matched)
 
 
 def _recomp(net, proj) -> dict | None:
@@ -199,6 +202,7 @@ def checklist(net, slug: str) -> dict:
 
 
 def _readiness(net, slug: str, full: bool = True) -> dict:
+    from ..app.matched_play import summary as matched_build
     from ..app.recompile import about
     from ..app.sdk_identity import display_name, identify
 
@@ -339,6 +343,9 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "link": _link(net, proj) if rom_mode else None,
         "assets": _assets(net, slug) if rom_mode else None,
         "calls": _calls(net, slug) if rom_mode else None,
+        "calls_fixable": rom_mode and console.matched_build is None,  # (Make calls agree reads the save's own build)
+        "matched_build": matched_build(net, proj) if rom_mode else None,
+        "matched_build_available": rom_mode and console.matched_build is not None,
         "recomp": _recomp(net, proj) if rom_mode else None,
         "recomp_available": rom_mode and console.recompiler is not None,
         "recompiler": about(console) if rom_mode else None,
@@ -360,7 +367,8 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
     report["blockers"] = blockers(report)
     report["ready"] = not report["blockers"]
     report["runtimes"] = runtimes(kit, report)
-    report["build_modes"] = build_modes(kit, report) + (recompiled_mode(console.recompiler) if rom_mode else [])
+    report["build_modes"] = build_modes(kit, report) + (
+        recompiled_mode(console.recompiler) + matched_mode(console.matched_build, report) if rom_mode else [])
     return report
 
 
@@ -423,6 +431,17 @@ def recompiled_mode(recompiler) -> list[dict]:
     return [{"id": recompiler.MODE, "name": recompiler.MODE_NAME, "summary": recompiler.MODE_SUMMARY, "runtimes": [
         {"id": recompiler.RUNTIME, "name": recompiler.NAME, "summary": recompiler.RUNTIME_SUMMARY, "built": True,
          "missing": [], "playable": True, "exportable": False}]}]
+
+
+def matched_mode(kit, report: dict) -> list[dict]:
+    """The build that plays the matched C inside the ROM's own code (Console.matched_build). It needs one matched
+    function; there's no Export, whose game would need the player's own ROM and gba-recomp beside it."""
+    if kit is None:
+        return []
+    ready = report["code"]["c"] > 0
+    return [{"id": kit.MODE, "name": kit.MODE_NAME, "summary": kit.MODE_SUMMARY, "runtimes": [
+        {"id": kit.RUNTIME, "name": kit.NAME, "summary": kit.RUNTIME_SUMMARY, "built": True,
+         "missing": [] if ready else ["a matched function"], "playable": ready, "exportable": False}]}]
 
 
 def blockers(report: dict) -> list[str]:
