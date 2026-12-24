@@ -32,6 +32,12 @@ No instruction and no pool word comes from the two arms. Measured in the isolate
   `forced_labels`. It may leave a data object, so the form above was the one submitted.
 - the last registers were `do { } while (0)` fences from `fence_solver.py` (145 -> 10 -> 0).
 - the `goto` into the arm with no assignment before it made the two tests real code (4865 to 5260).
+- (second session, same function, other registers left as they were) `&&lab` after an inner `if` of the same never-true
+  arm: still `beq` (560). The load is there after combine and gone in the `.greg` dump: the flow pass after reload
+  deletes the unreachable blocks before jump2 counts anything.
+- `__label__ lab;` with a never-called nested `inline void *f(void) { return &&lab; }`: the pair is there, but the
+  frame grows by 8 bytes (`sub sp, #8`, 3370). `declare_nonlocal_label` in stmt.c marks the label as preserved and
+  allocates two stack words for it, so this form only fits a target that has them.
 
 Why it works (compiler pass, the input it keys on), and what failed on the way:
 
