@@ -599,6 +599,8 @@ class EditMixin:
                 if k not in ("asm_code", "asm_twin", "not_c", "set_aside")}
         meta["joined_from"] = [{k: f[k] for k in ("name", "size", "vram", "rom_offset", "meta", "status")} for f in pieces]
         meta["reopened"] = True
+        console = self.console(proj)
+        meta.update(console.joined_meta(pieces))
         lines, labels = {}, {}
         for f in pieces:
             pending = []
@@ -614,6 +616,11 @@ class EditMixin:
         assembly = "\n".join("\n".join(sorted(labels.get(at, set()))) + "\n" + text
                              for at, text in sorted(lines.items()))
         assembly += f"\nendlabel {head['name']}\n"
+        if 4 * len(lines) != len(raw):
+            # Only spimdisasm's rows (MIPS) say which address each is at, so only they can be merged. A GBA game's
+            # five joined functions were left with a listing of nothing but its last line.
+            assembly = console.listing({**dict(head), "target": raw, "size": len(raw), "relocs": json.dumps(relocs),
+                                        "meta": json.dumps(meta)})
         with self.project_store(proj['id']).tx() as db:
             for child in pieces[1:]:
                 db.execute("UPDATE notes SET function_id=? WHERE function_id=?", (head["id"], child["id"]))
@@ -621,7 +628,7 @@ class EditMixin:
                 db.execute("DELETE FROM functions WHERE id=?", (child["id"],))
             db.execute("UPDATE functions SET size=?,n_insns=?,target=?,relocs=?,asm=?,status='open',meta=?,"
                        "best_source=NULL,best_score=NULL,seed=NULL,seed_key=NULL WHERE id=?",
-                       (len(raw), len(raw) // 4, raw, json.dumps(relocs), assembly,
+                       (len(raw), len(raw) // console.instruction_size(head), raw, json.dumps(relocs), assembly,
                         json.dumps(meta), head["id"]))
             db.execute("UPDATE symbols SET size=? WHERE project_id=? AND name=?",
                        (len(raw), proj["id"], head["name"]))

@@ -21,6 +21,9 @@ Reading the code
   it aside. The project's headers wrap the BIOS functions by name; use the wrapper.
 - A branch into the middle of a symbol, or code that returns without having saved the registers it restores, is a
   piece of a function, not one: split or join it rather than writing C for it.
+- `get_boundary_evidence(function)` shows the original code around a function's start and end, its literal pool and
+  what speaks against the cut (code that runs on, a pool word past the end, bytes nothing reaches). A second
+  function inside one is split with `split_function`; an end that is too late is reported with `report_boundary`.
 
 Matching agbcc
 - ARM functions (`arm_func_start` in the listing) are built with `agbcc_arm`: agbcc and old_agbcc only make Thumb. A
