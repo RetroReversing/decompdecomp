@@ -37,6 +37,7 @@
 - profile_probes.py: the per-function compiler profiles its open functions are judged under automatically (SN 2.7.2 builds, KMC for libultra).
 - port.py: its port kit, libultraship and Torch: what they replace and which graphics microcode they render.
 - crc.py: N64 ROM header CIC checksum recomputation for shifted rebuilds.
+- shiftability.py: how Check shiftability runs and compares a shifted ROM, its `Console.shiftability` part.
 - emulator/: the reversing emulator (mupenRE, built from source), its `Console.emulator` part: the user's ROM run
   headless with memory dumps and breakpoints (watch_in_emulator).
 - recomp.py: N64Recomp, its `Console.recompiler` part: the game's own instructions as C, from the split.
@@ -53,7 +54,18 @@ from pathlib import Path
 
 from ...rom import Picked, RomError
 from .. import EXPORT, RECOMMENDED, ROM, Compiler, Console
-from . import behaviour, emulator, profile_probes, recomp, runtime_textures, sdk_assembly, sdk_linked, sdk_sample, sdk_shapes
+from . import (
+    behaviour,
+    emulator,
+    profile_probes,
+    recomp,
+    runtime_textures,
+    sdk_assembly,
+    sdk_linked,
+    sdk_sample,
+    sdk_shapes,
+    shiftability,
+)
 from .port import KIT as PORT_KIT
 from .port import SCHEDULER
 
@@ -119,6 +131,7 @@ class Nintendo64(Console):
     emulator = emulator
     behaviour = behaviour
     emulator_checks = frozenset(("behaviour", "call_hints", "pictures", "state", "sound", "shiftability"))
+    shiftability = shiftability
 
     def fix_rom_checksum(self, image: bytes) -> bytes:
         from . import crc

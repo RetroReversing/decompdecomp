@@ -1214,6 +1214,102 @@ def test_a_saved_layout_joins_over_small_non_zero_gaps():
         gba_split.join_saved_functions(rows, 0x08000100, 0x08000108 + gba_split.MAX_SAVED_GAP + 2, read)
 
 
+# ---------------------------------------------------------------------------------------------- survives size changes
+
+def _match_one_that_uses_ram(net, slug: str) -> None:
+    """A RAM variable only moves for code that names it: give the export one function of C that does."""
+    agent, _ = net.local_agent("gba-shift")
+    name, source = _game_function(net, slug, "add_score")
+    if net._function(name, slug)["status"] != "matched":
+        assert net.attempt(agent, name, source, slug)["matched"]
+
+def test_the_export_shifts_the_demos_code_data_and_variables(gba_project):
+    """build.py shift: the unshifted image is the original, each section's padding moves what comes after it, and the
+    addresses written as numbers (which stay behind) are reported."""
+    net, slug = gba_project
+    _match_one_that_uses_ram(net, slug)
+    result = net.export_rom(slug, log=lambda *_: None)
+    assert result["identical"], result.get("log")
+    tree, original = Path(result["path"]), ROM.read_bytes()
+
+    def shift(spec, *extra):
+        out, told = tree / "build" / "s.gba", tree / "build" / "s.json"
+        subprocess.run([sys.executable, "build.py", "shift", spec, str(out), str(told), *extra], cwd=tree, check=True,
+                       capture_output=True, text=True, timeout=600)
+        return out.read_bytes(), json.loads(told.read_text())
+
+    def symbols():
+        with open(tree / "build" / "game_shifted.elf", "rb") as f:
+            return {s.name: s["st_value"] & ~1 for s in ELFFile(f).get_section_by_name(".symtab").iter_symbols()}
+
+    real = _demo_symbols()
+    image, info = shift("")
+    assert image == original and info["moved"] == 0 and not info["pinned"]
+
+    image, info = shift("text=0x1000")
+    at = symbols()
+    assert len(image) == len(original) + 0x1000 and header.is_gba(image) and info["moved"] > 100
+    assert at["main"] == (real["main"] & ~1) + 0x1000 and at["game_tick"] == (real["game_tick"] & ~1) + 0x1000
+    pinned = {p["name"] for p in info["pinned"]}
+    assert "main" in pinned, "the start-up code calls main through a number"
+
+    image, info = shift("rodata=0x1000")
+    at = symbols()
+    assert at["main"] == real["main"] & ~1 and at["save_magic"] == real["save_magic"] + 0x1000
+    assert at["crc_table"] == real["crc_table"] + 0x1000 and len(image) == len(original) + 0x1000
+    data = real["save_magic"] - header.BASE
+    assert image[data + 0x1000:data + 0x1000 + 14] == original[data:data + 14]
+    assert info["pinned_count"] > 0  # the start-up code's address of the RAM data's copy, at least
+
+    image, info = shift("bss=0x1000")
+    at = symbols()
+    assert len(image) == len(original) and image != original, "the matched C reads its variables where they moved"
+    assert at["g_score"] == real["g_score"] + 0x1000 and info["moved"] > 0
+    assert info["pinned_count"] > 0  # what the assembly and the start-up code hold as numbers
+
+    # a bisection's boundary: only what is at or after it moves
+    _, info = shift("text=16", "--after", f"0x{real['main'] & ~1:08X}")
+    assert info["moved_ranges"][0][0] == real["main"] & ~1 and symbols()["save_game"] == real["save_game"] & ~1
+
+
+class _StandInEmulator:
+    """The reference emulator's interface, "playing" only the start-up code's jump to main: the screen is white when
+    the number it jumps through still leads to the same code, else black."""
+
+    REGIONS = ((0x02000000, 0x40000, 0), (0x03000000, 0x8000, 0x40000))
+
+    def __init__(self, main: int):
+        self.literal = ROM.read_bytes().index(struct.pack("<I", main | 1), 0xC0)
+        offset = (main & ~1) - header.BASE
+        self.code = ROM.read_bytes()[offset:offset + 8]
+
+    def installed(self):
+        return DEMO
+
+    def run(self, rom, vis, *, inputs="", dumps=None, pictures=None, stop=lambda: False):
+        image = Path(rom).read_bytes()
+        target = (struct.unpack_from("<I", image, self.literal)[0] & ~1) - header.BASE
+        runs = image[target:target + 8] == self.code
+        for path in dumps.values():
+            path.write_bytes(bytes(0x48000))
+        for path in pictures.values():
+            path.write_bytes((b"\xff\x7f" if runs else b"\0\0") * (240 * 160))
+        return type("Run", (), {"vis": vis, "timed_out": False, "errors": []})()
+
+
+def test_check_shiftability_runs_on_the_demo(gba_project, monkeypatch):
+    from decompnet.app import shiftability_check
+
+    net, slug = gba_project
+    _match_one_that_uses_ram(net, slug)
+    monkeypatch.setattr(GBA, "emulator", _StandInEmulator(_demo_symbols()["main"]), raising=False)
+    counts = shiftability_check.check(net, slug, tasks=700, log=lambda *_: None)
+    probes = {p["section"]: p for p in counts["probes"]}
+    assert list(probes) == ["text", "rodata", "bss"]
+    assert probes["text"]["status"] == "differs" and probes["text"]["pinned_count"] > 0
+    assert probes["rodata"]["status"] == "passed" and probes["bss"]["status"] == "passed"
+
+
 def test_the_compilers_the_gba_forks_needed_are_pinned_for_any_project(tmp_path):
     """Mario Kart's Cygnus cc1, Alchemy's GCC and a Mac build of agbcp: each pinned by checksum, and each takes the
     flags of the compiler it comes from (a later GCC's switches would fail on the Cygnus one)."""
