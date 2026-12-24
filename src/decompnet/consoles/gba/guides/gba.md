@@ -41,6 +41,9 @@ Matching agbcc
   used as a scratch register: a function that writes r4 across no call without pushing it. Its flags include
   `-fcall-used-r4 -fno-strict-aliasing`; `search_flags` tries each off, as the game's library code (soft floats) is
   built without them. Its sound engine and flash code are still `old_agbcc`.
+- A few early games were built with the Cygnus GCC 2.9 that agbcc is rebuilt from (`gcc-arm-000512`): try it on a
+  near miss that neither `agbcc` nor `old_agbcc` closes. `alchemy-gcc` is Camelot's GCC 2.96 as the Alchemy
+  decompilation builds it; `-mtune=gba` suits only one of its two games, and `search_flags` tries it off.
 - One Japanese release was built with a changed agbcc (`agbcc-fe8j`): `-mjp-promote` keeps signed `s8`/`s16`
   values sign-extended in registers (`ldrsb`/`ldrsh` loads) where agbcc extends them later. Try it only when that is the difference.
 - Declaration order and first use decide register allocation. Reorder before rewriting.

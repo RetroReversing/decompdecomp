@@ -43,7 +43,8 @@ def machine_draft(store, fn, source: str | None) -> bool:
     return False
 
 # Flag search (search_flags): the flags of each compiler family worth trying
-FLAG_FAMILIES = (("ido", "ido"), ("mwcps2", "mwcps2"), ("mwccpsp", "mwcps2"), ("ee-gcc", "ee"), ("gcc", "gcc"),
+FLAG_FAMILIES = (("gcc-arm-000512", "old_agbcc"),  # it takes agbcc's flags, not a later GCC's
+                 ("alchemy-gcc-arm", "agbcc_arm"), ("alchemy-gcc", "camelot"), ("ido", "ido"), ("mwcps2", "mwcps2"), ("mwccpsp", "mwcps2"), ("ee-gcc", "ee"), ("gcc", "gcc"),
                  ("psp-gcc", "gcc"), ("pspsnc", "snc"), ("agbcc_arm", "agbcc_arm"), ("agbcc", "agbcc"), ("old_agbcc", "old_agbcc"),
                  ("camelot-gcc", "camelot"), ("prodg-gba-", "agbcc-sn"))
 FLAG_LEVELS = {"gcc": ("-O1", "-O2", "-O3", "-Os"), "ee": ("-O1", "-O2", "-O3", "-Os"),
@@ -1188,7 +1189,8 @@ class CompilerMixin:
                 out.append([f for f in base if f != flag] if flag in base else [*base, flag])
         if family == "camelot":
             # a game's library code uses the standard calling convention and aliasing, and returns without interworking
-            for flag in ("-mthumb-interwork", "-fcall-used-r4", "-fno-strict-aliasing"):
+            tune = ("-mtune=gba",) if toolchain == "alchemy-gcc" else ()  # Alchemy tunes one of its games only
+            for flag in ("-mthumb-interwork", "-fcall-used-r4", "-fno-strict-aliasing", *tune):
                 out.append([f for f in base if f != flag] if flag in base else [flag, *base])
         out += [v for v in CompilerMixin.debug_flag_variants(toolchain, base) if v not in out]
         if family != "ido":  # (debug_flag_variants has just added IDO's one extra, -g3)
