@@ -36,7 +36,7 @@ MODE_SUMMARY = ("Compiles your matched functions for this computer and plays the
 RUNTIME_SUMMARY = "Graphics, sound, saves and controllers in gba-recomp's window. No BIOS file needed."
 READY = "decompdecomp: "  # runtime.c's line when the library is loaded, before the count
 
-__all__ = ["BuildError", "STEPS", "TOOLS", "build", "export", "folder", "library", "load", "options"]
+__all__ = ["BuildError", "STEPS", "TOOLS", "abi", "build", "export", "folder", "library", "load", "lower", "options"]
 
 
 def folder(root: Path) -> Path:
