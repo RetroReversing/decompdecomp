@@ -1,10 +1,15 @@
 ---
-title: GBA handle resolve whose inner beq lands on the b past the null arm is an inline asm statement, not C
+title: GBA handle resolve whose inner beq lands on the b past the null arm (disproved, plain C does it)
 kind: finding
 compiler: old_agbcc -mthumb-interwork -O2
 evidence: observation
 date: 2026-12-24
 ---
+
+**Disproved.** A never-true call through a `const volatile` function type, as the last statement of the arm, gives this
+branch in plain C: see `agbcc-dead-noreturn-call-keeps-beq-on-b.md`. The claims below that C cannot do it are wrong; the asm
+form is still a fair guess at the original. The missed case is a note between the `b` and its barrier, left by a deleted
+call.
 
 What the function (or case) looked like and the exact compiler and flags:
 
@@ -42,7 +47,7 @@ in the asm), the `adds r2, r1` copy (the `"0"` constraint) and the functions tha
 after L: the asm works on a low register). An empty `asm("");` after the inner `if` in the best C (score 10) also
 gives the branch.
 
-So these functions need an inline assembly statement, which the judge refuses: don't spend attempts on the C.
+(Disproved, see the top: these functions do match in C.)
 
 Failed experiments that would otherwise be repeated:
 

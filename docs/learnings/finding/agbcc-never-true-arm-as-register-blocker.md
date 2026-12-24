@@ -29,8 +29,9 @@ All three reached 0 in the app's judge.
   resolve's inner `if`:
   `typedef u32 DeadFn(void); typedef const volatile DeadFn DeadEnd;` and `if ((u16)base & 0x10000) ((DeadEnd *)0)();`.
   Here it replaced the resolve macro's last `if ((u16)(u32)p >> 16) p = 0;`, so one edit to each macro did every site.
-  The dumps show why it works: combine leaves `(use ...)` insns after the label, so the insn after the label is not
-  the jump, and jump2 does not thread the `beq` through it.
+  Why it works: the deleted call leaves notes between the `b` and its barrier, and jump2 follows a jump only when the
+  barrier is the very next insn (`(use ...)` insns do not count there). See
+  `agbcc-dead-noreturn-call-keeps-beq-on-b.md`.
 
 How the search was made fast: compile directly (100 to 170 candidates a second in one process) and compare with a
 reference listing made from the near miss and its differing rows, then give only the best to the judge (about 14 a

@@ -52,7 +52,8 @@ Failed experiments that would otherwise be repeated:
 - `volatile` locals: they go to the stack.
 - A fence search before the structure is right: it stopped at 8240 on the last function, which needed the merges of
   step 6 first (6400, 555, then 0 with computed nestings).
-- `beq` onto a lone `b` (a resolve as one arm of an if whose other arm sets 0): still 10, in two functions.
+- `beq` onto a lone `b` (a resolve as one arm of an if whose other arm sets 0): still 10, in two functions. Solved
+  since: `agbcc-dead-noreturn-call-keeps-beq-on-b.md`.
 
 What is controlled evidence and what is one function:
 
