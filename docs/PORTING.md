@@ -1515,7 +1515,8 @@ On an Apple Silicon Mac (macOS 27):
   linked at 0x142000000. In 60 starts macOS moved it by at most 80 MB, so the low half of an address in it is never a console address, and is enough to find the whole
   one again. The program checks this at each start.
 - **Data with pointers in it** is bigger here. Data without any stays at its console address, in the console's memory or the ROM. Data with pointers becomes a variable
-  of the program, filled at start from where the console has it, each pointer made this computer's. A field's place comes from the C's own types, with agbcc's rules: structs rounded to four bytes, eight-byte numbers aligned to four.
+  of the program, filled at start from where the console has it, each pointer made this computer's. Its `sizeof` is this computer's too, so a checksum over its raw bytes
+  gives another number than on the console (the demo's `g_sum`). A field's place comes from the C's own types, with agbcc's rules: structs rounded to four bytes, eight-byte numbers aligned to four.
 - **Function pointers** are the console's addresses (bit 0 set for Thumb), as the C compares and stores them. A call through one looks the function up. Code the game copies to RAM is known by its bytes.
 - **Register side effects and DMA**: every register access goes to the hardware model at once, so a DMA starts when its control register is written. Its source and destination may be the program's own memory, the stack included.
 - **Interrupts and waiting with no processor**: each basic block says how many cycles the original spends in it (the matched build's counts). When the hardware's next event is
