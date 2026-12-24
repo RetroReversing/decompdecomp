@@ -210,7 +210,7 @@ def compile_function(fn: dict, folder: Path, tools: dict, address, thumb, rom: R
                                   original_cost(fn["code"], fn["thumb"]), known, thumb, rom.finder(fn["code"]),
                                   placed=where if fn.get("matched") else None,
                                   records=lambda: _records(src, folder, tools, env), convention=fn.get("convention"),
-                                  packed=bool(extra), entry_name=_entry(fn))
+                                  packed=bool(extra), entry_name=_entry(fn), code=fn["code"])
             try:
                 return work, work.lower()
             except (ValueError, KeyError, IndexError, AttributeError, TypeError) as error:

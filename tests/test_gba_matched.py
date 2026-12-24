@@ -88,6 +88,22 @@ def test_names_calls_and_arithmetic_become_the_consoles():
     assert [c["result"] for c in work.calls] == ["i16", "void"], "a result nobody reads isn't one"
 
 
+@pytest.mark.parametrize("words, mode, value", [
+    ([0x08000101], True, 0x08000101),  # the function's own word says the Thumb bit
+    ([0x08000100], True, 0x08000100),  # ...or that the plain address was meant
+    ([], True, 0x08000101),  # else the linker's rule
+    ([0x08000101], "both", 0x08000101),
+    ([], "both", 0x08000100),
+    ([], False, 0x08000100),  # ARM
+])
+def test_a_function_the_c_calls_data_still_has_its_thumb_bit(words, mode, value):
+    """`extern u8 f[];` naming a Thumb function: the matched build links its address with bit 0, so the C must too, or
+    the ROM's code would later call it as ARM code."""
+    code = b"".join(w.to_bytes(4, "little") for w in words)
+    work = lower.Function("", "game", 0x08000200, (1, 1), {"f": 0x08000100}.get, lambda at: mode, None, code=code)
+    assert work.number("f") == value
+
+
 @pytest.mark.parametrize("change, over, why", [
     (("", ""), {"g_seed": None}, "doesn't say where g_seed is"),
     (("internal constant", "internal global"), {}, "keeps a variable of its own"),
