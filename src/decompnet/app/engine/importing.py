@@ -741,7 +741,7 @@ class ImportMixin:
                             meta_data['verified_assembly']=proof
                             meta_data['sdk_display']={'name':proof['name'],'names':proof['names'],'corpora':[proof['corpus']]}
                             meta_data['asm_code'] = (proof['evidence'] if proof.get('from_c') else
-                                                     'Verified handwritten SDK assembly; no C matching required.')
+                                                     f"Verified handwritten {proof.get('third_party') or 'SDK'} assembly; no C matching required.")
                     if status == 'asm' and fn.name in assembly_original_names:
                         original_name, method = assembly_original_names[fn.name]
                         meta_data['naming'] = {'original_name': original_name, 'name': fn.name,

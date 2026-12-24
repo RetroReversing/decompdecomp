@@ -3,8 +3,9 @@ finding one proves). Every pattern was written from lines found in cartridges of
 collection of them; the versions seen are in the comments. Sound engines nearly all: the console maker's music player
 has a name of its own in the SDK's table (sdk_library.py).
 
-Which functions are a library's is known only for the two whose source is published, and only for what of it was
-written in assembly (third_party_signatures.tsv, made by tools/gba_third_party_signatures.py).
+Which functions are a library's is known for three: Krawall and Maxmod, whose source is published, and only for what of
+it was written in assembly (third_party_signatures.tsv, made by tools/gba_third_party_signatures.py); and GAX, from
+community decompilations (gax_signatures.tsv, made by tools/gba_gax_signatures.py).
 """
 
 from __future__ import annotations
