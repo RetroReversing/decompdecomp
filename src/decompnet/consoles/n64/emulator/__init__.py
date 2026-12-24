@@ -334,13 +334,14 @@ def ensure(log=print) -> Path | None:
     """`installed()`, after downloading the pinned sources and building the emulator when it is missing, as
     objdiff-cli, wibo and decomp-permuter are. Without it an import silently skipped running the game (loaded_code),
     so the code a game loads at run time stayed data: a computer that never built it imported worse than one that
-    had. None when it can't be built here (no build for this computer, DECOMP_AUTO_TOOLS=off, or the build failed:
-    reported to `log`, retried after RETRY_AFTER seconds)."""
+    had. None when it can't be built here (no build for this computer, DECOMP_AUTO_TOOLS=off, DECOMP_EMULATOR=0, or
+    the build failed: reported to `log`, retried after RETRY_AFTER seconds)."""
     from .... import toolchains
 
     if (found := installed()) is not None:
         return found
-    if os.environ.get("DECOMP_AUTO_TOOLS", "on") == "off" or not toolchains.get(TOOL).supported:
+    if (os.environ.get("DECOMP_AUTO_TOOLS", "on") == "off" or os.environ.get("DECOMP_EMULATOR") == "0"
+            or not toolchains.get(TOOL).supported):
         return None
     with _auto["lock"]:
         if (found := installed()) is not None:
@@ -352,7 +353,7 @@ def ensure(log=print) -> Path | None:
             toolchains.ensure(TOOL, log=log)
         except Exception as error:  # imports go on without running the game, and say so
             _auto["failed"] = time.monotonic()
-            log(f"The reversing emulator could not be built ({str(error)[:200]}); the game isn't run to find its loaded code.")
+            log(f"The reversing emulator could not be built ({str(error)[:200]}).")
             return None
     return installed()
 
@@ -440,7 +441,7 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
     the run almost nothing; `scenes`: VIs at which every break is switched on again, to be reported once more in the
     scene that starts there. `audio_log`: the file the audio plugin writes each buffer the game plays to, with its retrace
     (audio.c; port/sound_log.py reads it). Breaks given this way reach the frontend in a file, not the environment."""
-    folder = installed()
+    folder = installed() or ensure()  # whoever asked for a run wants it: build it now rather than refuse
     if folder is None:
         raise EmulatorError("The reversing emulator isn't installed: install mupenRE under Compilers & tools → Tools (it builds from its source).")
     env = {**os.environ, "EMU_VIS": str(vis), "EMU_MAX": str(max_hits), "EMU_FROM": str(report_from)}

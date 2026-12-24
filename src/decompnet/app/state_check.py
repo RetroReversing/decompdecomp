@@ -111,7 +111,7 @@ def check(net, slug: str, tasks: int, inputs: str, regions_text: str, pointers: 
         console = net.console(proj)
         resolve, layout_for = resolver(net, proj)
         descriptions = symbol_descriptions(net, proj["id"])
-    part = accuracy.part(net, proj, console, "state", "state")
+    part = accuracy.part(net, proj, console, "state", "state", log)
     regions = state_log.parse_regions(regions_text, resolve, layout_for, descriptions.get)
     if not regions:
         raise NetworkError("Name at least one region to read: a line `name symbol-or-address size [count]`, e.g. `player gPlayer 0x80 4`")

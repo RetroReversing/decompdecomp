@@ -64,6 +64,12 @@ def _same_or_extended_analysis(project, image, digest):
     return bool(old) and hashlib.sha1(old).hexdigest() == expected.lower() and image.startswith(old)
 
 
+def _code(fn, order: str) -> bytes:
+    """A split function's bytes: the GBA's split keeps them (`code`), the others keep words (`lines`). Reading
+    `lines` alone ended every GBA reimport with an AttributeError."""
+    return fn.code if hasattr(fn, 'code') else b''.join(line.word.to_bytes(4, order) for line in fn.lines)
+
+
 def _verified_original_analysis(project, picked):
     """Read the old analysis only when both imports use the verified same cartridge."""
     info = json.loads(project['config']).get('rom', {})
@@ -377,6 +383,12 @@ class ImportMixin:
             if workdir is None:
                 raise ValueError("reimport needs a temporary project folder")
         (workdir / picked.filename).write_bytes(rom)
+        if console.emulator is not None:
+            # Every import and reimport leaves the console's reversing emulator installed: only the N64's split runs
+            # the game, so a GBA player had to find mGBA under Compilers & tools. Here, before anything is registered,
+            # so that stopping the job during the build loses nothing; a build that fails is logged and passed over.
+            console.emulator.ensure(log)
+            check_cancel()
         size = f"{info['size'] // (1024 * 1024)} MiB" if info["size"] >= 1 << 20 else f"{info['size'] // 1024} KiB"
         log(f"{console.name}: {info['title']} ({info['game_code'] or 'no game code'}, "
             f"{info['region']}), {size}, looks built with {info['compiler_guess']}")
@@ -503,8 +515,7 @@ class ImportMixin:
                 check_cancel()
                 if fn.size not in assembly_sizes:
                     continue
-                code = (fn.code if hasattr(fn, 'code') else  # (a split into words, or the GBA's into bytes)
-                        b''.join(line.word.to_bytes(4, byte_order) for line in fn.lines))
+                code = _code(fn, byte_order)
                 name = console.known_assembly_name(code)
                 if name:
                     leads.append((fn, name, 'assembly_exact_digest'))
@@ -619,8 +630,8 @@ class ImportMixin:
                         order = 'big' if picked.big_endian else 'little'
                         for fn in res.functions:
                             old = by_offset.get(fn.rom)
-                            if (old is None or not old['target'] or not fn.lines
-                                    or old['target'][:4] != fn.lines[0].word.to_bytes(4, order)):
+                            code = b'' if old is None else _code(fn, order)
+                            if not code or not old['target'] or old['target'][:4] != code[:4]:
                                 continue
                             if not same_analysis:
                                 end = fn.rom + fn.size

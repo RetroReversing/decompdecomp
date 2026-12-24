@@ -7,11 +7,12 @@ from __future__ import annotations
 from ..network import NetworkError
 
 
-def part(net, proj, console, check: str, name: str):
+def part(net, proj, console, check: str, name: str, log=print):
     """The console's part for `check` ("pictures", "state" or "sound"), ready to run here; NetworkError says why not."""
     if check not in console.emulator_checks or not net.is_rom(proj):
         raise NetworkError(f"{console.name} has no {name} check in decompdecomp yet (ROADMAP.md): {name}s are checked on "
                            "N64 and GBA games")
+    console.emulator.ensure(log)
     if reason := console.accuracy.missing(console):
         raise NetworkError(reason)
     return console.accuracy
