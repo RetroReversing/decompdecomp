@@ -106,6 +106,14 @@ def _end_session(slug: str) -> None:
         session.close()
 
 
+def adopt(slug: str, proc: subprocess.Popen) -> None:
+    """Take over a game started elsewhere in its own window, with no live view (app/recompile.py), so Stop, one game
+    per project and quitting the app work for it too."""
+    with _lock:
+        _running[slug] = (proc, None)
+        _native.add(slug)
+
+
 def running(slug: str) -> str | None:
     result = running_result(slug)
     return result["url"] if result else None

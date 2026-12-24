@@ -154,7 +154,9 @@ class Console:
     runtime_asset_script: bool = False  # ROM Explorer can observe a user-directed controller sequence
     runtime_controller_pak: bool = False  # the observation can use an isolated empty controller pak
     # its static recompiler: a module with TOOL, recompile(program, rom, segments, functions, out, log, stop),
-    # folder(root), load(root) and RecompError, as consoles/n64/recomp has (app/recompile.py); None: none yet
+    # folder(root), load(root) and RecompError, as consoles/n64/recomp has (app/recompile.py), its NAME, ABOUT and ETA
+    # for the Porting tab, and RUNTIME: the id its own player is asked for by, with MODE, play_command and
+    # offer_library (consoles/gba/recomp), or None when the port plays its C; None: no recompiler yet
     recompiler: object = None
     # PROJECT mode: its import recognises code that isn't the game's own (library code, an SDK, the C runtime) and
     # sets it aside, so the import asks what the project covers and create_project takes `scope` (forks/project.py)
