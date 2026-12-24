@@ -866,7 +866,7 @@ class EditMixin:
                         renamed_rows = []
                 from ..function_names import record
                 for renamed in renamed_rows:
-                    record(db, renamed["id"], old, new)
+                    record(db, renamed["id"], old, new, by=agent.name)
 
             cfg=json.loads(db.execute('SELECT config FROM projects WHERE id=?',(proj['id'],)).fetchone()['config'])
             if builtin_guards:

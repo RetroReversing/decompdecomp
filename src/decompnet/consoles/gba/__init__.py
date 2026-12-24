@@ -14,8 +14,8 @@ checksum; its built ROM isn't committed).
   (and read to their return), listed by split.py itself; hand-written ones are set aside (arch/arm.hand_written).
 - libgcc.py: agbcc's division routines, told by their bytes, so a candidate's `/` and `%` link to the game's copies.
 - sdk_library.py: Nintendo's SDK functions and the compiler's runtime, told by their bytes with no SDK on the user's
-  computer (sdk_signatures.tsv: hashes and names, made by tools/gba_sdk_signatures.py); named and set aside on import
-  and by Check again (app/sdk_assembly.py).
+  computer (sdk_signatures.tsv: hashes and names, made by tools/gba_sdk_signatures.py), or by their place in a whole
+  library object; named and set aside on import and by Check again (app/sdk_assembly.py).
 - jump_tables.py: a switch's arms, which luvdis writes as `.byte` rows, disassembled for drafts and briefs.
 - export.py, export_build.py: luvdis assembly for the functions still in assembly, the matched C built with agbcc, and
   a tree whose build rebuilds the cartridge byte for byte. Its objdiff.json (one unit per function, the target object
@@ -144,6 +144,12 @@ class GameBoyAdvance(Console):
 
     def sdk_assembly_identity(self, code: bytes, big_endian: bool = False) -> dict | None:
         return None if big_endian else sdk_library.identify(code)
+
+    sdk_names_replace = True
+    sdk_former_names = frozenset(("_call_via_r10", "_call_via_r11", "_call_via_r12"))  # libgcc's are _call_via_sl, fp, ip
+
+    def sdk_placed_identities(self, net, proj) -> dict[int, dict]:
+        return sdk_library.placed_in(net, proj)
 
     def scan_sdk(self, net, proj, job=None) -> None:
         sdk_library.record(net, proj)

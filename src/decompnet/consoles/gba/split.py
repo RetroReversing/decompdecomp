@@ -130,19 +130,22 @@ def find_functions(rom_path: Path, workdir: Path, log=lambda *_: None,
     return asm, found
 
 
+THUNK_REGISTERS = {10: "sl", 11: "fp", 12: "ip"}  # as libgcc and agbcc's own calls spell them
+
+
 def call_via(code: bytes) -> str | None:
     """libgcc's `_call_via_rN` thunks (`bx rN` and a nop, `bx sp` among them): hand-written assembly no C compiles to."""
     if len(code) in (2, 4) and code[1] == 0x47 and code[0] & 0x87 == 0 and code[2:] in (b"", b"\xc0\x46", b"\0\0"):
         reg = (code[0] >> 3) & 0xF
         if reg < 13:  # `bx lr` alone is also an empty C function
-            return f"_call_via_r{reg}"
+            return f"_call_via_{THUNK_REGISTERS.get(reg, f'r{reg}')}"
         if reg == 13:
             return "_call_via_sp"
     return None
 
 
 _NAMED_CALL = re.compile(r"^(\s*bl\s+)sub_([0-9A-Fa-f]{7,8})\b")
-_THUNK = re.compile(r"_call_via_(r\d+)(?:_[0-9A-Fa-f]+)?\Z")
+_THUNK = re.compile(r"_call_via_(r\d+|sl|fp|ip)(?:_[0-9A-Fa-f]+)?\Z")
 
 
 def _holds_pool_address(lines: list[str], at: int, register: str) -> bool:
@@ -183,8 +186,11 @@ def thunk_calls(asm: str, name_at) -> str:
             continue
         name, offset = name_at(int(call[2], 16))
         thunk = None if offset else _THUNK.match(name or "")
-        if thunk and not _holds_pool_address(lines, k, thunk[1]):
-            lines[k] = f"{call[1]}_call_via_{thunk[1]}{line[call.end():]}"
+        if not thunk:
+            continue
+        register = {name: f"r{n}" for n, name in THUNK_REGISTERS.items()}.get(thunk[1], thunk[1])  # as m2c reads it
+        if not _holds_pool_address(lines, k, register):
+            lines[k] = f"{call[1]}_call_via_{register}{line[call.end():]}"
     return "\n".join(lines)
 
 

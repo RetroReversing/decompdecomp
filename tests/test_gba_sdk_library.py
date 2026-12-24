@@ -12,11 +12,12 @@ import pytest
 
 from decompnet.app import sdk_assembly
 from decompnet.app.engine import RomNetwork
+from decompnet.app.function_names import chosen_by_user, record
 from decompnet.app.sdk_assembly import discover_known
 from decompnet.app.sdk_names import name_functions
 from decompnet.app.source_assembly import verified
-from decompnet.consoles.gba import GBA, sdk_library
-from decompnet.consoles.gba.split import GbaFunction
+from decompnet.consoles.gba import GBA, libgcc, sdk_library
+from decompnet.consoles.gba.split import GbaFunction, thunk_calls
 from decompnet.rom import Picked
 from decompnet.rom.split import Segment, SplitResult
 
@@ -174,18 +175,116 @@ def test_call_thunks_are_the_compilers_runtime():
     assert sdk_library.identify(b"\x70\x47") is None  # `bx lr`: an empty C function too
 
 
+def test_the_high_register_thunks_are_called_as_agbcc_calls_them():
+    assert [sdk_library.identify(bytes((0x40 | n << 3, 0x47)))["name"] for n in (9, 10, 11, 12)] == [
+        "_call_via_r9", "_call_via_sl", "_call_via_fp", "_call_via_ip"]
+    name_at = lambda address: ("_call_via_sl", 0) if address == 0x08000100 else ("other", 0)
+    assert thunk_calls("\tbl sub_08000100", name_at) == "\tbl _call_via_r10"  # m2c's spelling
+
+
+# --- told by their place
+
+TINY = bytes.fromhex("704700bf")  # an empty function: bx lr
+WAIT = bytes.fromhex("0220013800d17047")  # 8 bytes: too short to tell from a game's own
+
+
+def _timer_library(first: str, *, callee: str = "ToyRead") -> bytes:
+    """Three functions of one object: one long enough to tell, two that aren't."""
+    body = _caller(call=4)
+    return _object([(callee, body, len(body)), (first + "Wait", WAIT, len(WAIT)), (first + "Done", TINY[:2], 2)],
+                   [(4, 10, "other"), (48, 2, "state"), (52, 2, "state")], ["other", "state"])
+
+
+def _placed_table(monkeypatch, *libraries):
+    lines = []
+    for library in libraries:
+        lines += [tool._line(entry, {"libtoy"}) for entry, _, _ in tool.entries(library)]
+        lines.append(tool._object_line(tool.whole(library, {"ToyRead", "ToyOther"}), {"libtoy"}))
+    table, objects = sdk_library.parse(lines), sdk_library.parse_objects(lines)
+    monkeypatch.setattr(sdk_library, "_table", lambda: table)
+    monkeypatch.setattr(sdk_library, "_objects", lambda: objects)
+    monkeypatch.setattr(type(GBA), "sdk_assembly_sizes", sdk_library.sizes())
+    monkeypatch.setattr(type(GBA), "support_sizes", sdk_library.sizes())
+
+
+def _place(image: bytes, *spans):
+    rows = [(n, BASE + at, image[at:at + size]) for n, (at, size) in enumerate(spans)]
+    found = sdk_library.placed(rows, lambda at, n: image[at - BASE:at - BASE + n] if at >= BASE else None)
+    return {n: (hit["name"], bool(hit.get("from_c"))) for n, hit in found.items()}
+
+
+def test_neighbours_of_a_whole_library_object_are_told_by_their_place(monkeypatch):
+    _placed_table(monkeypatch, _timer_library("Toy"))
+    read = _caller(0x40, 0x4000, 0x03000040)
+    image = bytes(0x40) + read + WAIT + TINY + TINY
+    spans = (0x40, 56), (0x78, 8), (0x80, 2), (0x84, 2)
+    assert _place(image, *spans) == {1: ("ToyWait", True), 2: ("ToyDone", True)}  # not the empty one after them
+    assert _place(image, *spans[1:]) == {}  # nothing proves the object is here
+    assert _place(image, spans[0], (0x78, 10), spans[2]) == {2: ("ToyDone", True)}  # cut elsewhere: not that function
+    for changed in (0x7A, 0x80):  # one byte of the object differs: another object
+        other = bytearray(image)
+        other[changed] ^= 1
+        assert _place(bytes(other), *spans) == {}
+
+
+def test_two_objects_that_would_name_one_function_differently_name_none(monkeypatch):
+    _placed_table(monkeypatch, _timer_library("Toy"), _timer_library("Flash"))
+    image = bytes(0x40) + _caller(0x40, 0x4000, 0x03000040) + WAIT + TINY
+    assert _place(image, (0x40, 56), (0x78, 8), (0x80, 2)) == {}
+
+
+def _division(at: int, zero: int) -> bytes:
+    return FILL + _bl(at + len(FILL), zero) + bytes.fromhex("7047")
+
+
+def test_what_every_division_calls_is_div0(monkeypatch):
+    monkeypatch.setattr(sdk_library, "_objects", lambda: ())
+    call = len(FILL)
+    digest = tool.hashlib.sha256(FILL + bytes(4) + bytes.fromhex("7047")).hexdigest()
+    monkeypatch.setattr(libgcc, "_ROUTINES", (("__divsi3", call + 6, call, digest),))
+    monkeypatch.setattr(sdk_library, "sizes", lambda: (call + 6,))
+    size, second = call + 6, 0x80
+    one = _division(0, 0x40)
+
+    def image(zero, body=b"\xf7\x46\0\0"):
+        out = bytearray(0x100)
+        out[:size], out[0x40:0x44], out[second:second + size] = one, body, _division(second, zero)
+        return bytes(out)
+
+    spans = (0, size), (second, size), (0x40, 4), (0x60, 2)
+    assert _place(image(0x40), *spans) == {2: ("__div0", False)}
+    assert _place(image(0x60), *spans) == {}  # they call two places
+    assert _place(image(0x40, WAIT[:4]), *spans) == {}  # a game's own handler isn't libgcc's
+
+
 def test_the_shipped_table_holds_hashes_and_names_only():
     lines = sdk_library.TABLE.read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("# AGB SDK 3.0") and "no code" in lines[0]
     names = set()
     for line in lines[2:]:
+        if line.startswith(("#", sdk_library.OBJECT)):
+            continue
         digest, size, name, made, fields, libraries = line.split("\t")
         assert re.fullmatch(r"[0-9a-f]{64}", digest) and re.fullmatch(r"\w+", name) and made in ("c", "asm") and libraries
         assert fields == "-" or re.fullmatch(r"(\d+:[atb]:\d+:-?\d+,)*\d+:[atb]:\d+:-?\d+", fields)
         cleared = 0 if fields == "-" else 4 * len(fields.split(","))
         assert int(size) - cleared >= 32 or fields == "-", name  # enough left to tell a function by
         names.add(name)
-    assert {"CpuFastSet", "SoftResetRom", "ReadEepromDword", "IdentifyFlash", "SoundMainRAM", "__muldi3"} <= names
+    assert {"CpuFastSet", "SoftResetRom", "ReadEepromDword", "IdentifyFlash", "SoundMainRAM", "__muldi3",
+            "__udivdi3", "memset", "strlen", "intr_main"} <= names
+    # an agbcc game's Flash library has the same body under another name: only its place tells it
+    assert "VerifySram_Core" not in names
+
+
+def test_the_shipped_objects_hold_what_their_functions_cannot_tell():
+    lines = sdk_library.TABLE.read_text(encoding="utf-8").splitlines()
+    objects = sdk_library.parse_objects(lines)
+    members = {name for whole in objects for name, *_ in whole.members}
+    assert {"SetEepromTimerIntr", "SetFlashTimerIntr", "EepromTimerIntr", "_call_via_lr", "VerifySram_Core"} <= members
+    for whole in objects:
+        assert whole.size - 4 * len(whole.fields) >= 48 and len(whole.members) > 1
+        ends = [at + size for _, at, size, _ in whole.members]
+        assert ends[-1] == whole.size and all(end <= at for end, (_, at, _, _) in zip(ends, whole.members[1:], strict=False))
 
 
 # --- in a project
@@ -272,3 +371,107 @@ def test_the_library_setting_and_a_reopening_are_respected(tmp_path, monkeypatch
         db.execute("UPDATE functions SET meta=json_set(COALESCE(meta, '{}'), '$.reopened', json('true')) WHERE vram=?", (READ,))
     assert discover_known(net, net.project_row(slug)) == 0
     assert _rows(net, slug)[READ]["status"] == "open"
+
+
+def _renamed(net, slug, name, **naming):
+    """READ under an invented name, matched, with a caller's C and the shared header using it."""
+    source = f"int {name}(void) {{ return 1; }}\n"
+    _forget(net, slug, name=name, status="matched", matched_source=source, best_source=source)
+    with net.project_store(slug).tx() as db:
+        record(db, _rows(net, slug)[READ]["id"], f"sub_{READ:08X}", name, **naming)
+        db.execute("UPDATE symbols SET name=? WHERE address=?", (name, READ))
+        db.execute("UPDATE functions SET status='matched', matched_source=? WHERE vram=?",
+                   (f"int {name}(void);\nint f(void) {{ return {name}(); }} // {name}Old\n", OWN))
+    net._syms.clear()
+
+
+def _judged(net, monkeypatch, refuse=()):
+    """The judge's part: which renames leave every match a match (no compiler here)."""
+    seen = []
+
+    def regression_test(proj, header, *, sources=None, only=(), **_):
+        seen.append(sources)
+        return [(r["name"], "differs") for r in only if sources and r["name"] in refuse]
+    monkeypatch.setattr(net, "regression_test", regression_test)
+    return seen
+
+
+def test_an_agents_invented_name_gives_way_to_the_sdks(tmp_path, monkeypatch, toy):
+    net, slug = _game(tmp_path, monkeypatch)
+    _renamed(net, slug, "queueWrite", by="claude-1")
+    seen = _judged(net, monkeypatch)
+    name_functions(net, slug)
+    rows = _rows(net, slug)
+    assert (rows[READ]["name"], rows[READ]["status"]) == ("ToyRead", "matched") and seen
+    assert rows[READ]["matched_source"] == "int ToyRead(void) { return 1; }\n"
+    assert rows[OWN]["matched_source"] == "int ToyRead(void);\nint f(void) { return ToyRead(); } // queueWriteOld\n"
+    assert net.symbols(net.project_row(slug)["id"]).resolve("ToyRead") == READ
+    with net.project_store(slug).tx() as db:  # an agent that then names it otherwise isn't renamed back and forth
+        db.execute("UPDATE functions SET name='readToy' WHERE vram=?", (READ,))
+        record(db, rows[READ]["id"], "ToyRead", "readToy", by="claude-1")
+    net.__dict__.pop("_sdk_name_checks", None)
+    name_functions(net, slug)
+    assert _rows(net, slug)[READ]["name"] == "readToy"
+
+
+def test_a_name_the_user_chose_stays(tmp_path, monkeypatch, toy):
+    net, slug = _game(tmp_path, monkeypatch)
+    you, agent = net.local_agent("you")[0], net.local_agent("claude-1")[0]
+    proj = net.project_row(slug)
+    _judged(net, monkeypatch)
+    _renamed(net, slug, "queueWrite", by="you")
+    name_functions(net, slug)
+    assert _rows(net, slug)[READ]["name"] == "queueWrite"
+    # renamed before `by` was kept: the rename's event says who did it, and with none nobody can say
+    for who, theirs in ((you, True), (agent, False), (None, True)):
+        _renamed(net, slug, "queueWrite")
+        with net.project_store(slug).tx() as db:
+            db.execute("DELETE FROM events WHERE kind='rename'")
+            if who:
+                net._event(db, proj["id"], who.id, "rename", "3 names")
+        assert chosen_by_user(net, proj, _rows(net, slug)[READ]) is theirs
+
+
+def test_a_rename_that_breaks_a_match_costs_only_itself(tmp_path, monkeypatch, toy):
+    net, slug = _game(tmp_path, monkeypatch)
+    _renamed(net, slug, "queueWrite", by="claude-1")
+    _judged(net, monkeypatch, refuse=("ToyRead",))
+    name_functions(net, slug)
+    rows = _rows(net, slug)
+    assert (rows[READ]["name"], rows[CALL]["name"]) == ("queueWrite", "ToyCall")
+    assert rows[READ]["matched_source"] == "int queueWrite(void) { return 1; }\n"
+
+
+def test_import_and_check_again_set_aside_what_its_place_proves(tmp_path, monkeypatch):
+    _placed_table(monkeypatch, _timer_library("Toy"))
+    net = RomNetwork(tmp_path / "db", tmp_path)
+    read = _caller(0x100, 0x200, 0x03000040)
+    rom = bytes(0x100) + read + WAIT + TINY + TINY
+
+    def functions():
+        spans = [(0x100, read), (0x138, WAIT), (0x140, TINY[:2]), (0x144, TINY[:2])]
+        return [GbaFunction(f"sub_{BASE + at:08X}", BASE + at, at, code, f"\tthumb_func_start sub_{BASE + at:08X}\n",
+                            len(code) // 2, True, []) for at, code in spans]
+
+    monkeypatch.setattr(type(GBA), "split_game", lambda self, workdir, *a, **k: SplitResult(
+        functions(), [], [Segment("rom", 0, len(rom), BASE)], {}, workdir / "f.cfg", "", "", "gba", 0, "rom.gba"))
+    picked = Picked("gba", rom, "rom.gba", {"title": "Toy", "size": len(rom), "game_code": "ATGE", "region": "US",
+                                            "compiler_guess": "AGBCC", "sha1": "toy"}, False)
+    slug = net.import_split(GBA, picked, toolchain="agbcc", flags=["-O2", "-mthumb-interwork"], log=lambda *_: None)
+    wait, done, empty = BASE + 0x138, BASE + 0x140, BASE + 0x144
+    rows = _rows(net, slug)
+    assert [rows[at]["status"] for at in (wait, done, empty)] == ["asm", "asm", "open"]
+    assert all(verified(net.project_row(slug), rows[at]) for at in (wait, done))
+    _judged(net, monkeypatch)
+    with net.project_store(slug).tx() as db:  # an older import, one of them matched by an agent
+        db.execute("UPDATE functions SET status='open', meta=json_object('thumb', json('true'))")
+        db.execute("UPDATE functions SET status='matched', matched_source='void f(void) {}' WHERE vram=?", (done,))
+    name_functions(net, slug)
+    rows = _rows(net, slug)
+    assert [(rows[at]["name"], rows[at]["status"]) for at in (wait, done, empty)] == [
+        ("ToyWait", "asm"), ("ToyDone", "matched"), (f"sub_{empty:08X}", "open")]
+    assert net.sdk_functions(net.project_row(slug))[rows[done]["id"]]["names"] == ["ToyDone"]
+    # the library setting gives the C back, and it stays given back
+    assert sdk_assembly.choose_c(net, slug, False) >= 1
+    discover_known(net, net.project_row(slug))
+    assert _rows(net, slug)[wait]["status"] == "open"

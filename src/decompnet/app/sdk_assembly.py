@@ -17,6 +17,7 @@ from ..rom.symbols import Symbol
 from .source_assembly import fingerprint, verified
 
 PREFIX='sdk-object-reference:'
+BUILTIN_METHODS=('builtin-sdk-digest','builtin-sdk-object')  # the app's own tables: the function's bytes, or its place
 SIGNATURE_METHODS=('sdk-signature','user-confirmed')  # set aside on detection, no archive linked (signature_proof)
 
 
@@ -210,7 +211,7 @@ def save(net,proj,fn,proof):
     with net.project_store(proj['id']).tx() as db:
         fresh=db.execute('SELECT * FROM functions WHERE id=?',(fn['id'],)).fetchone()
         current=net.project_row(proj['slug'])
-        statuses=(('open','asm') if proof.get('verification_method')=='builtin-sdk-digest' or restored_signature(fresh)
+        statuses=(('open','asm') if proof.get('verification_method') in BUILTIN_METHODS or restored_signature(fresh)
                   else ('open',) if proof.get('from_c') else ('asm',))
         if fresh['status'] not in statuses or fingerprint(current,fresh)!=proof['fingerprint']:return False
         if proof.get('from_c') and not enabled(net,current):return False
@@ -218,13 +219,13 @@ def save(net,proj,fn,proof):
         if db.execute('SELECT 1 FROM claims WHERE function_id=?',(fn['id'],)).fetchone():return False
         meta=json.loads(fresh['meta'] or '{}');meta['verified_assembly']=proof
         meta['sdk_display']={'name':proof['name'],'names':proof.get('names',[proof['name']]),'corpora':[proof['corpus']]}
-        meta['asm_code']=(('Library code found by library detection' if proof.get('verification_method') in (*SIGNATURE_METHODS, 'builtin-sdk-digest')
+        meta['asm_code']=(('Library code found by library detection' if proof.get('verification_method') in (*SIGNATURE_METHODS, *BUILTIN_METHODS)
                            else 'Library C your SDK archive reproduces byte for byte')+'; set aside from C matching by '
                           'this project\'s library setting.' if proof.get('from_c') else 'Verified SDK assembly; excluded from C matching.')
         db.execute("UPDATE functions SET status='asm',meta=? WHERE id=?",(json.dumps(meta),fn['id']))
         # SDK code is its own event, never "assembly-verified": that is the game's own hand-written assembly, still
         # the user's to look at, where this is library code a port replaces
-        how=('found by library detection' if proof.get('verification_method') in (*SIGNATURE_METHODS,'builtin-sdk-digest')
+        how=('found by library detection' if proof.get('verification_method') in (*SIGNATURE_METHODS,*BUILTIN_METHODS)
              else 'linked against your SDK')
         net._event(db,proj['id'],None,'sdk-verified',f"{fn['name']}: {proof['name']} ({how})")
     return True
@@ -564,6 +565,8 @@ def discover_known(net, proj, *, function_id=None, check_cancel=None):
     if not sizes and entry is None:
         return 0
     store = net.project_store(proj['id'])
+    # (one function alone, before a deep search: its neighbours were looked at when the project was last checked)
+    placed = discover_placed(net, proj) if function_id is None else 0
     placeholders = ','.join('?' for _ in sizes)
     target_filter = ' AND id=?' if function_id is not None else ''
     args = (proj['id'], *sizes, *([entry] if entry is not None else []), *([function_id] if function_id is not None else []))
@@ -583,4 +586,23 @@ def discover_known(net, proj, *, function_id=None, check_cancel=None):
         proof = known_proof(console, proj, fn)
         if proof:
             count += int(save(net, proj, fn, proof))
+    return count + placed
+
+
+def discover_placed(net, proj):
+    """Set aside the open and still unproven assembly functions that only their place shows to be the SDK's
+    (`Console.sdk_placed_identities`): their proof holds while the function's own bytes and address stay."""
+    if proj['slug'] in net.links or not net.is_rom(proj) or net.fork_slug(proj['slug']):
+        return 0
+    found = net.console(proj).sdk_placed_identities(net, proj)
+    count = 0
+    for fn in net.project_store(proj['id']).all(
+            "SELECT id,name,project_id,vram,rom_offset,size,target,relocs,status,meta FROM functions WHERE project_id=? "
+            f"AND status IN ('open','asm') AND {IN_BUILD} AND id IN (SELECT value FROM json_each(?))",
+            proj['id'], json.dumps(sorted(found))) if found else ():
+        if verified(proj, fn):
+            continue
+        proof = {**found[fn['id']], 'verified': True, 'kind': 'sdk', 'verification_method': 'builtin-sdk-object',
+                 'alias_schema': 1, 'fingerprint': fingerprint(proj, fn), 'at': time.time()}
+        count += int(save(net, proj, fn, proof))
     return count

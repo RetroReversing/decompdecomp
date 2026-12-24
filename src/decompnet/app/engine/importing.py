@@ -946,6 +946,8 @@ class ImportMixin:
         # Reprove it against the final stored split before a helper can claim it.
         from ..boundary_review import refresh_shared_entries
         refresh_shared_entries(self, self.project_row(slug), console, res.segments, res.functions, rom)
+        from ..sdk_assembly import discover_placed
+        discover_placed(self, self.project_row(slug))  # with the final functions: their neighbours prove them
         console.after_import(self, slug, chosen=chosen, log=log)
         from .. import sdk_globals
         sdk_globals.apply_project(self, slug, allow_rename=True)

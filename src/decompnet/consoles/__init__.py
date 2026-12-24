@@ -694,6 +694,17 @@ class Console:
         (app/sdk_assembly._lead), not left to agents."""
         return False
 
+    # Whether a recognised SDK function takes the SDK's name even where an agent or the app gave it another
+    # (app/sdk_names.py). Only for a console whose identities prove every byte of the function (GBA): elsewhere a
+    # fingerprint that ignores the references names functions still called by their address. The user's names always stay.
+    sdk_names_replace: bool = False
+    sdk_former_names: frozenset[str] = frozenset()  # names an earlier version gave SDK functions, replaced likewise
+
+    def sdk_placed_identities(self, net, proj) -> dict[int, dict]:
+        """{function id: identity, as sdk_assembly_identity's} of the SDK functions of a ROM project that only their
+        place proves, not their own bytes: the short and look-alike ones of a library object that is there whole."""
+        return {}
+
     def scan_sdk(self, net, proj, job=None) -> None:
         """Optional binary SDK evidence, refreshed by the shared background naming task.
 

@@ -14,13 +14,20 @@ Three kinds, as on the N64:
 - hand-written assembly with no such field (`swi 11; bx lr`): the exact body, SDK assembly;
 - functions the SDK's makers compiled from C, and assembly with linked fields: library code found by detection, set
   aside by the project's library setting (`from_c`), and never called an exact body;
-- the compiler's runtime: libgcc.py's divisions and the `_call_via_rN` thunks (split.call_via).
+- the compiler's runtime: libgcc.py's divisions, the `_call_via_rN` thunks (split.call_via), and what agbcc's own
+  libgcc.a and libc.a have.
+
+What a function's own bytes can't tell, its place can (`placed`). `bx lr` is an empty function too, and the EEPROM and
+Flash libraries share a timer interrupt; but a linker keeps an object whole, so where one function of an object is
+proven and every byte of the whole object lies around it, the others are that object's (the table's `object` lines).
+And the divisions call one routine of a known name, __div0.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
@@ -29,6 +36,7 @@ from . import libgcc
 
 TABLE = Path(__file__).with_name("sdk_signatures.tsv")
 PADDING = (b"", b"\0\0", b"\xc0\x46")  # what a split may leave after the body, up to the next word
+OBJECT = "object\t"  # how a whole object's line starts
 ABS, THUMB, ARM = "a", "t", "b"  # a linked field: an address, a Thumb `bl`, an ARM `b`/`bl`
 MEMORY = (0x02000000, 0x0A000000)  # what a linked address can be: RAM, registers, video memory, the cartridge
 COMPILER = "compiler runtime"  # the table's library for what the compiler brought
@@ -61,17 +69,42 @@ def write_branch(code: bytearray, at: int, kind: str, distance: int) -> None:
     code[at + 2:at + 4] = (0xF800 | offset & 0x7FF).to_bytes(2, "little")
 
 
+@dataclass(frozen=True)
+class Whole:
+    """A library object's code as a linker leaves it: its functions keep their distances."""
+    digest: str
+    size: int
+    libraries: str
+    fields: tuple[Field, ...]
+    members: tuple[tuple[str, int, int, str], ...]  # (name, offset, size, "c" or "asm")
+
+
+def _fields(packed: str) -> tuple[Field, ...]:
+    return tuple((int(at), kind, int(ref), int(addend)) for at, kind, ref, addend in
+                 (field.split(":") for field in packed.split(",") if field != "-"))
+
+
 def parse(lines) -> dict[int, dict[tuple[Field, ...], dict[str, tuple[str, str, str]]]]:
     """{size: {linked fields: {digest: (name, "c" or "asm", libraries)}}} of a table's lines."""
     out: dict = {}
     for line in lines:
-        if not line or line.startswith("#"):
+        if not line or line.startswith(("#", OBJECT)):
             continue
         digest, size, name, made, packed, libraries = line.split("\t")
-        fields = tuple((int(at), kind, int(ref), int(addend)) for at, kind, ref, addend in
-                       (field.split(":") for field in packed.split(",") if field != "-"))
-        out.setdefault(int(size), {}).setdefault(fields, {})[digest] = (name, made, libraries)
+        out.setdefault(int(size), {}).setdefault(_fields(packed), {})[digest] = (name, made, libraries)
     return out
+
+
+def parse_objects(lines) -> tuple[Whole, ...]:
+    """The table's whole objects."""
+    out = []
+    for line in lines:
+        if line.startswith(OBJECT):
+            digest, size, packed, members, libraries = line[len(OBJECT):].split("\t")
+            out.append(Whole(digest, int(size), libraries, _fields(packed),
+                             tuple((name, int(at), int(length), made) for name, at, length, made in
+                                   (member.split(":") for member in members.split(",")))))
+    return tuple(out)
 
 
 @cache
@@ -81,6 +114,14 @@ def _table() -> dict:
         return parse(TABLE.read_text(encoding="utf-8").splitlines())
     except OSError:
         return {}
+
+
+@cache
+def _objects() -> tuple[Whole, ...]:
+    try:
+        return parse_objects(TABLE.read_text(encoding="utf-8").splitlines())
+    except OSError:
+        return ()
 
 
 def sizes() -> tuple[int, ...]:
@@ -114,6 +155,61 @@ def found(table: dict, body: bytes):
         hit = digests.get(hashlib.sha256(cleared(body, fields)).hexdigest())
         if hit is not None and _linked(body, fields):
             yield *hit, fields
+
+
+def _same_body(code: bytes, body: bytes) -> bool:
+    """One function, whether the split or the library kept its alignment."""
+    short, long = sorted((code, body), key=len)
+    return bool(short) and long.startswith(short) and long[len(short):] in PADDING
+
+
+def placed(rows, read) -> dict[int, dict]:
+    """{id: identity} of the functions only their place in the game proves. `rows`: (id, address, bytes) of the
+    project's functions; `read(address, size)`: the game's bytes, or None.
+
+    A function whose own bytes name it is never listed (`identify` has it), and one that two objects would name
+    differently gets no name."""
+    known = set(sizes())
+    rows = [(fid, vram, bytes(code or b"")) for fid, vram, code in rows]
+    own = {vram: hit["name"] for _, vram, code in rows if len(code) in known and (hit := identify(code))}
+    holding: dict[str, list[tuple[Whole, int]]] = {}
+    for whole in _objects():
+        for name, offset, _, _ in whole.members:
+            holding.setdefault(name, []).append((whole, offset))
+    found_at: dict[int, dict[str, tuple[str, bool, str, bytes]]] = {}  # address -> name -> (evidence, from C, libraries, body)
+    tried = set()
+    for vram, name in own.items():
+        for whole, offset in holding.get(name, ()):
+            base = vram - offset
+            if (whole, base) in tried:
+                continue
+            tried.add((whole, base))
+            code = read(base, whole.size)
+            if (code is None or len(code) != whole.size or not _linked(code, whole.fields)
+                    or hashlib.sha256(cleared(code, whole.fields)).hexdigest() != whole.digest):
+                continue
+            for member, at, size, made in whole.members:
+                found_at.setdefault(base + at, {}).setdefault(member, (
+                    f"All {whole.size} bytes of the library object around it are here unbroken, {name} among them, "
+                    "whose own bytes prove it", made == "c", whole.libraries, code[at:at + size]))
+    # every division calls the same __div0, by that name
+    calls = {thumb_bl_dest(code, at, vram + at) & 0xFFFFFFFF for _, vram, code in rows
+             if (at := libgcc.zero_call(code)) is not None}
+    if len(calls) == 1:
+        found_at.setdefault(calls.pop(), {}).setdefault("__div0", (
+            "The compiler's division routines call it for a division by zero", False, COMPILER, b""))
+    out = {}
+    for fid, vram, code in rows:
+        names = found_at.get(vram, {})
+        if vram in own or len(names) != 1:
+            continue
+        (name, (evidence, from_c, libraries, body)), = names.items()
+        if not (_same_body(code, body) if body else libgcc.returns_at_once(code)):
+            continue
+        what = "excluded from C matching by the library setting" if from_c else "hand-written, no C coverage"
+        out[fid] = {**_identity(name, RUNTIME if libraries == COMPILER else "AGB SDK library", code,
+                                f"{evidence}; {what}.", from_c, libraries), "placed": True}
+    return out
 
 
 def _identity(name: str, corpus: str, code: bytes, evidence: str, from_c: bool, variant: str = "") -> dict:
@@ -154,10 +250,16 @@ def identify(code: bytes) -> dict | None:
     return None
 
 
+def placed_in(net, proj) -> dict[int, dict]:
+    """`placed` for a project's current functions."""
+    rows = net.project_store(proj["id"]).all("SELECT id, vram, target FROM functions WHERE project_id=? AND size>0", proj["id"])
+    return placed([(r["id"], r["vram"], r["target"]) for r in rows], net.reader(proj))
+
+
 def record(net, proj) -> None:
     """Note the SDK's name on the library functions that stay in the function list as C: the matched ones, and the open
-    ones of a project that keeps library code for matching. Background naming shows it, and gives it to a function that
-    still has its address for a name (app/sdk_names.py). A match is never touched here."""
+    ones of a project that keeps library code for matching. Background naming shows it, and gives it to the function
+    (app/sdk_names.py; the compiler's own `memcpy` too: each rename is judged). A match is never touched here."""
     from ...app.maintenance import checkpoint
     from ...read_cache import patiently
 
@@ -165,17 +267,19 @@ def record(net, proj) -> None:
         return
     store = net.project_store(proj["id"])
     known = sizes()
+    by_place = placed_in(net, proj)
     rows = store.all("SELECT id, size, target, meta FROM functions WHERE project_id=? AND status IN ('open', 'matched') AND "
-                     f"(size IN ({','.join('?' * len(known))}) OR json_extract(meta, '$.sdk_identity') IS NOT NULL)",
-                     proj["id"], *known)
-    # (the runtime isn't named so: the compiler treats `memcpy` in C as its own)
-    hits = {r["id"]: hit for r in rows if (hit := identify(bytes(r["target"] or b""))) and hit["corpus"] != RUNTIME}
+                     f"(size IN ({','.join('?' * len(known))}) OR json_extract(meta, '$.sdk_identity') IS NOT NULL OR "
+                     "id IN (SELECT value FROM json_each(?)))", proj["id"], *known, json.dumps(sorted(by_place)))
+    hits = {r["id"]: hit for r in rows if (hit := identify(bytes(r["target"] or b"")) or by_place.get(r["id"]))}
     prints = patiently(lambda: net.twins.prints(proj), what="the twin fingerprints") if hits else {}
     for row in rows:
         checkpoint()
         hit, target = hits.get(row["id"]), prints.get(row["id"])
         identity = {"names": hit["names"], "corpora": [hit["corpus"]], "fingerprint": target.key, "size": target.size,
-                    "evidence": hit["evidence"].split(";")[0]} if hit and target else None
+                    "evidence": hit["evidence"].split(";")[0], "exact": True,
+                    **({"placed": True} if hit.get("placed") else {})} \
+            if hit and target else None
         if json.loads(row["meta"] or "{}").get("sdk_identity") == identity:
             continue
         with store.tx() as db:

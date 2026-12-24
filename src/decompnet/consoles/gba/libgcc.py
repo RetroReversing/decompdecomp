@@ -33,6 +33,22 @@ SIZES = tuple(sorted({length + len(pad) for _, length, _, _ in _ROUTINES for pad
 
 def identity(code: bytes) -> str | None:
     """The libgcc routine this function's bytes are, or None."""
+    found = _routine(code)
+    return found[0] if found else None
+
+
+def zero_call(code: bytes) -> int | None:
+    """Where a proven division routine calls __div0, from its start; None for any other function."""
+    found = _routine(code)
+    return found[1] if found else None
+
+
+def returns_at_once(code: bytes) -> bool:
+    """Whether a body is libgcc's __div0: a bare `mov pc, lr` (or `bx lr`, with interworking) and its alignment."""
+    return code[:2] in (b"\xf7\x46", b"\x70\x47") and code[2:] in _PADDING
+
+
+def _routine(code: bytes) -> tuple[str, int] | None:
     for name, length, call, digest in _ROUTINES:
         if len(code) < length or code[length:] not in _PADDING:
             continue
@@ -40,5 +56,5 @@ def identity(code: bytes) -> str | None:
         if high & 0xF8 != 0xF0 or low & 0xF8 != 0xF8:
             continue
         if hashlib.sha256(code[:call] + bytes(4) + code[call + 4:length]).hexdigest() == digest:
-            return name
+            return name, call
     return None

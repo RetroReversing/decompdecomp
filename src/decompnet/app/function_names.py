@@ -50,6 +50,28 @@ def record(db, fid, old, new, **provenance):
     db.execute("UPDATE functions SET meta=? WHERE id=?", (json.dumps(meta), fid))
 
 
+def chosen_by_user(net, proj, fn) -> bool:
+    """Whether the function's current name may be the user's own choice, so nothing automatic replaces it: typed or
+    picked in the app, or imported with the game. A name from before renames said who made them (`naming.by`) is told
+    by the rename's event, the first one logged after it (both are written in one transaction). With neither, nobody
+    can say, and it counts as the user's."""
+    if generated(fn["name"]):
+        return False
+    naming = json.loads(fn["meta"] or "{}").get("naming")
+    if not naming or naming.get("name") != fn["name"]:
+        return True
+    if naming.get("method") != "rename":
+        return False  # named by the app itself, from another game or a library
+    by = naming.get("by")
+    if by is None:
+        event = net.project_store(proj["id"]).one(
+            "SELECT agent_id FROM events WHERE project_id=? AND kind='rename' AND created_at>=? ORDER BY created_at, id LIMIT 1",
+            proj["id"], naming.get("at") or 0)
+        agent = event and net.store.one("SELECT name FROM agents WHERE id=?", event["agent_id"])
+        by = agent["name"] if agent else "you"
+    return by.rpartition(".")[2] == "you"  # (a room member's own renames come as alex.you)
+
+
 # Replace identifier tokens only: a renamed symbol appearing in a string must keep its original bytes.
 _C_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_]\w*', re.S)
 

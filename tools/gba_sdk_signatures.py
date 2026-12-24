@@ -1,6 +1,6 @@
-"""Write the GBA's built-in SDK fingerprints from the user's own copy of Nintendo's AGB SDK.
+"""Write the GBA's built-in SDK fingerprints from the user's own copy of Nintendo's AGB SDK and agbcc's libraries.
 
-    uv run python tools/gba_sdk_signatures.py "<NINTENDO Game Boy Advance SDK 3.0>"
+    uv run python tools/gba_sdk_signatures.py "<NINTENDO Game Boy Advance SDK 3.0>" --agbcc "<folder with libgcc.a, libc.a>"
 
 The table (src/decompnet/consoles/gba/sdk_signatures.tsv) lets an import and Check again tell the SDK's functions in a
 game without anybody having the SDK: like the N64's tables it holds hashes, sizes, names and the library each came
@@ -12,14 +12,21 @@ What is read:
   (MusicPlayerAGB2000/mp2000/m4aLib*.o), and the modules the SDK's samples give a game to build in (MODULES);
 - the programs its samples and demos were linked into (.elf). They hold the compiler's runtime, which the SDK has no
   archive of (libgcc's 64-bit and floating-point helpers, newlib's memcpy: every function no object of the SDK
-  defines), and other builds of the libraries: two demos have an older music player.
+  defines), and other builds of the libraries: two demos have an older music player;
+- agbcc's libgcc.a and libc.a, for the runtime no sample links (__udivdi3, memset, strlen). They are in the lib folder
+  of an installed agbcc (its Linux release, pinned in toolchains.toml, or tools/agbcc/lib of a decomp that built it; the
+  Mac install here leaves them out). libgcc is GPL-2 with the exception for programs linked with it, libc is newlib's
+  (its licences are in agbcc's libc/COPYING.NEWLIB): only names, sizes and hashes of their functions are kept.
 
 A function's digest is of its whole body as a linker leaves it. The fields a linker writes are cleared and listed
 (offset, kind, which reference, addend), and nothing else: for an object they are its relocations (a call within its own
 section has the same bytes in every game, so assembly keeps it, as a linker leaves it; in C it's cleared too, or another
 release of the library, its functions moved apart, would go unknown); for a linked program the calls that leave
 the function and the literal-pool words that point into the program. What is too short to be told from a game's own code
-is left out (MIN_C, MIN_ASM), and so are functions that differ only in what they refer to (`_apart`).
+is left out (MIN_C, MIN_ASM, MIN_LIBC), and so are functions that differ only in what they refer to (`_apart`).
+
+Those that are left out can still be told by their place: an `object` line is the code of one whole object that has
+some, with the same fields cleared (`whole`), and where each of its functions lies.
 """
 
 from __future__ import annotations
@@ -48,7 +55,12 @@ MODULES = ("MultiSio", "MultiSioAsm", "MultiBoot", "Sio32MultiLoad")
 # assembly entry points without a function type (crt0's interrupt dispatcher, the serial module's fast paths)
 ASM_LABELS = ("intr_main", "MultiSioRecvBufChange", "MultiSioIntr")
 MIN_C = 32  # bytes that aren't cleared; the N64's signatures have the same floor
+MIN_LIBC = 48  # libc's small ones are loops anybody writes: mbstowcs is a copy loop of 32 bytes
+MIN_OBJECT = 48  # a whole object's bytes that aren't cleared
 MIN_ASM = 16  # hand-written bodies, unless they call the BIOS: the call's number tells a stub
+# bodies a release of the SDK this one isn't gives another function too (seen in games whose symbols are known), so
+# only their place tells them: its Flash library's VerifyFlashSector_Core is VerifySram_Core's code
+ELSEWHERE = ("VerifySram_Core",)
 STT_ARM_TFUNC = "STT_LOPROC"  # the period tools' type for a Thumb function
 
 
@@ -198,6 +210,30 @@ def entries(data: bytes, *, skip=frozenset()):
             yield *entry, bytes(code)
 
 
+def whole(data: bytes, known) -> tuple | None:
+    """(digest, size, fields, members) of an object's code, or None when no function of it needs its place to be told
+    (`known`: the names the table can tell by themselves) or none can be told without it."""
+    elf = ELFFile(BytesIO(data))
+    functions = sorted((f for f in _functions(elf) if not f[0].startswith((".", "$"))), key=lambda f: f[2])
+    if len(functions) < 2 or len({f[1] for f in functions}) != 1 or len({f[4] for f in functions}) != 1:
+        return None
+    names = [f[0] for f in functions]
+    if len(set(names)) != len(names) or any(a[3] > b[2] for a, b in zip(functions, functions[1:], strict=False)):
+        return None  # two names for one place
+    if all(name in known for name in names) or not any(name in known for name in names):
+        return None
+    index, thumb, end = functions[0][1], functions[0][4], functions[-1][3]
+    code = bytearray(elf.get_section(index).data()[:end])
+    fields, _ = _object_fields(elf, index, 0, code, thumb)
+    numbers: dict[object, int] = {}
+    packed = tuple((at, kind, numbers.setdefault(reference, len(numbers)), addend)
+                   for at, kind, reference, addend in sorted(fields, key=lambda f: f[0]))
+    if len(code) - 4 * len(packed) < MIN_OBJECT:
+        return None
+    return (hashlib.sha256(sdk_library.cleared(bytes(code), packed)).hexdigest(), len(code), packed,
+            tuple((name, start, stop - start, "c" if from_c else "asm") for name, _, start, stop, _, from_c in functions))
+
+
 def _symbols(data: bytes) -> set[str]:
     return {f[0] for f in _functions(ELFFile(BytesIO(data)))}
 
@@ -222,6 +258,7 @@ def sources(root: Path) -> list[tuple[str, Path]]:
     """(library, file) of the SDK's own libraries, the music player and the samples' modules."""
     found = [(p.stem, p) for p in sorted((root / "lib").glob("*.a"))]
     found += [(p.stem, p) for p in sorted((root / MUSIC).glob("m4aLib*.o"))]
+    found += [("mp2000/crt0", root / MUSIC / "crt0.o")]  # the startup code of a game made from the music player's folder
     samples = root / "src" / "samples"
     found += [(f"{p.parent.name}/{p.stem}", p) for p in sorted(samples.glob("*/*.o"))
               if p.stem in MODULES or p.stem.startswith("crt0")]
@@ -250,13 +287,22 @@ def _apart(rows: dict[tuple, tuple[str, set[str]]]) -> set[tuple]:
     return kept
 
 
+def _packed(fields) -> str:
+    return ",".join(f"{at}:{short}:{ref}:{addend}" for at, short, ref, addend in fields) or "-"
+
+
 def _line(entry: tuple, libraries: set[str]) -> str:
     digest, size, name, kind, fields = entry
-    packed = ",".join(f"{at}:{short}:{ref}:{addend}" for at, short, ref, addend in fields) or "-"
-    return f"{digest}\t{size}\t{name}\t{kind}\t{packed}\t{','.join(sorted(libraries))}"
+    return f"{digest}\t{size}\t{name}\t{kind}\t{_packed(fields)}\t{','.join(sorted(libraries))}"
 
 
-def table(root: Path, version: str) -> list[str]:
+def _object_line(found: tuple, libraries: set[str]) -> str:
+    digest, size, fields, members = found
+    listed = ",".join(f"{name}:{at}:{length}:{made}" for name, at, length, made in members)
+    return f"{sdk_library.OBJECT}{digest}\t{size}\t{_packed(fields)}\t{listed}\t{','.join(sorted(libraries))}"
+
+
+def table(root: Path, version: str, agbcc: Path) -> list[str]:
     rows: dict[tuple, tuple[str, set[str]]] = {}
     used, library_names = {}, set()
     for library, path in sources(root):
@@ -265,7 +311,7 @@ def table(root: Path, version: str) -> list[str]:
             library_names |= _symbols(member)
             for entry, shape, _ in entries(member):
                 rows.setdefault(entry, (shape, set()))[1].add(library)
-    objects = sdk_library.parse(_line(entry, libraries) for entry, (_, libraries) in rows.items())
+    told = sdk_library.parse(_line(entry, libraries) for entry, (_, libraries) in rows.items())
     # what the linked programs have that no object of the SDK does is the compiler's runtime (its divisions are told by
     # libgcc.py, and its `bx rN` thunks, too short here, by split.call_via)
     own = {name for path in root.rglob("*") if path.suffix.lower() in (".a", ".o") for m in _readable(path)
@@ -276,29 +322,52 @@ def table(root: Path, version: str) -> list[str]:
         for entry, shape, code in entries(path.read_bytes(), skip=(own - library_names) | divisions):
             if entry[2] not in own:
                 linked.setdefault(entry, (shape, set()))[1].add(sdk_library.COMPILER)
-            elif not any(name == entry[2] for name, _, _, _ in sdk_library.found(objects, code)):  # another build of it
+            elif not any(name == entry[2] for name, _, _, _ in sdk_library.found(told, code)):  # another build of it
                 linked.setdefault(entry, (shape, set()))[1].add(f"linked in {path.stem}")
-    kept = _apart(rows | linked)
+    for file in ("libgcc.a", "libc.a"):
+        used[f"agbcc {file}"] = hashlib.sha256((agbcc / file).read_bytes()).hexdigest()[:12]
+        for member in _readable(agbcc / file):
+            for entry, shape, _ in entries(member, skip=divisions):
+                if file == "libgcc.a" or entry[1] - 4 * len(entry[4]) >= MIN_LIBC:
+                    linked.setdefault(entry, (shape, set()))[1].add(sdk_library.COMPILER)
+    kept = {entry for entry in _apart(rows | linked) if entry[2] not in ELSEWHERE}
+    # a name is known only if each body with that name was kept: another release's lookalike may be another function
+    seen = {entry[2] for entry in kept}
+    known = seen | {f"_call_via_r{n}" for n in range(10)} | divisions
+    objects: dict[tuple, set[str]] = defaultdict(set)
+    for library, path in [*sources(root), *((sdk_library.COMPILER, agbcc / file) for file in ("libgcc.a", "libc.a"))]:
+        for member in _readable(path):
+            if found := whole(member, known):
+                objects[found].add(library)
+    bodies = defaultdict(set)
+    for found in objects:
+        bodies[found[:2]].add(tuple(name for name, *_ in found[3]))
+    objects = {found: libraries for found, libraries in objects.items() if len(bodies[found[:2]]) == 1}
     lines = [f"# AGB SDK {version}, fingerprints by tools/gba_sdk_signatures.py (hashes, sizes and names; no code): "
              + "; ".join(f"{library} sha256:{digest}" for library, digest in sorted(used.items())),
              "# sha256\tsize\tname\tmade from\tlinked fields (offset:kind:reference:addend)\tlibraries"]
     for part in (rows, linked):
         lines += [_line(entry, libraries) for entry, (_, libraries) in sorted(part.items(), key=lambda r: (r[0][2], *r[0]))
                   if entry in kept]
+    lines.append("# object\tsha256\tsize\tlinked fields\tfunctions (name:offset:size:made from)\tlibraries")
+    lines += [_object_line(found, libraries) for found, libraries in sorted(objects.items(), key=lambda o: (o[0][3], o[0]))]
     return lines
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("sdk", type=Path, help="the SDK's folder (the one with lib, include and MusicPlayerAGB2000)")
+    parser.add_argument("--agbcc", type=Path, required=True, help="the folder with agbcc's libgcc.a and libc.a")
     parser.add_argument("--out", type=Path, default=OUT)
     args = parser.parse_args()
     version = re.search(r"(\d+\.\d+)\D*$", args.sdk.resolve().name)
     if not (args.sdk / "lib").is_dir() or not version:
         raise SystemExit(f"{args.sdk}: choose the SDK's own folder, named for its version (\"... SDK 3.0\"), with lib in it")
-    lines = table(args.sdk.resolve(), version[1])
+    if not all((args.agbcc / file).is_file() for file in ("libgcc.a", "libc.a")):
+        raise SystemExit(f"{args.agbcc}: no libgcc.a and libc.a there; choose the lib folder of an agbcc release or build")
+    lines = table(args.sdk.resolve(), version[1], args.agbcc)
     args.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"{len(lines) - 2} signatures written to {args.out}")
+    print(f"{len(lines) - 3} signatures written to {args.out}")
     return 0
 
 

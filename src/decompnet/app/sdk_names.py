@@ -6,7 +6,7 @@ import time
 
 from ..network import NetworkError
 from ..read_cache import patiently
-from .function_names import BUILTIN_NAMES, generated, record, state
+from .function_names import BUILTIN_NAMES, chosen_by_user, generated, record, state
 from .sdk_identity import identify, naming_prints
 
 log = logging.getLogger('decompdecomp')
@@ -45,6 +45,10 @@ def _name_functions(net, slug, job=None):
 def _rename_functions(net, slug, job=None):
     """Use a unique full-size identity from selected libraries; preserve deliberate names.
 
+    Where the console's identities prove every byte (`Console.sdk_names_replace`), the SDK's name also replaces one an
+    agent invented (an EEPROM library's StartEepromTimer was linkQueueWrite), and set-aside functions are renamed too.
+    A name the user chose stays (`chosen_by_user`).
+
     ROM names are changed as a batch with matched-code checks. Imported builds use their normal
     file/config rename and rebuild validation, four at a time because each may rebuild the project.
     """
@@ -72,10 +76,15 @@ def _rename_functions(net, slug, job=None):
     if not hints:
         return 0
     prints = patiently(lambda: naming_prints(net, proj), what='the twin fingerprints')
-    rows = net.project_store(proj['id']).all('SELECT id,name,meta,size,status FROM functions WHERE project_id=?', proj['id'])
+    rows = net.project_store(proj['id']).all('SELECT id,name,meta,size,status,vram FROM functions WHERE project_id=?', proj['id'])
     taken = {r['name'] for r in rows}
+    replace = not fork and net.console(proj).sdk_names_replace
     if not fork:
-        taken |= set(net.symbols(proj['id']).by_name)
+        symbols = net.symbols(proj['id']).by_name
+        taken |= set(symbols)
+        if replace:  # the compiler's name for the game's own copy is already an alias of it (`Engine._add_support_names`)
+            taken -= {name for r in rows for name in (hints.get(r['id']) or {}).get('names', [])
+                      if name in symbols and symbols[name].address == r['vram']} - {r['name'] for r in rows}
     claimed = [r['function_id'] for r in net.project_store(proj['id']).all(
         'SELECT c.function_id FROM claims c JOIN functions f ON f.id=c.function_id WHERE f.project_id=?', proj['id'])]
     targets = []
@@ -93,13 +102,20 @@ def _rename_functions(net, slug, job=None):
         # Python's name rules stay here; a lone name that fails them leaves the function unnamed.
         bad = len(names) == 1 and (not re.fullmatch(r'[A-Za-z_]\w*', names[0]) or generated(names[0])
                                    or (fork and names[0] in BUILTIN_NAMES))
-        targets.append({'id': row['id'], 'key': p.key if p else None, 'names': names,
-                        'skip': not hint or not p or naming['named'] or naming['renamed'] or bad})
+        named = naming['named'] or naming['renamed']
+        if named and replace and hint and hint.get('exact') and names != [row['name']]:
+            # (one that already gave up the SDK's name for this one isn't renamed back and forth)
+            named = row['name'] not in net.console(proj).sdk_former_names and (
+                (naming['naming'] or {}).get('previous_name') in names or chosen_by_user(net, proj, row))
+        # a function told by its place may share its few bytes with others (`bx lr`)
+        key = f"placed:{row['id']}" if hint and hint.get('placed') else p.key if p else None
+        targets.append({'id': row['id'], 'key': key, 'names': names, 'skip': not hint or not p or named or bad})
     # Which functions take which name: decomp-mcp-gateway name-candidates (app/name_candidates.py).
     from .name_candidates import select
     by_id = {r['id']: r for r in rows}
     chosen = select({'targets': targets, 'taken': sorted(taken), 'claimed': claimed,
-                     'unique_keys': [p.key for p in prints.values()], 'limit': 4 if fork else 128})
+                     'unique_keys': [p.key for p in prints.values()] + [t['key'] for t in targets if str(t['key']).startswith('placed:')],
+                     'limit': 4 if fork else len(targets) if replace else 128})
     candidates = [(by_id[c['id']], c['name'], hints[c['id']], prints[c['id']].key) for c in chosen]
     if not candidates:
         return 0
@@ -120,18 +136,13 @@ def _rename_functions(net, slug, job=None):
             sdk_assembly.verify(net,proj,fn,hint)
     # Assembly keeps its source symbol. Display identity and verification suffice;
     # rewriting caller prototypes is a separate explicit user action.
-    candidates=[item for item in candidates if item[0]['status']!='asm']
+    candidates=[item for item in candidates if item[0]['status']!='asm' or replace and item[2].get('exact')]
     if not candidates:return 0
     agent, _ = net.local_agent('autopilot')
     message = 'Names inferred from SDK binary signatures'
     if not fork:
-        try:
-            result = net.rename_symbols(agent, slug, [(r['name'], name) for r, name, _, _ in candidates], message)
-        except (NetworkError, OSError, ValueError):
-            return 0
-        if not result.startswith('✅'):
-            log.info('SDK names for %s rejected: %s', slug, result[:1500])
-            return 0
+        done = _rename_batch(net, agent, slug, [(r['name'], name) for r, name, _, _ in candidates], message, job, apart=replace)
+        candidates = [c for c in candidates if (c[0]['name'], c[1]) in done]
     renamed = 0
     for row, name, hint, key in candidates:
         from .maintenance import checkpoint
@@ -145,7 +156,9 @@ def _rename_functions(net, slug, job=None):
                 continue
             if not result.startswith('✅'):
                 continue
-        evidence = (hint.get('evidence', '') + '. ' + f"Exact relocation-normalized {row['size']}-byte function fingerprint {key}; "
+        evidence = (f"{hint['evidence'].split(';')[0]}. {row['size']} bytes. Library: {'; '.join(hint['corpora'])}. "
+                    'Named after the library; not a verified C match.' if hint.get('exact') else
+                    hint.get('evidence', '') + '. ' + f"Exact relocation-normalized {row['size']}-byte function fingerprint {key}; "
                     'one name across selected SDK signatures, unique target fingerprint. Libraries: '
                     + '; '.join(hint['corpora']) + '. Name inferred from library code; not a verified C match.')
         with net.project_store(proj['id']).tx() as db:
@@ -155,6 +168,25 @@ def _rename_functions(net, slug, job=None):
         net.add_note(agent, slug, evidence, current['name'])
         renamed += 1
     return renamed
+
+
+def _rename_batch(net, agent, slug, pairs, message, job=None, *, apart=False):
+    """The (old, new) pairs renamed: all of them, checked together. `apart`: when they are refused together, each half
+    alone, so one name whose callers stop matching doesn't cost the others theirs."""
+    if not pairs or job is not None and job.stop.is_set():
+        return set()
+    try:
+        result = net.rename_symbols(agent, slug, pairs, message)
+    except (NetworkError, OSError, ValueError) as e:
+        result = str(e)
+    if result.startswith('✅'):
+        return set(pairs)
+    log.info('SDK names for %s rejected: %s', slug, result[:1500])
+    if not apart or len(pairs) == 1:
+        return set()
+    half = len(pairs) // 2
+    return (_rename_batch(net, agent, slug, pairs[:half], message, job, apart=True)
+            | _rename_batch(net, agent, slug, pairs[half:], message, job, apart=True))
 
 
 def name_projects(net):
