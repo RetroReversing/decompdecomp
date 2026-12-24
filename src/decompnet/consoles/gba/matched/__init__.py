@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 from .. import recomp
-from . import export, options
+from . import abi, export, lower, options
 from .pipeline import STEPS, TOOLS, BuildError, disagreements
 from .pipeline import build as _build
 
@@ -36,7 +36,7 @@ MODE_SUMMARY = ("Compiles your matched functions for this computer and plays the
 RUNTIME_SUMMARY = "Graphics, sound, saves and controllers in gba-recomp's window. No BIOS file needed."
 READY = "decompdecomp: "  # runtime.c's line when the library is loaded, before the count
 
-__all__ = ["BuildError", "STEPS", "TOOLS", "build", "export", "folder", "library", "load", "options"]
+__all__ = ["BuildError", "STEPS", "TOOLS", "abi", "build", "export", "folder", "library", "load", "lower", "options"]
 
 
 def folder(root: Path) -> Path:
@@ -82,7 +82,11 @@ def calls(out: Path) -> dict[int, int]:
     """{address: how often its C ran} in the last game played (each entry from the ROM's code and from other C)."""
     try:
         lines = (Path(out) / "counts.txt").read_text(encoding="utf-8").splitlines()
-        return {int(key, 16) & ~1: int(count) for key, count, _ in (line.split(" ", 2) for line in lines)}
+        out_counts: dict[int, int] = {}
+        for key, count, _ in (line.split(" ", 2) for line in lines):
+            address = int(key, 16) & ~1  # (overlays share one)
+            out_counts[address] = out_counts.get(address, 0) + int(count)
+        return out_counts
     except (OSError, ValueError):
         return {}
 

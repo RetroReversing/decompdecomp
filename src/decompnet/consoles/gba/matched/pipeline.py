@@ -18,11 +18,12 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from .... import limits, toolchains
 from ....port.wasm import build as wasm_build  # (as a module: it imports the consoles, so it may be half loaded here)
-from . import lower, source
+from . import abi, lower, placed, source
 
 HERE = Path(__file__).parent
 STEPS = ("Compiling the matched C", "Linking", "Translating to C (wasm2c)", "Building the library")
@@ -32,7 +33,7 @@ CLANG = ["-target", "wasm32-freestanding"]
 IR_FLAGS = [*CLANG, "-x", "c", "-std=gnu89", "-O0", "-g0", "-fno-sanitize=all", "-ffreestanding", "-fno-builtin", "-funsigned-char",
             "-fno-strict-aliasing", "-fwrapv", "-fno-delete-null-pointer-checks", "-ftrivial-auto-var-init=zero", "-Wno-everything",
             "-Wno-error=implicit-function-declaration", "-Wno-error=int-conversion", "-Wno-error=incompatible-pointer-types",
-            "-Xclang", "-disable-O0-optnone", "-S", "-emit-llvm"]
+            "-fdiagnostics-print-source-range-info", "-Xclang", "-disable-O0-optnone", "-S", "-emit-llvm"]
 OBJECT_FLAGS = [*CLANG, "-mcpu=mvp+nontrapping_fptoint+sign_ext", "-O2", "-Wno-everything", "-c"]
 LINK_FLAGS = ["--no-check-features", "--no-entry", "--allow-undefined", "--import-memory", "--export=__stack_pointer",
               "-z", "stack-size=65536"]
@@ -63,11 +64,16 @@ def guard_hash(code: bytes) -> int:
     return h
 
 
+def _entry(f: dict) -> str:
+    """What names a function's entry in the module: its address, and which one when several share it (overlays)."""
+    return f"{f['vram']:08x}" + (f"_{f['copy']}" if f.get("copy") else "")
+
+
 def _table_row(f: dict) -> str:
     in_rom = 8 <= f["vram"] >> 24 < 14
     length, checked = (0, 0) if in_rom else (len(f["code"]), guard_hash(f["code"]))
     return (f'{{0x{f["vram"] | int(f["thumb"]):08x}u, {length}u, 0x{checked:x}ull, {json.dumps(f["name"])}, '
-            f'w2c_game_gba_entry_{f["vram"]:08x}}},\n')
+            f'w2c_game_gba_entry_{_entry(f)}}},\n')
 
 
 def original_cost(code: bytes, thumb: bool) -> tuple[int, int]:
@@ -115,12 +121,15 @@ class Rom:
         """find(data, align) for the function with this code: the copy its own instructions point at, else the first."""
         named = {int.from_bytes(code[i:i + 4], "little") - self.base for i in range(0, len(code) - 3, 4)}
 
-        def find(data: bytes, align: int) -> int | None:
+        def find(data: bytes, align: int, near=(), only: bool = False) -> int | None:
             if not data:
                 return self.base
-            for at in sorted(named):
-                if at >= 0 and at % align == 0 and self.image.startswith(data, at):
+            preferred = [a - self.base for a in near]
+            for at in [*preferred, *([] if only else sorted(named))]:
+                if 0 <= at < len(self.image) and at % align == 0 and self.image.startswith(data, at):
                     return self.base + at
+            if only:
+                return None
             at = self.image.find(data)
             while at >= 0 and at % align:
                 at = self.image.find(data, at + 1)
@@ -129,22 +138,72 @@ class Rom:
         return find
 
 
+def clang(command: list, src: Path, folder: Path, env: dict):
+    """Run `command`, clang compiling `src`, rewriting the assigned-to casts it refuses (source.py); the last run.
+    The native port's compile (../native/pipeline.py) goes through here too."""
+    for _ in range(10):
+        done = _run(command, folder, env)
+        if not done.returncode:
+            return done
+        new = source.lvalue_casts(src.read_text(encoding="utf-8"), done.stderr)
+        if new is None:
+            break
+        src.write_text(new, encoding="utf-8")
+    return done
+
+
+def clang_error(done) -> str:
+    """The first error of a failed `clang`."""
+    error = _first_error(done.stderr)
+    if "array size is negative" in error:  # (the check a rewritten cast carries)
+        return "it assigns to a cast of another size or kind, which only the old compiler gives a meaning"
+    return error
+
+
+def _ir(src: Path, ir: Path, folder: Path, tools: dict, env: dict, extra=()) -> str:
+    """clang's IR of a function's prepared source; returns what it printed."""
+    done = clang([tools["zig"], "cc", *IR_FLAGS, *extra, src, "-o", ir], src, folder, env)
+    if done.returncode:
+        raise lower.Refused("a current compiler refuses its C: " + clang_error(done))
+    return done.stdout
+
+
+def _records(src: Path, folder: Path, tools: dict, env: dict) -> dict:
+    """The function's record layouts, as clang lays them out (abi.records)."""
+    spare = src.with_suffix(".records.ll")
+    try:
+        # an unused name of its own each time: Zig's cache answers a compile it has done with no output
+        return abi.records(_ir(src, spare, folder, tools, env,
+                               ["-Xclang", "-fdump-record-layouts", f"-DDECOMP_LAYOUTS_{time.time_ns()}"]))
+    finally:
+        spare.unlink(missing_ok=True)
+
+
 def compile_function(fn: dict, folder: Path, tools: dict, address, thumb, rom: Rom, env: dict) -> dict:
     """One function's object: {"object", "calls", "signature"} or {"why"}. `fn`: name, vram, size, code, thumb and c (its
-    source with the header it compiles with)."""
-    stem = f"{fn['vram']:08x}"
+    source with the header it compiles with); "id" where several share an address, "convention" (abi.rule) and "matched"
+    (), which compiles it as it was matched: (object, the project's symbols, a reader of the ROM)."""
+    stem = fn.get("id") or f"{fn['vram']:08x}"
     src, record, obj = folder / f"{stem}.c", folder / f"{stem}.json", folder / f"{stem}.o"
     used = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else {}
     # the names it uses are part of what it is made from: a symbol that moved places it again
     now = {n: address(n) for n in used.get("names", {})}
-    key = wasm_build._digest(fn["c"], fn["name"], fn["vram"], fn["thumb"], fn["code"], json.dumps(now, sort_keys=True), tools["key"])
+    made_from = (fn["c"], fn["name"], fn["vram"], fn["thumb"], fn["code"], fn.get("convention") or "", tools["key"])
+    key = wasm_build._digest(*made_from, json.dumps(now, sort_keys=True))
     if wasm_build._fresh(record, key) and ("why" in used or obj.is_file()):
         return used
     out: dict = {"names": {}}
+    asked = []  # whether where its data is was asked: that answer also depends on symbols nothing here records
 
     def known(name):
         out["names"][name] = address(name)
         return out["names"][name]
+
+    def where() -> dict:
+        asked.append(True)
+        compiled, symbols, read = fn["matched"]()
+        target = placed.arm.ArmTarget(fn["name"], fn["vram"], fn["code"], fn["thumb"])
+        return placed.places(compiled, fn["name"], target, symbols, read)
 
     try:
         src.write_text(fn["c"], encoding="utf-8")
@@ -158,28 +217,53 @@ def compile_function(fn: dict, folder: Path, tools: dict, address, thumb, rom: R
             text += f"\nstatic __typeof__({fn['name']}) {fn['name']} __attribute__((used));\n"
         src.write_text(text, encoding="utf-8")
         ir = folder / f"{stem}.ll"
-        done = _run([tools["zig"], "cc", *IR_FLAGS, src, "-o", ir], folder, env)
-        if done.returncode:
-            raise lower.Refused("a current compiler refuses its C: " + _first_error(done.stderr))
-        work = lower.Function(ir.read_text(encoding="utf-8"), fn["name"], fn["vram"], original_cost(fn["code"], fn["thumb"]),
-                              known, thumb, rom.finder(fn["code"]))
+
+        def lowered(extra=()):
+            _ir(src, ir, folder, tools, env, extra)
+            work = lower.Function(ir.read_text(encoding="utf-8"), fn["name"], fn["vram"],
+                                  original_cost(fn["code"], fn["thumb"]), known, thumb, rom.finder(fn["code"]),
+                                  placed=where if fn.get("matched") else None,
+                                  records=lambda: _records(src, folder, tools, env), convention=fn.get("convention"),
+                                  packed=bool(extra), entry_name=_entry(fn), code=fn["code"])
+            try:
+                return work, work.lower()
+            except (ValueError, KeyError, IndexError, AttributeError, TypeError) as error:
+                if isinstance(error, lower.Refused):
+                    raise
+                raise lower.Refused(f"its compiled form couldn't be read ({type(error).__name__}: {error})") from error
+
         try:
-            ir.write_text(work.lower(), encoding="utf-8")
-        except (ValueError, KeyError, IndexError, AttributeError, TypeError) as error:
-            if isinstance(error, lower.Refused):
-                raise
-            raise lower.Refused(f"its compiled form couldn't be read ({type(error).__name__}: {error})") from error
+            work, module = lowered()
+        except lower.NeedsPacking as why:
+            # -fpack-struct aligns every field to 4 at most, as agbcc does; clang would also pack bit-fields together
+            if any(_has_bits(m) for m in _records(src, folder, tools, env).values()):
+                raise lower.Refused(f"{why}, beside bit-fields") from why
+            work, module = lowered(["-fpack-struct=4"])
+            if (any(re.fullmatch(r"<?\{\s*(?:i64|double)\s*\}>?", body) for body in work.types.named.values())
+                    and re.search(r"\b(?:define|call)\b[^@\n]*\b(?:i64|double) @", work.text)):
+                raise lower.Refused("it may return a struct of one 8-byte field, which agbcc returns through memory")
+        ir.write_text(module, encoding="utf-8")
         done = _run([tools["zig"], "cc", *OBJECT_FLAGS, ir, "-o", obj], folder, env)
         if done.returncode:
             raise lower.Refused("its lowered form doesn't compile: " + _first_error(done.stderr))
-        out.update(calls=work.calls, params=[work.kind(p) for p in work.signature["params"]],
-                   returns="void" if re.search(r"\bvoid\s*$", work.signature["returns"]) else work.signature["returns"].split()[-1])
+        returns = work.signature["returns"]
+        returns = "void" if re.search(r"\bvoid\s*$", returns) else returns.split()[-1]
+        for p in work.signature["params"]:
+            if p["sret"] and work.in_register(p["sret"]):  # a struct in r0 is a result all the same
+                returns = {1: "i8", 2: "i16"}.get(work.size(p["sret"]), "i32")
+        out.update(calls=work.calls, params=[work.kind(p) for p in work.signature["params"]
+                                             if not (p["sret"] and work.in_register(p["sret"]))],
+                   returns=returns)
     except lower.Refused as why:
         out["why"] = str(why)
     record.write_text(json.dumps(out), encoding="utf-8")
-    wasm_build._stamp(record, wasm_build._digest(fn["c"], fn["name"], fn["vram"], fn["thumb"], fn["code"],
-                           json.dumps(out["names"], sort_keys=True), tools["key"]))
+    if not ("why" in out and asked):  # a refusal that asked where its data is, is tried again next time
+        wasm_build._stamp(record, wasm_build._digest(*made_from, json.dumps(out["names"], sort_keys=True)))
     return out
+
+
+def _has_bits(members: list | None) -> bool:
+    return members is None or any(m["bits"] or _has_bits(m["members"]) for m in members)
 
 
 def _patch(header: Path) -> None:
@@ -213,6 +297,7 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
              "cpp": toolchains.path("arm-gnu") / "bin" / f"arm-none-eabi-cpp{exe}",
              "key": wasm_build._digest(*(toolchains.fingerprint(toolchains.get(t)) for t in TOOLS), (HERE / "lower.py").read_bytes(),
                             (HERE / "source.py").read_bytes(), Path(__file__).read_bytes(),
+                            (HERE / "abi.py").read_bytes(), (HERE / "placed.py").read_bytes(),
                             Path(lower.beir.__file__).read_bytes())}
     rom, results = Rom(image), {}
     step(STEPS[0], 0, len(functions))
@@ -236,7 +321,7 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
     log(f"{len(built):,} matched functions compiled, {len(why):,} left to the ROM's own code")
 
     host = [*wasm_build.host_compiler(zig), *wasm_build.host_arch_flags(universal)]
-    wanted = [objects / f"{f['vram']:08x}.o" for f in built]
+    wanted = [objects / f"{f.get('id') or format(f['vram'], '08x')}.o" for f in built]
     table = "".join(_table_row(f) for f in built)
     key = wasm_build._digest(table, *(p.read_bytes() for p in wanted), (HERE / "runtime.c").read_bytes(), tools["key"], *host)
     if not wasm_build._fresh(library, key):
@@ -246,7 +331,7 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
         step(STEPS[1])
         module, listed = out / "game.wasm", out / "objects.txt"
         listed.write_text("\n".join([*(f'"{p.as_posix()}"' for p in wanted),  # (quoted: a folder may have spaces)
-                                     *(f"--export=gba_entry_{f['vram']:08x}" for f in built)]),
+                                     *(f"--export=gba_entry_{_entry(f)}" for f in built)]),
                           encoding="utf-8")
         done = _run([zig, "wasm-ld", *LINK_FLAGS, f"@{listed}", "-o", module], out, env)
         if done.returncode:
@@ -318,7 +403,9 @@ def _disagreements(caller: str, call: dict, callee: dict) -> list[dict]:
 
 def disagreements(functions: list[dict], results: dict) -> dict[str, list[dict]]:
     """{caller: [records]} for calls.json: every call from C to a function in C whose two sides disagree."""
-    at = {f["vram"]: results[f["name"]] for f in functions if "params" in results.get(f["name"], {})}
+    shared = {f["vram"] for f in functions if f.get("copy")}  # which of several overlays a call meets isn't told
+    at = {f["vram"]: results[f["name"]] for f in functions
+          if "params" in results.get(f["name"], {}) and f["vram"] not in shared}
     out = {}
     for f in functions:
         records = [r for call in results.get(f["name"], {}).get("calls", ()) if call["address"] in at

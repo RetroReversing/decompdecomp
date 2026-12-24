@@ -290,6 +290,18 @@ def test_the_demo_draws_and_remembers_what_the_reference_emulator_does(demo):
 
 
 @needs_tools
+def test_an_assigned_to_cast_compiles_here_too(demo):
+    """The matched build's rewrite (matched/pipeline.clang) is this port's as well."""
+    net, root, _ = demo
+    change_c(net, "read_keys", "u16 now", "u8 *at = 0, *end = ((u16 *)at += 1); u16 now")
+    try:
+        report = native_port._build(net, "game", quiet, lambda: False, False)
+        assert not report["pc"]["failures"], report["pc"]["failures"]
+    finally:
+        change_c(net, "read_keys", "u8 *at = 0, *end = ((u16 *)at += 1); u16 now", "u16 now")
+
+
+@needs_tools
 @needs_mac
 def test_wrong_c_shows(demo):
     net, root, folder = demo

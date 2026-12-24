@@ -82,7 +82,7 @@ def tools(log=print) -> dict:
     return {"zig": toolchains.binary("zig"), "agbcc": toolchains.path("agbcc"), "cpp": toolchains.path("arm-gnu") / "bin" / f"arm-none-eabi-cpp{exe}",
             "key": wasm_build._digest(*(toolchains.fingerprint(toolchains.get(t)) for t in CHECK_TOOLS), target(),
                                       *((HERE / n).read_bytes() for n in ("lower.py", "pipeline.py")), Path(source.__file__).read_bytes(),
-                                      Path(lower.shared.__file__).read_bytes(), Path(lower.beir.__file__).read_bytes())}
+                                      Path(shared.__file__).read_bytes(), Path(lower.shared.__file__).read_bytes(), Path(lower.beir.__file__).read_bytes())}
 
 
 def compile_file(file: dict, folder: Path, use: dict, env: dict) -> dict:
@@ -105,9 +105,9 @@ def compile_file(file: dict, folder: Path, use: dict, env: dict) -> dict:
             if re.search(rf"\bstatic\b[^;{{}}()]*\b{re.escape(name)}\s*\(", text):  # or clang leaves it out
                 text += f"\nstatic __typeof__({name}) {name} __attribute__((used));\n"
         src.write_text(text, encoding="utf-8")
-        done = _run([use["zig"], "cc", *flags(), src, "-o", ir], folder, env)
+        done = shared.clang([use["zig"], "cc", *flags(), src, "-o", ir], src, folder, env)
         if done.returncode:
-            message = _first_error(done.stderr)
+            message = shared.clang_error(done)
             out["kind"] = pc_compile.kind("error", message, None, False)
             raise lower.Refused("a current compiler refuses its C: " + message)
         module = lower.Module(ir.read_text(encoding="utf-8"), set(file["own"]) if file["own"] else None)

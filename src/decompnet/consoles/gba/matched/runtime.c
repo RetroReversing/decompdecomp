@@ -189,8 +189,9 @@ static uint32_t slot_of(uint32_t address) { return (address >> 1) * 2654435761u 
 static int function_at(uint32_t key) {
     for (uint32_t s = slot_of(key & ~1u); slots[s]; s = (s + 1) & (SLOTS - 1)) {
         const Function *f = &functions[slots[s] - 1];
-        if (f->key == key)
-            return off[slots[s] - 1] || (f->length && !api->guard(machine, key & ~1u, f->length, f->hash)) ? -1 : slots[s] - 1;
+        /* several can share an address in RAM (overlays): the one whose code is there now */
+        if (f->key == key && !off[slots[s] - 1] && (!f->length || api->guard(machine, key & ~1u, f->length, f->hash)))
+            return slots[s] - 1;
     }
     return -1;
 }
@@ -347,7 +348,13 @@ __attribute__((constructor)) static void load(void) {
         uint32_t address = (uint32_t)strtoul(only, NULL, 16);
         for (int i = 0; i < COUNT; i++) if ((functions[i].key & ~1u) != (address & ~1u)) off[i] = 1;
     }
-    for (int i = 0; i < COUNT; i++) if (!off[i]) rcg_blocks[rcg_block_count++] = (RcgBlock){functions[i].key, run_function}, used++;
+    for (int i = 0; i < COUNT; i++) {
+        int listed = 0; /* overlays: one block answers for every function at the address */
+        if (off[i]) continue;
+        used++;
+        for (int j = 0; j < i; j++) listed |= !off[j] && functions[j].key == functions[i].key;
+        if (!listed) rcg_blocks[rcg_block_count++] = (RcgBlock){functions[i].key, run_function};
+    }
     for (uint32_t i = 0; i < 2 * FIBERS; i++) rcg_blocks[rcg_block_count++] = (RcgBlock){RESUME + 4 * (i / 2) + (i & 1), resume};
     memory.size = 1ull << 32;
     wasm2c_game_instantiate(&game, NULL, NULL);

@@ -17,8 +17,12 @@ needs nothing. What does:
 - A shift by 32 or more gives 0 (or the sign) as the ARM's register shifts do, and a division by zero gives 0 as
   libgcc's does, where WebAssembly takes the shift modulo 32 and stops the program.
 
-Data the C defines itself (a string, a constant table) is used where the ROM holds those bytes, so the ROM's own code
-and the DMA can read it too. A function whose data can't be placed is refused, and runs as the ROM's own code.
+Data the C defines itself (a string, a constant table, a static variable) is used where the game keeps it: where the
+project says, else where the matched object's references into it, linked at the function's address, point
+(`placed`; placed.py), else, for constants, where the ROM holds those bytes. So the ROM's own code and the DMA see it
+too. A function whose data can't be placed is refused, and runs as the ROM's own code.
+
+A struct returned by value goes where agbcc puts it (abi.py): in r0, or through a pointer in r0.
 """
 from __future__ import annotations
 
@@ -26,10 +30,15 @@ import re
 from collections import Counter
 
 from ....port.wasm import beir
+from . import abi
 
 
 class Refused(ValueError):
     """Why a function can't run from its C: it runs as the ROM's own code instead."""
+
+
+class NeedsPacking(Refused):
+    """It has a struct with an 8-byte field, which agbcc aligns to 4 and wasm32 to 8: compile it packed to 4."""
 
 
 HEAD = """target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-n32:64-S128-ni:1:10:20"
@@ -128,12 +137,22 @@ def _arguments(text: str) -> tuple[str, str]:
 
 
 class Function:
-    """Lowers one function's module. `address` and `is_thumb` answer for the project's names; `find_data(bytes, align)`
-    says where the ROM holds some bytes (None: nowhere)."""
+    """Lowers one function's module. `address` and `is_thumb` answer for the project's names; `find_data(bytes, align,
+    near)` says where the ROM holds some bytes (None: nowhere), one of the addresses `near` first. `placed()` is
+    {"names": {static or constant: address}, "constants": [address]} from the matched object (placed.py), `records()`
+    the module's record layouts and `convention` the compiler's struct rule (abi.py). `packed`: compiled with
+    -fpack-struct=4."""
 
-    def __init__(self, text: str, name: str, vram: int, cost: tuple[int, int], address, is_thumb, find_data):
+    def __init__(self, text: str, name: str, vram: int, cost: tuple[int, int], address, is_thumb, find_data, *,
+                 placed=None, records=None, convention: str | None = None, packed: bool = False, entry_name: str | None = None,
+                 code: bytes = b""):
+        self.entry_name = entry_name
+        # the aligned words of the function's own bytes, the addresses its literal pool holds among them
+        self.literals = {int.from_bytes(code[i:i + 4], "little") for i in range(-vram % 4, len(code) - 3, 4)}
         self.text, self.name, self.vram, self.cost = text, name, vram, cost
         self.address, self.is_thumb, self.find_data = address, is_thumb, find_data
+        self.placed, self.records, self.convention, self.packed = placed, records, convention, packed
+        self._placed: dict | None = None
         self.types = beir.Types(text)
         self.fresh = 0
         self.values: dict[str, int] = {}  # a global's name -> its address
@@ -167,7 +186,13 @@ class Function:
         if at is None:
             raise Refused(f"the project doesn't say where {name} is")
         thumb = self.is_thumb(at)
-        self.values[name] = at | 1 if thumb and name in self.functions else at
+        if thumb == "both" and name in self.functions:
+            raise Refused(f"it takes the address of {name}, where code of the other mode is loaded too")
+        if thumb and name not in self.functions:
+            # a function the C declares as data (`extern u8 f[];`) still links with its Thumb bit: the ROM's own
+            # word says which was meant, and without one it is the linker's rule, the bit set
+            thumb = at | 1 in self.literals or (thumb is True and at not in self.literals)
+        self.values[name] = at | 1 if thumb else at
         return self.values[name]
 
     def pin(self, line: str, keep: set[str] = frozenset()) -> str:
@@ -178,6 +203,21 @@ class Function:
                 return m[0]
             return f"inttoptr (i32 {self.number(name)} to ptr)"
         return _REF.sub(swap, line)
+
+    def known_places(self) -> dict:
+        """Where the matched object puts its data (placed.py); why it can't say is kept for a variable that needs it."""
+        if self._placed is None:
+            self._placed = {"names": {}, "constants": [], "why": None}
+            if self.placed is not None:
+                try:
+                    self._placed.update(self.placed())
+                except Refused as why:
+                    self._placed["why"] = str(why)
+        return self._placed
+
+    def own_name(self, name: str) -> str:
+        """The C name of one of clang's: `function.variable.1` is `variable`."""
+        return re.sub(r"(?:\.\d+)+$", "", name.removeprefix(f"{self.name}."))
 
     def globals(self, lines: list[str]) -> None:
         """Data the module declares or defines, each at its console address."""
@@ -191,23 +231,38 @@ class Function:
             if "private" not in words and "." not in name and (at := self.address(name)) is not None:
                 self.values[name] = at  # the project knows this datum, a static too: the game's copy is the one in use
                 continue
-            own.append((name, m[3], m[4]))
-        for name, kind, rest in own:
-            if kind != "constant":
-                shown = name.split(".")[-1]
-                raise Refused(f"it keeps a variable of its own ({shown}) whose place in RAM isn't known")
-        while own:  # a table can point at a string placed after it
-            left = []
-            for name, kind, rest in own:
+            own.append((name, m[3], m[4], "private" in words))
+        named = Counter(self.own_name(name) for name, _, _, private in own if not private)
+        left = []
+        for name, kind, rest, private in own:
+            at = None
+            if not private:
+                shown = self.own_name(name)
+                places = self.known_places()
+                if named[shown] == 1:  # two statics of one name: which is which isn't told
+                    at = places["names"].get(shown)
+                if kind != "constant":
+                    if at is None:
+                        why = places["why"] or "nothing in the matched code shows it"
+                        raise Refused(f"it keeps a variable of its own ({shown}) whose place in RAM isn't known ({why})")
+                    self.values[name] = at
+                    continue
+            left.append((name, kind, rest, at))
+        while left:  # a table can point at a string placed after it
+            waiting = {n for n, *_ in left}
+            again = []
+            for name, kind, rest, at in left:
                 try:
-                    self.values[name] = self.constant(name, rest, {n for n, *_ in own})
+                    self.values[name] = self.constant(name, rest, waiting, at)
                 except LookupError:
-                    left.append((name, kind, rest))
-            if len(left) == len(own):
+                    again.append((name, kind, rest, at))
+            if len(again) == len(left):
                 raise Refused("its constants point at each other")
-            own = left
+            left = again
 
-    def constant(self, name: str, rest: str, waiting: set[str]) -> int:
+    def constant(self, name: str, rest: str, waiting: set[str], at: int | None) -> int:
+        """The address of constant data: `at` (where the matched object puts it) when the ROM there is what the C says,
+        else a place in the ROM that is."""
         if {_bare(r) for r in _REF.findall(rest)} & (waiting - {name}):
             raise LookupError(name)
         kind, value = beir.take_type(rest)
@@ -216,13 +271,31 @@ class Function:
         beir.emit(self.types, image, kind, items[0])
         if any(isinstance(part, tuple) for part in image.parts):
             raise Refused(f"its constant data ({name}) has a value only a linker knows")
+        data = b"".join(bytes(p) for p in image.parts)
         aligned = next((int(m[1]) for i in items[1:] if (m := re.match(r"align (\d+)", i))), 1)
-        at = self.find_data(b"".join(bytes(p) for p in image.parts), min(aligned, 4))
-        if at is None:
+        aligned = min(aligned, 4)
+        if at is not None:
+            if self.find_data(data, aligned, [at], only=True) is None:
+                raise Refused(f"its constant data ({self.own_name(name)}) isn't in the ROM as its C has it")
+            return at
+        found = self.find_data(data, aligned, self.known_places()["constants"])
+        if found is None:
             raise Refused(f"its constant data ({name}) isn't in the ROM as its C has it")
-        return at
+        return found
 
     # ---- calls ----
+
+    def in_register(self, sret: str) -> bool:
+        """Whether agbcc returns this struct, which clang returns through a pointer, in r0 instead (abi.py)."""
+        size = self.size(sret)
+        if size > 4:
+            return False
+        known = self.records() if self.records is not None and self.convention in ("thumb", "arm") else {}
+        answer = abi.returned_in_register(sret, size, known, self.convention)
+        if answer is None:
+            raise Refused("it returns or takes back a small struct by value, and how its compiler returns that one "
+                          "isn't known here")
+        return answer
 
     def words(self, p: dict) -> tuple[list[str], list[str]]:
         """(instructions, the i32 words) that carry one argument."""
@@ -300,17 +373,19 @@ class Function:
             return self.intrinsic(name, args, line)
         if name in self.defined:
             return [self.pin(line, self.defined)]
-        out, words = [], []
+        out, words, buffer = [], [], None
         for p in args:
             p["value"] = self.pin(p["value"])
-            if p["sret"] and self.size(p["sret"]) <= 4:
-                raise Refused("it calls a function that returns a small struct by value")
+            if p["sret"] and self.in_register(p["sret"]):
+                buffer = (p["value"], self.size(p["sret"]))  # no pointer goes: the struct comes back in r0
+                continue
             more, own = self.words(p)
             out += more
             words += own
         if name:
             where = str(self.number(name))
-            self.calls.append({"address": self.number(name) & ~1, "callee": name, "passed": [self.kind(p) for p in args],
+            self.calls.append({"address": self.number(name) & ~1, "callee": name,
+                               "passed": [self.kind(p) for p in args if not (buffer and p["sret"])],
                                "result": kind if result and self.uses[result] > 1 else "void", "variadic": variadic})
         elif target.startswith("%"):
             where = self.tmp()
@@ -320,6 +395,14 @@ class Function:
         out += [f"  call void @gba_w(i32 {i}, i32 {w})" for i, w in enumerate(words)]
         both = self.tmp()
         out.append(f"  {both} = call i64 @gba_call(i32 {where}, i32 {len(words)})")
+        if buffer:
+            low = self.tmp()
+            out.append(f"  {low} = trunc i64 {both} to i32")
+            for off in range(buffer[1]):  # byte by byte: a packed one can be 2 or 3 bytes, anywhere
+                shifted, byte, at = self.tmp(), self.tmp(), self.tmp()
+                out += [f"  {shifted} = lshr i32 {low}, {8 * off}", f"  {byte} = trunc i32 {shifted} to i8",
+                        f"  {at} = getelementptr i8, ptr {buffer[0]}, i32 {off}",
+                        f"  store volatile i8 {byte}, ptr {at}, align 1"]
         if result and kind != "void":
             low, up, high = self.tmp(), self.tmp(), self.tmp()
             out += [f"  {low} = trunc i64 {both} to i32", f"  {up} = lshr i64 {both}, 32", f"  {high} = trunc i64 {up} to i32",
@@ -381,8 +464,8 @@ class Function:
 
     def lower(self) -> str:
         """The module, ready to compile: only gba_entry_<address> is seen outside it."""
-        if any(re.search(r"\b(?:i64|double)\b", body) for body in self.types.named.values()):
-            raise Refused("it has a struct with an 8-byte field, which agbcc places differently")
+        if not self.packed and any(re.search(r"\b(?:i64|double)\b", body) for body in self.types.named.values()):
+            raise NeedsPacking("it has a struct with an 8-byte field, which agbcc places differently")
         lines = self.text.split("\n")
         if self.name not in self.defined:
             raise Refused("its C doesn't define it under its own name")
@@ -441,15 +524,20 @@ class Function:
             return value
 
         variadic = bool(params) and params[-1]["type"] == "..."
-        pointer = None
+        pointer = in_r0 = None
         for p in params:
             if p["type"] == "...":
                 # the function walks these by itself: hand it the next words the caller may have passed
                 passed += [f"i32 {word()}" for _ in range(16)]
                 continue
-            if p["sret"] and self.size(p["sret"]) <= 4:
-                raise Refused("it returns a small struct by value")
             into = self.tmp()
+            if p["sret"] and self.in_register(p["sret"]):
+                size = self.size(p["sret"])
+                code.insert(0, f"  {into} = alloca [4 x i8], align 4")
+                code.append(f"  store volatile i32 0, ptr {into}, align 4")
+                in_r0 = into
+                passed.append(f"ptr sret({p['sret']}) align 4 {into}")
+                continue
             if p["byval"]:
                 size = self.size(p["byval"])
                 if size % 4:
@@ -476,10 +564,13 @@ class Function:
             code.append(f"  call {callee}")
             if pointer:
                 code += self.returned("ptr", pointer, signed)
+            elif in_r0:
+                value = self.tmp()
+                code += [f"  {value} = load volatile i32, ptr {in_r0}, align 4", *self.returned("i32", value, False)]
         else:
             value = self.tmp()
             code += [f"  {value} = call {callee}", *self.returned(kind, value, signed)]
-        return "\n".join([f"define void @gba_entry_{self.vram:08x}() nounwind \"no-builtins\" {{", *code, "  ret void", "}"])
+        return "\n".join([f"define void @gba_entry_{self.entry_name or format(self.vram, '08x')}() nounwind \"no-builtins\" {{", *code, "  ret void", "}"])
 
     def returned(self, kind: str, value: str, signed: bool) -> list[str]:
         more, words = self.words({"type": kind, "value": value, "byval": None, "sret": None, "signed": signed})

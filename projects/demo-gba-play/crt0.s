@@ -136,6 +136,11 @@ _call_via_r6:
 _call_via_r7:
         bx      r7
         nop
+        .global _call_via_sl
+        .thumb_func
+_call_via_sl:
+        bx      r10
+        nop
         .global __gccmain
         .thumb_func
 __gccmain:

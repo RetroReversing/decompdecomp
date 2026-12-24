@@ -1297,8 +1297,8 @@ with the screen on, where the BIOS leaves a console near the vertical blank with
 
 ### How a function gets there
 
-1. `source.py`: the C, preprocessed as agbcc's builds do, with structs rounded to four bytes as agbcc lays them out, and
-   pinned registers dropped.
+1. `source.py`: the C, preprocessed as agbcc's builds do, with structs rounded to four bytes as agbcc lays them out,
+   pinned registers dropped, and assigned-to casts rewritten where clang refuses them.
 2. The pinned Zig's clang turns it into unoptimised wasm32 LLVM IR, and `lower.py` rewrites that: names become the console's
    addresses; every call goes through r0-r3 and the game's stack, so a prototype that disagrees with its callee behaves as on the
    console; loads and stores keep their order and size; shifts by 32 or more and division by zero give what the ARM's do.
@@ -1311,10 +1311,33 @@ There is no `#ifdef PORT` here: a rewrite agbcc's build refuses is left undone, 
 ends a Thumb function that returns a value differently from a `void` one, so turning `void` into a result usually
 doesn't stay byte-identical.)
 
-A function runs from the ROM instead, with the reason in the list the step's count opens, when its C has assembly instructions in it, is
-C++, uses a name the project has no address for, keeps a static variable whose address isn't known, has constant data that isn't
-in the ROM as written, passes or returns a kind of value the port doesn't carry (a small struct returned by value, a struct with
-an 8-byte field), or shares its address with another (overlays). The same list switches a function to the ROM's code and back, from the next Play: the way to find the one that misbehaves.
+What the C needs that the two compilers disagree about is taken from agbcc, never guessed:
+
+- **Statics and constants** are where the project's symbols say, else where the function's own compiler puts them: the
+  function is compiled as it was matched and linked at its address (`placed.py`), and each reference into the object's
+  own data must then be the address the game's code has there. So a static variable is the game's own RAM, and the
+  ROM's code, DMA and interrupt handlers see the same one. A function whose C no longer matches shows nothing.
+- **A struct or union of at most a word** returned by value comes back in r0 or through a pointer as agbcc's source
+  says (`abi.py`): in r0 when no member after a struct's first is anything but a bit-field, or when every member of a
+  union would itself come back in r0. Known for agbcc and the builds of it (old_agbcc, agbcc_arm, the patched ones,
+  gcc-arm-000512); another compiler's (Camelot's, ProDG's) isn't assumed.
+- **8-byte fields** are aligned to 4, as agbcc does (`-fpack-struct=4`), unless a struct of the function's also has
+  bit-fields, which clang would then pack differently.
+- **A cast that is assigned to** (`*((u16 *)p)++ = v`), which compilers of the time took and clang refuses, is the
+  object seen as that type, when both are the same size and neither is floating; otherwise the function stays refused. The native port reads the same casts.
+- **A Thumb function the C declares as data** (`extern u8 f[];`) still has bit 0 set in its address, as the linker
+  sets it, unless the function's own literal pool holds the plain address.
+- **Overlays**: several functions at one RAM address are each in the library, and the one whose code is there when it
+  is called runs. Switching one to the ROM's code switches all at that address.
+
+A function runs from the ROM instead, with the reason in the list the step's count opens, when its C has assembly instructions
+in it or is C++ (GCC 2.95 lays out classes, virtual calls and names differently from clang), when it uses a name the project
+has no address for or a static or constant the matched code doesn't place, when it needs one of the cases refused above, or
+when another function has the same code at the same address. The same list switches a function to the ROM's code and back,
+from the next Play: the way to find the one that misbehaves.
+
+On a real 4 MiB game, all 342 matched functions were built (three of them only since assigned-to casts are read), and
+the picture at frames 300 to 1800 was the ROM-only run's, pixel for pixel.
 
 Known limits:
 - Time: a C function takes about the original's cycles (its instructions' cost shared over the C's blocks): on the homemade

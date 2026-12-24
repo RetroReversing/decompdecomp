@@ -2,6 +2,7 @@
 the C and its LLVM IR become, the switches and the report without any tool; and, where the tools are installed (CI has
 none), a homemade game (projects/demo-gba-play) built and run beside the ROM alone."""
 import array
+import hashlib
 import importlib.util
 import json
 import os
@@ -20,12 +21,13 @@ from decompnet.app import matched_play, recompile, window
 from decompnet.app.engine import RomNetwork
 from decompnet.app.server import build as build_app
 from decompnet.consoles.gba import emulator, matched, recomp
-from decompnet.consoles.gba.matched import headless, lower, pipeline, source
+from decompnet.consoles.gba.matched import abi, headless, lower, pipeline, source
 from decompnet.forks import csource
 from decompnet.network import NetworkError
 from decompnet.port.readiness import readiness
 from decompnet.port.wasm import calls as call_check
 from decompnet.port.wasm import play as games
+from decompnet.rom.symbols import Symbol, SymbolTable
 
 DEMO = Path(__file__).parent.parent / "projects" / "demo-gba-play"
 quiet = lambda *a: None  # noqa: E731
@@ -86,15 +88,147 @@ def test_names_calls_and_arithmetic_become_the_consoles():
     assert [c["result"] for c in work.calls] == ["i16", "void"], "a result nobody reads isn't one"
 
 
+@pytest.mark.parametrize("words, mode, value", [
+    ([0x08000101], True, 0x08000101),  # the function's own word says the Thumb bit
+    ([0x08000100], True, 0x08000100),  # ...or that the plain address was meant
+    ([], True, 0x08000101),  # else the linker's rule
+    ([0x08000101], "both", 0x08000101),
+    ([], "both", 0x08000100),
+    ([], False, 0x08000100),  # ARM
+])
+def test_a_function_the_c_calls_data_still_has_its_thumb_bit(words, mode, value):
+    """`extern u8 f[];` naming a Thumb function: the matched build links its address with bit 0, so the C must too, or
+    the ROM's code would later call it as ARM code."""
+    code = b"".join(w.to_bytes(4, "little") for w in words)
+    work = lower.Function("", "game", 0x08000200, (1, 1), {"f": 0x08000100}.get, lambda at: mode, None, code=code)
+    assert work.number("f") == value
+
+
 @pytest.mark.parametrize("change, over, why", [
     (("", ""), {"g_seed": None}, "doesn't say where g_seed is"),
     (("internal constant", "internal global"), {}, "keeps a variable of its own"),
     (("i16 1, i16 2", "i16 7, i16 2"), {}, "isn't in the ROM"),
-    (("{ i16, i16 }", "{ i64, i16 }"), {}, "8-byte field"),
+    (("{ i16, i16 }", "{ i64, i16 }"), {}, "8-byte field"),  # (NeedsPacking: the build compiles it again, packed)
 ])
 def test_what_cant_run_from_c_says_why(change, over, why):
     with pytest.raises(lower.Refused, match=why):
         lowered(IR.replace(*change), **over)
+
+
+def test_an_assigned_to_cast_becomes_the_object_seen_as_that_type():
+    text = "void f(u16 *p) {\n  *((u32 *)p)++ = 1;\n  (u8 *)(void *)p += 4;\n}\n"
+    def said(line, start, stop):
+        return (f"a.c:{line}:{start}:{{{line}:{start}-{line}:{stop}}}{{{line}:{stop}-{line}:{stop + 2}}}: error: "
+                "assignment to cast is illegal, lvalue casts are not supported")
+    out = source.lvalue_casts(text, said(2, 4, 14) + "\n" + said(3, 3, 18))
+    assert "*(*((void)sizeof(char[" in out and "(__typeof__(u32 *) *)&(p)))++ = 1;" in out
+    assert "(__typeof__(u8 *) *)&(p))) += 4;" in out and "sizeof(__typeof__(void *)) == sizeof(p)" in out
+    assert "__builtin_classify_type(p) != 8" in out, "a float converts, it isn't its bytes"
+    assert source.lvalue_casts(text, "a.c:2:4: error: something else") is None
+
+
+LAYOUTS = """
+*** Dumping AST Record Layout
+         0 | struct Pair
+         0 |   u16 lo
+         2 |   u16 hi
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | struct Bits
+     0:0-6 |   u16 x
+    0:7-15 |   u16 y
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | struct Nest
+         0 |   struct Pair pair
+         0 |     u16 lo
+         2 |     u16 hi
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | union Bytes
+         0 |   u32 word
+         0 |   u8[4] b
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | union Deep
+         0 |   u32 word
+         0 |   struct Pair pair
+         0 |     u16 lo
+         2 |     u16 hi
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | Named
+         0 |   float f
+           | [sizeof=4, align=4]
+
+*** Dumping AST Record Layout
+         0 | union Real
+         0 |   float f
+         0 |   u32 word
+           | [sizeof=4, align=4]
+"""
+
+
+@pytest.mark.parametrize("name, kind, register", [
+    ("%struct.Pair", "thumb", False), ("%struct.Bits", "thumb", True), ("%struct.Nest", "thumb", True),
+    ("%union.Bytes", "thumb", False), ("%union.Deep", "thumb", False), ("%struct.Named", "thumb", True),
+    ("%union.Real", "thumb", True), ("%union.Real", "arm", False), ("%struct.Pair", "memory", False),
+    ("%struct.Pair", None, None), ("%struct.Unknown", "thumb", None),
+])
+def test_agbccs_rule_for_a_struct_of_at_most_a_word(name, kind, register):
+    assert abi.returned_in_register(name, 4, abi.records(LAYOUTS), kind) is register
+    assert abi.returned_in_register(name, 12, {}, kind) is False
+
+
+def test_only_a_compiler_whose_rule_is_known_has_one():
+    assert abi.rule("agbcc", []) == "thumb" and abi.rule("agbcc_arm", []) == "arm"
+    assert abi.rule("agbcc", ["-fpcc-struct-return"]) == "memory"
+    assert abi.rule("camelot-gcc", []) is None
+
+
+SRET = '''%struct.S = type { i16, i16 }
+
+define void @game(ptr noalias sret(%struct.S) align 4 %0, i32 %1) #0 {
+  %3 = alloca %struct.S, align 4
+  call void @make(ptr sret(%struct.S) align 4 %3, i32 %1) #1
+  ret void
+}
+
+declare void @make(ptr sret(%struct.S) align 4, i32) #0
+'''
+
+
+@pytest.mark.parametrize("fields, words, pointer", [(("u16 lo", "u16 hi"), 2, True), (("u16 lo",), 1, False)])
+def test_a_small_struct_goes_where_agbcc_puts_it(fields, words, pointer):
+    layout = "*** Dumping AST Record Layout\n  0 | struct S\n" + "".join(f"  0 |   {f}\n" for f in fields)
+    work = lower.Function(SRET, "game", 0x08000200, (10, 40), {"make": 0x08000100}.get, lambda at: True, None,
+                          records=lambda: abi.records(layout), convention="thumb")
+    out = work.lower()
+    assert f"call i64 @gba_call(i32 {0x08000101}, i32 {words})" in out, "through a pointer: it is the first word"
+    entry = out.split("define void @gba_entry_08000200()")[1]
+    assert entry.count("call i32 @gba_arg(") == words
+    assert ("store volatile i8" in out.split("define void @gba_entry")[0]) is not pointer, "else r0 is stored"
+    assert work.calls[0]["passed"] == (["ptr", "i32"] if pointer else ["i32"])
+
+
+def test_a_static_is_where_the_matched_code_has_it():
+    text = IR.replace("@table = internal constant", "@game.count = internal global").replace("@table", "@game.count")
+    def with_places(placed):
+        work = lower.Function(text, "game", 0x08000200, (10, 40), {"g_seed": 0x03001234, "other": 0x08000100}.get,
+                              lambda at: at >= 0x08000000, None, placed=placed)
+        return work.lower()
+    assert f"ptr inttoptr (i32 {0x02000040} to ptr)" in with_places(lambda: {"names": {"count": 0x02000040}, "constants": []})
+    with pytest.raises(lower.Refused, match=r"keeps a variable of its own \(count\).*nothing in the matched code"):
+        with_places(lambda: {"names": {}, "constants": []})
+    def unmatched():
+        raise lower.Refused("its C no longer matches, so where its data is isn't shown")
+    with pytest.raises(lower.Refused, match="no longer matches"):
+        with_places(unmatched)
 
 
 def test_calls_that_disagree_are_the_shared_checks_kinds():
@@ -134,7 +268,9 @@ def make_project(folder: Path, image: bytes, rows: list[dict], symbols: dict[str
     root = folder / "game"
     root.mkdir()
     (root / "rom.gba").write_bytes(image)
-    cfg = dict(kind="rom", platform="gba", rom=dict(file="rom.gba"), segments=[], compiler={"toolchain": "agbcc", "flags": []})
+    # the cartridge as the GBA's split lists it: one segment, which the judge reads constants from
+    cfg = dict(kind="rom", platform="gba", rom=dict(file="rom.gba", sha1=hashlib.sha1(image).hexdigest()),
+               segments=[dict(name="rom", rom_start=0, rom_end=len(image), vram=0x08000000)], compiler={"toolchain": "agbcc", "flags": list(toolchains.get("agbcc").flags)})
     with net.store.tx() as db:
         pid = db.execute("INSERT INTO projects(slug,name,arch,big_endian,root,config) VALUES(?,?,?,?,?,?)",
                          ("game", "game", "arm", 0, str(root), json.dumps(cfg))).lastrowid
@@ -143,7 +279,8 @@ def make_project(folder: Path, image: bytes, rows: list[dict], symbols: dict[str
             db.execute("INSERT INTO functions(project_id,name,size,n_insns,vram,rom_offset,status,meta,matched_source) "
                        "VALUES(?,?,?,?,?,?,?,?,?)", (pid, r["name"], r["size"], r["size"] // 2, r["vram"], r.get("rom", r["vram"] - 0x08000000),
                                                      "matched" if r["c"] else "open", json.dumps({"thumb": r["thumb"]}), r["c"]))
-    table = type("Symbols", (), {"resolve": staticmethod(symbols.get), "by_name": {}})()
+    functions = {r["name"] for r in rows}
+    table = SymbolTable([Symbol(n, a, 0, "func" if n in functions else "data") for n, a in symbols.items()])
     net.symbols = lambda pid: table
     return net, root
 
@@ -263,9 +400,9 @@ STACK = (0x03007C00, 0x03008000)  # where the original keeps saved registers the
 @pytest.fixture(scope="module")
 def demo(tmp_path_factory):
     folder = tmp_path_factory.mktemp("matched")
-    rom = demo_builder().build(folder / "demo")
+    rom = demo_builder().build(folder / "demo", cases=True)
     image = rom.read_bytes()
-    text, header = (DEMO / "play.c").read_text(), (DEMO / "play.h").read_text()
+    text, header = (DEMO / "play.c").read_text(), "#define MATCHED_CASES 1\n" + (DEMO / "play.h").read_text()
     with open(folder / "demo" / "demobounce.elf", "rb") as f:
         symbols = [s for s in ELFFile(f).get_section_by_name(".symtab").iter_symbols() if s.name]
     rows = [{"name": s.name, "vram": s["st_value"] & ~1, "size": s["st_size"] or 4, "thumb": bool(s["st_value"] & 1),
@@ -275,6 +412,10 @@ def demo(tmp_path_factory):
     original = by_name["checksum"]
     rows.append({**original, "name": "fast_checksum", "vram": 0x03000100, "rom": original["vram"] - 0x08000000,
                  "c": original["c"].replace("checksum", "fast_checksum")})
+    for copy in ("doubled", "tripled"):  # two functions that take turns at one address, as overlays do
+        base = by_name[copy]
+        rows.append({**base, "name": f"ram_{copy}", "vram": 0x03000200, "rom": base["vram"] - 0x08000000,
+                     "c": base["c"].replace(f"u32 {copy}(", f"u32 ram_{copy}(")})
     # code for the same address that this game never loads there: its C must not stand in for what is
     rows.append({**by_name["rgb"], "name": "never_loaded", "vram": 0x03000110, "rom": 0, "c": "void never_loaded(void) { for (;;); }"})
     net, root = make_project(folder, image, rows, {s.name: s["st_value"] & ~1 for s in symbols}, header)
@@ -309,7 +450,9 @@ def test_the_demo_plays_from_its_c_as_the_rom_does(demo):
     assert not alone.counts, "the ROM alone ran none of it"
     reached = {f["name"] for f in summary["built"] if run.counts[f["vram"]]}
     # that interrupt is never switched on; and C multiplies 64-bit numbers itself, where agbcc calls a function
-    assert in_c - reached == {"on_hblank", "__muldi3", "never_loaded"}, "every other function ran from its C"
+    # doubled and tripled are only ever run where they are copied to
+    assert in_c - reached == {"on_hblank", "__muldi3", "never_loaded", "doubled", "tripled"}, "every other function ran from its C"
+    assert run.counts[0x03000200] == 2 * 599, "two functions take turns there, as overlays do"
     assert run.counts[0x03000100] == 599, "a function copied to RAM too, once its own code is there"
     assert run.counts[next(r["vram"] for r in rows if r["name"] == "move_ball")] == 12 * 599
     assert differing(early, early_c) == [] and differing(ram, ram_c) == []
@@ -344,6 +487,19 @@ def test_the_c_draws_and_remembers_what_the_reference_emulator_does(demo, monkey
 
 
 @needs_tools
+@pytest.mark.parametrize("from_rom", [("make_pair", "make_word", "make_bits", "make_three", "make_mix", "make_bytes"),
+                                      ("small_results", "extras", "one_frame")])
+def test_c_and_the_rom_agree_on_how_a_small_struct_comes_back(demo, from_rom):
+    """Caller and callee on different sides: C that only agrees with itself would pass the whole-game comparison."""
+    net, root, rows, (_, _, ram, picture, _), folder = demo
+    matched_play.build(net, "game", quiet)
+    addresses = [r["vram"] for r in rows if r["name"] in from_rom]
+    _, _, mixed, mixed_picture, _ = play_headless(root, folder / f"mixed-{from_rom[0]}",
+                                                  matched.library(matched.folder(root)), original=addresses)
+    assert differing(ram, mixed) == [] and mixed_picture == picture
+
+
+@needs_tools
 def test_broken_c_shows_and_its_switch_puts_the_rom_back(demo):
     net, root, rows, (_, _, ram, picture, _), folder = demo
     change_c(net, "move_ball", "* 15 / 16", "* 14 / 16")
@@ -370,6 +526,23 @@ def test_a_function_that_cant_run_from_c_runs_from_the_rom(demo):
         assert differing(ram, mixed) == [] and mixed_picture == picture
     finally:
         change_c(net, "read_keys", 'asm("nop"); u16 now', "u16 now")
+
+
+@needs_tools
+@pytest.mark.parametrize("name, old, new, why", [
+    ("recast", "(u32 *)p += 1;", "(u8)at = 1;", "cast of another size or kind"),
+    ("tally", "calls++;", "calls += 2;", "where its data is isn't shown"),  # it no longer matches: nothing shows it
+    ("fill_wide", "wide->tag = v;", "{ struct { u16 a : 3; } bits; bits.a = v; wide->tag = v + bits.a * 0; }", "bit-fields"),
+])
+def test_what_still_cant_run_from_c(demo, name, old, new, why):
+    net, root, rows, _, folder = demo
+    change_c(net, name, old, new)
+    try:
+        summary = matched_play.build(net, "game", quiet)
+        [refused] = [f for f in summary["refused"] if f["name"] == name]
+        assert why in refused["why"]
+    finally:
+        change_c(net, name, new, old)
 
 
 @needs_tools
