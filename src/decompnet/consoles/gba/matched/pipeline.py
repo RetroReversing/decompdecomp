@@ -149,7 +149,7 @@ def _ir(src: Path, ir: Path, folder: Path, tools: dict, env: dict, extra=()) -> 
             break
         src.write_text(new, encoding="utf-8")
     error = _first_error(done.stderr)
-    if "negative size" in error:
+    if "array size is negative" in error:
         error = "it assigns to a cast of another size or kind, which only the old compiler gives a meaning"
     raise lower.Refused("a current compiler refuses its C: " + error)
 
