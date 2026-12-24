@@ -867,7 +867,7 @@ def test_old_agbcc_is_agbccs_older_build_from_the_same_install():
     assert old.runtime_from == "agbcc" and old.parts == new.parts and old.supported == new.supported
     assert toolchains.path("old_agbcc") == toolchains.path("agbcc")
     assert "{tc}/bin/old_agbcc" in old.cmd[2] and "{tc}/bin/agbcc" not in old.cmd[2]
-    assert [c.id for c in GBA.compilers] == ["agbcc", "old_agbcc", "agbcc_arm", "camelot-gcc", "agbcp"]
+    assert [c.id for c in GBA.compilers] == ["agbcc", "old_agbcc", "agbcc_arm", "camelot-gcc", "agbcc-fe8j", "agbcp"]
 
 
 def test_agbcc_arm_is_agbccs_arm_compiler_from_the_same_install():
@@ -1009,6 +1009,27 @@ def test_camelot_gcc_compiles_its_own_abi_and_the_judge_matches_it(tmp_path):
         assert result.exact, result.problems
     broken = compile_source(cfg, "", "int f(void) { return nothing; }\n", trusted=True)
     assert not broken.ok and "nothing" in broken.log
+
+
+@pytest.mark.skipif(toolchains.installed("agbcc-fe8j") is None or toolchains.installed("arm-gnu") is None,
+                    reason="needs agbcc (FE8J build) and the Arm GNU toolchain")
+def test_agbcc_fe8j_keeps_signed_values_signed_only_when_asked(tmp_path):
+    source = ("struct S { signed char a; short b; };\nextern void h(int);\n"
+              "void f(struct S *s) { signed char x = s->a; short y = s->b; h(1); h(x); h(y); h(x + y); }\n")
+    built = {}
+    for flags in (["-mthumb-interwork", "-O2"], list(toolchains.get("agbcc-fe8j").flags)):
+        cfg = compiler_config(tmp_path, {"compiler": {"toolchain": "agbcc-fe8j", "flags": flags}})
+        one = compile_source(cfg, "", source, trusted=True)
+        assert one.ok, one.log
+        built[len(flags)] = ELFFile(BytesIO(one.obj)).get_section_by_name(".text").data()
+    assert built[2] != built[3]
+
+
+def test_flag_search_tries_the_fe8j_switches(tmp_path):
+    net = RomNetwork(tmp_path / "app.db", tmp_path)
+    flags = list(toolchains.get("agbcc-fe8j").flags)
+    variants = net.flag_variants("agbcc-fe8j", flags)
+    assert [f for f in flags if f != "-mjp-promote"] in variants and [*flags, "-mjp-regorder"] in variants
 
 
 def test_a_split_gives_each_run_of_arm_functions_an_agbcc_arm_range():

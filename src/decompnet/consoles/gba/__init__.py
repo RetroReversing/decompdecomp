@@ -57,6 +57,7 @@ class GameBoyAdvance(Console):
         Compiler("old_agbcc", "old_agbcc", "some early games, and Nintendo's SDK sound and flash code"),
         Compiler("agbcc_arm", "agbcc_arm", "functions built as ARM code; the others only make Thumb"),
         Compiler("camelot-gcc", "GCC 2.96 (Camelot)", "Camelot's GBA role-playing games (their own patched GCC)"),
+        Compiler("agbcc-fe8j", "agbcc (FE8J build)", "one Japanese strategy role-playing game's release"),
         # a game written partly in C++ gives that code a compiler profile of its own
         Compiler("agbcp", "agbcp (C++)", "GBA games written in C++ (agbcc's C++ frontend with STLport)"),
     )
@@ -108,7 +109,7 @@ class GameBoyAdvance(Console):
         """agbcc and old_agbcc only make Thumb: each run of ARM functions gets a range built with agbcc_arm, or
         their drafts and matches could never succeed. (A user's own compiler may build both: left alone.)"""
         toolchain = compiler.get("toolchain")
-        if toolchain not in ("agbcc", "old_agbcc", "camelot-gcc"):
+        if toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc"):
             return []
         # Camelot's GCC builds both: the project's flags without -mthumb. agbcc's ARM compiler is a program of its own
         if toolchain == "camelot-gcc":
