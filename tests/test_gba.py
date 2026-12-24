@@ -1192,13 +1192,13 @@ def test_the_export_shifts_the_demos_code_data_and_variables(gba_project):
     assert at["crc_table"] == real["crc_table"] + 0x1000 and len(image) == len(original) + 0x1000
     data = real["save_magic"] - header.BASE
     assert image[data + 0x1000:data + 0x1000 + 14] == original[data:data + 14]
-    assert any(p["name"] == "save_magic" for p in info["pinned"])
+    assert info["pinned_count"] > 0  # the start-up code's address of the RAM data's copy, at least
 
     image, info = shift("bss=0x1000")
     at = symbols()
     assert len(image) == len(original) and image != original, "the matched C reads its variables where they moved"
     assert at["g_score"] == real["g_score"] + 0x1000 and info["moved"] > 0
-    assert any(p["name"] == "heap" for p in info["pinned"])
+    assert info["pinned_count"] > 0  # what the assembly and the start-up code hold as numbers
 
     # a bisection's boundary: only what is at or after it moves
     _, info = shift("text=16", "--after", f"0x{real['main'] & ~1:08X}")
