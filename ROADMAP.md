@@ -1214,6 +1214,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Export options: screen, sound, keys and gamepad buttons (Porting, Port options) | ✓ see the Port option rows | — | — | — | — | — | ✓ gba-recomp's own settings; — window size, full screen at start, fast forward, 60 fps, splash, rumble (gba-recomp has none) | — | — | — | — | — | — |
 | Behaviour checked against the original (`compare_behaviour`, docs/N64RECOMP.md phase 1) | ✓ (recorded in mupenRE, run through N64Recomp's C and the WebAssembly port's) | — no emulator or recompiler yet | — no emulator or recompiler yet | — | — | — no emulator or recompiler yet | — | — no emulator or recompiler yet | — no emulator or recompiler yet | — | — | — no emulator or recompiler yet | — no ROM to run |
 | Pictures checked against the console (Check pictures, Porting tab: both sides drawn from RAM by the port's renderer) | ✓ (mupenRE writes the console's RAM at each graphics task; the port starts from the console's save and replays its pacing) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — not switched on for mGBA yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
+| Survives size changes (Porting tab, Check shiftability: sections padded in the export, each shifted ROM run beside the original) | ✓ ROM | — no emulator | — no emulator | — | — | — no emulator | ✓ code, read-only data, RAM variables; screen and RAM compared in mGBA (pointers in the export are plain numbers, so a game is expected to fail; run on the demo only) | — no emulator | — no emulator | — | — | — no emulator | — |
 | Dev boot: the port starts in gameplay, skipping menus (Porting tab, Dev boot: an agent records a recipe judged by a run)  | ✓ (recipe in port/dev-boot.json, read by the host; accepted only when a run reaches gameplay and one without it does not) | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet |
 | State checked against the console (Check state, Porting tab: the first frame, struct and field that differ, `port/state_log.py`) | ✓ (the structs you name read from the console's and the port's RAM at the same frames, fields from the recovered layouts) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — not switched on for mGBA yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
 | Sound checked against the console (Check sound, Porting tab: the first quarter second where loudness, silence, spectrum, clipping, sample rate or start differs, with both clips to hear, `port/sound_compare.py`) | ✓ (mupenRE's audio plugin and the port host's `PORT_AUDIO_LOG` log each buffer with its retrace) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — not switched on for mGBA yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
@@ -3035,8 +3036,8 @@ and overlays a 20-second run doesn't reach.
 
 - Other consoles: a pinned emulator each with write and execution breakpoints (`Console.emulator`, whose N64
   part is `consoles/n64/emulator` and the GBA's `consoles/gba/emulator`), PS1 and PS2 first.
-- GBA: the checks that compare a port with the emulator (pictures, state, sound, behaviour, call hints,
-  shiftability), each switched on in `Console.emulator_checks`; recording a playthrough by hand (there is no window
+- GBA: the checks that compare a port with the emulator (pictures, state, sound, behaviour, call hints), each
+  switched on in `Console.emulator_checks` as shiftability is; recording a playthrough by hand (there is no window
   port); scenes found by themselves; reading functions the game copies to RAM. Its emulator is built on Linux and
   macOS only, and was not run on Linux.
 - A breakpoint run starts in the slower interpreter from boot: a savestate taken at `from_vi` by the fast one would
@@ -3263,6 +3264,10 @@ functions as C. What's left:
   (`consoles/gba/discover.py`); not offered yet: ones that never return, ARM ones reached only through a pointer, and
   ones only reached by a tail call or a computed address. Not yet for the ROM alone: an export; and a run on Windows
   and Linux.
+- **Size changes.** Check shiftability runs on the export (docs/PORTING.md, "Survives size changes"), and a real game is
+  expected to fail it: luvdis writes every literal pool, data table and the start-up code's jump as plain numbers. Next:
+  write the pool words that point exactly at a function or a named variable as that name (the build stays identical),
+  which would let code and data move; then `.data`'s own section, which the export doesn't tell from `.rodata` today.
 - **Tidy** a source file is project mode only; a GBA ROM project's C is the database's.
 - **Cartridge data.** ROM Explorer recognises `LZW.` streams, `DPAK` archives with their pictures, and GAX sample
   banks (decompassets `gba/`). Not yet: sprite banks and level records inside those archives, GAX songs and

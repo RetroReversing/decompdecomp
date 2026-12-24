@@ -15,7 +15,7 @@ import pytest
 
 from decompnet.app import saves
 from decompnet.app.engine import RomNetwork
-from decompnet.app.progress import Progress, _manifest, _read, _repair
+from decompnet.app.progress import Progress, _hash, _manifest, _read, _repair
 from decompnet.network import NetworkError
 from decompnet.rom import split
 
@@ -204,6 +204,72 @@ def test_paused_saved_match_rechecks_preserve_edits_until_resume(project, saved_
     net.progress.sync("game", force=True)
     assert net._function("f", "game")["status"] == "open"
     assert not net.progress._pending_match_checks(net.store, pid)
+
+
+def _polish(net, name, source):
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET unpolished_source=matched_source,matched_source=?,best_source=?,readable=1 "
+                   "WHERE name=?", (source, source, name))
+
+
+def test_a_match_polished_during_a_paused_import_reaches_the_folder(project, monkeypatch):
+    """An import that began before a polish and ended after it recorded the polished C as published while the folder
+    kept the old one. When the match's queued check ran, the old file replaced the polished C."""
+    net, folder, _ = project
+    pid = _identical_saved_match(net, folder)
+    net.progress.sync("game", force=True)
+    with net.store.tx() as db:
+        db.execute("INSERT INTO settings(key,value) SELECT ?,json_object(CAST(id AS TEXT),'') FROM functions "
+                   "WHERE name='f'", (f"saved_match_checks:{pid}",))
+    net.progress.matched_rechecks_paused = True
+    (folder / "src/g.c").write_text("good g", encoding="utf-8")
+    judge = net.progress._judge_saved
+
+    def polished_meanwhile(*args, **kwargs):
+        result = judge(*args, **kwargs)
+        _polish(net, "f", "good polished")
+        return result
+
+    monkeypatch.setattr(net.progress, "_judge_saved", polished_meanwhile)
+    net.progress.sync("game", force=True)
+    monkeypatch.setattr(net.progress, "_judge_saved", judge)
+    assert (folder / "src/f.c").read_text() == "good polished\n"
+
+    net.progress.matched_rechecks_paused = False
+    net.progress.sync("game", force=True)
+    assert net._function("f", "game")["matched_source"] == "good polished"
+    assert not net.progress._pending_match_checks(net.store, pid)
+
+
+@pytest.mark.parametrize("renamed", [False, True])
+def test_a_queued_check_keeps_polished_c_over_the_folders_unpolished_copy(project, renamed):
+    """The folders already left like that: the check judges the polished C and writes it out, before a rename or
+    after it."""
+    net, folder, judged = project
+    pid = _identical_saved_match(net, folder)
+    net.progress.sync("game", force=True)
+    _polish(net, "f", "good polished f")
+    net.progress.sync("game", force=True)
+    source = folder / "src/f.c"
+    source.write_text("good local\n", encoding="utf-8")
+    with net.store.tx() as db:  # the record of a save that missed the polish
+        db.execute("UPDATE progress_files SET hash=? WHERE project_id=? AND side='disk' AND name='src/f.c'",
+                   (_hash("good local\n"), pid))
+        db.execute("INSERT INTO settings(key,value) SELECT ?,json_object(CAST(id AS TEXT),'') FROM functions "
+                   "WHERE name='f'", (f"saved_match_checks:{pid}",))
+        if renamed:
+            db.execute("UPDATE functions SET name='SetTimerIntr',matched_source='good polished SetTimerIntr',meta=? "
+                       "WHERE name='f'", (json.dumps({"naming": {"name": "SetTimerIntr", "previous_name": "f"}}),))
+    net.progress = Progress(net)
+    judged.clear()
+    net.progress.sync("game", force=True)
+
+    name = "SetTimerIntr" if renamed else "f"
+    fn = net._function(name, "game")
+    assert (fn["status"], fn["matched_source"], fn["readable"]) == ("matched", f"good polished {name}", 1)
+    assert judged == [(name, f"good polished {name}\n")]
+    assert (folder / f"src/{name}.c").read_text() == f"good polished {name}\n"
+    assert renamed != source.exists()
 
 
 def test_pausing_after_interruption_keeps_match_checks_for_changed_headers(project, monkeypatch):

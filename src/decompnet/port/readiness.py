@@ -365,6 +365,8 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "sound": _sound(net, proj) if rom_mode else None,
         "shiftability": _shiftability(net, proj) if rom_mode else None,
         "shiftability_available": rom_mode and "shiftability" in console.emulator_checks and "export" in console.features,
+        "shiftability_sections": ([*console.shiftability.SECTIONS, *(["port_data"] if kit and kit.wasm else [])]
+                                  if rom_mode and console.shiftability is not None else []),
         "screenshot_sheet": _screenshot_sheet(proj) if rom_mode else None,
         "screenshot_sheet_available": rom_mode and kit is not None and kit.wasm is not None,
         "playthrough": _playthrough(net, slug) if rom_mode else None,
