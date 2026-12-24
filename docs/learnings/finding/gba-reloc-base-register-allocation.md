@@ -39,8 +39,11 @@ Failed experiments that would otherwise be repeated:
 On the two functions above: dead `if (<bit test>) { <use of base> }` blocks after each statement (about 900
 combinations), dead bits of the base ORed into byte and halfword stores, the base reused for the flags byte (with and
 without `volatile`), `-O1`, `-fno-force-mem`, `-fno-gcse`, `-fforce-addr`, `-fno-expensive-optimizations`, and the
-newer `agbcc` (which moves the handle instead). Identical arms round each `handle += base` (every local as the
-condition) improved none of 17 near misses with this resolve.
+newer `agbcc` (which moves the handle instead). Identical arms round each `handle += base` (locals and parameters as the
+condition) improved none of 16 near misses with this resolve (the run was cut short on the last of them). On the loop,
+about 5,000 generated source forms (declaration scope and order, base type, how the slot and base are read, the store's
+spelling, the base reused in the second loop) got within three instruction rows and none kept both the base in r7 and
+the handle loaded in place.
 
 What is controlled evidence and what is one function:
 
