@@ -73,6 +73,28 @@ def _without_records(code):
         code = code[:found.start()] + " record " + code[end:]
 
 
+# The addresses of memory-mapped hardware: N64 registers, cartridge and PIF (and the uncached base an SDK ORs in),
+# PS1 registers, PS2 timers, DMA and GS registers.
+HARDWARE = ((0xA0000000, 0xA0000000), (0xA3F00000, 0xBFFFFFFF), (0x1F801000, 0x1F803FFF),
+            (0x10000000, 0x1001FFFF), (0x12000000, 0x12001FFF))
+VOLATILE_CAST = re.compile(r"\bvolatile\b(?=[\w\s]*\*[\s*]*(?:const\s*)?\)([^;{}=,]*))")
+VOLATILE_SYMBOL = re.compile(r"\bvolatile\b(?=[\w\s*]*?\bD_([0-9A-Fa-f]{8})\b)")
+
+
+def _hardware(digits):
+    return any(low <= int(digits, 16) <= high for low, high in HARDWARE)
+
+
+def _without_hardware_volatile(code):
+    """Without the `volatile` on a hardware register's read or write: the SDK declares those so, and the compiler
+    needs it to give the game's bytes. Only a cast to, or a D_ symbol at, a hardware address counts."""
+    def cast(found):
+        return " " if any(map(_hardware, re.findall(r"0[xX]([0-9A-Fa-f]+)", found[1]))) else found[0]
+
+    code = VOLATILE_CAST.sub(cast, code)
+    return VOLATILE_SYMBOL.sub(lambda found: " " if _hardware(found[1]) else found[0], code)
+
+
 def scaffolding(source):
     """{item: how often} of the scaffolding in `source`: constructs that score without being a program anybody wrote."""
     code = _code(source)
@@ -81,7 +103,7 @@ def scaffolding(source):
     if fences:
         found["fence"] = fences
     found.update({f"repair:{name}": 1 for name in re.findall(r"\w*__repair_\w*", code)})
-    volatiles = len(re.findall(r"\bvolatile\b", code))
+    volatiles = len(re.findall(r"\bvolatile\b", _without_hardware_volatile(code)))
     if volatiles:
         found["volatile"] = volatiles
     body, depth = [], 0

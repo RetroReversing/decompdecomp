@@ -30,6 +30,27 @@ def test_scaffolding_is_refused(source, reason):
     assert any(reason in fault for fault in haiku.faults(source))
 
 
+@pytest.mark.parametrize("source", [
+    "u32 f(void) { return *(volatile u32 *)0xA4600010; }",
+    "void f(u32 v) { *(volatile u32 *) (0xA4500000u + 8) = v; }",
+    "u32 f(u32 a) { return *(volatile u32 *)(a | 0xA0000000); }",
+    "extern volatile u32 D_A4040010; u32 f(void) { return D_A4040010; }",
+    "void f(void) { *(volatile unsigned short *)0x1F801070 = 0; }",
+])
+def test_volatile_on_a_hardware_register_is_ordinary_c(source):
+    assert haiku.faults(source) == []
+
+
+@pytest.mark.parametrize("source", [
+    "u32 f(void) { return *(volatile u32 *)0x80100000; }",
+    "extern volatile u32 D_800A0000; u32 f(void) { return D_800A0000; }",
+    "void f(void) { volatile u32 x = *(u32 *)0xA4600010; g = x; }",
+    "u32 f(u32 *p) { return *(volatile u32 *)p; }",
+])
+def test_volatile_elsewhere_is_still_refused(source):
+    assert any("volatile" in f for f in haiku.faults(source))
+
+
 def test_ordinary_c_is_not_refused():
     source = """/* do { } while (0) in a comment */
     typedef struct { u8 pad[0x10]; s32 x; } T;
