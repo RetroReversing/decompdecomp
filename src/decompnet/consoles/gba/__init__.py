@@ -35,7 +35,8 @@ checksum; its built ROM isn't committed).
 
 Compilers: camelot-gcc (the patched GCC 2.96 of Camelot's role-playing games, ARM and Thumb), alchemy-gcc (the Alchemy
 decompilation's GCC 2.96, with alchemy-gcc-arm for its ARM code), gcc-arm-000512 (the Cygnus compiler agbcc is rebuilt
-from), agbcp (C++), agbcc, old_agbcc for the parts built with the older build (compiler ranges, found by matches and the
+from), agbcp (C++), the variants decompilations patch (agbcc-2003, agbcc_arm_patched, agbcp-patched with old_agbcp
+and agbcp_arm_patched, egcs-gba-cpp; their patches are in patches/gba/), agbcc, old_agbcc for the parts built with the older build (compiler ranges, found by matches and the
 judge's survey), and agbcc_arm for ARM functions (ranges set when they're split). prodg-gba-2.95.2 and
 prodg-gba-2.95.2-arm are SN Systems' GCC 2.95.2 from ProDG; another version runs from the user's copy (kits/prodggba.py).
 
@@ -79,6 +80,13 @@ class GameBoyAdvance(Console):
         Compiler("gcc-arm-000512", "GCC 2.9 (arm-000512)", "a few early games, where agbcc and old_agbcc don't match"),
         Compiler("alchemy-gcc", "GCC 2.96 (Alchemy)", "Camelot's role-playing games, with a Game Boy Advance tune"),
         Compiler("alchemy-gcc-arm", "GCC 2.95.2 ARM (Alchemy)", "the ARM code of the games Alchemy's GCC builds"),
+        # compilers as particular decompilations patch them: each off-switch leaves the compiler it came from
+        Compiler("agbcc-2003", "agbcc (2003 patch)", "games built with -f2003-patch, a later fix in agbcc's combine pass"),
+        Compiler("agbcc_arm_patched", "agbcc_arm (patched)", "ARM code from a later build of agbcc_arm, per option"),
+        Compiler("agbcp-patched", "agbcp (patched)", "C++ games needing agbcc's -fprologue-bugfix", automatic=False),
+        Compiler("old_agbcp", "old_agbcp", "C++ built with old_agbcc's code generator", automatic=False),
+        Compiler("agbcp_arm_patched", "agbcp ARM (patched)", "ARM functions written in C++", automatic=False),
+        Compiler("egcs-gba-cpp", "EGCS C++ on agbcc", "C++ games agbcp doesn't match (EGCS 1.1.2's front end)", automatic=False),
         # a game written partly in C++ gives that code a compiler profile of its own. Not in routine comparisons, like
         # the N64's C++ compilers: it builds every source as C++, and most C drafts aren't valid C++
         Compiler("agbcp", "agbcp (C++)", "GBA games written in C++ (agbcc's C++ frontend with STLport)", automatic=False),
@@ -151,7 +159,7 @@ class GameBoyAdvance(Console):
             arm, flags = own_arm, self.default_flags(own_arm, 0)
         elif any(c.id == own_arm for c in self.compilers):
             arm, flags = own_arm, compiler.get("flags") or self.default_flags(own_arm, 0)
-        elif toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc", "gcc-arm-000512"):
+        elif toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc", "gcc-arm-000512", "agbcc-2003"):
             return []
         # Camelot's GCC builds both: the project's flags without -mthumb. agbcc's ARM compiler is a program of its own
         elif toolchain == "camelot-gcc":
