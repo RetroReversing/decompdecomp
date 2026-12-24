@@ -14,6 +14,8 @@ Source: a 21-instruction wrapper (disable interrupts, set a flag word, send a co
 result) declared the callee `s32` locally and kept the result in a local. Exact on the first compile of that plain C
 (score 0, the app's judge). `signatures.py` flags `void-result-read` for the call.
 
-Failed experiments: none.
+Failed experiments: resubmitting the corrected callee with `replace_matched` was refused by the running app, whose
+`compile_and_diff` does not take that argument.
 
-One function; a controlled matcher test was not run. The callee's own source was not replaced.
+Controlled: the callee retyped to `s32` with `return` on its last call also scores 0 in the isolated judge (its own
+profile, gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2). That is one callee; the app's saved source was not replaced.
