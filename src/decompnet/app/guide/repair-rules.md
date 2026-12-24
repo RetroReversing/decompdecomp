@@ -208,6 +208,10 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   before this refuse a rule that asks.)
 - A site with `"companion": true` only edits beside another site: a rule whose companions alone matched makes no child
   (`void *arg0` in the signature becoming `u8 *arg0` because a body site steps it).
+- A site with `"present": true` only has to be there: its `replace` may be the text it matched, it lends its groups to
+  later `@SAME:name@`s, and alone it makes no child. With `"required": true` it is a condition on another part of the file
+  (a parameter of the retyped record's type in the signature, `rules/thumb_record_trailing_one_array_widened.json`). Such a
+  rule has no `children.each`. (Library releases before this refuse a rule that has one.)
 - The guard `{"helper_like": {"group": "f", "definition": "..."}}` takes a site only when the function the group names (a
   call's callee) is a `static` or `inline` one of the file whose parameter list and body read like `definition`: a
   regular expression for all of it, on one line with single spaces and no comments
