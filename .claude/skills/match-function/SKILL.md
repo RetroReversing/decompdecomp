@@ -1371,6 +1371,12 @@ says the fix and the library families it names; try those families with `prove_c
   was that variable in the original: write it as that variable (decomp-repair `block_temp_role_merge`; 1240 -> 585 on
   the decoder, docs/learnings/function/bit-stream-decoder-frame-slot-and-allocation-simulator.md). Apply role edits
   together and grid their subsets: one at a time they usually score worse.
+- **Only register rows left on a GBA function (agbcc, old_agbcc): `fence_solver.py CAND.c --slug S --function F`.** It
+  solves the `do { } while (0)` depth of every statement together from the compiler's allocation table (one compile per
+  place, then a replay of global.c) and judges the few plans that put every value in the target's register: three
+  functions went 185, 215 and 65 -> 0 with two to six fences where no single fence led there. When it says no register is
+  wrong, or finds no plan, the C lacks a value: change that first, even for a worse score, and run it on the result.
+  `alloc_roles.py` does the MIPS side.
 
 ## 3b. Out of hand-written shapes? Trace the compiler instead of guessing
 
