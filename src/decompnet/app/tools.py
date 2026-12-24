@@ -2386,11 +2386,12 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
     @tool
     async def search_rom(ctx: Context, pattern: str, kind: str = "instructions", limit: int = 20, status: str = "all") -> str:
         """Search the original game for a shape, read-only. kind="instructions": one regular expression per
-        instruction, separated by `;`, matched against consecutive instructions of every function as the assembly
-        writes them (`lui .*; addiu .*, 0x5478`, `jal func_80001234; nop`). Each hit is the function, the address and
-        the instructions. kind="bytes": hexadecimal bytes or words, `?` for any digit (`3C02???? 2442????`), searched
-        through the whole ROM, so data, jump tables and code no function covers are found too; each hit says where the
-        ROM holds it, where the game loads it and which function it lies in. Use it to find the other users of a
+        instruction, separated by `;`, matched against consecutive instructions of every function as this game's
+        assembly writes them (get_assembly; MIPS `lui .*; addiu .*, 0x5478`, Thumb `push .*lr; ldr .*=0x03001234`).
+        Each hit is the function, the address and the instructions. kind="bytes": hexadecimal bytes or words, `?` for
+        any digit (`3C02???? 2442????`), in the ROM's byte order, searched through the whole ROM, so data, jump tables
+        and code no function covers are found too; each hit says where the ROM holds it, where the game loads it and
+        which function it lies in. Use it to find the other users of a
         constant, a prologue or an inlined helper, or the table that points into a function. status limits the
         instruction search to open, matched or asm functions."""
         return await run(ctx, "search_rom", pattern=pattern, kind=kind, limit=limit, status=status)

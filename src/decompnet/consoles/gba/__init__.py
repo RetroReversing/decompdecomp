@@ -50,6 +50,7 @@ class GameBoyAdvance(Console):
     arch = "arm"
     rust_deep_judge = "arm"  # gateway/src/deep_arm.rs
     big_endian = False
+    code_alignment = 2  # Thumb
     mode = ROM
     layout = "luvdis"
     compilers = (
@@ -154,6 +155,11 @@ class GameBoyAdvance(Console):
 
     def function_asm(self, fn) -> str:
         return fn.asm if hasattr(fn, "asm") else fn["asm"]
+
+    def listing_instructions(self, fn) -> list[tuple[int, str]]:
+        from .split import _stored_mode, listing_instructions
+
+        return listing_instructions(fn["asm"] or "", fn["vram"], _stored_mode(dict(fn)))
 
     def function_meta(self, fn) -> dict:
         """The mode a function's row keeps: the judge and twins need Thumb or ARM per function, not per console."""
