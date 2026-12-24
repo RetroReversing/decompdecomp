@@ -379,6 +379,7 @@ async function showSettingsPage() {
     <label class="check"><input type="checkbox" id="agentLocalEnabled" ${st.settings.agent_local_enabled ? "checked" : ""}><span>Try local repairs when an agent first gets close or changes the diff at the best score. Uses extra compiler time.</span></label>
     <label class="field"><span>Local repairs: extra trials per submission (1–6)</span><input id="agentLocalTrials" type="number" min="1" max="6" value="${st.settings.agent_local_trials ?? 3}"></label>
     <label class="field"><span>Local repairs: seconds per submission (1–15, soft limit; an active compiler can finish)</span><input id="agentLocalSeconds" type="number" min="1" max="15" value="${st.settings.agent_local_seconds ?? 5}"></label>
+    <label class="check"><input type="checkbox" id="repairHandoffEnabled" ${st.settings.repair_handoff_enabled !== false ? "checked" : ""}><span>Try repairs when a helper gives up a function. A short search on its unmatched draft, using no AI tokens (the <code>py-deep-proposals</code> processes).</span></label>
     <h3>Permuter limits</h3>
     <p class="small muted">Global limits for random permutation of near misses (within 6% of an exact match). Larger functions take longer per compile. Changes apply to new turns; running turns keep their deadline. Raising the turn limit gives previously exhausted functions more turns. Targeted deterministic repairs have separate budgets.</p>
     <label class="check"><input type="checkbox" id="backgroundPermuterPaused" ${st.settings.background_permuter_paused ? "checked" : ""}><span>Pause the background permuter. Stops the searches the app started by itself and keeps it from starting more, so the CPU is free. Searches you start yourself keep running. Untick to resume where they left off.</span></label>
@@ -552,6 +553,15 @@ async function showSettingsPage() {
   for (const [id, key] of [["permuterMaxInsns", "permuter_max_insns"], ["permuterSeconds", "permuter_seconds"], ["permuterMaxTurns", "permuter_max_turns"]]) {
     $(id).onchange = () => save({ [key]: Number($(id).value) }, "Permuter limit saved.");
   }
+  $("repairHandoffEnabled").onchange = async () => {
+    const box = $("repairHandoffEnabled"), on = box.checked;
+    box.disabled = true;
+    try {
+      S.st.settings = await api("/api/settings", { method: "POST", body: { repair_handoff_enabled: on } });
+      toast(on ? "Repairs after a helper gives up are on." : "Repairs after a helper gives up are off.");
+    } catch (e) { box.checked = !on; toast(esc(e.message), "err"); }
+    finally { box.disabled = false; }
+  };
   $("savedRecheckMinutes").onchange = () => {
     const minutes = Number($("savedRecheckMinutes").value);
     save({ saved_recheck_minutes: Number.isFinite(minutes) && minutes >= 0 ? minutes : 60 }, "Re-check interval saved.");

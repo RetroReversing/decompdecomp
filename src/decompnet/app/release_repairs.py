@@ -1,9 +1,11 @@
 """Try a few local repairs after an agent releases its lease, before another agent edits the draft."""
 import hashlib
+import json
 import logging
 import os
 import threading
 import time
+from pathlib import Path
 
 from .permute import Permuter, State
 
@@ -18,6 +20,19 @@ def gap_seconds() -> float:
         return max(0.0, float(os.environ.get('DECOMP_HANDOFF_GAP_SECONDS', '60')))
     except ValueError:
         return 60.0
+
+
+SETTING = 'repair_handoff_enabled'  # Settings: repairs after a helper gives a function up
+
+
+def enabled(net) -> bool:
+    """Read from the settings file each time: the app and its helpers' processes both queue handoffs, and a change
+    in Settings reaches them all without a restart. On unless the user turned it off."""
+    try:
+        path = Path(net.store.path).with_name('settings.json')
+        return json.loads(path.read_text(encoding='utf-8')).get(SETTING) is not False
+    except (AttributeError, TypeError, OSError, ValueError):
+        return True
 
 
 def run(net, slug, fn, *, stop=None, budget=6, seconds=8):
@@ -40,6 +55,8 @@ def run(net, slug, fn, *, stop=None, budget=6, seconds=8):
 
 def handoff(net, slug, fn, *, plateau=False):
     """Queue the existing bounded CPU repair lane after release; one worker and one job per function."""
+    if not enabled(net):
+        return ''
     budget, seconds = (12, 15) if plateau else (6, 8)
     sweeps=getattr(net,'deep_sweeps',None)
     if sweeps is None:
@@ -76,6 +93,8 @@ def handoff(net, slug, fn, *, plateau=False):
                     log.check_cancel()
                     entered=gate.acquire(timeout=.1)
                 log.check_cancel()
+                if not enabled(net):
+                    return {'skipped':'Automatic repairs were turned off in Settings.'}
                 current=net.project_store(fn['project_id']).one('SELECT * FROM functions WHERE id=? AND project_id=?',fn['id'],fn['project_id'])
                 if not current or current['status']!='open' or current['gone_mark'] is not None:
                     return {'skipped':'Function no longer eligible.'}

@@ -461,6 +461,7 @@ class Settings:
                 "saved_recheck_minutes": self.data.get("saved_recheck_minutes", RECHECK_MINUTES),
                 "saved_match_rechecks_paused": self.data.get("saved_match_rechecks_paused", False),
                 "background_permuter_paused": self.data.get("background_permuter_paused", False),
+                "repair_handoff_enabled": self.data.get("repair_handoff_enabled", True) is not False,
                 "worker_threads": self.data.get("worker_threads", 0), "worker_threads_default": workers.default_workers(),
                 "iterative_enabled": self.data.get("iterative_enabled", False),
                 "iterative_seconds": self.data.get("iterative_seconds", 120),

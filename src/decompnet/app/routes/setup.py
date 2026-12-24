@@ -548,6 +548,8 @@ def register(app: App) -> None:
                 return fail(ValueError("Enter whole minutes from 0 to 10,080 (a week); 0 checks unchanged saved matches on every change."))
             if "background_permuter_paused" in data and not isinstance(data["background_permuter_paused"], bool):
                 return fail(ValueError("Pause the background permuter must be true or false."))
+            if "repair_handoff_enabled" in data and not isinstance(data["repair_handoff_enabled"], bool):
+                return fail(ValueError("Repairs after a helper gives up must be true or false."))
             if "saved_match_rechecks_paused" in data and not isinstance(data["saved_match_rechecks_paused"], bool):
                 return fail(ValueError("Pause automatic rechecks of matched functions must be true or false."))
             if any(key in data for key in ('agent_local_enabled','agent_local_trials','agent_local_seconds')):
@@ -607,6 +609,8 @@ def register(app: App) -> None:
             if "worker_threads" in data:  # nothing or 0: as many as the computer can spare (workers.py)
                 settings.data["worker_threads"] = max(0, int(data["worker_threads"] or 0))
                 workers.configure(net.permuter.parent_threads(settings.data["worker_threads"]))
+            if "repair_handoff_enabled" in data:
+                settings.data["repair_handoff_enabled"] = data["repair_handoff_enabled"]
             if "background_permuter_paused" in data:
                 settings.data["background_permuter_paused"] = data["background_permuter_paused"]
                 net.permuter.set_background_paused(data["background_permuter_paused"])

@@ -49,3 +49,14 @@ def test_a_gap_of_zero_runs_them_as_before(monkeypatch):
     monkeypatch.setenv("DECOMP_HANDOFF_GAP_SECONDS", "0")
     net = _net()
     assert all("queued" in release_repairs.handoff(net, "game", _fn(n)) for n in (1, 2, 3))
+
+
+def test_turned_off_in_settings_queues_nothing(tmp_path):
+    net = _net()
+    net.store = types.SimpleNamespace(path=tmp_path / "decomp.db")
+    assert release_repairs.enabled(net)  # no settings file yet: on
+    (tmp_path / "settings.json").write_text('{"repair_handoff_enabled": false}', encoding="utf-8")
+    assert release_repairs.handoff(net, "game", _fn(1)) == ""
+    assert net.deep_sweeps.jobs.started == []
+    (tmp_path / "settings.json").write_text('{"repair_handoff_enabled": true}', encoding="utf-8")
+    assert release_repairs.enabled(net)
