@@ -260,13 +260,21 @@ const settle = async () => { for (let i = 0; i < SETTLE_TICKS; i++) await tick()
       [..."DEMOQUEST\0\0\0"].forEach((c, i) => { h[0xa0 + i] = c.charCodeAt(0); });
       [..."ADQE"].forEach((c, i) => { h[0xac + i] = c.charCodeAt(0); });
       h[0xb2] = 0x96;
+      h.fill(0x55, 4, 0x9c);  // a filled-in logo (not Nintendo's)
       let sum = 0x19;
       for (let i = 0xa0; i < 0xbd; i++) sum += h[i];
       h[0xbd] = (-sum) & 0xff;
       const file = { name: "game.gba", size: 0x200 };
       const good = identifyHead(h, file);
       h[0xbd] ^= 1;
-      return { good: good && [good.platform, good.code, good.title], broken: identifyHead(h, file), said: notSupported(h, file) };
+      const broken = identifyHead(h, file), said = notSupported(h, file);
+      h.fill(0, 4, 0x9c);  // an unlicensed cartridge: no logo, a wrong checksum, a blank title
+      h.fill(0x20, 0xa0, 0xac);
+      h.fill(0, 0xac, 0xb0);
+      const unfilled = identifyHead(h, { name: "Cheat Cartridge.gba", size: 0x200 });
+      dv.setUint32(0, 0xea000000, true);  // a branch into the header
+      return { good: good && [good.platform, good.code, good.title], broken, said,
+        unfilled: unfilled && [unfilled.platform, unfilled.title], inside: identifyHead(h, file) };
     })(),
     // a PS3's decrypted program is a big-endian ELF64 PowerPC executable; its encrypted EBOOT.BIN (a SELF) says what to do
     ps3: (() => {

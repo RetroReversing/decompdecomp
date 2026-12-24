@@ -156,7 +156,8 @@ class GameBoyAdvance(Console):
                            "(32 MiB): is it another console's ROM or a padded dump?")
         from . import header
 
-        return Picked(self.id, data, "rom.gba", header.read_info(data), False)
+        name = name or (Path(file).name if isinstance(file, (str, Path)) else "")
+        return Picked(self.id, data, "rom.gba", header.read_info(data, name), False)
 
     def initial_compiler_ranges(self, functions: list, compiler: dict) -> list[dict]:
         """agbcc and old_agbcc only make Thumb: each run of ARM functions gets a range built with agbcc_arm, or
