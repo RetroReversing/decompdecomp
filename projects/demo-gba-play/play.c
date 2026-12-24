@@ -9,7 +9,7 @@ volatile u32 g_vblanks;
 volatile u16 g_line;
 u16 g_keys, g_pressed;
 u32 g_seed = 0x2A6D365A;
-u32 g_score, g_sum;
+u32 g_score, g_sum, g_fast_sum;
 u64 g_total;
 u8 g_scroll;
 u8 g_text[32];
@@ -285,6 +285,7 @@ void setup_video(void) {
     s32 i;
 
     cpu_set(&zero, (void *)0x06000000, 0x05000000 | 0x4000 / 4);
+    cpu_set((void *)((u32)checksum & ~1), (void *)FAST_CHECKSUM, 0x04000000 | 64 / 4);  /* fast memory, as games do */
     load_palette();
     load_tiles();
     draw_board();
@@ -324,6 +325,7 @@ int main(void) {
         draw_score();
         g_scroll++;
         g_sum = checksum((const u8 *)g_balls, sizeof(g_balls));
+        g_fast_sum = ((u32 (*)(const u8 *, s32))(FAST_CHECKSUM | 1))((const u8 *)g_sprites, sizeof(g_sprites));
         wait_line(40);
     }
 }

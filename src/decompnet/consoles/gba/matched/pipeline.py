@@ -55,10 +55,10 @@ def _first_error(text: str) -> str:
 
 
 def guard_hash(code: bytes) -> int:
-    """gba-recomp's hash of code in RAM (capi.rs, rt_guard)."""
+    """gba-recomp's hash of code in RAM (capi.rs, rt_guard): FNV-1a, but with a multiplier of its own."""
     h = 0xCBF29CE484222325
     for b in code:
-        h = (h ^ b) * 0x100000001B3 & 0xFFFFFFFFFFFFFFFF
+        h = (h ^ b) * 0x1000001B3 & 0xFFFFFFFFFFFFFFFF
     return h
 
 

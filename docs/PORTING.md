@@ -1290,11 +1290,12 @@ gba-core, with the C or (no `--library`) the ROM alone. Dumps and pictures are t
 stereo at 65,536 Hz; `--record` prints a function's arguments, stack words, results and times. From Python: `headless.run`.
 It is built on first use from gba-recomp's pinned source with this computer's Rust, which Play doesn't need.
 
-`projects/demo-gba-play` is a homemade game for it, with tiles, sprites, buttons, sound, DMA, BIOS calls and two interrupts. All 31 of its C
-functions run from C (29 are reached in the test), and with scripted buttons its picture and RAM after 300 and 600 frames are
-the ROM's own, but for the stack. Against mGBA the picture is the same, pixel for pixel, and RAM but for one
-variable, comparing mGBA's frame n + 1 with frame n: mGBA starts nearer the vertical blank, so its first one comes earlier, and that also
-decides which side of one wait a line's interrupt falls on (the variable). Changing one constant in one function's C changes picture and
+`projects/demo-gba-play` is a homemade game for it, with tiles, sprites, buttons, sound, DMA, BIOS calls, two interrupts and
+a function copied to RAM. All 31 of its C functions build (29 are reached), and with scripted buttons its picture and memory
+after 300 and 600 frames are the ROM's own, but for the stack. mGBA, which shares no code with it, has the same picture, pixel for
+pixel, and the same memory at frame 601 as the C at frame 600, but for the stack and ten bytes of registers a game can't
+read back: mGBA starts nearer the vertical blank, so its first one comes a frame earlier. That start can matter: in an earlier
+version of the demo it decided on which side of one wait a line's interrupt fell, and one variable stayed different. Changing one constant in one function's C changes picture and
 RAM, and switching that function to the ROM puts both back (`tests/test_gba_matched.py`).
 
 ## Which functions run in each scene (Function trace)

@@ -24,6 +24,7 @@ typedef unsigned long long u64;
 #define KEY_UP 0x40
 #define KEY_DOWN 0x80
 #define BALLS 12
+#define FAST_CHECKSUM 0x03000100  /* where setup_video copies checksum */
 
 struct Color { u8 r, g, b; };   /* 4 bytes with agbcc, which rounds a struct up to a word */
 struct Point { s16 x, y; };
@@ -37,7 +38,7 @@ extern struct Point g_player;
 extern volatile u32 g_vblanks;
 extern volatile u16 g_line;
 extern u16 g_keys, g_pressed;
-extern u32 g_seed, g_score, g_sum;
+extern u32 g_seed, g_score, g_sum, g_fast_sum;
 extern u64 g_total;
 extern u8 g_scroll;
 extern u8 g_text[32];

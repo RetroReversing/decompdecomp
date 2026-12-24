@@ -7,14 +7,17 @@ import json
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 
 import pytest
 from elftools.elf.elffile import ELFFile
+from starlette.testclient import TestClient
 
 from decompnet import toolchains
-from decompnet.app import matched_play
+from decompnet.app import matched_play, recompile, window
 from decompnet.app.engine import RomNetwork
+from decompnet.app.server import build as build_app
 from decompnet.consoles.gba import emulator, matched, recomp
 from decompnet.consoles.gba.matched import headless, lower, pipeline, source
 from decompnet.forks import csource
@@ -137,7 +140,7 @@ def make_project(folder: Path, image: bytes, rows: list[dict], symbols: dict[str
         db.execute("INSERT INTO context_versions(project_id,version,unit,header) VALUES(?,?,?,?)", (pid, 1, "", header))
         for r in rows:
             db.execute("INSERT INTO functions(project_id,name,size,n_insns,vram,rom_offset,status,meta,matched_source) "
-                       "VALUES(?,?,?,?,?,?,?,?,?)", (pid, r["name"], r["size"], r["size"] // 2, r["vram"], r["vram"] - 0x08000000,
+                       "VALUES(?,?,?,?,?,?,?,?,?)", (pid, r["name"], r["size"], r["size"] // 2, r["vram"], r.get("rom", r["vram"] - 0x08000000),
                                                      "matched" if r["c"] else "open", json.dumps({"thumb": r["thumb"]}), r["c"]))
     table = type("Symbols", (), {"resolve": staticmethod(symbols.get), "by_name": {}})()
     net.symbols = lambda pid: table
@@ -224,6 +227,27 @@ def test_play_counts_what_runs_from_c_and_a_switch_needs_no_build(small, tmp_pat
         matched_play.set_original(net, "game", "three", True)
 
 
+def test_the_page_plays_the_chosen_build_and_switches_a_function(small, tmp_path, monkeypatch):
+    net, root = small
+    (tmp_path / ".decomp").mkdir()
+    mcp, _, security, _ = build_app(net, tmp_path / ".decomp", 6497, "secret")
+    monkeypatch.setattr(matched_play, "play", lambda net, slug, log: {"native": True, "message": f"played {slug}'s C"})
+    monkeypatch.setattr(recompile, "play", lambda net, slug, log: {"native": True, "message": "played the ROM"})
+    client = TestClient(mcp.streamable_http_app(transport_security=security, host="127.0.0.1"), base_url="http://127.0.0.1:6497",
+                        headers={"User-Agent": f"Mozilla/5.0 {window.TOKEN_AGENT}secret", "X-Decomp": "1"})
+    for runtime, said in (("gba-matched", "played game's C"), ("gba-recomp", "played the ROM")):
+        job = client.post("/api/play", json={"slug": "game", "runtime": runtime}).json()["job"]
+        for _ in range(100):
+            state = client.get(f"/api/job?id={job}").json()
+            if state.get("done"):
+                break
+            time.sleep(0.05)
+        assert state["result"]["message"] == said
+    answer = client.post("/api/matched-build", json={"slug": "game", "function": "one", "original": True})
+    assert answer.json() == {"function": "one", "original": True} and matched_play.original(root) == {"one"}
+    assert "press Play first" in client.get("/api/matched-build?slug=game").json()["error"]
+
+
 # ---- a homemade game, built and run ----
 
 needs_tools = pytest.mark.skipif(
@@ -246,6 +270,12 @@ def demo(tmp_path_factory):
     rows = [{"name": s.name, "vram": s["st_value"] & ~1, "size": s["st_size"] or 4, "thumb": bool(s["st_value"] & 1),
              "c": csource.get(text, s.name) if csource.find(text, s.name) else None}
             for s in symbols if s["st_info"]["type"] == "STT_FUNC" and s["st_value"] >> 24 == 8]
+    by_name = {r["name"]: r for r in rows}
+    original = by_name["checksum"]
+    rows.append({**original, "name": "fast_checksum", "vram": 0x03000100, "rom": original["vram"] - 0x08000000,
+                 "c": original["c"].replace("checksum", "fast_checksum")})
+    # code for the same address that this game never loads there: its C must not stand in for what is
+    rows.append({**by_name["rgb"], "name": "never_loaded", "vram": 0x03000110, "rom": 0, "c": "void never_loaded(void) { for (;;); }"})
     net, root = make_project(folder, image, rows, {s.name: s["st_value"] & ~1 for s in symbols}, header)
     alone = play_headless(root, folder / "alone", None)
     yield net, root, rows, alone, folder
@@ -278,7 +308,8 @@ def test_the_demo_plays_from_its_c_as_the_rom_does(demo):
     assert not alone.counts, "the ROM alone ran none of it"
     reached = {f["name"] for f in summary["built"] if run.counts[f["vram"]]}
     # that interrupt is never switched on; and C multiplies 64-bit numbers itself, where agbcc calls a function
-    assert in_c - reached == {"on_hblank", "__muldi3"}, "every other function ran from its C"
+    assert in_c - reached == {"on_hblank", "__muldi3", "never_loaded"}, "every other function ran from its C"
+    assert run.counts[0x03000100] == 599, "a function copied to RAM too, once its own code is there"
     assert run.counts[next(r["vram"] for r in rows if r["name"] == "move_ball")] == 12 * 599
     assert differing(early, early_c) == [] and differing(ram, ram_c) == []
     assert picture == picture_c and len(set(array.array("H", picture))) > 4
@@ -305,10 +336,10 @@ def test_the_c_draws_and_remembers_what_the_reference_emulator_does(demo, monkey
                  pictures={FRAMES + 1: folder / "reference.picture"})
     reference = (folder / "reference").read_bytes()
     assert (folder / "reference.picture").read_bytes() == picture
-    line = net.symbols(None).resolve("g_line")
-    wrong = [at for at in differing(ram, reference) if at >> 24 != 4]  # (each keeps other values in write-only registers)
-    # where the first frame started decides on which side of the wait the line's interrupt falls, from then on
-    assert wrong == [line] and (emulator.read(ram, line, 2), emulator.read(reference, line, 2)) == (b"\0\0", b"\x28\0")
+    # each keeps other values in registers a game can't read back (sound, affine), and mGBA what the BIOS left in two more
+    registers = {0x04000021, 0x04000027, 0x04000031, 0x04000037, 0x04000062, 0x04000064, 0x04000065, 0x04000089, 0x04000135,
+                 0x04000300}
+    assert set(differing(ram, reference)) <= registers
 
 
 @needs_tools
