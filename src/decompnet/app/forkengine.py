@@ -2885,7 +2885,7 @@ class ForkEngine:
                 continue
             _, span = self._find(text, names)
             if span:
-                return text[csource.comment_above(text, span[0]) if comment else span[0]:span[1]]
+                return csource.plain(text, (csource.comment_above(text, span[0]) if comment else span[0], span[1]))
             for inc in _SOURCE_INCLUDE.findall(text):
                 todo += [p for p in (fp.root / inc, fp.root / "src" / inc, path.parent / inc) if p.is_file()][:1]
         return None
@@ -2909,9 +2909,9 @@ class ForkEngine:
         except OSError:
             return None
         _, span = self._find(text_a, self._names(self._meta(a), a))
-        if span is None or _ASM_DEF.match(text_a[span[0]:span[1]]):
+        if span is None or _ASM_DEF.match(csource.definition(text_a, span)):
             return None
-        code = twins.apply(text_a[span[0]:span[1]], names)
+        code = twins.apply(csource.plain(text_a, span), names)
         used = set(re.findall(r"\b\w+\b", code))
         lines_b = {ln.strip() for ln in text_b.splitlines()}
         clean_b = csource._blank(text_b)
@@ -2984,7 +2984,7 @@ class ForkEngine:
                     return left + ";" if left.startswith("extern") else f"extern {left};"
             span = csource.find(text, name)
             if span is not None:
-                head = text[span[0]:span[1]].split("{", 1)[0].strip()
+                head = csource.definition(text, span).split("{", 1)[0].strip()
                 if "(" in head:
                     return head + ";"
             return None
@@ -3170,7 +3170,7 @@ class ForkEngine:
         for r in rows:
             meta = self._meta(r)
             _, span = self._find(text, self._names(meta, r))
-            if span and _digest(text[span[0]:span[1]]) == meta.get("held"):
+            if span and _digest(csource.plain(text, span)) == meta.get("held"):
                 out.add(meta.get("symbol"))
         return out
 
@@ -3409,7 +3409,7 @@ class ForkEngine:
         source = None
         if text:
             _, span = self._find(text, self._names(self._meta(r), r))
-            source = text[span[0]:span[1]] if span else None
+            source = csource.plain(text, span) if span else None
         original = db.execute('SELECT * FROM functions WHERE id=?', (r['id'],)).fetchone()
         self.net.repair_feedback.capture(db, original, source or original['best_source'],
                                         agent.id if agent else None, 'unit diff', 0)
@@ -3546,7 +3546,7 @@ class ForkEngine:
             lines.append(f"(objdiff couldn't diff this function: {e})")
         _, span = self._find(src_text, self._names(meta, fn)) if src_text else (None, None)
         if span:
-            lines += ["", "### Current source", "```c", src_text[span[0]:span[1]].strip(), "```"]
+            lines += ["", "### Current source", "```c", csource.plain(src_text, span).strip(), "```"]
             if hidden := self._hidden(fp, src_text, span[0]):
                 lines.append(f"⚠️ It's inside `{hidden[1]}` (line {hidden[0]} of {unit.source}), which the build leaves "
                              "out: the state above is not this code's. compile_and_diff compiles yours where the build "
@@ -3574,7 +3574,7 @@ class ForkEngine:
             lines += ['', *tips]
         lines += self._ltcg_brief(fp, meta, fn, unit)
         lines += self._method_brief(fp, cfg, meta, fn)
-        if found := self._unresolved_lines(fp, meta, fn, unit, src_text[span[0]:span[1]] if span else None):
+        if found := self._unresolved_lines(fp, meta, fn, unit, csource.plain(src_text, span) if span else None):
             lines += ["", f"### Unresolved in {unit.name}'s harness link (nothing in it defines them yet)", *found]
         twin = self._twin_brief(proj, fn) if fn["status"] != "matched" else []
         lines += twin
@@ -3587,7 +3587,7 @@ class ForkEngine:
             src = self._current_source(fp, r)
             lines += ["", f"### Looks like {r['name']} ({sim * 100:.0f}% similar, already matched)"]
             from .donor_structure import brief as donor_brief
-            if hint := donor_brief(src_text[span[0]:span[1]] if span else '', src, sim):lines.append(hint)
+            if hint := donor_brief(csource.plain(src_text, span) if span else '', src, sim):lines.append(hint)
             if src and len(src) < 3000:
                 lines += ["```c", src.strip(), "```"]
             if len(alike) > 1:
@@ -4242,7 +4242,7 @@ class ForkEngine:
         # doc comments, and piled up in its files
         if comment:
             span = (csource.comment_above(source, span[0]), span[1])
-        code = source[span[0]:span[1]]
+        code = csource.plain(source, span)
         commented = code.lstrip().startswith(("//", "/*"))
         if not unit.source:
             raise NetworkError(f"unit {unit.name} has no source file, so there's nowhere to write it")
@@ -4269,7 +4269,7 @@ class ForkEngine:
             lo = csource.comment_above(before, old_span[0])
             mark = csource.marker_above(before, lo)
             carried = before[mark:lo] + ("" if commented else before[lo:old_span[0]])
-            base, old_span = before[:mark] + before[old_span[1]:], None
+            base, old_span = before[:mark] + csource.closing(before, old_span) + before[old_span[1]:], None
         pre, post = "".join(ln + "\n" for ln in before_lines), "".join(ln + "\n" for ln in after_lines)
         if old_span:
             lo, hi = old_span
@@ -4282,7 +4282,7 @@ class ForkEngine:
                 if not commented and wrapped < above:
                     kept = before[above:lo]
                 lo = wrapped
-            after = before[:lo] + pre + kept + code.rstrip("\n") + "\n" + post + before[hi:]
+            after = before[:lo] + csource.closing(before, old_span) + pre + kept + code.rstrip("\n") + "\n" + post + before[hi:]
         else:
             placed = pre + carried + code.rstrip("\n") + "\n" + post
             after = self._insert_in_order(proj, fp, unit, fn, base, placed)
@@ -5993,7 +5993,7 @@ class ForkEngine:
             text = path.read_text(encoding='utf-8', errors='replace')
             _, span = self._find(text, self._names(self._meta(fn), fn))
             if span:
-                source = text[span[0]:span[1]]
+                source = csource.definition(text, span)  # (the same lines as the file's)
                 # The object may predate an edit made outside the app. Never put
                 # old line locations on a different source snapshot.
                 if unit.base and unit.base.stat().st_mtime_ns >= path.stat().st_mtime_ns:
@@ -6014,7 +6014,7 @@ class ForkEngine:
         names = self._names(meta, fn)
         _, span = self._find(source, names)
         if span:  # the definition alone: a polishing comment above it isn't placed again
-            source = source[span[0]:span[1]]
+            source = csource.plain(source, span)
         symbol = meta.get("symbol") or fn["name"]
         linked = fp.source_is_linked(unit)
         try:
@@ -6099,7 +6099,7 @@ class ForkEngine:
         if unit.source and (fp.root / unit.source).exists():
             text = (fp.root / unit.source).read_text(errors="replace", encoding="utf-8")
             _, span = self._find(text, self._names(meta, fn))
-            current = text[span[0]:span[1]] if span else None
+            current = csource.plain(text, span) if span else None
         from .function_history import history
         saved_history = history(self.net.project_store(slug), fn, net=self.net)
         best_source = fn["best_source"]
@@ -6107,7 +6107,7 @@ class ForkEngine:
         if best_source:
             _, span = self._find(best_source, self._names(meta, fn))
             if span:
-                best_code = best_source[span[0]:span[1]]
+                best_code = csource.plain(best_source, span)
         # (#254: the latest/best switch is offered when the best attempt isn't what the file has now)
         best_differs = (fn["status"] != "matched" and bool(best_source)
                         and (current is None or _digest(current) != _digest(best_code)))

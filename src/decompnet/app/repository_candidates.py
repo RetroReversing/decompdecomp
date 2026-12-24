@@ -35,7 +35,7 @@ def single_source(source, obj, name):
     for other in names-{name}:
         span=csource.find(source,other)
         if not span:return None
-        block=source[span[0]:span[1]];clean=csource._code_only(block);brace=clean.find('{')
+        block=csource.definition(source,span);clean=csource._code_only(block);brace=clean.find('{')
         declaration=clean[:brace].strip()
         if brace<0 or not declaration.endswith(')') or ';' in declaration or re.search(r'\b(static|inline|__inline__)\b',declaration):return None
         start=span[0]+brace

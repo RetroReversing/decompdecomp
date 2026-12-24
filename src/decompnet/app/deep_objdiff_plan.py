@@ -530,7 +530,7 @@ def prepare(net, slug, name):
         if _pragmas_around(before, span[0], span[1])[0] != span[0]:
             return _declined('the definition is inside a #pragma wrapper')
         current = engine._current_source(fp, fn)
-        if current is None or current.strip() != before[span[0]:span[1]].strip():
+        if current is None or current.strip() != csource.plain(before, span).strip():
             return _declined('the saved definition is not the unit file\'s own text')
         # a candidate whose code starts with a comment replaces the one above the definition (`_place`, `commented`)
         comment_start = csource.comment_above(before, span[0])
