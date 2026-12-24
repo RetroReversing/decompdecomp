@@ -101,6 +101,17 @@ def _inputs(net, proj, console) -> dict:
             "functions": functions, "total": len(rows), "address": symbols.resolve, "thumb": lambda at: modes.get(at & ~1)}
 
 
+def _every(console, inputs: dict) -> list[dict]:
+    """Every function of the game as the build counts it when the ROM's code runs it."""
+    image = inputs["image"]
+    out = []
+    for row in inputs["rows"]:
+        at, size = row["rom_offset"], row["size"] or len(row["target"] or b"")
+        out.append({"name": row["name"], "vram": row["vram"], "thumb": bool(console.function_meta(row).get("thumb")),
+                    "code": image[at:at + size] if at is not None else bytes(row["target"] or b"")})
+    return out
+
+
 def build(net, slug: str, log=print, stop=lambda: False, translated: Path | None = None) -> dict:
     """Bring the build up to date; returns its summary. The caller holds the folder (build_turn). `translated`: the folder
     of the ROM's translated code, to go under the C."""
@@ -123,7 +134,8 @@ def build(net, slug: str, log=print, stop=lambda: False, translated: Path | None
 
     try:
         return kit.build(inputs["functions"], inputs["total"], inputs["address"], inputs["thumb"], inputs["image"],
-                         kit.folder(Path(proj["root"])), log, stop, step, translated=translated)
+                         kit.folder(Path(proj["root"])), log, stop, step, translated=translated,
+                         every=_every(console, inputs))
     except (kit.BuildError, toolchains.ToolchainError) as error:
         raise NetworkError(str(error)) from None
 
@@ -194,8 +206,11 @@ def summary(net, proj) -> dict | None:
         return None
     off = original(proj["root"]) & {f["name"] for f in saved["built"]}
     ran = kit.calls(kit.folder(Path(proj["root"])))
+    from_rom = kit.interpreted(kit.folder(Path(proj["root"])))
     return {"at": saved["at"], "functions": saved["functions"], "matched": saved["matched"], "built": len(saved["built"]),
             "original": len(off), "from_c": len(saved["built"]) - len(off), "refused": len(saved["refused"]),
+            # the functions the last game ran as the ROM's own code (None: none was played)
+            "rom_ran": None if from_rom is None else len(from_rom),
             "reached": sum(1 for f in saved["built"] if ran.get(f["vram"])) if ran else None}
 
 
@@ -207,7 +222,15 @@ def listing(net, slug: str) -> dict:
     if saved is None:
         raise NetworkError("The game hasn't been built from your matched C yet: press Play first.")
     off, ran = original(proj["root"]), kit.calls(kit.folder(Path(proj["root"])))
-    return {"functions": [{"name": f["name"], "c": True, "original": f["name"] in off, "why": "", "calls": ran.get(f["vram"])}
-                          for f in saved["built"]]
+    from_rom = kit.interpreted(kit.folder(Path(proj["root"]))) or {}
+    rows = ([{"name": f["name"], "c": True, "original": f["name"] in off, "why": "", "calls": ran.get(f["vram"])}
+             for f in saved["built"]]
             + [{"name": f["name"], "c": False, "original": f["name"] in off, "why": f["why"], "calls": None}
-               for f in saved["refused"]]}
+               for f in saved["refused"]])
+    for row in rows:
+        row["rom_calls"] = from_rom.get(row["name"])
+    # what has no matched C at all, and the last game ran: what still stands between it and a port without the ROM's code
+    listed = {row["name"] for row in rows}
+    rows += [{"name": name, "c": False, "original": False, "why": "no matched C yet", "calls": None, "rom_calls": count}
+             for name, count in from_rom.items() if name not in listed]
+    return {"functions": rows}

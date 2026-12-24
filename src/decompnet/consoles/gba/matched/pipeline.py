@@ -76,6 +76,12 @@ def _table_row(f: dict) -> str:
             f'w2c_game_gba_entry_{_entry(f)}}},\n')
 
 
+def _rest_row(f: dict) -> str:
+    """A function as runtime.c counts it when the ROM's code runs it."""
+    length, checked = (0, 0) if 8 <= f["vram"] >> 24 < 14 else (len(f["code"]), guard_hash(f["code"]))
+    return f'{{0x{f["vram"] | int(f["thumb"]):08x}u, {length}u, 0x{checked:x}ull, {json.dumps(f["name"])}}},\n'
+
+
 def original_cost(code: bytes, thumb: bool) -> tuple[int, int]:
     """About how many cycles a function's instructions take from ROM, once each, as gba-recomp counts them (machine.rs,
     instr_cost): (what runs once whatever it does: its saved registers, its return and its literals, which agbcc loads ahead of
@@ -281,7 +287,8 @@ def _patch(header: Path) -> None:
 
 
 def build(functions: list[dict], address, thumb, image: bytes, out: Path, library: Path, *, log=print,
-          stop=lambda: False, step=lambda phase, done=None, total=None: None, universal: bool = False, translated: Path | None = None) -> dict:
+          stop=lambda: False, step=lambda phase, done=None, total=None: None, universal: bool = False, translated: Path | None = None,
+          every: list[dict] = ()) -> dict:
     """Build every function of `functions` (compile_function) into `library`: {"built": [names], "why": {name: reason},
     "results": {name: record}}."""
     out = Path(out)
@@ -323,11 +330,12 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
     host = [*wasm_build.host_compiler(zig), *wasm_build.host_arch_flags(universal)]
     wanted = [objects / f"{f.get('id') or format(f['vram'], '08x')}.o" for f in built]
     table = "".join(_table_row(f) for f in built)
+    others = "".join(_rest_row(f) for f in sorted(every, key=lambda f: (f["vram"], f["name"])))
     # the ROM's translation (rom_code.py), where there is one: its bytes, so a new Recompile rebuilds the library
     rom_units = rom_code.units(translated) if translated else []
     if translated and not rom_units:
         raise BuildError("The ROM's translation isn't there: Recompile the game again, then build.")
-    key = wasm_build._digest(table, *(p.read_bytes() for p in wanted), (HERE / "runtime.c").read_bytes(), tools["key"], *host,
+    key = wasm_build._digest(table, others, *(p.read_bytes() for p in wanted), (HERE / "runtime.c").read_bytes(), tools["key"], *host,
                              *(p.read_bytes() for p in rom_units), (HERE / "rom_code.py").read_bytes())
     if not wasm_build._fresh(library, key):
         generated = out / "c"
@@ -349,11 +357,13 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
             raise BuildError("wasm2c failed: " + done.stderr.strip()[-600:])
         _patch(generated / "game-impl.h" if parts > 1 else generated / "game.c")
         (generated / "functions.inc").write_text(table, encoding="utf-8")
+        (generated / "rest.inc").write_text(others, encoding="utf-8")
         shutil.copyfile(HERE / "runtime.c", generated / "runtime.c")
         units = sorted(generated.glob("*.c"))
         rom_flags, defined = [], []
         if rom_units:
-            keys = {f["vram"] | bool(f["thumb"]) for f in built}
+            # (a jump to a function that is counted goes back to the machine too)
+            keys = {f["vram"] | bool(f["thumb"]) for f in [*built, *every]}
             try:
                 for unit in rom_units:
                     text = rom_code.patch(unit.read_text(encoding="utf-8"), keys)

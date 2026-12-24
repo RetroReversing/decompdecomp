@@ -443,6 +443,8 @@ const report={console:'Nintendo 64',recompiler:{name:'N64Recomp',about:'Looks fo
    assert.equal(JSON.stringify(t.bodies[t.calls.indexOf('/api/play')]),'{"slug":"a","build_mode":"matched","runtime":"gba-matched"}');
    assert.match(play().detail,/30 of 60 functions ran from your C, 1 matched ones can't yet, 1 switched to the ROM's code; the last game reached 27/);
    assert.ok(play().detail.includes(play().drawer.label),'the count is the button that opens the list');
+   gba.matched_build.rom_ran=4;await t.run('loadPortReadiness()');assert.match(play().detail,/also ran 4 functions as the ROM's own code/);
+   gba.matched_build.rom_ran=0;await t.run('loadPortReadiness()');assert.match(play().detail,/Every function it ran came from your C/);
    assert.deepEqual([...agree().buttons],[],'Make calls agree has no build to read here');
    let cols=null;t.c.shown=(c)=>{cols=c;};t.c.toasts=[];
    t.run("dialog=()=>({isConnected:true,querySelector:()=>({})});toast=(m,k)=>toasts.push([m,k]);openPortTable=(title,intro,rows,cols)=>shown(cols)");

@@ -65,7 +65,7 @@ def load(root: Path) -> dict | None:
 
 def build(functions: list[dict], total: int, address, thumb, image: bytes, out: Path, log=print, stop=lambda: False,
           step=lambda phase, done=None, total=None: None, *, target: Path | None = None, universal: bool = False,
-          translated: Path | None = None) -> dict:
+          translated: Path | None = None, every: list[dict] = ()) -> dict:
     """Build the library from the matched functions (each {name, vram, size, thumb, code, c}, or {..., "why"} when its C is
     already known not to do) of a game with `total` functions; returns, and writes to matched.json, its summary. `target`:
     the library's file, else `library(out)`; `universal`: for both kinds of Mac (the export's)."""
@@ -74,7 +74,7 @@ def build(functions: list[dict], total: int, address, thumb, image: bytes, out: 
     (out / "matched.json").unlink(missing_ok=True)  # an interrupted build leaves no summary
     usable = [f for f in functions if "why" not in f]
     made = _build(usable, address, thumb, image, out, target or library(out, translated is not None), log=log, stop=stop, step=step,
-                  universal=universal, translated=translated)
+                  universal=universal, translated=translated, every=every)
     why = {**{f["name"]: f["why"] for f in functions if "why" in f}, **made["why"]}
     (out / "calls.json").write_text(json.dumps(disagreements(usable, made["results"]), indent=1, sort_keys=True), encoding="utf-8")
     at = {f["name"]: f["vram"] for f in functions}
@@ -98,6 +98,15 @@ def calls(out: Path) -> dict[int, int]:
         return out_counts
     except (OSError, ValueError):
         return {}
+
+
+def interpreted(out: Path) -> dict[str, int] | None:
+    """{function's name: how often the last game ran it as the ROM's own code}; None before a game has run."""
+    try:
+        lines = (Path(out) / "counts.txt.rom").read_text(encoding="utf-8").splitlines()
+        return {name: int(count) for _, count, name in (line.split(" ", 2) for line in lines)}
+    except (OSError, ValueError):
+        return None
 
 
 def environment(out: Path, original=()) -> dict[str, str]:

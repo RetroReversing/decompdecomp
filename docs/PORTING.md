@@ -1339,13 +1339,29 @@ from the next Play: the way to find the one that misbehaves.
 On a real 4 MiB game, all 342 matched functions were built (three of them only since assigned-to casts are read), and
 the picture at frames 300 to 1800 was the ROM-only run's, pixel for pixel.
 
+**The ROM's code translated** (the runtime "gba-recomp, the ROM translated"; `rom_code.py`). The ROM's code under the C is
+interpreted by default. This runtime puts gba-recomp's translation of it there instead, recompiling first when there is
+none (its blocks and the C's go into one library, `matched-translated`; where a function has C, the translation waits under
+it for when the function is switched off or another is loaded at its address). The translation jumps straight from one
+block to another, which would pass the C by, so every jump to a function's start is changed to go back to the machine.
+On a real 4 MiB game, headless: 1,130 frames a second with the ROM interpreted under the C, 1,730 translated; pictures
+and RAM as with the ROM interpreted, and the same sound with some stretches about 2 ms earlier or later. The library
+holds code made from the ROM, so it is only ever in the project's build folder, never in an export, and building it takes
+about a minute more.
+
+**What still runs from the ROM.** Every function of the game without C, and every one switched off, is counted each time
+the ROM's code reaches it (the interpreter is asked one instruction at a time from there, which costs a few percent at
+most). The Porting tab says how many functions the last game ran that way, and the count's list says which and how often;
+none means every function it ran came from your C. Code that is in no function of the split isn't counted, and with the
+ROM's code translated a fragment the translation reaches by its own means can be missed (3 of 92 on one game).
+
 Known limits:
 - Time: a C function takes about the original's cycles (its instructions' cost shared over the C's blocks): on the homemade
   demos most functions were within 20%, and a tight byte loop took 2.3 times as long. A game whose result depends on
   exact timing can differ.
 - The C keeps no saved registers on the stack, so the stack's bytes differ; and a function that reads its caller's registers doesn't work.
 - `float` and `double` use this computer's arithmetic, not the game's own soft-float functions (both are IEEE).
-- The ROM's own code is interpreted here, not translated.
+- The ROM's own code is interpreted unless you choose the translated runtime above.
 
 ### GBA: export and options
 

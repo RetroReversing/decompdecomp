@@ -382,7 +382,7 @@ def test_play_counts_what_runs_from_c_and_a_switch_needs_no_build(small, tmp_pat
     assert report["calls"]["calls"] == 0
     assert matched_play.set_original(net, "game", "one", True) == {"function": "one", "original": True}
     assert matched_play.listing(net, "game")["functions"] == [
-        {"name": "one", "c": True, "original": True, "why": "", "calls": 7}]
+        {"name": "one", "c": True, "original": True, "why": "", "calls": 7, "rom_calls": None}]
     matched_play.play(net, "game", quiet)
     assert (matched.folder(root) / "env").read_text() == "08000000"
     with pytest.raises(NetworkError, match="no function named"):
@@ -526,6 +526,27 @@ def test_c_and_the_rom_agree_on_how_a_small_struct_comes_back(demo, from_rom):
 
 
 @needs_tools
+def test_the_functions_the_roms_code_ran_are_counted(demo, monkeypatch):
+    net, root, rows, (_, _, ram, picture, _), folder = demo
+    out = matched.folder(root)
+    change_c(net, "read_keys", "u16 now", 'asm("nop"); u16 now')
+    try:
+        matched_play.build(net, "game", quiet)
+        # headless keeps its counts in a folder of its own: keep them in the build's, as Play does
+        monkeypatch.setattr(headless, "environment", lambda tmp, original=(): matched.environment(out, original))
+        _, _, counted, counted_picture, _ = play_headless(root, folder / "counted", matched.library(out))
+        assert differing(ram, counted) == [] and counted_picture == picture, "counting changes nothing"
+        ran = matched.interpreted(out)
+        assert ran["read_keys"] == 599 and "move_ball" not in ran, ran
+        listed = {f["name"]: f for f in matched_play.listing(net, "game")["functions"]}
+        assert listed["read_keys"]["rom_calls"] == 599 and listed["move_ball"]["rom_calls"] is None
+        proj = net.project_row("game", sync=False)
+        assert matched_play.summary(net, proj)["rom_ran"] == len(ran)
+    finally:
+        change_c(net, "read_keys", 'asm("nop"); u16 now', "u16 now")
+
+
+@needs_tools
 def test_broken_c_shows_and_its_switch_puts_the_rom_back(demo):
     net, root, rows, (_, _, ram, picture, _), folder = demo
     change_c(net, "move_ball", "* 15 / 16", "* 14 / 16")
@@ -574,14 +595,20 @@ def test_what_still_cant_run_from_c(demo, name, old, new, why):
 @needs_tools
 @pytest.mark.skipif(toolchains.installed("gba-recomp") is None, reason="needs gba-recomp")
 def test_the_c_over_the_translated_rom_runs_as_the_c_over_the_interpreted_one(demo):
-    net, root, rows, (alone, early, ram, picture, _), folder = demo
+    net, root, rows, (alone, early, ram, picture, sound), folder = demo
     matched_play.build(net, "game", quiet)
     run, *_ = play_headless(root, folder / "interpreted", matched.library(matched.folder(root)))
     proj = net.project_row("game", sync=False)
     with matched_play._translation(net, "game", proj, True, quiet, lambda: False) as translation:
         assert matched_play.build(net, "game", quiet, translated=translation)["translated"]
     library = matched.library(matched.folder(root), True)
-    both, early_t, ram_t, picture_t, _ = play_headless(root, folder / "translated", library)
+    both, early_t, ram_t, picture_t, sound_t = play_headless(root, folder / "translated", library)
+    a, b = array.array("h", sound), array.array("h", sound_t)
+    wrong = longest = 0
+    for x, y in zip(a, b):
+        wrong = wrong + 1 if x != y else 0
+        longest = max(longest, wrong)
+    assert len(a) == len(b) and longest <= 256, "the same sound, a note starting at most a moment off"
     assert both.counts == run.counts, "every call that reached the C still does, and none reaches it twice"
     assert differing(early, early_t) == [] and differing(ram, ram_t) == [] and picture_t == picture
     # a function switched off runs as its translation, which calls the C of the others (and doesn't jump into its own
