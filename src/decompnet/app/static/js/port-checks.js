@@ -477,7 +477,7 @@ async function checkShiftability(existing = null) {
   const finish = beginWork(log, "Testing shifted ROM builds in the emulator", [$("portShiftability")], "Checked.");
   if (existing?.progress) updateWorkProgress(log, existing.progress);
   try {
-    let sections = ($("portShiftabilitySections").value || "text,data,rodata,bss,rom").trim();
+    let sections = ($("portShiftabilitySections").value || $("portShiftabilitySections").dataset?.auto || "text,data,rodata,bss,rom").trim();
     if ($("portShiftabilityPortData")?.checked && !sections.split(",").map((s) => s.trim().toLowerCase()).includes("port_data")) {
       sections = sections ? `${sections},port_data` : "port_data";
     }
@@ -539,7 +539,7 @@ function openPortShiftability(shift) {
       + `<td class="small">${notes.join("<br>")}</td><td>${diffBtn}</td></tr>`;
   }).join("");
   const drawer = dialog("Shiftability check",
-    `<p class="small muted">Each probe inserts padding into one section (or between ROM segments for .rom), relinks the ROM, updates its boot checksum, and compares emulator frames against the original ROM.</p>`
+    `<p class="small muted">Each probe inserts padding into one section (.rom: between ROM segments), relinks the ROM, updates its checksum, and compares its run in the emulator with the original ROM's. Pinned are addresses written as plain numbers, which the padding left behind.</p>`
     + `<table class="data-table"><thead><tr><th scope="col">Section</th><th scope="col">Shift</th>`
     + `<th scope="col">Result</th><th scope="col">Pinned</th><th scope="col">Details</th><th></th></tr></thead>`
     + `<tbody>${rows}</tbody></table><div id="portShiftPictureView"></div>`);

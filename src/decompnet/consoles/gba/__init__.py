@@ -25,6 +25,7 @@ checksum; its built ROM isn't committed).
   migrated by `export.migrate_export` through app/build_tools.py.
 - emulator/: the reference emulator (mGBA's core, built from source), its `Console.emulator` part: the user's ROM run
   headless with memory dumps, pictures, breakpoints and write watches, independent of gba-recomp.
+- shiftability.py: the `Console.shiftability` part: a shifted build of the export beside the original in the emulator.
 - recomp.py: gba-recomp, its `Console.recompiler` part: the game's own instructions as C, compiled and played.
 - discover.py: the functions gba-recomp reached that the split doesn't list, offered only with proof of an entry.
 - matched/: the `Console.matched_build` part: the project's matched C compiled for this computer and played inside
@@ -52,7 +53,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import accuracy, emulator, matched, recomp, sdk_library, third_party
+from . import accuracy, emulator, matched, recomp, sdk_library, shiftability, third_party
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -95,10 +96,19 @@ class GameBoyAdvance(Console):
     # the compiler map too: ARM has no code habits to read, so it goes by matches and the judge's survey
     own_features = frozenset({EXPORT, processors.COMPILER_MAP})
     emulator = emulator  # watching, the function trace and playthroughs, and the checks below
-    emulator_checks = frozenset(("pictures", "state", "sound"))
     accuracy = accuracy
     recompiler = recomp
     matched_build = matched
+    emulator_checks = frozenset(("pictures", "state", "sound", "shiftability"))
+    shiftability = shiftability
+
+    def fix_rom_checksum(self, image: bytes) -> bytes:
+        from . import header
+
+        fixed = bytearray(image)
+        fixed[header.CHECKSUM] = header.checksum(image)
+        return bytes(fixed)
+
     packs = (("mgba", "runs your GBA game headless to watch what it does; built from pinned source"),)
     as_flags = ("-mcpu=arm7tdmi",)
     image_ext = ".gba"

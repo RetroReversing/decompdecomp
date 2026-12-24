@@ -935,7 +935,9 @@ def register(app: App) -> None:
         delta = shiftability_check.normalize_delta(
             data.get("delta") if data.get("delta") not in (None, "") else shiftability_check.DEFAULT_DELTA
         )
-        sections = shiftability_check.normalize_sections(data.get("sections"))
+        sections = data.get("sections") or None  # (none: every section the console can shift)
+        if sections:
+            sections = shiftability_check.normalize_sections(sections)
         try:
             tasks = int(data.get("tasks") or shiftability_check.DEFAULT_TASKS)
             tolerance = int(data.get("tolerance") if data.get("tolerance") not in (None, "") else shiftability_check.TOLERANCE)
