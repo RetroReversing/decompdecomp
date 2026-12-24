@@ -1221,11 +1221,10 @@ chosen frames, and watches writes (CPU, DMA and BIOS) and calls (ARM and Thumb).
 emulator). From the command line: `python -m decompnet.consoles.gba.emulator ROM --vis N --picture VI:FILE
 --watch ADDR --break ADDR`. The homemade demo (33 KB) runs about 2,000 frames a second on an M-series Mac, with or
 without breakpoints; a full game is heavier and was not measured. It also logs the sound, a buffer a frame at 65,536 Hz
-(`audio_log`). Check shiftability and Check pictures, state and sound use it (below); the behaviour check is not switched
-on yet (`Console.emulator_checks`).
+(`audio_log`). Check shiftability, Check behaviour, the call hints and Check pictures, state and sound use it (below).
 
 gba-recomp's own mode plays the ROM, not the project: matched or edited C isn't in it, so it says nothing about how the
-decompiled C behaves (the next section's build does), and there is no export. The
+decompiled C behaves (the next section's build does), and it can't be exported: its translation is the game's own code. The
 first build is slow: a 4 MiB game becomes about 150 MB of C (kept in the build folder) and took four minutes on a
 busy Mac mini; its picture after 600 frames was the interpreted one's, with 105 instructions interpreted.
 
@@ -1306,7 +1305,11 @@ with the screen on, where the BIOS leaves a console near the vertical blank with
 3. All functions become one WebAssembly module, wasm2c turns it into C, its memory accesses go to the machine's bus, and this
    computer's compiler makes the library.
 
-The step **Calls agree with what they call** is filled in by this build. **Make calls agree** can't rewrite them yet.
+The step **Calls agree with what they call** is filled in by this build. **Make calls agree** rewrites the functions
+listed there as it does for the browser build (`port/call_fixes.py`), judged byte for byte, then builds again to count.
+There is no `#ifdef PORT` here: a rewrite agbcc's build refuses is left undone, with the reason in the step's list. (agbcc
+ends a Thumb function that returns a value differently from a `void` one, so turning `void` into a result usually
+doesn't stay byte-identical.)
 
 A function runs from the ROM instead, with the reason in the list the step's count opens, when its C has assembly instructions in it, is
 C++, uses a name the project has no address for, keeps a static variable whose address isn't known, has constant data that isn't
@@ -1320,7 +1323,48 @@ Known limits:
 - The C keeps no saved registers on the stack, so the stack's bytes differ; and a function that reads its caller's registers doesn't work.
 - `float` and `double` use this computer's arithmetic, not the game's own soft-float functions (both are IEEE).
 - The ROM's own code is interpreted here, not translated.
-- There is no export.
+
+### GBA: export and options
+
+The matched build exports from the Porting tab (choose **Your matched C, the ROM for the rest**; `consoles/gba/matched/export.py`,
+`options.py`): the game with the project's C as it is now, for a computer without decompdecomp. Two targets:
+
+- **Mac app (its own window)**, made on a Mac: a universal `.app` (Apple Silicon and Intel). The first open asks for the ROM.
+- **Folder with a launcher**, for the computer that exported it (macOS, Linux x86-64 or Windows): `play.sh ROM` or
+  `play.bat ROM`. The library is built for that system only, so a folder made on one system doesn't run on another.
+
+Both are written under the project's `build/gba-export/<target>/` (ignored by git), with Show folder, progress and Stop.
+
+**No ROM is in an export**, as for the N64's: it holds the pinned gba-recomp program, the library compiled from the project's
+C, settings and licence texts. The player gives their own ROM; its SHA-1 is checked, its path remembered. The export reads
+the library against the ROM and stops if a stretch of the ROM is in it, so C that writes the game's data out as an initialiser
+can't carry it along. The C itself is the project's decompilation of the game, compiled: share an export as carefully as that.
+
+**Licences**: gba-recomp's MIT and Apache-2.0 texts and third-party notes from its release, WABT's (the wasm2c runtime in
+the library), decompdecomp's, and the names and versions of the Rust crates in the gba-recomp program (its release has no
+text for each).
+
+**Saves** never cross:
+
+| Played by | Save |
+| :-- | :-- |
+| Play it, from the ROM alone | the ROM's name with `.sav`, in the project's folder |
+| Play it, with your matched C | `build/gba-matched/game.sav`, started once from the ROM-only save if there is one |
+| An export | `game.sav` in the player's own folder for the game: `~/Library/Application Support/com.decompdecomp.port.<name>/`, `~/.local/share/...` or `%APPDATA%\...` |
+
+Exporting again replaces the export's files and leaves the player's save where it is. gba-recomp's own cache and settings
+for an exported game are private to it too (its `home` folder there), except on Windows, where gba-recomp chooses those places.
+
+**Options** (Port options, kept per project): gba-recomp 0.4's own settings and no others: screen, darkness, motion response,
+pixel grid, display colours, vertical sync, enhanced sound, gamepad or keyboard only, which stick moves the D-pad and its dead
+zone, and a key and a gamepad button for each of the console's ten buttons. They reach the exports; Play in the app uses your
+own gba-recomp settings. The player can change screen and sound in the game's menu (Escape). gba-recomp has no setting for
+window size at start, full screen at start (F11 toggles it), aspect, fast forward, 60 fps, a splash screen or rumble.
+
+**What the N64's Porting tab has that the GBA's doesn't**: browser, iPhone/iPad, Steam Deck, Retroid, Android, Miyoo Mini
+and SIMD targets (gba-recomp is a native window with no such builds here); the release switch and port inspector (browser
+build); a GitHub release workflow; touch controls; Dev boot, the screenshot sheet, Play & record, side by side with the
+console and the render self-test (they drive the N64 port's own host).
 
 ### Checking it without a window
 
@@ -1337,6 +1381,22 @@ pixel, and the same memory at frame 601 as the C at frame 600, but for the stack
 read back: mGBA starts nearer the vertical blank, so its first one comes a frame earlier. That start can matter: in an earlier
 version of the demo it decided on which side of one wait a line's interrupt fell, and one variable stayed different. Changing one constant in one function's C changes picture and
 RAM, and switching that function to the ROM puts both back (`tests/test_gba_matched.py`).
+
+### Does it behave like the original?
+
+`compare_behaviour`, Porting's **Check behaviour** and `get_call_hints` work as on the N64 (`consoles/gba/behaviour.py`,
+`arch/arm_call_hints.py`). mGBA records a function's first calls: r0-r15, CPSR and RAM, palette, VRAM, OAM and the I/O
+registers at the entry. gba-recomp's machine (the headless player's `--replay`) starts from that state with interrupts off
+and runs the call until it returns, on the ROM's own code and then with the function's matched C; the functions it calls run
+the ROM's code either way, so a difference is this function's. Compared: r0 (and r1 for a 64-bit result), for a `void`
+function only when a caller takes a result, and all memory and save data, except the dead stack below sp and registers
+that move by themselves (the screen line, timers, key input). r1-r3 and r12 are not results (AAPCS).
+
+The ROM's own code is run at three points in a frame first: a result that changes with them depends on when it runs, and
+the call is **inconclusive**, not different. So is a call that waits for an interrupt, which a replay never takes. On the
+homemade demo, the matched C agreed on all 28 functions that could be compared (4 were inconclusive, 1 not reached), and
+one changed constant in one function was reported with the calls that show it. The call hints read the same recordings.
+Not measured on a full game. Comparing an open candidate (`compare_candidate_behaviour`) isn't there yet.
 
 ## GBA: checking your C
 

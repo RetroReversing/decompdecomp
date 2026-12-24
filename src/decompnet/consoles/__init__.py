@@ -159,6 +159,9 @@ class Console:
     # for "pictures", "state" and "sound": what is run beside the emulator and how the two compare, a module like
     # consoles/n64/accuracy or consoles/gba/accuracy (app/picture_check.py and its siblings keep the jobs and results)
     accuracy: object = None
+    # for a console with "behaviour" above: how one recorded call is run on the original's code and on the project's C
+    # and compared (app/behaviour.py), a module like consoles/n64/behaviour (prepare, check, heading, result, UNIT, ...)
+    behaviour: object = None
     # Check shiftability (app/shiftability_check.py), for a console with "shiftability" above: how a shifted image is run and compared with the original, a module
     # like consoles/n64/shiftability (its export's build.py has `shift` for the module's SECTIONS)
     shiftability: object = None

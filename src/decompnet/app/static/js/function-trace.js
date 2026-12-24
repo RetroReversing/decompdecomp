@@ -61,6 +61,11 @@ function renderTraceCard(report) {
   card.hidden = !(report.trace_available ?? report.behaviour_available);  // a ROM project of a console with a reversing emulator
   if (card.hidden) return;
   const help = $("traceInputHelp");
+  const behaviourSettings = $("portBehaviourSettings");  // the check's own units and buttons (GBA: frames)
+  if (behaviourSettings && report.behaviour_unit) {
+    behaviourSettings.querySelector("span").textContent = `Run the game for (${report.behaviour_unit}, 60 a second)`;
+    if (report.pad) behaviourSettings.querySelectorAll("small")[1].textContent = `"vi:BUTTON+BUTTON,vi:..." (${report.pad}). Without it the game sits at its title.`;
+  }
   if (help && report.pad) help.textContent = `"vi:BUTTON+BUTTON,vi:..." (${report.pad}). Without it the game sits at its title: press through to the scenes you want.`;
   if (S.trace?.slug !== S.slug) traceLoad(S.slug); else renderTraceSummary();
   const running = report.play?.trace_job;

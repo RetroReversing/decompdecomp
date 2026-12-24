@@ -4,7 +4,7 @@ kind: finding
 compiler: agbcc, old_agbcc
 evidence: verified
 date: 2026-12-24
-fix: Three `mov r8, r8` in a row, or `mov r0, ip; push {r0}; bl; pop {r0}; mov ip, r0` around one call, come from an asm statement; write the rest as C, note it and stop.
+fix: Three `mov r8, r8` in a row, or `mov r0, ip; push {r0}; bl; pop {r0}; mov ip, r0` around one call, come from an asm statement: write the rest as C, and where the user allows a little inline assembly for the function (its brief says so) put just those rows in one; otherwise note it and stop.
 ---
 
 What the function (or case) looked like and the exact compiler and flags:
@@ -36,8 +36,17 @@ Why no C gives the push and pop:
   uses do. Outgoing stack arguments and values saved around a call go through `str` and `ldr` on `sp`.
 
 The source change, and the measured result before and after (scores, the judge used):
-None. In plain C the DMA setup function stays at 700 and the r12 one at 710 in the app's judge. Every row that differs is
-one of these instructions, or a pc-relative load or `bl` moved by the missing 8 bytes.
+In plain C the DMA setup function stays at 700 and the r12 one at 710 in the app's judge. Every row that differs is
+one of these instructions, or a pc-relative load or `bl` moved by the missing 8 bytes. With inline assembly allowed for the function
+(`asm_allowance.py`, the user's switch on the function's page) and only those rows in asm statements, 4 instructions in
+each function, all four score 0 in the app's judge (byte-identical after linking). Without the allowance the same four
+sources are refused before they compile.
+
+A third case, in four more functions of the same library built with `agbcc -mthumb-interwork -O2`: a call into code copied
+to RAM that sets its own return address, seven instructions in one statement:
+`mov r1, FN; ldr r0, ARGS; mov r2, pc; add r2, #5; mov lr, r2; bx r1; nop`. With the allowance, that profile applied to
+each function and the rest in C, all four score 0 (`try_compiler`, `suggest`, the compiler comparison and applying a
+profile all take such C).
 
 Failed experiments that would otherwise be repeated:
 
@@ -47,4 +56,4 @@ Failed experiments that would otherwise be repeated:
 
 What is controlled evidence and what is one function:
 The rules are read in the compiler's source and hold for any function; the small -O0 to -O2 compiles agree. The rows are
-four functions of one game. The judge refuses asm, so whether an asm statement makes them exact was not tested.
+eight functions of one game, matched on a copy of its project. The allowance changes what may be submitted, never the judge.
