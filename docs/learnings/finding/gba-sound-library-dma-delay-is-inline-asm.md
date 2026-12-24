@@ -28,6 +28,7 @@ The edits that got the rest right:
 
 Failed experiments that would otherwise be repeated:
 Library family sweeps by earlier sessions found no child for the setup function's delay. No C without asm was found for it.
+The compiler's source says why there is none: agbcc-hi-register-nops-and-mid-body-push-need-asm.
 
 What is controlled evidence and what is one function:
 The rows are the app's judge on three functions of one game. That they would be exact with the asm statement was not
