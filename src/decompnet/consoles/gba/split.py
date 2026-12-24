@@ -503,6 +503,37 @@ def parse_function(name: str, text: str, segment: str) -> GbaFunction:
                        thumb, [], segment=segment)
 
 
+_LISTING_LABEL = re.compile(r"_([0-9A-F]{8}):")
+_DATA_WIDTHS = {".byte": 1, ".2byte": 2, ".short": 2, ".hword": 2, ".4byte": 4, ".word": 4}
+
+
+def listing_instructions(text: str, vram: int, thumb: bool) -> list[tuple[int, str]]:
+    """(address, "op operands") of each instruction of a luvdis listing. It writes no address beside an instruction,
+    so they are counted from the function's start and taken from each `_ADDR:` label. Literal pools and other data
+    only count their bytes; the `@ =0x...` after a load from the pool stays, so a constant can be searched for."""
+    rows, at = [], vram
+    for line in text.splitlines():
+        if line.startswith("\t.byte ") and "@" not in line:  # (a game's data has millions of these)
+            at += line.count(",") + 1
+            continue
+        line = line.strip()
+        if m := _LISTING_LABEL.match(line):
+            at = int(m[1], 16)
+            line = line[m.end():].strip()
+        words = line.split(None, 1)
+        if not words or words[0][0] in "@#/" or words[0].endswith((":", "_func_start", "label")):
+            continue
+        op, operands = words[0], words[1] if len(words) > 1 else ""
+        if width := _DATA_WIDTHS.get(op):
+            at += width * (operands.split("@", 1)[0].count(",") + 1)
+            continue
+        if op.startswith(".") and op != ".inst":  # (.inst is an instruction luvdis has no spelling for)
+            continue
+        rows.append((at, f"{op} {operands}".rstrip()))
+        at += 2 if thumb and op != "bl" else 4
+    return rows
+
+
 def _asm_upto(text: str, size: int) -> str:
     """luvdis's assembly of a Thumb function cut to its first `size` bytes (the listing as it was when they can't be
     told apart)."""

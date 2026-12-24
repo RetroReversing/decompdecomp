@@ -1042,6 +1042,11 @@ def function_asm(fn: RomFunction) -> str:
     return "\n".join(out)
 
 
+def listing_instructions(text: str) -> list[tuple[int, str]]:
+    """(address, "op operands") of each instruction in function_asm's form, labels left out."""
+    return [(int(m[2], 16), f"{m[4]} {m[5]}".strip()) for line in text.splitlines() if (m := _INSN.match(line))]
+
+
 def draft_asm(text: str, name: str, vram: int | None = None, data_asm: str = '') -> str:
     """Recover labels lost by older imports without changing an instruction or extending a target.
 

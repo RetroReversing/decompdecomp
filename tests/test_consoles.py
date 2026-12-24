@@ -6,6 +6,7 @@ its compilers and packs are pinned toolchains, its guides exist, and the ids old
 
 import hashlib
 import json
+import re
 import struct
 from pathlib import Path
 
@@ -220,6 +221,27 @@ def test_the_demo_is_its_consoles_and_imports(demo):
     ov = net.overview(slug)
     assert ov["platform"] == console.id and ov["functions"] >= 15
     assert ov.get("ready", True), ov.get("needs")
+
+
+def test_search_rom_reads_the_consoles_own_listing(demo):
+    """search_rom read only splat's listings, so every search of a GBA or PS3 game answered "0 place(s)"."""
+    from decompnet.app import rom_search
+
+    console, net, slug, _, _ = demo
+    if console.mode == consoles.PROJECT:
+        pytest.skip(f"{console.name}: search_rom is for ROM projects (ROADMAP.md)")
+    rows = [dict(r) for r in net.store.all("SELECT name, vram, size, asm, meta, target FROM functions WHERE project_id=? "
+                                           "ORDER BY size DESC", net.project_row(slug)["id"])]
+    for row in rows:
+        addresses = [address for address, _ in console.listing_instructions(row)]
+        assert addresses and addresses[0] == row["vram"], row["name"]
+        assert addresses == sorted(set(addresses)) and addresses[-1] < row["vram"] + row["size"], row["name"]
+    first = console.listing_instructions(rows[0])[0][1]
+    text = rom_search.run(net, None, slug, re.escape(first).replace(";", "."), limit=100)
+    assert f"in {len(rows)} function(s)" in text and "could not be searched" not in text
+    assert f"{rows[0]['name']} at 0x{rows[0]['vram']:08X}" in text
+    text = rom_search.run(net, None, slug, bytes(rows[0]["target"][:16]).hex(), kind="bytes")
+    assert f"inside {rows[0]['name']}" in text
 
 
 def test_a_machine_draft(demo):

@@ -130,6 +130,11 @@ class PlayStation3(Console):
     def function_asm(self, fn) -> str:
         return fn.asm if hasattr(fn, "asm") else fn["asm"]
 
+    def listing_instructions(self, fn) -> list[tuple[int, str]]:
+        from .split import listing_instructions
+
+        return listing_instructions(fn["asm"] or "")
+
     def function_meta(self, fn) -> dict:
         """What a function's row keeps besides its bytes: the pointer width and TOC base its references were read with."""
         from ...arch.ppc64 import slots_of

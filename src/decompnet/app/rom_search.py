@@ -6,11 +6,16 @@ these bytes occur. get_callers and find_similar answer part of it (calls; a whol
 searched the code and data for an arbitrary shape. This does, read-only, over what the project already holds:
 
 - `instructions`: one regular expression per instruction, separated by `;`, matched against the instructions of every
-  function one after the other (`lui .*; addiu .*, 0x5478`). An instruction is written as the stored assembly writes it,
-  `op operands` with `, ` between operands, and the matches are case-insensitive searches, so `lw .*\\(\\$sp\\)` works.
+  function one after the other (`lui .*; addiu .*, 0x5478`). The console reads its own listings
+  (`Console.listing_instructions`): splat's, luvdis's and the PS3's are written differently. An instruction is
+  written as the stored assembly writes it, `op operands` with `, ` between operands, and the matches are
+  case-insensitive searches, so `lw .*\\(\\$sp\\)` works.
 - `bytes`: hexadecimal bytes or words with `?` for any nibble (`3C02???? 2442????`), searched through the whole ROM
   image, so data, jump tables and code no function covers are found too. A hit says where the ROM holds it, where the
   game loads it, and which function it lies in.
+
+An answer of no places says what was searched: functions whose assembly gave no instructions are counted, and a project
+where none did is an error, never "0 places" (a GBA game answered that to every pattern).
 
 The search never changes the project and never compiles."""
 from __future__ import annotations
@@ -18,7 +23,6 @@ from __future__ import annotations
 import re
 
 from ..network import NetworkError
-from ..rom.split import _INSN
 
 LIMIT = 20
 MAX_LIMIT = 100
@@ -47,16 +51,6 @@ def parse_instructions(text: str) -> list[re.Pattern]:
         except re.error as error:
             raise NetworkError(f"`{step}` is not a regular expression ({error}).") from None
     return found
-
-
-def instructions_of(asm: str) -> list[tuple[int, str]]:
-    """(address, "op operands") of each instruction of a function's stored assembly, labels and comments left out."""
-    rows = []
-    for line in asm.splitlines():
-        m = _INSN.match(line)
-        if m:
-            rows.append((int(m[2], 16), f"{m[4]} {m[5]}".strip()))
-    return rows
 
 
 def match_function(rows: list[tuple[int, str]], patterns: list[re.Pattern]) -> list[int]:
@@ -95,16 +89,15 @@ def parse_bytes(text: str) -> tuple[re.Pattern, int, bool]:
     return re.compile(b"".join(parts), re.S), len(digits) // 2, words
 
 
-def find_bytes(rom: bytes, pattern: re.Pattern, words: bool, limit: int) -> tuple[list[int], bool]:
-    """(offsets of the pattern in the ROM, whether there were more than `limit`). Whole words are found at word
-    boundaries only: an instruction or a table entry never starts in the middle of one."""
+def find_bytes(rom: bytes, pattern: re.Pattern, step: int, limit: int) -> tuple[list[int], bool]:
+    """(offsets of the pattern in the ROM that are multiples of `step`, whether there were more than `limit`)."""
     hits = []
     at = 0
     while len(hits) <= limit:
         m = pattern.search(rom, at)
         if m is None:
             break
-        if words and m.start() % 4:
+        if m.start() % step:
             at = m.start() + 1
             continue
         hits.append(m.start())
@@ -121,7 +114,7 @@ def _functions(net, proj, status: str):
         args = [status]
     last = 0
     while True:
-        rows = store.all(f"SELECT id, name, vram, status, asm FROM functions WHERE {where} ORDER BY id LIMIT ?",
+        rows = store.all(f"SELECT id, name, vram, size, status, asm, meta FROM functions WHERE {where} ORDER BY id LIMIT ?",
                          proj["id"], last, *args, BATCH)
         if not rows:
             return
@@ -134,12 +127,16 @@ def search_instructions(net, slug: str, pattern: str, limit: int, status: str) -
     if status not in ("all", "open", "matched", "asm"):
         raise NetworkError("status is all, open, matched or asm.")
     proj = net._project(slug)
-    hits, searched, more = [], 0, False
+    console = net.console(proj)
+    hits, searched, unread, more = [], 0, 0, False
     for fn in _functions(net, proj, status):
-        if not fn["asm"]:
+        rows = console.listing_instructions(fn) if fn["asm"] else []
+        # (a function shortened later can keep its old listing: what is past its end is another function's code)
+        rows = [row for row in rows if row[0] < fn["vram"] + fn["size"]]
+        if not rows:
+            unread += 1
             continue
         searched += 1
-        rows = instructions_of(fn["asm"])
         for i in match_function(rows, patterns):
             if len(hits) >= limit:
                 more = True
@@ -147,24 +144,41 @@ def search_instructions(net, slug: str, pattern: str, limit: int, status: str) -
             hits.append((fn, rows[i:i + len(patterns)]))
         if more:
             break
+    if unread and not searched:
+        raise NetworkError(f"search_rom could not search: none of the {unread} function(s)"
+                           + (f" with status {status}" if status != "all" else "")
+                           + " has assembly it reads instructions from. This is not a \"no match\": read a function "
+                           "with get_assembly, or search with kind=\"bytes\".")
+    skipped = (f"{unread} more function(s) could not be searched: their stored assembly shows no instructions "
+               "(missing, or only data); kind=\"bytes\" covers them." if unread else "")
     head = f"{len(hits)}{'+' if more else ''} place(s) in {searched} function(s) match `{pattern.strip()}`"
     if not hits:
-        return head + (" (status " + status + ")" if status != "all" else "") + "."
+        return head + (" (status " + status + ")" if status != "all" else "") + "." + (" " + skipped if skipped else "")
     lines = [head + ("; the first " + str(limit) + " are shown, so narrow the pattern or raise limit." if more else ":")]
     for fn, rows in hits:
         lines.append(f"- {fn['name']} at 0x{rows[0][0]:08X} ({fn['status']})")
         lines += [f"    {address:08X}: {text}" for address, text in rows]
+    if skipped:
+        lines.append(skipped)
     return "\n".join(lines)
 
 
 def search_bytes(net, slug: str, pattern: str, limit: int) -> str:
     regex, length, words = parse_bytes(pattern)
     proj = net._project(slug)
+    console = net.console(proj)
     rom, segments = net._rom(proj)
-    offsets, more = find_bytes(rom, regex, words, limit)
+    # A pattern of whole words is an instruction or a table entry, which never starts in the middle of one: only
+    # where the console's instructions can start (4 bytes; 2 where the games have Thumb code)
+    step = console.code_alignment if words else 1
+    offsets, more = find_bytes(rom, regex, step, limit)
     head = f"{len(offsets)}{'+' if more else ''} place(s) in the ROM hold {length} byte(s) like `{pattern.strip()}`"
     if not offsets:
-        return head + "."
+        elsewhere = step > 1 and find_bytes(rom, regex, 1, 1)[0]
+        return (head + (f" at a multiple of {step} bytes, where whole words are searched; it is at ROM "
+                        f"0x{elsewhere[0]:X}, so write it as separate bytes to search every offset" if elsewhere else "")
+                + "." + ("" if console.big_endian else " Bytes are given in the ROM's order, and this game is "
+                         "little-endian: the word 0x12345678 is written 78563412."))
     store = net.project_store(proj["id"])
     lines = [head + ("; the first " + str(limit) + " are shown, so give more bytes or raise limit." if more else ":")]
     for offset in offsets:

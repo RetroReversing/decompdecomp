@@ -131,6 +131,7 @@ class Console:
     asset_calls: dict = {}  # console-specific named transfer contracts, appended to shared libc contracts
     cpu_variant: str = ""  # a variant of it capstone can't decode, read by arch/'s own reader ("allegrex": the PSP's)
     big_endian = False
+    code_alignment = 4  # ROM mode: the smallest boundary an instruction of its games starts at (GBA: 2, for Thumb)
     mode = ""  # ROM, PROJECT, or "" (only public decomps)
     layout = ""  # what a game started from scratch becomes, for the GUI: "splat", "dtk-template"
     compilers: tuple[Compiler, ...] = ()  # the first is the default, unless default_compiler says another
@@ -479,6 +480,14 @@ class Console:
         from ..rom import split
 
         return split.function_asm(fn)
+
+    def listing_instructions(self, fn) -> list[tuple[int, str]]:
+        """ROM mode: (address, "op operands") of each instruction in a stored function's assembly (a row with its
+        `vram`, `asm` and `meta`), one space after the mnemonic: what search_rom matches. A console whose
+        function_asm writes another listing than splat's reads its own here, or every search there finds nothing."""
+        from ..rom import split
+
+        return split.listing_instructions(fn["asm"] or "")
 
     def function_insns(self, fn) -> int:
         """ROM mode: how many instructions a just-split function has."""
