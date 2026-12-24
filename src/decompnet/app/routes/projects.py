@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from contextlib import nullcontext
+from functools import partial
 from pathlib import Path
 
 import anyio
@@ -497,15 +498,18 @@ def register(app: App) -> None:
         own_window = {part.RUNTIME: module for part, module in ((console.recompiler, "recompile"),
                                                                 (console.matched_build, "matched_play"))
                       if part is not None and part.RUNTIME}
+        if translated := getattr(console.matched_build, "TRANSLATED_RUNTIME", None):
+            own_window[translated] = "matched_translated"
         if runtime in own_window:
             from .. import matched_play, recompile
-            player = recompile if own_window[runtime] == "recompile" else matched_play
+            player = {"recompile": recompile.play, "matched_play": matched_play.play,
+                      "matched_translated": partial(matched_play.play, translated=True)}[own_window[runtime]]
             if view := play.running_result(slug):
                 return {**view, "message": "The game is already running in its own window."}
             with jobs._lock:
                 if building := jobs.active(("play",), project=slug):
                     return {"job": building["id"]}
-                return {"job": jobs.start("play", lambda log: player.play(net, slug, log), project=slug)}
+                return {"job": jobs.start("play", lambda log: player(net, slug, log), project=slug)}
         if data.get("build_mode", "compatibility") != "compatibility":
             require_port_build(data)
         adapter = play.native_adapter(net, slug, runtime) if runtime != "wasm" else None

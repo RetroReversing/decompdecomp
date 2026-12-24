@@ -40,6 +40,15 @@ typedef struct {
 } RtApi;
 typedef uint32_t (*Block)(const RtApi *, void *);
 typedef struct { uint32_t key; Block fn; } RcgBlock;
+#ifdef DECOMP_ROM_BLOCKS
+/* The ROM's own code translated by gba-recomp (rom_code.py): derived from the user's ROM, so only ever in their own build */
+extern const RcgBlock rom_blocks[];
+extern const uint64_t rom_block_count;
+#else
+#define DECOMP_ROM_BLOCKS 0
+static const RcgBlock rom_blocks[1];
+static const uint64_t rom_block_count = 0;
+#endif
 
 #ifdef _WIN32
 #define EXPORT __declspec(dllexport)
@@ -56,6 +65,7 @@ static const Function functions[] = {
 #define COUNT ((int)(sizeof functions / sizeof *functions))
 static uint64_t counts[COUNT];
 static uint8_t off[COUNT];
+static Block under[COUNT]; /* the translated block at a function's address, for when its C isn't the code there */
 
 #define FIBERS 64
 #define FIBER_STACK (512 << 10)
@@ -196,6 +206,12 @@ static int function_at(uint32_t key) {
     return -1;
 }
 
+static Block under_at(uint32_t key) {
+    for (uint32_t s = slot_of(key & ~1u); slots[s]; s = (s + 1) & (SLOTS - 1))
+        if (functions[slots[s] - 1].key == key && under[slots[s] - 1]) return under[slots[s] - 1];
+    return NULL;
+}
+
 /* Run a matched function: its arguments are in the ARM's registers and stack, as its result will be. */
 static void run_c(int function) {
     uint32_t outer = *stack_pointer, sp = SP;
@@ -303,7 +319,10 @@ static uint32_t enter(Fiber *f) {
 static uint32_t run_function(const RtApi *a, void *m) {
     api = a, machine = m, cpu = m;
     int function = function_at(PC | (CPSR & THUMB ? 1 : 0));
-    if (function < 0) return api->interp_one(machine); /* other code is loaded there now */
+    if (function < 0) { /* other code is loaded there now */
+        Block block = under_at(PC | (CPSR & THUMB ? 1 : 0));
+        return block ? block(a, m) : api->interp_one(machine);
+    }
     Fiber *f = NULL, *oldest = &fibers[0];
     for (int i = 0; i < FIBERS; i++) {
         if (fibers[i].state == FREE) { f = &fibers[i]; break; }
@@ -324,7 +343,7 @@ static uint32_t resume(const RtApi *a, void *m) {
     return enter(f);
 }
 
-EXPORT RcgBlock rcg_blocks[COUNT + 2 * FIBERS + 1];
+EXPORT RcgBlock rcg_blocks[COUNT + 2 * FIBERS + DECOMP_ROM_BLOCKS + 1];
 EXPORT uint64_t rcg_block_count;
 
 __attribute__((constructor)) static void load(void) {
@@ -354,6 +373,15 @@ __attribute__((constructor)) static void load(void) {
         used++;
         for (int j = 0; j < i; j++) listed |= !off[j] && functions[j].key == functions[i].key;
         if (!listed) rcg_blocks[rcg_block_count++] = (RcgBlock){functions[i].key, run_function};
+    }
+    /* The translated blocks stand in everywhere C doesn't: where a function runs from C, its block waits under it */
+    for (uint64_t b = 0; b < rom_block_count; b++) {
+        int covered = 0;
+        for (uint32_t s = slot_of(rom_blocks[b].key & ~1u); slots[s]; s = (s + 1) & (SLOTS - 1)) {
+            int i = slots[s] - 1;
+            if (functions[i].key == rom_blocks[b].key && !off[i]) under[i] = rom_blocks[b].fn, covered = 1;
+        }
+        if (!covered) rcg_blocks[rcg_block_count++] = rom_blocks[b];
     }
     for (uint32_t i = 0; i < 2 * FIBERS; i++) rcg_blocks[rcg_block_count++] = (RcgBlock){RESUME + 4 * (i / 2) + (i & 1), resume};
     memory.size = 1ull << 32;

@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .... import limits, toolchains
 from ....port.wasm import build as wasm_build  # (as a module: it imports the consoles, so it may be half loaded here)
-from . import abi, lower, placed, source
+from . import abi, lower, placed, rom_code, source
 
 HERE = Path(__file__).parent
 STEPS = ("Compiling the matched C", "Linking", "Translating to C (wasm2c)", "Building the library")
@@ -267,7 +267,7 @@ def _patch(header: Path) -> None:
 
 
 def build(functions: list[dict], address, thumb, image: bytes, out: Path, library: Path, *, log=print,
-          stop=lambda: False, step=lambda phase, done=None, total=None: None, universal: bool = False) -> dict:
+          stop=lambda: False, step=lambda phase, done=None, total=None: None, universal: bool = False, translated: Path | None = None) -> dict:
     """Build every function of `functions` (compile_function) into `library`: {"built": [names], "why": {name: reason},
     "results": {name: record}}."""
     out = Path(out)
@@ -309,7 +309,12 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
     host = [*wasm_build.host_compiler(zig), *wasm_build.host_arch_flags(universal)]
     wanted = [objects / f"{f.get('id') or format(f['vram'], '08x')}.o" for f in built]
     table = "".join(_table_row(f) for f in built)
-    key = wasm_build._digest(table, *(p.read_bytes() for p in wanted), (HERE / "runtime.c").read_bytes(), tools["key"], *host)
+    # the ROM's translation (rom_code.py), where there is one: its bytes, so a new Recompile rebuilds the library
+    rom_units = rom_code.units(translated) if translated else []
+    if translated and not rom_units:
+        raise BuildError("The ROM's translation isn't there: Recompile the game again, then build.")
+    key = wasm_build._digest(table, *(p.read_bytes() for p in wanted), (HERE / "runtime.c").read_bytes(), tools["key"], *host,
+                             *(p.read_bytes() for p in rom_units), (HERE / "rom_code.py").read_bytes())
     if not wasm_build._fresh(library, key):
         generated = out / "c"
         shutil.rmtree(generated, ignore_errors=True)
@@ -332,11 +337,25 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
         (generated / "functions.inc").write_text(table, encoding="utf-8")
         shutil.copyfile(HERE / "runtime.c", generated / "runtime.c")
         units = sorted(generated.glob("*.c"))
+        rom_flags, defined = [], []
+        if rom_units:
+            keys = {f["vram"] | bool(f["thumb"]) for f in built}
+            try:
+                for unit in rom_units:
+                    text = rom_code.patch(unit.read_text(encoding="utf-8"), keys)
+                    (generated / f"rom-{unit.name}").write_text(text, encoding="utf-8")
+                    units.append(generated / f"rom-{unit.name}")
+                defined = [f"-DDECOMP_ROM_BLOCKS={rom_code.count(text)}"]
+            except ValueError as error:
+                raise BuildError(f"The ROM's translation can't go under your C: {error}.") from None
+            # -O1: a game is megabytes of translated C, and more buys little
+            rom_flags = ["-Drcg_blocks=rom_blocks", "-Drcg_block_count=rom_block_count", "-O1"]
         step(STEPS[3], 0, len(units))
 
         def compile_unit(unit: Path):
             return unit, _run([*host, "-O2", "-fPIC", "-std=gnu11", "-w", "-DWASM_RT_MEMCHECK_BOUNDS_CHECK=1", "-DWASM_RT_USE_MMAP=0",
                                "-DWASM_RT_NONCONFORMING_UNCHECKED_STACK_EXHAUSTION=1",
+                               *(rom_flags if unit.name.startswith("rom-") else defined if unit.name == "runtime.c" else []),
                                "-I", generated, "-I", wabt / "include", "-c", unit, "-o", unit.with_suffix(".o")], out, env)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(JOBS, os.cpu_count() or 1)) as pool:

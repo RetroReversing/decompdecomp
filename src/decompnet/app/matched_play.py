@@ -11,12 +11,14 @@ import json
 import os
 import subprocess
 import threading
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
 from .. import toolchains
 from ..network import IN_BUILD, NetworkError
 from ..project import compiler_for
+from . import recompile
 from .function_names import canonical_source
 from .recompile import _wait_until_playing, build_turn
 
@@ -99,8 +101,9 @@ def _inputs(net, proj, console) -> dict:
             "address": symbols.resolve, "thumb": lambda at: modes.get(at & ~1)}
 
 
-def build(net, slug: str, log=print, stop=lambda: False) -> dict:
-    """Bring the build up to date; returns its summary. The caller holds the folder (build_turn)."""
+def build(net, slug: str, log=print, stop=lambda: False, translated: Path | None = None) -> dict:
+    """Bring the build up to date; returns its summary. The caller holds the folder (build_turn). `translated`: the folder
+    of the ROM's translated code, to go under the C."""
     with net.progress.view():
         proj = net.project_row(slug, sync=False)
         console = net.console(proj)
@@ -120,14 +123,14 @@ def build(net, slug: str, log=print, stop=lambda: False) -> dict:
 
     try:
         return kit.build(inputs["functions"], inputs["total"], inputs["address"], inputs["thumb"], inputs["image"],
-                         kit.folder(Path(proj["root"])), log, stop, step)
+                         kit.folder(Path(proj["root"])), log, stop, step, translated=translated)
     except (kit.BuildError, toolchains.ToolchainError) as error:
         raise NetworkError(str(error)) from None
 
 
-def play(net, slug: str, log=print) -> dict:
+def play(net, slug: str, log=print, translated: bool = False) -> dict:
     """Build what changed, then open the game in its own window. Stop, and one game per project, are Play's
-    (port/wasm/play.py)."""
+    (port/wasm/play.py). `translated`: the ROM's code runs translated (the console's recompiler's work) under the C."""
     from ..port.wasm import play as games
 
     proj = net.project_row(slug, sync=False)
@@ -137,12 +140,13 @@ def play(net, slug: str, log=print) -> dict:
     root = Path(proj["root"])
     folder = kit.folder(root)
     cancel = getattr(log, "cancel_event", None) or threading.Event()
-    with build_turn(folder, log, cancel.is_set, resource="matched build", slug=slug):
-        summary = build(net, slug, log, cancel.is_set)
+    with build_turn(folder, log, cancel.is_set, resource="matched build", slug=slug), \
+            _translation(net, slug, proj, translated, log, cancel.is_set) as rom_code:
+        summary = build(net, slug, log, cancel.is_set, rom_code)
         rom = root / net.cfg(proj)["rom"]["file"]
         toolchains.ensure(kit.TOOL, log=log)
         try:
-            kit.offer_library(rom, folder, log)
+            kit.offer_library(rom, folder, log, translated)
         except kit.BuildError as error:
             raise NetworkError(str(error)) from None
         link = kit.play_rom(rom, folder)
@@ -164,9 +168,22 @@ def play(net, slug: str, log=print) -> dict:
             raise
         games.adopt(slug, proc)
     ran = len(summary["built"]) - len(switched)
-    message = f"{ran:,} of the game's {summary['functions']:,} functions run from your C, the rest from the ROM."
+    rest = "the ROM's translated code" if translated else "the ROM"
+    message = f"{ran:,} of the game's {summary['functions']:,} functions run from your C, the rest from {rest}."
     log(f"Playing. {message} The game's save is {link.with_suffix('.sav')}")
     return {"native": True, "message": f"The game opened in its own window: {message} Closing it stops the game."}
+
+
+@contextmanager
+def _translation(net, slug, proj, wanted: bool, log, stop):
+    """The folder of the ROM's translated code, recompiled first if it is missing or old, and kept as it is while the
+    library is built from it; None when it isn't `wanted`."""
+    recompiler = net.console(proj).recompiler
+    if not wanted:
+        yield None
+        return
+    with recompile.ready(net, slug, proj, recompiler, log, stop) as folder:
+        yield folder / "out"
 
 
 def summary(net, proj) -> dict | None:

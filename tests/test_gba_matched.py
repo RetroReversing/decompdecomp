@@ -21,7 +21,7 @@ from decompnet.app import matched_play, recompile, window
 from decompnet.app.engine import RomNetwork
 from decompnet.app.server import build as build_app
 from decompnet.consoles.gba import emulator, matched, recomp
-from decompnet.consoles.gba.matched import abi, headless, lower, pipeline, source
+from decompnet.consoles.gba.matched import abi, headless, lower, pipeline, rom_code, source
 from decompnet.forks import csource
 from decompnet.network import NetworkError
 from decompnet.port.readiness import readiness
@@ -233,6 +233,27 @@ def test_a_button_script_is_the_players_masks():
         headless.keys("0:Z_TRIG")
 
 
+def test_the_translation_doesnt_jump_past_the_c():
+    text = """static uint32_t g_08000000(const RtApi* a, void* m, uint32_t entry) {
+    switch (entry) {
+    case 0u: goto L_08000100_t;
+    }
+    L_08000100_t:;
+        c[15] = 0x08000200u;
+        goto L_08000200_t;
+        if (a->chain_gate(m)) return 0x08000100u;
+        goto L_08000100_t;
+    L_08000200_t:;
+        goto L_08000200_a;
+"""
+    out = rom_code.patch(text, {0x08000201, 0x08000101})
+    assert "return 0x08000201u;" in out and "goto L_08000200_t;" not in out
+    assert "case 0u: goto L_08000100_t;" in out, "a group's own entry still gets there"
+    assert "goto L_08000200_a;" in out, "ARM code at that address is another function"
+    with pytest.raises(ValueError, match="doesn't know"):
+        rom_code.patch("goto *table[n];", set())
+
+
 def test_the_hardware_model_is_the_played_releases_source():
     assert toolchains.get("gba-core").source.startswith("JRickey/gba-recomp v0.4 ")
     assert toolchains.get("gba-recomp").source.startswith("JRickey/gba-recomp v0.4 "), "update both together"
@@ -298,8 +319,11 @@ def test_the_picker_offers_it_once_a_function_is_matched(small):
     assert report["matched_build"] is None and report["matched_build_available"] and report["calls_fixable"]
     with net.store.tx() as db:
         db.execute("UPDATE functions SET status='open', matched_source=NULL")
+    assert [r["id"] for r in second["runtimes"]] == ["gba-matched", "gba-matched-translated"]
+    assert not second["runtimes"][1]["exportable"], "the ROM's translated code never leaves the project"
     with net.progress.view():
-        [runtime] = readiness(net, "game")["build_modes"][1]["runtimes"]
+        runtime, translated = readiness(net, "game")["build_modes"][1]["runtimes"]
+    assert not translated["playable"]
     assert not runtime["playable"] and runtime["missing"] == ["a matched function"]
     with pytest.raises(NetworkError, match="No function is matched yet"):
         matched_play.build(net, "game", quiet)
@@ -353,11 +377,13 @@ def test_the_page_plays_the_chosen_build_and_switches_a_function(small, tmp_path
     net, root = small
     (tmp_path / ".decomp").mkdir()
     mcp, _, security, _ = build_app(net, tmp_path / ".decomp", 6497, "secret")
-    monkeypatch.setattr(matched_play, "play", lambda net, slug, log: {"native": True, "message": f"played {slug}'s C"})
+    monkeypatch.setattr(matched_play, "play", lambda net, slug, log, translated=False:
+                        {"native": True, "message": f"played {slug}'s C" + (", translated" if translated else "")})
     monkeypatch.setattr(recompile, "play", lambda net, slug, log: {"native": True, "message": "played the ROM"})
     client = TestClient(mcp.streamable_http_app(transport_security=security, host="127.0.0.1"), base_url="http://127.0.0.1:6497",
                         headers={"User-Agent": f"Mozilla/5.0 {window.TOKEN_AGENT}secret", "X-Decomp": "1"})
-    for runtime, said in (("gba-matched", "played game's C"), ("gba-recomp", "played the ROM")):
+    for runtime, said in (("gba-matched", "played game's C"), ("gba-matched-translated", "played game's C, translated"),
+                          ("gba-recomp", "played the ROM")):
         job = client.post("/api/play", json={"slug": "game", "runtime": runtime}).json()["job"]
         for _ in range(100):
             state = client.get(f"/api/job?id={job}").json()
@@ -527,6 +553,33 @@ def test_what_still_cant_run_from_c(demo, name, old, new, why):
         assert why in refused["why"]
     finally:
         change_c(net, name, new, old)
+
+
+@needs_tools
+@pytest.mark.skipif(toolchains.installed("gba-recomp") is None, reason="needs gba-recomp")
+def test_the_c_over_the_translated_rom_runs_as_the_c_over_the_interpreted_one(demo):
+    net, root, rows, (alone, early, ram, picture, _), folder = demo
+    matched_play.build(net, "game", quiet)
+    run, *_ = play_headless(root, folder / "interpreted", matched.library(matched.folder(root)))
+    proj = net.project_row("game", sync=False)
+    with matched_play._translation(net, "game", proj, True, quiet, lambda: False) as translation:
+        assert matched_play.build(net, "game", quiet, translated=translation)["translated"]
+    library = matched.library(matched.folder(root), True)
+    both, early_t, ram_t, picture_t, _ = play_headless(root, folder / "translated", library)
+    assert both.counts == run.counts, "every call that reached the C still does, and none reaches it twice"
+    assert differing(early, early_t) == [] and differing(ram, ram_t) == [] and picture_t == picture
+    # a function switched off runs as its translation, which calls the C of the others (and doesn't jump into its own
+    # translation of them), and the functions that take turns at one address still do
+    library_c = matched.library(matched.folder(root))
+    at = [r["vram"] for r in rows if r["name"] in ("one_frame", "ram_twice")]
+    interpreted, *_ = play_headless(root, folder / "switched-interpreted", library_c, original=at)
+    off, _, ram_off, picture_off, _ = play_headless(root, folder / "switched", library, original=at)
+    assert off.counts == interpreted.counts and off.counts[at[0]] == 0 and off.counts[run_address(rows, "move_ball")]
+    assert differing(ram, ram_off) == [] and picture_off == picture
+
+
+def run_address(rows, name):
+    return next(r["vram"] for r in rows if r["name"] == name)
 
 
 @needs_tools
