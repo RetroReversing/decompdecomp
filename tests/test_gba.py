@@ -867,7 +867,7 @@ def test_old_agbcc_is_agbccs_older_build_from_the_same_install():
     assert old.runtime_from == "agbcc" and old.parts == new.parts and old.supported == new.supported
     assert toolchains.path("old_agbcc") == toolchains.path("agbcc")
     assert "{tc}/bin/old_agbcc" in old.cmd[2] and "{tc}/bin/agbcc" not in old.cmd[2]
-    assert [c.id for c in GBA.compilers] == ["agbcc", "old_agbcc", "agbcc_arm", "agbcp"]
+    assert [c.id for c in GBA.compilers] == ["agbcc", "old_agbcc", "agbcc_arm", "camelot-gcc", "agbcp"]
 
 
 def test_agbcc_arm_is_agbccs_arm_compiler_from_the_same_install():
@@ -956,6 +956,59 @@ def test_the_literal_pool_sweep_in_chunks_reads_what_one_disassembly_reads(monke
         monkeypatch.setattr(candidates, "SWEEP_BYTES", size)
         assert [(address, op_str) for address, _, op_str in candidates._sweep(rom, 0xC0)] == whole, size
         assert candidates.literal_words(rom, []) == words, size
+
+
+def test_camelot_gcc_is_built_from_pinned_source_on_both_systems():
+    pack = toolchains.get("camelot-gcc")
+    assert pack.native_only and {p for part in pack.parts for p in part["platforms"]} == {"macos-arm64", "linux-x86_64"}
+    assert all(part["build"] == "camelot-gcc" and part["sha256"] for part in pack.parts)
+    assert toolchains.get("camelot-gcc-source").parts[0]["sha256"] == pack.parts[0]["sha256"]
+    assert {"-mthumb", "-fcall-used-r4"} <= set(pack.flags)
+
+
+def test_camelot_gccs_arm_functions_are_its_own_without_mthumb():
+    functions = [gba_split.GbaFunction("f", vram, 0, bytes(8), "", 2, thumb) for vram, thumb in ((0x100, False),)]
+    ranges = GBA.initial_compiler_ranges(functions, {"toolchain": "camelot-gcc", "flags": ["-O2", "-mthumb"]})
+    assert ranges == [{"start": 0x100, "end": 0x108, "toolchain": "camelot-gcc", "flags": ["-O2"]}]
+
+
+def test_flag_search_tries_camelot_gccs_calling_convention_off(tmp_path):
+    net = RomNetwork(tmp_path / "app.db", tmp_path)
+    flags = list(toolchains.get("camelot-gcc").flags)
+    variants = net.flag_variants("camelot-gcc", flags)
+    for flag in ("-mthumb-interwork", "-fcall-used-r4", "-fno-strict-aliasing"):
+        assert [f for f in flags if f != flag] in variants
+    assert [*flags, "-fno-schedule-insns2"] in variants
+
+
+@pytest.mark.skipif(toolchains.installed("camelot-gcc") is None or toolchains.installed("arm-gnu") is None,
+                    reason="needs GCC 2.96 (Camelot) and the Arm GNU toolchain")
+def test_camelot_gcc_compiles_its_own_abi_and_the_judge_matches_it(tmp_path):
+    """r4 is caller-saved (no push around it), ARM code comes from the same compiler without -mthumb, pooled floats
+    are the IEEE words (a 64-bit host's build wrote padding), and a mistake is reported."""
+    from decompnet.arch import arm
+    from decompnet.rom.symbols import SymbolTable
+
+    flags = list(toolchains.get("camelot-gcc").flags)
+    source = ("int g(int);\nint add(int a, int b, int c, int d, int e) { return a * 10 + b + c + d + e; }\n"
+              "double big(double x) { return x * 1e300; }\n")
+    for thumb in (True, False):
+        use = flags if thumb else [f for f in flags if f != "-mthumb"]
+        cfg = compiler_config(tmp_path, {"compiler": {"toolchain": "camelot-gcc", "flags": use}})
+        built = compile_source(cfg, "", source, trusted=True)
+        assert built.ok, built.log
+        elf = ELFFile(BytesIO(built.obj))
+        text = elf.get_section_by_name(".text").data()
+        assert bytes.fromhex("3ce4377e") in text and bytes.fromhex("9c750088") in text
+        shndx, offset, size = _function_symbols(elf)["add"]
+        code = text[offset & ~1:(offset & ~1) + size]
+        if thumb:
+            assert code[1] != 0xB5 or not code[0] & 0x10  # a push, if there is one, leaves the scratch r4 out
+        target = arm.ArmTarget("add", header.BASE, code, thumb=thumb)
+        result = arm.link(built.obj, "add", target, SymbolTable(), lambda *_: None)
+        assert result.exact, result.problems
+    broken = compile_source(cfg, "", "int f(void) { return nothing; }\n", trusted=True)
+    assert not broken.ok and "nothing" in broken.log
 
 
 def test_a_split_gives_each_run_of_arm_functions_an_agbcc_arm_range():

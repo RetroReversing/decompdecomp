@@ -844,6 +844,8 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 _build_mips_binutils(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "agbcc":
                 _build_agbcc(archive, dest, part.get("subdir"), log)
+            elif part.get("build") == "camelot-gcc":
+                _build_camelot_gcc(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "wabt":
                 _build_wabt(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "sdl3":
@@ -1740,6 +1742,20 @@ _AGBCC_ARM_EDITS = {
          "(char *) &u, sizeof u);", _ARM_POOL_OPENING.format(size=size, unspec=unspec)
          + "decomp_cd_get (operands[0], (char *) &u, sizeof u);") for size, unspec in ((4, 2), (8, 3))),
 }
+# GCC 2.96 for the GBA has agbcc_arm's 64-bit host bug: its configure takes the host for a 32-bit one, but an
+# operand slot is 8 bytes, so a double was copied into padding (1e300 pooled as 0xafafafaf, 0x8800759c, and 3e38f as
+# 0x80000000). Every copy of a CONST_DOUBLE's value goes one word per slot, as on a 32-bit host.
+_CAMELOT_EDITS = {
+    "rtl.h": (("#endif /* _RTL_H */", _SN64_CONST_DOUBLE + "\n#endif /* _RTL_H */"),),
+    "real.h": _PSX_CONST_DOUBLE_EDITS["real.h"],
+    "emit-rtl.c": _PSX_CONST_DOUBLE_EDITS["emit-rtl.c"],
+    "varasm.c": _PSX_CONST_DOUBLE_EDITS["varasm.c"],
+    "config/arm/arm.c": _AGBCC_ARM_EDITS["config/arm/arm.c"],
+    "config/arm/arm.md": tuple(
+        (f"union real_extract u;\n{indent}bcopy ((char *) &CONST_DOUBLE_LOW (operands[0]), (char *) &u, sizeof u);",
+         f"union real_extract u;\n{indent}decomp_cd_get (operands[0], (char *) &u, sizeof u);")
+        for indent in ("        ", "          ")),
+}
 # The old compilers are K&R C that Apple's clang rejects by default; these only turn those errors off. agbcc's own
 # Makefile keeps -Werror-implicit-function-declaration: on arm64 a variadic function called undeclared reads garbage.
 _AGBCC_QUIET = ("-g -std=gnu11 -Werror-implicit-function-declaration -Wno-error=incompatible-pointer-types "
@@ -1782,6 +1798,62 @@ def _build_agbcc(archive: Path, dest: Path, subdir: str | None, log) -> None:
             (dest / "bin" / name).chmod(0o755)
             _check_agbcc(dest / "bin" / name, Path(tmp))
         _check_agbcc_arm_pools(dest / "bin" / "agbcc_arm", Path(tmp))
+
+
+_CAMELOT_RECORDS = (
+    '  python3 "$HERE/build_manifest.py" prepare "$SRC" "$BUILD" "$TARGET" \\\n'
+    '    --cflags="$CF" --cxxflags="$HOST_CXXFLAGS" --ldflags="$HOST_LDFLAGS" "${REBUILD[@]}"\n',
+    '  python3 "$HERE/build_manifest.py" record "$BUILD" cc1 xgcc "$CPP" "$TRADCPP"\n',
+)
+
+
+def _build_camelot_gcc(archive: Path, dest: Path, subdir: str | None, log) -> None:
+    """Build the checksum-pinned GCC 2.96 snapshot Camelot's GBA games were built with (Coaltergeist/camelot-gcc),
+    natively on a Mac or an x86-64 Linux computer, with that repository's own build script. The one binary published
+    for it is a 32-bit Linux program from before the script's fixes to its host-dependent optimiser, so both systems
+    build the same source. The pack has xgcc and the programs it runs in bin/, and the compiler's headers."""
+    what = "GCC 2.96 (Camelot)"
+    _need_build_tools(what)
+    with tempfile.TemporaryDirectory(prefix="decomp-camelot-gcc-") as tmp:
+        source = Path(tmp) / "source"
+        source.mkdir()
+        _extract(archive, source, subdir)
+        tree = source / "gcc-2.96" / "gcc"
+        _edit_exactly(tree, {}, _CAMELOT_EDITS, what)
+        # the script's build records need a Git checkout and Python; the pinned checksum is our record
+        _edit_exactly(source, {"build.sh": _CAMELOT_RECORDS}, {}, what)
+        _old_gnu_build(source, [["/usr/bin/env", "NPROC=4", "/bin/bash", "./build.sh", "gcc296"]],
+                       "-w", what, log)
+        (dest / "bin").mkdir(parents=True, exist_ok=True)
+        for name in ("xgcc", "cc1", "cpp", "tradcpp"):
+            shutil.copy2(source / "build-296" / "gcc" / name, dest / "bin" / name)
+            (dest / "bin" / name).chmod(0o755)
+        shutil.copytree(tree / "ginclude", dest / "include", dirs_exist_ok=True)
+        _check_camelot_gcc(dest, Path(tmp))
+
+
+def _check_camelot_gcc(dest: Path, tmp: Path) -> None:
+    """A build that compiles Thumb, writes the IEEE words of floating-point constants (_CAMELOT_EDITS) and reports
+    a compile error."""
+    good, broken = tmp / "good.c", tmp / "broken.c"
+    good.write_text("double f(double x) { return x * 1e300; }\nfloat g(float x) { return x * 3e38f; }\n",
+                    encoding="utf-8")
+    broken.write_text("int f(void) { return undeclared; }\n", encoding="utf-8")
+    runs = {}
+    for src in (good, broken):
+        try:
+            runs[src] = subprocess.run(
+                [str(dest / "bin" / "xgcc"), f"-B{dest / 'bin'}/", "-O2", "-mthumb", "-S", str(src), "-o",
+                 str(src.with_suffix(".s"))], capture_output=True, text=True, errors="replace", timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ToolchainError(f"The built GCC 2.96 failed its check: {error}") from error
+    asm = good.with_suffix(".s").read_text(errors="replace") if good.with_suffix(".s").is_file() else ""
+    if runs[good].returncode or "0x7e37e43c, 0x8800759c" not in asm or "0x7f61b1e6" not in asm:
+        raise ToolchainError("The built GCC 2.96 doesn't compile correctly; not installing it.\n"
+                             + runs[good].stderr[-2000:])
+    if runs[broken].returncode <= 0 or "undeclared" not in runs[broken].stderr:
+        raise ToolchainError("The built GCC 2.96 doesn't report compile errors; not installing it.\n"
+                             + runs[broken].stderr[-2000:])
 
 
 def _check_agbcc_arm_pools(compiler: Path, tmp: Path) -> None:
