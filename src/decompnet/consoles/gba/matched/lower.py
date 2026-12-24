@@ -144,8 +144,11 @@ class Function:
     -fpack-struct=4."""
 
     def __init__(self, text: str, name: str, vram: int, cost: tuple[int, int], address, is_thumb, find_data, *,
-                 placed=None, records=None, convention: str | None = None, packed: bool = False, entry_name: str | None = None):
+                 placed=None, records=None, convention: str | None = None, packed: bool = False, entry_name: str | None = None,
+                 code: bytes = b""):
         self.entry_name = entry_name
+        # the aligned words of the function's own bytes, the addresses its literal pool holds among them
+        self.literals = {int.from_bytes(code[i:i + 4], "little") for i in range(-vram % 4, len(code) - 3, 4)}
         self.text, self.name, self.vram, self.cost = text, name, vram, cost
         self.address, self.is_thumb, self.find_data = address, is_thumb, find_data
         self.placed, self.records, self.convention, self.packed = placed, records, convention, packed
@@ -185,7 +188,11 @@ class Function:
         thumb = self.is_thumb(at)
         if thumb == "both" and name in self.functions:
             raise Refused(f"it takes the address of {name}, where code of the other mode is loaded too")
-        self.values[name] = at | 1 if thumb and name in self.functions else at
+        if thumb and name not in self.functions:
+            # a function the C declares as data (`extern u8 f[];`) still links with its Thumb bit: the ROM's own
+            # word says which was meant, and without one it is the linker's rule, the bit set
+            thumb = at | 1 in self.literals or (thumb is True and at not in self.literals)
+        self.values[name] = at | 1 if thumb else at
         return self.values[name]
 
     def pin(self, line: str, keep: set[str] = frozenset()) -> str:

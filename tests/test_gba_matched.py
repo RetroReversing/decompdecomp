@@ -88,6 +88,22 @@ def test_names_calls_and_arithmetic_become_the_consoles():
     assert [c["result"] for c in work.calls] == ["i16", "void"], "a result nobody reads isn't one"
 
 
+@pytest.mark.parametrize("words, mode, value", [
+    ([0x08000101], True, 0x08000101),  # the function's own word says the Thumb bit
+    ([0x08000100], True, 0x08000100),  # ...or that the plain address was meant
+    ([], True, 0x08000101),  # else the linker's rule
+    ([0x08000101], "both", 0x08000101),
+    ([], "both", 0x08000100),
+    ([], False, 0x08000100),  # ARM
+])
+def test_a_function_the_c_calls_data_still_has_its_thumb_bit(words, mode, value):
+    """`extern u8 f[];` naming a Thumb function: the matched build links its address with bit 0, so the C must too, or
+    the ROM's code would later call it as ARM code."""
+    code = b"".join(w.to_bytes(4, "little") for w in words)
+    work = lower.Function("", "game", 0x08000200, (1, 1), {"f": 0x08000100}.get, lambda at: mode, None, code=code)
+    assert work.number("f") == value
+
+
 @pytest.mark.parametrize("change, over, why", [
     (("", ""), {"g_seed": None}, "doesn't say where g_seed is"),
     (("internal constant", "internal global"), {}, "keeps a variable of its own"),
@@ -313,7 +329,7 @@ def test_the_picker_offers_it_once_a_function_is_matched(small):
     net, root = small
     with net.progress.view():
         report = readiness(net, "game")
-    first, second = report["build_modes"]
+    first, second, _native = report["build_modes"]
     assert first["id"] == "recompiled" and second["id"] == "matched"
     assert second["runtimes"][0]["playable"] and second["runtimes"][0]["exportable"]
     assert report["matched_build"] is None and report["matched_build_available"] and report["calls_fixable"]
@@ -410,9 +426,9 @@ STACK = (0x03007C00, 0x03008000)  # where the original keeps saved registers the
 @pytest.fixture(scope="module")
 def demo(tmp_path_factory):
     folder = tmp_path_factory.mktemp("matched")
-    rom = demo_builder().build(folder / "demo")
+    rom = demo_builder().build(folder / "demo", cases=True)
     image = rom.read_bytes()
-    text, header = (DEMO / "play.c").read_text(), (DEMO / "play.h").read_text()
+    text, header = (DEMO / "play.c").read_text(), "#define MATCHED_CASES 1\n" + (DEMO / "play.h").read_text()
     with open(folder / "demo" / "demobounce.elf", "rb") as f:
         symbols = [s for s in ELFFile(f).get_section_by_name(".symtab").iter_symbols() if s.name]
     rows = [{"name": s.name, "vram": s["st_value"] & ~1, "size": s["st_size"] or 4, "thumb": bool(s["st_value"] & 1),
@@ -422,7 +438,7 @@ def demo(tmp_path_factory):
     original = by_name["checksum"]
     rows.append({**original, "name": "fast_checksum", "vram": 0x03000100, "rom": original["vram"] - 0x08000000,
                  "c": original["c"].replace("checksum", "fast_checksum")})
-    for copy in ("twice", "thrice"):  # two functions that take turns at one address, as overlays do
+    for copy in ("doubled", "tripled"):  # two functions that take turns at one address, as overlays do
         base = by_name[copy]
         rows.append({**base, "name": f"ram_{copy}", "vram": 0x03000200, "rom": base["vram"] - 0x08000000,
                      "c": base["c"].replace(f"u32 {copy}(", f"u32 ram_{copy}(")})
@@ -460,8 +476,8 @@ def test_the_demo_plays_from_its_c_as_the_rom_does(demo):
     assert not alone.counts, "the ROM alone ran none of it"
     reached = {f["name"] for f in summary["built"] if run.counts[f["vram"]]}
     # that interrupt is never switched on; and C multiplies 64-bit numbers itself, where agbcc calls a function
-    # twice and thrice are only ever run where they are copied to
-    assert in_c - reached == {"on_hblank", "__muldi3", "never_loaded", "twice", "thrice"}, "every other function ran from its C"
+    # doubled and tripled are only ever run where they are copied to
+    assert in_c - reached == {"on_hblank", "__muldi3", "never_loaded", "doubled", "tripled"}, "every other function ran from its C"
     assert run.counts[0x03000200] == 2 * 599, "two functions take turns there, as overlays do"
     assert run.counts[0x03000100] == 599, "a function copied to RAM too, once its own code is there"
     assert run.counts[next(r["vram"] for r in rows if r["name"] == "move_ball")] == 12 * 599

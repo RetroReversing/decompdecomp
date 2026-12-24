@@ -97,8 +97,8 @@ def _inputs(net, proj, console) -> dict:
             fn["id"] = f"{row['vram']:08x}_{len(others)}"
         others.append(fn)
         functions.append(fn)
-    return {"rom": rom, "image": image, "functions": functions, "total": len(rows),
-            "address": symbols.resolve, "thumb": lambda at: modes.get(at & ~1)}
+    return {"rom": rom, "image": image, "rows": rows, "header": (headers.get("") or {"header": ""})["header"],
+            "functions": functions, "total": len(rows), "address": symbols.resolve, "thumb": lambda at: modes.get(at & ~1)}
 
 
 def build(net, slug: str, log=print, stop=lambda: False, translated: Path | None = None) -> dict:

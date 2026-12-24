@@ -446,7 +446,13 @@ def register(app: App) -> None:
     def p_pc_compile(slug, request, data):
         """Compile the game's C for a PC and keep what breaks (port/pc_compile.py), in the background."""
         from ...port import pc_compile
-        return {"job": jobs.start("pc-compile", lambda log: pc_compile.check(net, slug, log), project=slug)}
+        from .. import native_port
+        checker = native_port if net.console(net.project_row(slug, sync=False)).native_port is not None else pc_compile
+        with jobs._lock:
+            if running := jobs.active(("pc-compile",), project=slug):
+                return {"job": running["id"]}
+            return {"job": jobs.start("pc-compile", lambda log: checker.check(net, slug, log), project=slug,
+                                      cancel_message="Compile for PC was stopped.")}
 
     def p_port_identity(slug, request, data):
         """The user confirms which library function a function is, for the port (port/identities.py)."""
@@ -496,13 +502,14 @@ def register(app: App) -> None:
         runtime = data.get("runtime", "wasm")
         console = net.console(net.project_row(slug, sync=False))
         own_window = {part.RUNTIME: module for part, module in ((console.recompiler, "recompile"),
-                                                                (console.matched_build, "matched_play"))
+                                                                (console.matched_build, "matched_play"),
+                                                                (console.native_port, "native_port"))
                       if part is not None and part.RUNTIME}
         if translated := getattr(console.matched_build, "TRANSLATED_RUNTIME", None):
             own_window[translated] = "matched_translated"
         if runtime in own_window:
-            from .. import matched_play, recompile
-            player = {"recompile": recompile.play, "matched_play": matched_play.play,
+            from .. import matched_play, native_port, recompile
+            player = {"recompile": recompile.play, "matched_play": matched_play.play, "native_port": native_port.play,
                       "matched_translated": partial(matched_play.play, translated=True)}[own_window[runtime]]
             if view := play.running_result(slug):
                 return {**view, "message": "The game is already running in its own window."}
@@ -865,7 +872,7 @@ def register(app: App) -> None:
         except (TypeError, ValueError):
             raise NetworkError("How far to run and the tolerance are numbers") from None
         if not 700 <= tasks <= 60000:
-            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+            raise NetworkError("Run the game for 700 to 60,000 of its frames")
         if not 0 <= tolerance <= 8:
             raise NetworkError("The tolerance is 0 to 8 pixels")
         text = str(data.get("input") or "")[:20000]
@@ -912,7 +919,7 @@ def register(app: App) -> None:
         except (TypeError, ValueError):
             raise NetworkError("How far to run is a number of frames") from None
         if not 700 <= tasks <= 60000:
-            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+            raise NetworkError("Run the game for 700 to 60,000 of its frames")
         text = str(data.get("input") or "")[:20000]
         regions = str(data.get("regions") or "")[:20000]
         pointers = bool(data.get("pointers"))
@@ -931,7 +938,7 @@ def register(app: App) -> None:
         except (TypeError, ValueError):
             raise NetworkError("How far to run is a number of frames") from None
         if not 700 <= tasks <= 60000:
-            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+            raise NetworkError("Run the game for 700 to 60,000 of its frames")
         text = str(data.get("input") or "")[:20000]
         align = data.get("align") is not False
         with jobs._lock:
@@ -979,7 +986,7 @@ def register(app: App) -> None:
         except (TypeError, ValueError):
             raise NetworkError("How far to run and the tolerance are numbers") from None
         if not 700 <= tasks <= 60000:
-            raise NetworkError("Run the game for 700 to 60,000 of its frames (graphics tasks)")
+            raise NetworkError("Run the game for 700 to 60,000 of its frames")
         if not 0 <= tolerance <= 8:
             raise NetworkError("The tolerance is 0 to 8 pixels")
         text = str(data.get("input") or "")[:20000]
@@ -1057,6 +1064,7 @@ def register(app: App) -> None:
                           "recording": running_view.get("recording") if running_view else None,
                           "replaying": running_view.get("replaying") if running_view else None,
                           "export_job": jobs.active(("play-export",), project=slug),
+                          "compile_job": jobs.active(("pc-compile",), project=slug),
                           "behaviour_job": jobs.active(("behaviour-check",), project=slug),
                           "trace_job": jobs.active(("function-trace",), project=slug),
                           "render_scan_job": jobs.active(("render-scan",), project=slug),

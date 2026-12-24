@@ -78,7 +78,7 @@ to keep its database separate from upstream. Explicit `DECOMP_HOME` settings rem
 ## 3. Comments and docstrings
 
 The most distinctive rule of this codebase: comments and docstrings say **why**, in plain English, and often name
-the incident that caused the rule: the issue, or the case described by its kind, never by a game's title.
+the incident that caused the rule: the issue, or the case.
 
 ```python
 def try_compiler(self, agent, slug, function, compiler, flags="", source=""):
@@ -91,9 +91,7 @@ def try_compiler(self, agent, slug, function, compiler, flags="", source=""):
 - A module starts with a docstring that says what it's for and how it fits with the rest. Good examples:
   `compilermap.py`, `classes.py`, `app/twins.py`, `app/rangecheck.py`.
 - Every public function longer than a few lines has a docstring.
-- Cite an issue as `#22:`, and a game by its kind ("a PS2 game", "a DS game's BIOS stubs"), never by its title: in
-  code, tests, commit messages and PRs. Older comments that name a game stay until they're touched for another
-  reason.
+- Cite an issue as `#22:`.
 - A shortcut with a known limit gets a comment `shortcut: <the limit>, <when to upgrade>`.
 - No credit lines for where an idea came from; the commit history is the record.
 

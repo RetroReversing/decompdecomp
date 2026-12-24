@@ -138,20 +138,34 @@ class Rom:
         return find
 
 
-def _ir(src: Path, ir: Path, folder: Path, tools: dict, env: dict, extra=()) -> str:
-    """clang's IR of a function's prepared source, its assigned-to casts rewritten as it refuses them (source.py)."""
+def clang(command: list, src: Path, folder: Path, env: dict):
+    """Run `command`, clang compiling `src`, rewriting the assigned-to casts it refuses (source.py); the last run.
+    The native port's compile (../native/pipeline.py) goes through here too."""
     for _ in range(10):
-        done = _run([tools["zig"], "cc", *IR_FLAGS, *extra, src, "-o", ir], folder, env)
+        done = _run(command, folder, env)
         if not done.returncode:
-            return done.stdout
+            return done
         new = source.lvalue_casts(src.read_text(encoding="utf-8"), done.stderr)
         if new is None:
             break
         src.write_text(new, encoding="utf-8")
+    return done
+
+
+def clang_error(done) -> str:
+    """The first error of a failed `clang`."""
     error = _first_error(done.stderr)
-    if "array size is negative" in error:
-        error = "it assigns to a cast of another size or kind, which only the old compiler gives a meaning"
-    raise lower.Refused("a current compiler refuses its C: " + error)
+    if "array size is negative" in error:  # (the check a rewritten cast carries)
+        return "it assigns to a cast of another size or kind, which only the old compiler gives a meaning"
+    return error
+
+
+def _ir(src: Path, ir: Path, folder: Path, tools: dict, env: dict, extra=()) -> str:
+    """clang's IR of a function's prepared source; returns what it printed."""
+    done = clang([tools["zig"], "cc", *IR_FLAGS, *extra, src, "-o", ir], src, folder, env)
+    if done.returncode:
+        raise lower.Refused("a current compiler refuses its C: " + clang_error(done))
+    return done.stdout
 
 
 def _records(src: Path, folder: Path, tools: dict, env: dict) -> dict:
@@ -210,7 +224,7 @@ def compile_function(fn: dict, folder: Path, tools: dict, address, thumb, rom: R
                                   original_cost(fn["code"], fn["thumb"]), known, thumb, rom.finder(fn["code"]),
                                   placed=where if fn.get("matched") else None,
                                   records=lambda: _records(src, folder, tools, env), convention=fn.get("convention"),
-                                  packed=bool(extra), entry_name=_entry(fn))
+                                  packed=bool(extra), entry_name=_entry(fn), code=fn["code"])
             try:
                 return work, work.lower()
             except (ValueError, KeyError, IndexError, AttributeError, TypeError) as error:

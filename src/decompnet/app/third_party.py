@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 KEY = "third_party"  # the project setting: {"revision", "found": [...]}; a function's identity has the library's name there
-REVISION = 1  # raised when the markers change, so projects are looked at again after an update
+REVISION = 2  # raised when the markers or the functions known by their bytes change, so projects are looked at again
 MAX_IMAGE = 256 << 20  # a cartridge or a program; never a whole disc image
 PLACES = 8  # a compilation of several games holds the same line several times
 

@@ -57,14 +57,25 @@ def _rom_data(net, slug: str, cfg: dict, size: int) -> dict:
 
 def _pc(net, proj) -> dict | None:
     """The last PC compile (port/pc_compile.py), which this report reads but never runs: it takes minutes."""
+    if net.console(proj).native_port is not None:
+        return _native(net, proj, "pc")
     from .pc_compile import summary
     return summary(net, proj)
 
 
 def _link(net, proj) -> dict | None:
     """What stops the C linking into one PC program, from the last Compile for PC (port/pc_link.py)."""
+    if net.console(proj).native_port is not None:
+        return _native(net, proj, "link")
     from .pc_link import report
     return report(net, proj)
+
+
+def _native(net, proj, part: str) -> dict | None:
+    """The last check of a console's own native port (app/native_port.py), in the same two reports. Never run here."""
+    from ..app.native_port import summary
+    saved = summary(net, proj)
+    return saved and {"checked_at": saved["checked_at"], **saved[part]}
 
 
 def _calls(net, slug: str) -> dict | None:
@@ -347,6 +358,7 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "calls_fixable": rom_mode,  # (Make calls agree reads the list of the build that plays the C: port/call_fixes.py)
         "matched_build": matched_build(net, proj) if rom_mode else None,
         "matched_build_available": rom_mode and console.matched_build is not None,
+        "native_port": rom_mode and console.native_port is not None,
         "recomp": _recomp(net, proj) if rom_mode else None,
         "recomp_available": rom_mode and console.recompiler is not None,
         "recompiler": about(console) if rom_mode else None,
@@ -362,6 +374,8 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "pictures_available": rom_mode and "pictures" in console.emulator_checks,
         "state_available": rom_mode and "state" in console.emulator_checks,
         "sound_available": rom_mode and "sound" in console.emulator_checks,
+        # what those three compare, where it isn't the port against the console (None: it is, as the page's texts say)
+        "accuracy": console.accuracy.ABOUT if rom_mode and console.accuracy is not None else None,
         "state": _state(net, proj) if rom_mode else None,
         "sound": _sound(net, proj) if rom_mode else None,
         "shiftability": _shiftability(net, proj) if rom_mode else None,
@@ -379,7 +393,8 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
     report["ready"] = not report["blockers"]
     report["runtimes"] = runtimes(kit, report)
     report["build_modes"] = build_modes(kit, report) + (
-        recompiled_mode(console.recompiler) + matched_mode(console.matched_build, report) if rom_mode else [])
+        recompiled_mode(console.recompiler) + matched_mode(console.matched_build, report)
+        + native_mode(console.native_port, report) if rom_mode else [])
     return report
 
 
@@ -457,6 +472,20 @@ def matched_mode(kit, report: dict) -> list[dict]:
          "missing": [] if ready else ["a matched function"], "playable": ready, "exportable": False}]}]
 
 
+def native_mode(kit, report: dict) -> list[dict]:
+    """The build that compiles the C for this computer with the console's own hardware layer (Console.native_port). It reads the ROM's data
+    when it plays, so it needs no extracted assets; an Export would need them."""
+    if kit is None:
+        return []
+    link = report["link"]
+    missing = [] if link and not link["undefined"] else [STEPS["links"]] if link else [f"{STEPS['compiles']} (Compile for PC)"]
+    if why := kit.refusal():
+        missing.append(why.rstrip("."))
+    return [{"id": "direct", "name": "Direct 64-bit C port", "summary": kit.MODE_SUMMARY, "runtimes": [
+        {"id": kit.RUNTIME, "name": kit.RUNTIME_NAME, "summary": kit.RUNTIME_SUMMARY, "built": True, "missing": missing,
+         "playable": not missing, "exportable": False}]}]
+
+
 def blockers(report: dict) -> list[str]:
     """What stands in a port's way, in the order docs/PORTING.md works through it, each a sentence to act on."""
     out = []
@@ -472,7 +501,8 @@ def blockers(report: dict) -> list[str]:
     if code.get("unread"):
         out.append(f"{code['unread']} matched functions have no readable C/C++ body: objdiff can also match assembly. "
                    "Check their unit source paths and recover their C before porting.")
-    if report["kit"] is None:
+    native = report.get("native_port")  # it has its hardware layer, and reads the ROM's data where the C says it is
+    if report["kit"] is None and not native:
         out.append(f"{report['console']} has no port kit yet: no library to build a port on (ROADMAP.md, Ports).")
     if code["open"]:
         out.append(f"{code['open']} functions have no C yet: match them, or write C for the port that needn't match.")
@@ -491,10 +521,10 @@ def blockers(report: dict) -> list[str]:
                        "the game's own display lists with it first.")
     if report["kit"] and not report["audio"]["library"]:
         out.append(report["audio"]["need"])
-    if report["data"].get("checked", True) and report["data"]["symbols"]:
+    if report["data"].get("checked", True) and report["data"]["symbols"] and not native:
         out.append(f"The C reaches {report['data']['symbols']} data symbols that exist only as addresses in the "
                    "split's assembly: each needs to be C (compile_data), or an asset the kit extracts.")
-    if report["addresses"]["literals"]:
+    if report["addresses"]["literals"] and not native:
         out.append(f"{report['addresses']['functions']} functions write {report['addresses']['literals']} addresses "
                    "as numbers: each needs to be a symbol so the port (and mods) can move it.")
     pictures = report.get("pictures")
@@ -534,7 +564,7 @@ def blockers(report: dict) -> list[str]:
                        "32-bit PC, but a 64-bit one (macOS) loses half of each pointer.")
     link = report.get("link")
     if link and (link["undefined"] or link["duplicates"]):  # what the kit provides isn't in the way
-        parts = [f"{g['symbols']} {g['kind']}" for g in link["groups"] if g["kind"] != "kit"]
+        parts = [f"{g['symbols']} {g['about'] if native else g['kind']}" for g in link["groups"] if g["kind"] != "kit"]
         if link["duplicates"]:
             parts.append(f"{len(link['duplicates'])} defined twice")
         out.append(f"Linked into one PC program, the C would need {link['undefined']} symbols nothing defines: "
@@ -556,6 +586,8 @@ def blockers(report: dict) -> list[str]:
             out.append(f"{done['total'] - done['mapped']} of {done['total']} resources didn't come out of the "
                        "extractor as the ROM's bytes: " + ", ".join(done["missing"] + done["different"]))
     rom = report["rom_data"]
+    if native:
+        return out
     if rom["bytes"] and not rom["scanned"]:
         out.append(f"{rom['bytes']:,} bytes of the ROM are outside its code, and ROM Explorer hasn't scanned it: scan "
                    "it to see which are textures, sounds and models, for the kit's extractor.")
@@ -570,7 +602,7 @@ def describe(report: dict) -> str:
     """The report as text, for agents (the `port_readiness` tool)."""
     code = report["code"]
     lines = [f"Port readiness ({report['console']}"
-             + (f", kit: {report['kit']['name']})" if report["kit"] else ", no port kit yet)"),
+             + (f", kit: {report['kit']['name']})" if report["kit"] else ", its own native port, no kit)" if report.get("native_port") else ", no port kit yet)"),
              f"Functions: {code['total']}, {code['c']} in C. Library code the kit replaces: {code['replaced']}; "
              f"library code compiled as it is: {code['native']}; library code the port's glue supplies: "
              f"{code['glue']}; other library code: {code['library_other']}. "
@@ -611,7 +643,7 @@ def describe(report: dict) -> str:
         lines.append(f"Linking for a PC ({link['functions']} functions' objects"
                      + (f", {link['unread']} not compiled yet" if link["unread"] else "")
                      + f"): {link['undefined']} symbols needed and defined nowhere"
-                     + (f", {link['provided']} more the kit provides" if link.get("provided") else "")
+                     + (f", {link['provided']} more {'the port supplies' if report.get('native_port') else 'the kit provides'}" if link.get("provided") else "")
                      + (f"; {link['zeroed']} pieces of zeroed memory defined by port/src/zeroed_data*.c"
                         if link.get("zeroed") else "") + ".")
         lines += [f"- {g['kind']} ({g['symbols']}, needed by {g['users']} functions): {g['about']}. "

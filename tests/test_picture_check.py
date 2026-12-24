@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from decompnet import consoles
 from decompnet.app import picture_check
 from decompnet.port import frame_compare
 
@@ -187,6 +188,8 @@ def test_check_passes_lockstep_to_the_comparison_and_keeps_it_in_the_settings(tm
     class Console:
         name = "N64"
         emulator = Emu
+        emulator_checks = frozenset(("pictures",))
+        accuracy = consoles.get("n64").accuracy
 
     class Progress:
         def view(self):

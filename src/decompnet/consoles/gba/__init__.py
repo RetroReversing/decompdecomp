@@ -16,7 +16,8 @@ checksum; its built ROM isn't committed).
 - sdk_library.py: Nintendo's SDK functions and the compiler's runtime, told by their bytes with no SDK on the user's
   computer (sdk_signatures.tsv: hashes and names, made by tools/gba_sdk_signatures.py), or by their place in a whole
   library object; named and set aside on import and by Check again (app/sdk_assembly.py). The published third-party
-  libraries' own assembly is told the same way (third_party_signatures.tsv, tools/gba_third_party_signatures.py).
+  libraries' own assembly is told the same way (third_party_signatures.tsv, tools/gba_third_party_signatures.py), and
+  so are GAX's functions (gax_signatures.tsv, tools/gba_gax_signatures.py).
 - third_party.py: how the third-party libraries GBA games license name themselves in the cartridge.
 - jump_tables.py: a switch's arms, which luvdis writes as `.byte` rows, disassembled for drafts and briefs.
 - export.py, export_build.py: luvdis assembly for the functions still in assembly, the matched C built with agbcc, and
@@ -31,6 +32,9 @@ checksum; its built ROM isn't committed).
 - discover.py: the functions gba-recomp reached that the split doesn't list, offered only with proof of an entry.
 - matched/: the `Console.matched_build` part: the project's matched C compiled for this computer and played inside
   gba-recomp's machine, which runs the ROM's own code for everything else; and a player with no window for checks.
+- accuracy.py: the `Console.accuracy` part: Check pictures, state and sound, your C against mGBA with the ROM alone as control.
+- native/: the `Console.native_port` part: the project's C compiled for this 64-bit computer, with mGBA's hardware model
+  around it and no emulated processor; and what is still missing before a game can link.
 - The ARM/Thumb judge is arch/arm.py's (`ArmTarget`, `link`): each candidate is linked at its ROM address and compared
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
 
@@ -54,7 +58,7 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import behaviour, emulator, matched, recomp, sdk_library, shiftability, third_party
+from . import accuracy, behaviour, emulator, matched, native, recomp, sdk_library, shiftability, third_party
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -104,9 +108,11 @@ class GameBoyAdvance(Console):
     # the compiler map too: ARM has no code habits to read, so it goes by matches and the judge's survey
     own_features = frozenset({EXPORT, processors.COMPILER_MAP})
     emulator = emulator  # watching, the function trace and playthroughs, and the checks below
+    accuracy = accuracy
     recompiler = recomp
     matched_build = matched
-    emulator_checks = frozenset(("behaviour", "call_hints", "shiftability"))
+    native_port = native
+    emulator_checks = frozenset(("behaviour", "call_hints", "pictures", "state", "sound", "shiftability"))
     behaviour = behaviour
     shiftability = shiftability
 
