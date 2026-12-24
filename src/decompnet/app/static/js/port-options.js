@@ -3,6 +3,7 @@
    choice is saved the moment it is made; the control is unavailable until the server has answered, and a failure puts
    the previous choice back with the reason. */
 let portOptionsState = null;
+let portOptionsIntro = null;
 
 const PORT_OPTION_TARGETS = {web: "the web build", ios: "the iPhone / iPad project", window: "the Mac window app",
   steamdeck: "the Steam Deck folder", retroid: "the Retroid Pocket (ROCKNIX) port", app: "the folder with a launcher"};
@@ -125,9 +126,11 @@ async function loadPortOptions(slug, available) {
     const reply = await api("/api/port-options?slug=" + encodeURIComponent(slug));
     if (portOptionsState !== state) return;
     state.rows = reply.rows; state.options = reply.options;
-    const intro = $("portOptionsPanel").querySelector(".pad > p");
-    intro.dataset.text ??= intro.textContent;
-    intro.textContent = reply.intro || intro.dataset.text;
+    if (reply.intro || portOptionsIntro !== null) {  // a console's own words for the card, and the page's again after
+      const intro = $("portOptionsPanel").querySelector(".pad > p");
+      portOptionsIntro ??= intro.textContent;
+      intro.textContent = reply.intro || portOptionsIntro;
+    }
     portOptionsDraw(state);
   } catch (error) {
     if (portOptionsState === state) $("portOptionsStatus").textContent = `Could not read the port options. ${error.message}`;

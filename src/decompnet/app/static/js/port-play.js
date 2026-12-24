@@ -107,7 +107,11 @@ function currentExport(state) {
 // The N64's targets are written in index.html; a console with targets of its own (the GBA's matched build) names them.
 const EXPORT_INPUTS = {app: "portExportApp", window: "portExportWindow"};
 
+// the card's own words, kept from the page before a console's choices replace them (null until one does)
+let exportCardText = null;
+
 function labelExportChoices(state) {
+  if (!state.choices && !exportCardText) return;  // the card is as the page has it
   const card = $("portExportPanel"), choices = state.choices;
   for (const input of exportChoices()) {
     const label = input.closest("label"), text = label.querySelector("span");
@@ -118,12 +122,10 @@ function labelExportChoices(state) {
     text.textContent = mine ? mine.label : label.dataset.name;
     label.title = mine ? mine.title : label.dataset.hint;
   }
-  const intro = card.querySelector("p");
-  intro.dataset.text ??= intro.textContent;
-  intro.textContent = state.intro || intro.dataset.text;
-  const hint = $("portExportBuildHint");
-  hint.dataset.text ??= hint.textContent;
-  hint.textContent = state.hint || hint.dataset.text;
+  const intro = card.querySelector("p"), hint = $("portExportBuildHint");
+  exportCardText ??= {intro: intro.textContent, hint: hint.textContent};
+  intro.textContent = state.intro || exportCardText.intro;
+  hint.textContent = state.hint || exportCardText.hint;
 }
 
 function exportLabel(state, kind) {
