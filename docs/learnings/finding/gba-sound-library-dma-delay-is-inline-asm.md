@@ -31,5 +31,5 @@ Library family sweeps by earlier sessions found no child for the setup function'
 The compiler's source says why there is none: agbcc-hi-register-nops-and-mid-body-push-need-asm.
 
 What is controlled evidence and what is one function:
-The rows are the app's judge on three functions of one game. That they would be exact with the asm statement was not
-tested.
+The rows are the app's judge on three functions of one game. With inline assembly allowed for them and the delay in
+one asm statement, all three score 0 (agbcc-hi-register-nops-and-mid-body-push-need-asm).

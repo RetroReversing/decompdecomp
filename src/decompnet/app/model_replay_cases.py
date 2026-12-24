@@ -99,9 +99,9 @@ def prepare(net, proj, entry):
 
         def evaluate(source):
             from ..source_lines import mismatches, render
-            from .forkengine import _CHEAT, _strip_comments
+            from .forkengine import refused_assembly
 
-            if _CHEAT.search(_strip_comments(source)):
+            if refused_assembly(source):
                 return {'matched': False, 'score': None, 'error': 'Submit C or C++ without inline assembly.'}
             built = net._compile(proj, header, source, fn)
             if not built.ok:

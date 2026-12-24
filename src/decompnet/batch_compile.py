@@ -95,7 +95,8 @@ def _code(prefix: str) -> tuple:
 
 
 def eligible(body: str, name: str) -> bool:
-    if '__LINE__' in body or '__COUNTER__' in body or not re.search(rf'\b{re.escape(name)}\b', body):
+    # (inline assembly the user allowed is counted per function: compiled alone, where each is checked on its own)
+    if 'asm' in body or '__LINE__' in body or '__COUNTER__' in body or not re.search(rf'\b{re.escape(name)}\b', body):
         return False
     return not any(line.lstrip().startswith('#') for line in body.splitlines())
 
