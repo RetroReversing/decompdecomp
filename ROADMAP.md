@@ -1115,8 +1115,8 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Resumable source/profile queue and explicit assembly reconsideration | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
 | Supplied assembly code/data verification | ✓ ROM driver | ✓ ROM driver | ✓ ROM driver | — | — | ✓ ROM driver | — | — own build adapter planned | — own build adapter planned | — | — | — own build adapter planned | — own build adapter planned |
 | Indexed SDK object assembly proof | ✓ MIPS ROM | ✓ MIPS ROM | ✓ MIPS ROM | — | — | ✓ MIPS ROM | — | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
-| Library C that library detection finds set aside (opt-in, Libraries for this game; linked when your SDK has it) | ✓ MIPS ROM, built-in ultralib table; port glue and replaced, and n_audio (no public source) | ✓ MIPS ROM | ✓ MIPS ROM | — | — | ✓ MIPS ROM | — | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
-| Built-in exact SDK assembly detection before claims | ✓ exact libultra bodies | — pack planned | — pack planned | — | — | — pack planned | — | — pack planned | — pack planned | — | — | — pack planned | ✓ N64 self-contained ELF references and validated makerom entry relocations; other packs planned |
+| Library C that library detection finds set aside (opt-in, Libraries for this game; linked when your SDK has it) | ✓ MIPS ROM, built-in ultralib table; port glue and replaced, and n_audio (no public source) | ✓ MIPS ROM | ✓ MIPS ROM | — | — | ✓ MIPS ROM | ✓ ROM, built-in AGB SDK 3.0 and compiler runtime table; no archive linking (no `.a` import for ARM yet) | — owned-build adapter planned | — owned-build adapter planned | — | — | — owned-build adapter planned | — owned-build adapter planned |
+| Built-in exact SDK assembly detection before claims | ✓ exact libultra bodies | — pack planned | — pack planned | — | — | — pack planned | ✓ AGB SDK 3.0 bodies and BIOS stubs, hashes only | — pack planned | — pack planned | — | — | — pack planned | ✓ N64 self-contained ELF references and validated makerom entry relocations; other packs planned |
 | Exact C / verified source assembly / verified SDK assembly / other assembly / open counts | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ counts | ✓ counts | — | — | ✓ counts | ✓ counts |
 | Local mapped source preparation | ✓ | ✓ | ✓ | — | — | ✓ | — | body only¹ | body only¹ | — | — | body only¹ | body only¹ |
 | Verified neighbour context hypotheses and separate body/header bundles | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — own build adapter planned | — own build adapter planned | — | — | — own build adapter planned | — own build adapter planned |
@@ -5419,6 +5419,15 @@ similarity alone is insufficient. Their ordinary assembly classifications still 
 - Done: N64 imported projects identify the same exact SDK bodies in sized ELF reference
   symbols without relocations. Matches, user reopenings and agent claims stay untouched;
   a proof is rechecked against the reference object when read.
+- Done: the GBA's SDK 3.0 (BIOS calls, backup, IR and debug libraries, the sound driver,
+  the sample modules games copied) and the compiler's runtime, from
+  `consoles/gba/sdk_signatures.tsv`: hashes of whole bodies with exactly the fields a linker
+  writes cleared, and names; no code. `tools/gba_sdk_signatures.py` rebuilds it from your own
+  SDK. Exact hand-written bodies are SDK assembly; C, and bodies with linked fields, are
+  library code and follow the project's library setting. Functions the SDK holds twice under
+  different names, apart only in what they refer to, are left out.
+- Planned for the GBA: other SDK releases, the ARM SDT libraries (`.alf`), and functions told
+  apart by what they call (stop/continue pairs, the flash and EEPROM timers).
 - Planned: additional independently verified reference-free SDK bodies and other-console
   adapters. Relocated code still needs the full linker proof; partial SDK signatures
   never establish handwritten assembly.

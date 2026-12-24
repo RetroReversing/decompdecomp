@@ -91,7 +91,10 @@ def register(app: App) -> None:
                     if data['set_aside_c']:
                         def check(log):
                             # every identified function at once, with progress and Stop: the user asked for it
-                            n = sdk_assembly.discover_c(net, net.project_row(slug), log.cancel_event, log.progress)
+                            before = sdk_assembly.set_aside_c(net, net.project_row(slug))
+                            sdk_assembly.discover_known(net, net.project_row(slug))  # the console's own table first
+                            sdk_assembly.discover_c(net, net.project_row(slug), log.cancel_event, log.progress)
+                            n = max(0, sdk_assembly.set_aside_c(net, net.project_row(slug)) - before)
                             log(f'{n} library functions found by library detection were set aside from C matching.')
                             return {'set_aside': n}
                         running = await app.control(lambda: jobs.active(('sdk-set-aside',), project=slug))  # a second click follows the first
