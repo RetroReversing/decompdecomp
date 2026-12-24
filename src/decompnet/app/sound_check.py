@@ -40,7 +40,7 @@ def check(net, slug: str, tasks: int, inputs: str, align: bool = True, dev_boot:
     with net.progress.view():
         proj = net.project_row(slug)
         console = net.console(proj)
-    part = accuracy.part(net, proj, console, "sound", "sound")
+    part = accuracy.part(net, proj, console, "sound", "sound", log)
     stop = getattr(log, "cancel_event", None) or threading.Event()
     report = getattr(log, "progress", None) or (lambda value: None)
     root = Path(proj["root"])

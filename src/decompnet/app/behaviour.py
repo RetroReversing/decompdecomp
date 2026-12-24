@@ -96,6 +96,7 @@ def compare(net, slug: str, function: str, calls: int = 3, vis: int = 3600, from
     folder = root / "build" / "behaviour" / function
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
+    console.emulator.ensure(log)
     log(f"recording {function}'s first {calls} calls in the reversing emulator")
     from .analysis_image import original_path
     rom = original_path(proj, net.cfg(proj))
@@ -182,6 +183,7 @@ def batch(net, slug: str, vis: int = 3600, input: str = "", expansion_pak: bool 
     if not todo:
         save()
         return summary(root)
+    console.emulator.ensure(log)
     report({"phase": "Building what each recorded call runs", "step": 1, "steps": 2})
     side = side_of.prepare(net, slug, proj, console, log, stop.is_set)
     lock = threading.Lock()

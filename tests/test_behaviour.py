@@ -122,6 +122,9 @@ def game(tmp_path, monkeypatch):
     runs = []
 
     class Emulator:
+        def ensure(self, log=print):
+            return None
+
         def run(self, rom, vis, *, breaks, record, stop=lambda: False, on_record=None, pending=0, **kw):
             runs.append(list(breaks))
             assert pending > 0, "the frontend waits for the batch to take each recording"

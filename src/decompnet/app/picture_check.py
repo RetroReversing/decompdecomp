@@ -108,7 +108,7 @@ def check(net, slug: str, tasks: int = 6000, inputs: str = "", tolerance: int = 
     with net.progress.view():
         proj = net.project_row(slug)
         console = net.console(proj)
-    part = accuracy.part(net, proj, console, "pictures", "picture")
+    part = accuracy.part(net, proj, console, "pictures", "picture", log)
     stop = getattr(log, "cancel_event", None) or threading.Event()
     report = getattr(log, "progress", None) or (lambda value: None)
     root = Path(proj["root"])

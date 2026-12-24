@@ -287,6 +287,7 @@ def check(net, slug: str, *, delta: int = DEFAULT_DELTA, sections=None, tasks: i
     if "shiftability" not in console.emulator_checks or not net.is_rom(proj) or EXPORT not in console.features:
         raise NetworkError(f"{console.name} does not support shiftability checks yet: needs a rebuildable ROM export "
                            "and a reversing emulator.")
+    console.emulator.ensure(log)
     if why := part.missing(console):
         raise NetworkError(why)
 
