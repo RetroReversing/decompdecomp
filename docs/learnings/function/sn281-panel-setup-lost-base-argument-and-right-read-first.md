@@ -29,7 +29,7 @@ one edit to the row before:
 
 Failed experiments that would otherwise be repeated: with everything else right, the comparison as `G.b != p->a` leaves
 the `beql` operands exchanged (5), and `p->a != G.b` with both read in place leaves the two loads apart (215); reusing the
-halfword's `s32` local for the compared value gives 140. The same C under KMC GCC 2.7.2 stays in the thousands (6705).
+halfword's `s32` local for the compared value gives 140. The same C under KMC GCC 2.7.2 stays in the thousands (6700).
 
 What is controlled evidence and what is one function: one function. Every step above is a child of a decomp-repair rule or
 family run on the row before it; the new and extended rules are in RetroReversing/decomp-repair#5583
