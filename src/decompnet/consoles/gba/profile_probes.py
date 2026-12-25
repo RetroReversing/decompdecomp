@@ -6,6 +6,7 @@ the autopilot's saved-source pass and the Deep Permuter).
   for Thumb. A game set to agbcc had m2c's drafts at 15 (registers only) and 70 (two register and two reordered rows),
   each exact unchanged under 2.96. The toolchain's default flags carry Camelot's own `-fcall-used-r4`, so the flags
   are given in full. Its `-freorder-blocks` build too, which `-O2` leaves off: two drafts went 270 -> 0 only with it.
+  A Thumb function that saves r8 and never r7 is judged with those registers reserved (-ffixed-rN).
   A function already built with 2.96 is judged with that switch added. A target with code after its epilogue that
   branches back (into the epilogue, or a loop's step to its test) is what only that switch writes, so it is judged at -O2 and -O1 whatever its diff says (-O2
   moves a short arm above the compare, -O1 keeps both), and at -O1 with -O2's passes named one by one: GCC 2.96's
@@ -23,6 +24,7 @@ O2_PASSES = ('-foptimize-sibling-calls -fcse-follow-jumps -fcse-skip-blocks -fgc
              '-fstrength-reduce -frerun-cse-after-loop -frerun-loop-opt -fcaller-saves -fforce-mem -fschedule-insns '
              '-fschedule-insns2 -fregmove -fstrict-aliasing').split()
 OTHER = {'agbcc': 'old_agbcc', 'old_agbcc': 'agbcc'}
+PROLOGUE = 16  # bytes a Thumb GCC prologue's pushes and high-register copies take
 NEAR = 100  # a score this low is a few register rows: worth the sibling build
 # repair children of each text judged under GCC 2.96 too: a draft that lacked a call's argument was 75 under agbcc with or
 # without it, 265 under 2.96 without and exact with, so neither the rule nor the compiler helped alone
@@ -48,6 +50,23 @@ def reordered(flags, level: str) -> list[str]:
     """`flags` at `level`, with blocks reordered."""
     out = [level if f.startswith('-O') else f for f in flags]
     return out if REORDER in out else [*out, REORDER]
+
+
+def unsaved_registers(code: bytes) -> list[str]:
+    """The flags reserving whichever of r7, r9 and r10 a Thumb function never saves while it does save r8: agbcc's
+    allocator takes r7 before r8, so a target that skipped r7 was built with it reserved."""
+    words = [int.from_bytes(code[at:at + 2], 'little') for at in range(0, min(len(code) - 1, PROLOGUE), 2)]
+    if not words or words[0] & 0xFF00 != 0xB500 or words[0] & 0x80:  # not `push {..., lr}`, or r7 is saved
+        return []
+    moved = set()
+    for word in words[1:]:
+        if word & 0xFF80 == 0x4600 or word & 0xFFC0 == 0x4640:  # mov rLow, rHigh
+            moved.add((word >> 3) & 0xF)
+        elif word & 0xFE00 != 0xB400:  # the pushes of those copies; anything else ends the prologue
+            break
+    if 8 not in moved:
+        return []
+    return [f'-ffixed-r{n}' for n in (7, 9, 10) if n not in moved]
 
 
 def only_registers_and_order(rows) -> bool:
@@ -81,6 +100,10 @@ def probes(facts) -> list[dict]:
             out.append({'toolchain': GCC_296, 'flags': [*flags, REORDER], 'family': 'gcc_296_reorder',
                         'why': 'GCC 2.96 lays basic blocks out another way with it, and -O2 leaves it off'})
         return out
+    if fixed := [f for f in unsaved_registers(facts.code) if f not in flags]:
+        for reserved in [fixed[:1], fixed] if len(fixed) > 1 else [fixed]:
+            out.append({'toolchain': toolchain, 'flags': [*flags, *reserved], 'family': 'reserved_registers', 'lead': True,
+                        'children': CHILDREN, 'why': 'the target saves r8 and never r7, which the allocator takes first'})
     if only_registers_and_order(facts.rows):
         why = 'every instruction is right and only registers or their order differ, as between agbcc and GCC 2.96'
         out.append({'toolchain': GCC_296, 'flags': list(GCC_296_FLAGS), 'family': 'gcc_296', 'lead': True,
