@@ -217,6 +217,27 @@ def test_a_new_restore_adopts_saved_settings_over_fresh_import_defaults(tmp_path
     assert net.instructions("game") == "instructions from saved project"
 
 
+def test_a_restore_onto_an_open_game_names_the_project_holding_it(tmp_path, monkeypatch):
+    """A cartridge's title may be all a project is called ("DRACULA AGB1" is Castlevania), so the refusal says
+    which project has the game."""
+    net = RomNetwork(tmp_path / "app.db", tmp_path / "workspace")
+    save = tmp_path / "save"
+    (save / "include").mkdir(parents=True)
+    (save / "include/common.h").write_text("", encoding="utf-8")
+    (save / saves.MANIFEST).write_text(json.dumps({
+        "format": saves.FORMAT, "title": "Game", "platform": "n64", "game": {"sha1": "demo"},
+        "headers": {"": "common.h"}, "functions": {}, "knowledge": [], "notes": []}), encoding="utf-8")
+    monkeypatch.setattr(saves.consoles, "identify",
+                        lambda _: type("Console", (), {"read_game": lambda *args: type(
+                            "Picked", (), {"info": {"sha1": "demo"}})()})())
+    with net.store.tx() as db:
+        db.execute("INSERT INTO projects(slug,name,root,config) VALUES('cart','CART AGB1',?,?)",
+                   (str(tmp_path / "workspace" / "cart"), json.dumps({"rom": {"sha1": "demo"}})))
+    monkeypatch.setattr(net, "import_rom", lambda *a, **k: pytest.fail("imported into existing project"))
+    with pytest.raises(NetworkError, match=r'already open.*"CART AGB1" \(cart\)'):
+        saves.restore(net, str(save), tmp_path / "own-game.bin", log=lambda *_: None)
+
+
 def test_a_restore_that_cannot_judge_leaves_no_half_imported_project(tmp_path, monkeypatch):
     """#101 review: importing and splitting happen before the save is applied; a failed restore (a known compiler
     that isn't installed here) must not leave the imported project and its folder behind."""
@@ -287,8 +308,9 @@ def test_restoring_does_not_replace_newer_work_in_an_already_imported_game(worke
     saves.save(net, slug, tmp_path / "save")
     before = net.store.one("SELECT matched_source FROM functions WHERE name='clamp_s32'")["matched_source"]
     monkeypatch.setattr(net, "import_rom", lambda *args, **kwargs: pytest.fail("imported into existing project"))
-    with pytest.raises(NetworkError, match="already open"):
+    with pytest.raises(NetworkError, match="already open") as refused:
         saves.restore(net, str(tmp_path / "save"), ROM, log=lambda *_: None)
+    assert f"({slug})" in str(refused.value)  # which project holds the game: its title may not say
     assert net.store.one("SELECT matched_source FROM functions WHERE name='clamp_s32'")["matched_source"] == before
 
 
