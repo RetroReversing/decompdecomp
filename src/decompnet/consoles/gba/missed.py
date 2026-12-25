@@ -335,7 +335,8 @@ class _Search:
                     continue
                 size = extent(self.rom, address, thumb, limit, called=True, known=self.owned, shared=True)
             if size and end < address + size <= limit:
-                out[address] = size
+                if address not in self.why:  # (a piece split_up just listed: its size is read from `spans`)
+                    out[address] = size
                 self.spans[address] = (address + size, thumb)
                 self.learn(address)
         return out

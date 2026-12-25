@@ -242,3 +242,20 @@ def test_a_function_that_opens_with_the_high_registers_is_no_text():
 def test_the_alignment_after_a_function_is_no_wrong_end():
     image = rom({0x200: half(0x4700, 0x46C0, 0x4708, 0x46C0)})  # bx r0; nop; bx r1; nop
     assert missed.unlisted(image, [(BASE + 0x200, BASE + 0x202, True), (BASE + 0x204, BASE + 0x206, True)])["ends"] == {}
+
+
+def test_a_piece_of_a_split_listing_that_is_completed_is_no_wrong_end(monkeypatch):
+    # A real game's piece was read again once it was listed: its new size was given as a listed function's end.
+    first, second = half(PUSH, 0x2001, POP, 0), half(PUSH, 0x2002, POP, 0)
+    image = rom({0x200: first + second})
+    split_up = missed._Search.split_up
+
+    def short(self):  # the piece is listed two bytes short, before its return
+        out = split_up(self)
+        end, mode = self.spans[BASE + 0x208]
+        self.spans[BASE + 0x208] = (end - 2, mode)
+        return out
+    monkeypatch.setattr(missed._Search, "split_up", short)
+    result = missed.unlisted(image, [(BASE + 0x200, BASE + 0x210, True)])
+    assert [(f["vram"], f["size"]) for f in result["found"]] == [(BASE + 0x208, 6)]
+    assert set(result["ends"]) == {BASE + 0x200}
