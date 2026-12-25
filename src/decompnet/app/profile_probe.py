@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -76,6 +77,7 @@ NEIGHBOUR_MIN = 3  # matched neighbours on one other profile that make it the fi
 NEIGHBOUR_SHARE = 2 / 3
 NOTE_AT = 0.9  # a non-exact profile is told to the next agent when it scores at most this share of the saved C's own score
 COMMON_MIN = 5  # functions of the project on one per-function profile before it is worth judging under an unrelated one
+CHILD_PROBES = 32  # compiles the autopilot's pass allows for repair children (judge_children), on top
 COMMON_PROBES = 2  # ... at most this many of them, the most used first
 RESERVE = 3  # compiles left in a search's allowance before one more profile: its own, and the two an exact apply rechecks with
 # v2: a v1 pass that ran in the Deep Permuter's batch right after the profile sweep kept no scores for the pairs the sweep
@@ -124,6 +126,7 @@ class Facts:
     source: str = ''
     header: str = ''
     default: dict | None = None  # the project's own compiler, whatever this function is built with
+    score: int | None = None  # the saved C's score under `own`
 
 
 def key(profile) -> tuple:
@@ -475,10 +478,10 @@ def gather(net, proj, fn, source, own=None) -> Facts | None:
     sdk = library_function(net, proj, row)
     context = net._context(proj['id'], row['unit']) if hasattr(net, '_context') else None
     return Facts(own=own, words=words_of(bytes(row.get('target') or b''), big), arch=arch, big_endian=big,
-                 rows=profile_detection.saved_rows(net, proj, fn, own) if arch == 'mips' else [],
+                 rows=profile_detection.saved_rows(net, proj, fn, own) if arch in ('mips', 'arm') else [],
                  name=row['name'], vram=row['vram'] or 0, sdk=sdk, votes=votes, read=read, common=common, ready=_ready,
                  asm=row.get('asm') or '', source=source, header=context['header'] if context else '',
-                 default=cfg.get('compiler'))
+                 default=cfg.get('compiler'), score=row.get('best_score'))
 
 
 def neighbour_lead(net, proj, fn, own) -> tuple | None:
@@ -534,6 +537,8 @@ def marker_lead(net, proj, fn, own):
     except Exception:  # noqa: BLE001 - as above
         unshown = None
     lead = (lead, 'other isa') if unshown and not own.get('cmd') else lead
+    # (the GBA's sibling compilers, consoles/gba/profile_probes.py: passes finished before they were planned look again)
+    lead = (lead, 'gba siblings') if own.get('toolchain') in ('agbcc', 'old_agbcc', 'camelot-gcc') else lead
     return (lead, 'kept isa') if switched else lead
 
 
@@ -857,6 +862,9 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
                     if wide is not None and wide < score:
                         scores.append({**item, 'family': item['family'] + '_arrays', 'score': wide})
         else:
+            if judge_children(search, agent, proj, fn, (draft, source), facts, planned):
+                matched = True
+                return True
             if draft and levels and search.limit - search.tested >= RESERVE:
                 draft_own = draft_under_own(search, agent, proj, fn, draft, facts.own)
                 if draft_own == 0:
@@ -891,6 +899,33 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
     if not matched and search.tested > spent:  # (no allowance for a single compile: a later pass searches)
         keep(net, proj, fn, source, facts.own, {**record, 'searched': True})
     return matched
+
+
+def judge_children(search, agent, proj, fn, texts, facts, planned) -> bool:
+    """The repair families' children of each text under each planned profile that asks for them (`children`: how many
+    of each), for a source edit and a compiler that only pay off together: judged whatever the text itself scored there,
+    since it can be worse under the right compiler than under the wrong one. True when one was exact."""
+    from . import deep_profiles, draft_repairs, repair_asm
+    for item in planned:
+        profile = {'toolchain': item['toolchain'], 'flags': item['flags']}
+        for text in dict.fromkeys(t for t in texts if t and item.get('children')):
+            search.check()
+            try:
+                asm, labels = repair_asm.current(search.net, proj, facts.asm, text), {}
+                children = draft_repairs.variants(text, fn['name'], facts.arch, asm, flags=item['flags'],
+                                                  header=facts.header, labels=labels, limit=None)
+                # a call's arguments first: what they are is what another register order shows (one such child was 17th)
+                children = sorted(children, key=lambda child: 'argument' not in labels.get(child, ''))
+            except Exception:  # noqa: BLE001 - a repair family that fails leaves the text as judged
+                logging.getLogger('decompdecomp').info('profile probe: no repairs of %s', fn['name'], exc_info=True)
+                continue
+            for child in children[:item['children']]:
+                if search.limit - search.tested < RESERVE:
+                    return False
+                search.check()
+                if deep_profiles.probe(search, agent, proj, fn, child, profile, scored=True, review_variants=False) == 0:
+                    return True
+    return False
 
 
 def draft_constants(text, name, facts, flags) -> list[tuple[str, str]]:
