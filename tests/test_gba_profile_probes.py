@@ -158,3 +158,15 @@ def test_a_target_that_saves_r8_and_not_r7_is_judged_with_registers_reserved():
     f.code = skips
     reserved = [[x for x in p['flags'] if x.startswith('-ffixed')] for p in planned(f) if p['family'] == 'reserved_registers']
     assert reserved == [['-ffixed-r7'], ['-ffixed-r7', '-ffixed-r9', '-ffixed-r10']]
+
+
+def test_a_constant_set_after_the_stack_is_lowered_is_judged_without_prologue_scheduling():
+    import struct
+    # push {lr}; sub sp, #8; movs r3, #0; mov r8, r3; bx lr
+    target = struct.pack('<5H', 0xB500, 0xB082, 0x2300, 0x4698, 0x4770)
+    ours = struct.pack('<5H', 0xB500, 0x2300, 0xB082, 0x4698, 0x4770)
+    assert profile_probes.zero_after_stack(target) and not profile_probes.zero_after_stack(ours)
+    for code, flags in ((target, [[*GCC_296['flags'], '-mno-sched-prolog']]), (ours, [])):
+        f = facts([('o', 'a', 'b')], 60, GCC_296)
+        f.code = code
+        assert [p['flags'] for p in planned(f) if p['family'] == 'gcc_296_prolog'] == flags
