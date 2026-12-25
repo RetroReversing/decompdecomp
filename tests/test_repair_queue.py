@@ -1,5 +1,6 @@
 """The list of repairs matchers leave for builders (.claude/skills/match-function/scripts/repair_queue.py)."""
 import importlib.util
+import json
 import time
 from pathlib import Path
 
@@ -61,3 +62,29 @@ def test_an_empty_report_is_refused(queue, tmp_path):
     (tmp_path / "empty.md").write_text("\n")
     with pytest.raises(SystemExit, match="is empty"):
         queue.main(["add", "--project", "p", "--function", "f", "--title", "t", "--report", str(tmp_path / "empty.md")])
+
+
+def test_sorted_requests_are_taken_by_kind_and_together(queue, tmp_path, capsys):
+    ids = [add(queue, tmp_path, title, capsys).split()[1].rstrip(":") for title in ("one", "two", "three", "four")]
+    rows = [{"id": ids[0], "kind": "app"}, {"id": ids[1], "kind": "engine", "needs": "count_uses", "shape": "a"},
+            {"id": ids[2], "kind": "rule", "needs": "", "shape": "b"}, {"id": ids[3], "kind": "engine", "needs": "count_uses", "shape": "c"}]
+    path = tmp_path / "sorted.jsonl"
+    path.write_text("\n".join(map(json.dumps, [*rows, {"id": "nobody", "kind": "app"}])))
+    with pytest.raises(SystemExit, match="nothing was changed"):
+        queue.main(["sort", str(path)])
+    assert "kind" not in queue.get(ids[0])
+    path.write_text("\n".join(map(json.dumps, rows)))
+    assert queue.main(["sort", str(path)]) == 0
+    capsys.readouterr()
+    queue.main(["list"])
+    assert "waiting by kind: 1 app, 1 rule, 2 engine" in capsys.readouterr().out
+    queue.main(["groups"])
+    assert capsys.readouterr().out.split() == ["2", "count_uses", "(engine):", ids[1], ids[3]]
+    assert queue.main(["take", "me", "--kind", "rule"]) == 0 and queue.get(ids[2])["builder"] == "me"
+    assert queue.main(["take", "me", "--kind", "rule"]) == queue.NONE_WAITING
+    capsys.readouterr()
+    assert queue.main(["take", "me", ids[1]]) == 0
+    assert "take me --group count_uses" in capsys.readouterr().out
+    assert queue.main(["back", ids[1]]) == 0
+    assert queue.main(["take", "you", "--group", "count_uses"]) == 0
+    assert [queue.get(name)["builder"] for name in ids] == ["", "you", "me", "you"]

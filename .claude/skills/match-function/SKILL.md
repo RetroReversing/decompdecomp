@@ -1540,7 +1540,7 @@ For each manual step that moved the score, answer: **could the permuter have don
   Rust module, a fix in the app) goes on the machine's repair list, and you go back to matching:
   ```bash
   scripts/repair_queue.py add --project SLUG --function FUNC --title "one line: the shape and what it becomes" \
-      --report REPORT.md --before BEFORE.c --after AFTER.c
+      --report REPORT.md --before BEFORE.c --after AFTER.c --kind KIND --needs NAME --shape NAME   # `repair_queue.py --help`
   ```
   `REPORT.md` is what the builder starts from, so write what you know: the differing rows, each edit with its score
   alone and together, the compiler profile, the compiler's reason if you found it, the families you checked
@@ -1636,8 +1636,12 @@ For each manual step that moved the score, answer: **could the permuter have don
 
 A builder is an agent of its own, started by a coordinator or the user, with no matching session. One request at a time:
 
-1. `scripts/repair_queue.py take <your name>` gives the oldest request, or exits 75 when none waits: then stop, don't
-   wait. `list` shows them all; when one missing rule capability would answer several, `take <your name> ID` those too.
+1. Requests are sorted by what they need (`repair_queue.py list` counts them; `--help` explains the kinds). Work in this
+   order: `have` (check, then `drop`), `rule` (no compile), `extend`, `engine`, `module`; `app` ones are changes to decompdecomp, not to
+   the library. `scripts/repair_queue.py groups` shows what many requests share, the largest first: `take <your name> --group NAME` takes
+   up to 8 of them for one change that answers them all, which is worth more than 8 changes. `take <your name> --kind rule`
+   takes the oldest of a kind, `take <your name>` the oldest of all; exit 75 means none waits: then stop, don't
+   wait. The sorting was done from the reports alone: when a request turns out to need something else, build that.
 2. Check decomp-repair's main first (`families.py`, `decomprepair rules list`): a family that has it already ends the
    request (`drop ID --why "..."`).
 3. Build it in the order above: a module with `quick_repair.py`; only an engine change claims a slot (`warm_repair.sh claim`, which queues). To score

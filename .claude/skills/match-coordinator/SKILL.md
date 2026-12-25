@@ -55,7 +55,7 @@ around it.
 
 > You build repairs from this machine's repair list for decomp-repair; you don't match functions. Read match-function's
 > SKILL.md and AGENTS.md from origin/main (as above) and follow "Building a queued repair" in step 5. Take a request
-> (`repair_queue.py take <your name>`), build it in step 5's order (an existing rule or family, a JSON rule, a new rule-engine
+> (`repair_queue.py take <your name>`, or a `--group` of them that one change answers), build it in step 5's order (an existing rule or family, a JSON rule, a new rule-engine
 > capability plus the rule, a Rust module only for a real analysis). A module is built with `quick_repair.py` (no slot) and its PR,
 > labelled `quick`, is merged by `quick_repair.py batch`; an engine change is built in a slot and you merge it. Mark a request `done` once
 > its PR is merged, take the next. When `take` says none waits, run `quick_repair.py batch --now` for what is left, then stop. When
