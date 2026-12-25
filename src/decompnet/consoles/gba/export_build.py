@@ -262,6 +262,22 @@ def far_pool_loads(body: str, start: int, addr: dict[str, int]) -> str:
     return "".join([".Lpiece_start:\n", *(f".set {name}, .Lpiece_start + 0x{off:X}\n" for name, off in sorted(far.items()))]) + body
 
 
+_CMP_PC = re.compile(r"^([ \t]*(?:\w+:[ \t]*)?)cmp[ \t]+(\w+),[ \t]*(\w+)(?=[ \t]*(?:@|$))", re.M)
+_REGISTERS = {**{f"r{n}": n for n in range(16)}, "sb": 9, "sl": 10, "fp": 11, "ip": 12, "sp": 13, "lr": 14, "pc": 15}
+
+
+def unassemblable(body: str) -> str:
+    """luvdis's assembly with the one instruction it writes that GNU as refuses, `cmp` with pc, as its halfword: data
+    read as code holds it, and one such line stopped a whole game's rebuild ("r15 not allowed here")."""
+    def halfword(m: re.Match) -> str:
+        first, second = (_REGISTERS.get(name) for name in m.group(2, 3))
+        if first is None or second is None or 15 not in (first, second):
+            return m.group(0)
+        return f"{m.group(1)}.2byte 0x{0x4500 | (first >> 3) << 7 | second << 3 | first & 7:04X}"
+
+    return _CMP_PC.sub(halfword, body)
+
+
 def disassemble() -> None:
     """luvdis's assembly of your copy, with the names in functions.cfg, split into one file per function."""
     from decompnet.consoles.gba.split import _luvdis
@@ -289,7 +305,7 @@ def disassemble() -> None:
             first = next((m.group(1) for l in lines if (m := _START.match(l))), None)
             name = first if first and addr.get(first) == cur else "rom_header" if cur == B["base"] else f"_{cur:08X}"
             path = asm / f"{name}.s"
-            body = "\n".join(lines) + "\n"
+            body = unassemblable("\n".join(lines) + "\n")
             # (nothing but data as luvdis wrote it: the header and the ARM start-up code, which it doesn't read)
             startup = name == "rom_header" and startup_address(image) < end and all(
                 not l.strip() or l.rstrip().endswith(":") or _DATA_LINE.match(l) for l in lines)

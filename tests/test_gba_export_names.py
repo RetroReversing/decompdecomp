@@ -1,8 +1,11 @@
 """How a Game Boy Advance export's build tells Thumb code from data where the project only has a name for it, and what
 its progress report compares (consoles/gba/export_build.py), on homemade games."""
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -300,3 +303,36 @@ def test_inline_assembly_has_a_category_of_its_own():
     assert config["progress_categories"] == [{"id": "inline_asm", "name": "Inline assembly"}]
     assert [u["metadata"].get("progress_categories") for u in config["units"]] == [None, ["inline_asm"]]
     assert "progress_categories" not in json.loads(gba_export.objdiff_json(functions[:1]))
+
+
+def test_a_cmp_with_pc_that_the_assembler_refuses_is_written_as_its_halfword(tmp_path):
+    """Data luvdis reads as code holds `cmp pc, r7`, which stopped a whole game's rebuild."""
+    shutil.copyfile(Path(gba_export.__file__).with_name("export_build.py"), tmp_path / "build.py")
+    (tmp_path / "build.json").write_text("{}")
+    spec = importlib.util.spec_from_file_location("gba_cmp_build_under_test", tmp_path / "build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+
+    body = "_08030980:\n\tcmp pc, r7\n\tcmp r7, pc @ note\n_1: cmp sp, pc\n\tcmp r1, r2\n\tmov r1, pc\n"
+    assert build.unassemblable(body) == ("_08030980:\n\t.2byte 0x45BF\n\t.2byte 0x457F @ note\n_1: .2byte 0x45FD\n"
+                                   "\tcmp r1, r2\n\tmov r1, pc\n")
+
+
+def test_luvdis_reads_a_32_mib_cartridges_second_half_where_it_is():
+    """With 24-bit offsets the second half of the assembly was a copy of the first, and no export of it rebuilt."""
+    from decompnet.consoles.gba.luvdis_run import whole_rom
+
+    source = "addr = item & 0xffffff\nstop &= 0xffffff\n"
+    scope = {"item": 0x09000010, "stop": 0x2000000}
+    scope["self"] = type("Flags", (), {"size": 0x2000000})()
+    exec(whole_rom(source), scope)
+    assert scope["addr"] == 0x1000010 and scope["stop"] == 0x2000000
+
+
+def test_luvdis_writes_a_bx_the_assembler_would_change_as_its_halfword():
+    from decompnet.consoles.gba import luvdis_run
+
+    for value, expected in ((0x4750, "bx r10"), (0x4754, ".2byte 0x4754"), (0x47D0, ".2byte 0x47D0")):
+        scope = {"value": value, "ins": "bx r10"}
+        exec(luvdis_run.patched(luvdis_run.BX), scope)
+        assert scope["emit"] == expected
