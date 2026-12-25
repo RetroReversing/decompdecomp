@@ -64,9 +64,24 @@ COPY requirements.txt /tmp/decomp-requirements.txt
 RUN python3 -m venv /opt/decomp-venv && /opt/decomp-venv/bin/pip install -r /tmp/decomp-requirements.txt
 ENV PATH="/opt/decomp-venv/bin:${PATH}"
 """
+GIT_SECONDS = 120  # the longest one of the app's own git commands in a project may take (ForkProject.git)
 # Agents may only edit source and header files, never the project's build setup, targets or verification.
 EDITABLE = re.compile(r"\.(c|cc|cpp|cxx|h|hh|hpp|hxx|inc|inl)$", re.I)
 FORBIDDEN_PARTS = {".git", STATE, "orig", "build", "asm", "expected", "tools", "config", ".github", "assets", "bin"}
+
+
+@functools.lru_cache(maxsize=256)
+def _case_blind(root: Path) -> bool:
+    """Whether the disk `root` (resolved) is on ignores case in names, as a Mac's and Windows' usually do: there a
+    forbidden folder can be spelled in another case. Asked of the disk itself, not the system: a Mac can have a
+    case-sensitive volume, and Linux a case-blind one."""
+    other = root.with_name(root.name.swapcase())
+    if other.name == root.name:  # no letters to swap: go by what the system's disks usually do
+        return sys.platform in ("darwin", "win32")
+    try:
+        return os.path.samefile(other, root)
+    except OSError:
+        return False
 
 
 def _load_yaml(text: str):
@@ -118,8 +133,11 @@ class Unit:
 @functools.lru_cache(maxsize=64)
 def _git_env(root: Path) -> dict | None:
     """Commits need an identity: when git has none set up on this computer, commits are by decompdecomp."""
-    res = subprocess.run(["git", "config", "user.email"], cwd=root, capture_output=True, text=True,
-                         encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    try:
+        res = subprocess.run(["git", "config", "user.email"], cwd=root, capture_output=True, text=True, timeout=20,
+                             stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        return None
     if res.returncode == 0 and res.stdout.strip():
         return None
     who = {"GIT_AUTHOR_NAME": "decompdecomp", "GIT_AUTHOR_EMAIL": "noreply@decompdecomp.invalid"}
@@ -2649,6 +2667,9 @@ class ForkProject:
         if self.root.resolve() not in p.parents:
             raise ForkError("that path is outside the project")
         parts = set(Path(os.path.relpath(p, self.root.resolve())).parts)
+        if _case_blind(self.root.resolve()):
+            # `Build/gen.h`, `TOOLS/x.h` and `.GIT/config` are build/, tools/ and .git/ on a Mac or Windows disk
+            parts = {part.casefold() for part in parts}
         if write:
             if parts & FORBIDDEN_PARTS or not EDITABLE.search(p.name):
                 raise ForkError("agents may only edit C/C++ source and header files, not the project's build setup, "
@@ -2657,9 +2678,32 @@ class ForkProject:
             raise ForkError("that path isn't readable")
         return p
 
-    def git(self, *args: str) -> tuple[bool, str]:
+    def git(self, *args: str, timeout: float = GIT_SECONDS) -> tuple[bool, str]:
+        """Run git in the project: (whether it worked, what it said). It never waits for a person (no terminal
+        prompt, nothing to read) and not past `timeout`: callers hold the project's locks meanwhile, and a git that
+        asked for a passphrase or hung on a lock held them until the app was restarted."""
         if not (self.root / ".git").exists() or not shutil.which("git"):
             return False, "not a git checkout"
-        res = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, env=_git_env(self.root),
-                             encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+        env = {**(_git_env(self.root) or os.environ), "GIT_TERMINAL_PROMPT": "0"}
+        try:
+            res = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, env=env,
+                                 stdin=subprocess.DEVNULL, timeout=timeout,
+                                 encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+        except subprocess.TimeoutExpired:
+            return False, f"git {next((a for a in args if not a.startswith('-')), '')} didn't finish in {timeout:g} s"
         return res.returncode == 0, (res.stdout + res.stderr).strip()
+
+    def commit(self, paths: list[str], message: str) -> tuple[bool | None, str]:
+        """Commit these files as the app's own commit: (True when they are committed, False when git couldn't, None
+        when the project isn't a git checkout; what git said). The project's hooks and commit signing are for its
+        people's commits: a pre-commit hook that fails or a signing key that asks for its passphrase would stop
+        every match's commit, each one holding the project's locks."""
+        if not (self.root / ".git").exists() or not shutil.which("git"):
+            return None, "not a git checkout"
+        self.git("add", "--", *paths)  # (a path git ignores fails here; the commit below says what matters)
+        ok, out = self.git("-c", f"core.hooksPath={os.devnull}", "-c", "commit.gpgsign=false",
+                           "commit", "-q", "-m", message, "--", *paths)
+        if not ok and self.git("ls-files", "--error-unmatch", "--", *paths)[0] \
+                and self.git("diff", "--quiet", "HEAD", "--", *paths)[0]:
+            return True, out  # nothing to commit: git has these files, as the last commit has them
+        return ok, out

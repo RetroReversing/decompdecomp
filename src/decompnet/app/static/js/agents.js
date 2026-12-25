@@ -142,8 +142,9 @@ function helperResults(stats, task) {
   if (task === "readable") return `<b class="ok">${stats?.polished || 0} polished</b>`;
   if (task === "globals") return `<b class="ok">${stats?.polished || 0} globals polished</b>`;
   if (task === "filing") return `<b class="ok">${stats?.polished || 0} filed in folders</b>`;
+  if (task === "mods") return `<b class="ok">${stats?.polished || 0} mod${stats?.polished === 1 ? "" : "s"} written</b>`;
   if (task === "playthrough") return `<b class="ok">${stats?.milestones || 0} milestones</b> · ${stats?.runs || 0} runs`;
-  return `<b class="ok">${stats?.matched || 0} matched</b> · <span title="Distinct functions where this agent beat the previous best matching score. Includes matches; repeated improvements to the same function count once. An initial candidate must improve on 0%.">${stats?.improved || 0} improved</span>`;
+  return `<b class="ok">${stats?.matched || 0} matched</b>${stats?.inline_asm ? ` · ${stats.inline_asm} inline asm` : ""} · <span title="Distinct functions where this agent beat the previous best matching score. Includes matches; repeated improvements to the same function count once. An initial candidate must improve on 0%.">${stats?.improved || 0} improved</span>`;
 }
 
 const STATE_ORDER = { starting: 0, working: 0, waiting: 0, paused: 1, stopped: 1, failed: 1 };
@@ -234,15 +235,15 @@ function agentMetrics(s, stats) {
   const elapsed = agentRuntime(s);
   const runtime = LIVE.includes(s.state) ? `${Math.floor(elapsed / 3600)}h ${Math.floor(elapsed % 3600 / 60)}m` : "Not running";
   const metric = (kind,count) => `<button type="button" class="agent-metric-link" data-agent-results="${esc(s.id)}" data-result-kind="${kind}" ${count ? '' : 'disabled'} aria-label="View ${count} ${kind} functions for ${esc(s.label)}"><strong>${count}</strong><span>${kind === "worked" ? "worked on" : kind} <span aria-hidden="true">↗</span></span></button>`;
-  const polishing = s.task === 'readable' || s.task === 'globals' || s.task === 'filing';
+  const polishing = s.task === 'readable' || s.task === 'globals' || s.task === 'filing' || s.task === 'mods';
   const playthrough = s.task === 'playthrough';
   const last = playthrough ? stats?.last_milestone : polishing ? stats?.last_polish : stats?.last_improvement;
   const seconds = last ? Math.max(0, Date.now() / 1000 - last) : null;
   const ago = seconds == null ? "None yet" : seconds < 60 ? `${Math.floor(seconds)}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`;
-  return `<div class="agent-results-summary">${playthrough ? `<span><strong>${stats?.milestones || 0}</strong> milestones</span><span><strong>${stats?.runs || 0}</strong> runs</span><span><strong>${stats?.furthest_vi ? 'VI ' + stats.furthest_vi.toLocaleString() : '—'}</strong> furthest</span>` : s.task === 'globals' ? `<span><strong>${stats?.polished || 0}</strong> globals polished</span>` : s.task === 'filing' ? `<span><strong>${stats?.polished || 0}</strong> functions filed</span>` : s.task === 'readable' ? `<span><strong>${stats?.polished || 0}</strong> functions polished</span>` : metric('matched',stats?.matched || 0) + metric('improved',stats?.improved || 0) + metric('worked',stats?.worked || 0)}</div>
+  return `<div class="agent-results-summary">${playthrough ? `<span><strong>${stats?.milestones || 0}</strong> milestones</span><span><strong>${stats?.runs || 0}</strong> runs</span><span><strong>${stats?.furthest_vi ? 'VI ' + stats.furthest_vi.toLocaleString() : '—'}</strong> furthest</span>` : s.task === 'globals' ? `<span><strong>${stats?.polished || 0}</strong> globals polished</span>` : s.task === 'filing' ? `<span><strong>${stats?.polished || 0}</strong> functions filed</span>` : s.task === 'mods' ? `<span><strong>${stats?.polished || 0}</strong> mods written</span>` : s.task === 'readable' ? `<span><strong>${stats?.polished || 0}</strong> functions polished</span>` : metric('matched',stats?.matched || 0) + (stats?.inline_asm ? `<span title="Exact only with inline assembly: listed with the matched ones"><strong>${stats.inline_asm}</strong> inline asm</span>` : '') + metric('improved',stats?.improved || 0) + metric('worked',stats?.worked || 0)}</div>
     ${s.task === "boundary" ? `<p class="small"><b>Boundary investigation:</b> ${esc(s.boundary_function || "selected function")} · advice only · no compilation or layout edits</p>` : ""}
     ${s.focus_function ? `<p class="small"><b>Focused:</b> ${esc(s.focus_function)}${s.focus_converted ? " · switched automatically: a stuck near-match; returns to normal rotation afterwards" : ""}${s.focus_max_tries ? ` · ${esc(s.focus_tries_used || 0)} of ${esc(s.focus_max_tries)} tries used` : ""}${s.focus_until ? ` · deadline ${esc(new Date(s.focus_until*1000).toLocaleTimeString())}` : ""}</p>` : ""}
-    <div class="agent-timing"><span>${runtime} <span class="muted">since latest start</span></span><span><span class="muted">${playthrough ? 'Last milestone' : s.task === 'filing' ? 'Last filed' : polishing ? 'Last polish' : 'Last improvement'}</span> ${ago === 'None yet' ? ago : ago + ' ago'}</span></div>`;
+    <div class="agent-timing"><span>${runtime} <span class="muted">since latest start</span></span><span><span class="muted">${playthrough ? 'Last milestone' : s.task === 'filing' ? 'Last filed' : s.task === 'mods' ? 'Last mod written' : polishing ? 'Last polish' : 'Last improvement'}</span> ${ago === 'None yet' ? ago : ago + ' ago'}</span></div>`;
 }
 function agentEfficiency(s) {
   return (s.efficiency || []).slice(-3).map(e => {
@@ -370,7 +371,7 @@ function renderSessions(sessions, refreshCosts = true) {
   $("removePaused").textContent = paused.length ? `Remove paused (${paused.length})` : "Remove paused";
   // decompiling helpers, then polishing ones (task "readable"), each group under its heading when both are at work
   const sorted = sortAgentCards(sessions, board, agentSort);
-  const taskGroup=s=>s.task==='assets'?'Discovering assets':s.task==='data'?'Writing data as C':s.task==='boundary'?'Reviewing boundaries':s.task==='readable'?'Polishing functions':s.task==='globals'?'Polishing globals':s.task==='filing'?'Filing functions':s.task==='playthrough'?'Scripting playthroughs':s.task==='boot'?'Finding the dev boot':'Decompiling';
+  const taskGroup=s=>s.task==='assets'?'Discovering assets':s.task==='data'?'Writing data as C':s.task==='boundary'?'Reviewing boundaries':s.task==='readable'?'Polishing functions':s.task==='globals'?'Polishing globals':s.task==='filing'?'Filing functions':s.task==='mods'?'Writing mods':s.task==='playthrough'?'Scripting playthroughs':s.task==='boot'?'Finding the dev boot':'Decompiling';
   const both=new Set(sorted.map(taskGroup)).size>1;
   const html = sorted.map((s, i) => {
     const group=taskGroup(s);
@@ -383,7 +384,7 @@ function renderSessions(sessions, refreshCosts = true) {
     const dot = s.state === "paused" ? "err" : s.state === "working" ? "on" : s.state === "stopped" ? "" : "work";
     const live = LIVE.includes(s.state), id = esc(s.id), b = s.metrics || board.get(s.agent);
     const account = s.account_label || s.account_name;
-    const facts = [s.task === "assets" ? `<b>discovering assets</b>` : s.task === "data" ? `<b>writing data as C</b>` : s.task === "globals" ? `<b>polishing globals</b>` : s.task === "filing" ? `<b>filing functions</b>` : s.task === "playthrough" ? `<b>scripting playthrough</b>` : s.task === "port" ? `<b>fixing C for the PC</b>` : s.task === "boot" ? `<b>finding the dev boot</b>` : s.task === "readable" ? `<b>polishing functions</b>` : "", esc(s.kind_name), account ? `account: ${esc(account)}` : "", s.model ? esc(s.model) : "its default model", s.task === "readable" || s.task === "globals" || s.task === "filing" ? helperResults(b, s.task) : "", b ? `${plural(b.compiles, "compile")} submitted by this agent` : "",
+    const facts = [s.task === "assets" ? `<b>discovering assets</b>` : s.task === "data" ? `<b>writing data as C</b>` : s.task === "globals" ? `<b>polishing globals</b>` : s.task === "filing" ? `<b>filing functions</b>` : s.task === "mods" ? `<b>writing mods from their specs</b>` : s.task === "playthrough" ? `<b>scripting playthrough</b>` : s.task === "port" ? `<b>fixing C for the PC</b>` : s.task === "boot" ? `<b>finding the dev boot</b>` : s.task === "readable" ? `<b>polishing functions</b>` : "", esc(s.kind_name), account ? `account: ${esc(account)}` : "", s.model ? esc(s.model) : "its default model", s.task === "readable" || s.task === "globals" || s.task === "filing" || s.task === "mods" ? helperResults(b, s.task) : "", b ? `${plural(b.compiles, "compile")} submitted by this agent` : "",
       s.usd ? money(s.usd) : s.tokens ? `${(s.tokens / 1000).toFixed(0)}k tokens` : "", s.runs ? plural(s.runs, "session") : "",
       s.restarts ? `started again ${plural(s.restarts, "time")}` : "", live && s.started_at ? `since ${hhmm(s.started_at)}` : ""].filter(Boolean);
     const todo = s.todo ? `${sentence(s.todo.replace(/\.$/, ""))}.${s.state === "paused" && !s.configuration_error ? " Then press Start again." : ""}` : "";
@@ -393,7 +394,7 @@ function renderSessions(sessions, refreshCosts = true) {
         <details class="agent-menu" data-agent-menu="${id}" ${agentMenusOpen.has(s.id) ? 'open' : ''}><summary aria-label="Actions for ${esc(s.label)}" title="Agent actions">⋮</summary><div class="agent-menu-items">
           <button data-rename="${id}" type="button">Rename</button>${!S.st?.agents?.find(a=>a.id===s.kind)?.uses_endpoints ? `<button data-change-model="${id}" type="button">Change model</button>` : ""}${s.focus_id ? "" : `<button data-queue="${id}" type="button">Work settings</button>`}<button data-agent-prompts="${id}" type="button">Prompts</button><button data-agent-tools="${id}" type="button">Tools</button>
           <button data-log="${id}" type="button" aria-pressed="${S.logFor === s.id}">${S.logFor === s.id ? 'Back to everything' : 'What it said and did'}</button>
-          ${s.focus_id || ["readable","globals","filing","playthrough","boundary","assets","data","port","boot"].includes(s.task) ? "" : `<button data-retry-paused="${id}" type="button">Retry paused functions</button>`}
+          ${s.focus_id || ["readable","globals","filing","mods","playthrough","boundary","assets","data","port","boot"].includes(s.task) ? "" : `<button data-retry-paused="${id}" type="button">Retry paused functions</button>`}
           <button data-reset-metrics="${id}" type="button" class="agent-menu-reset">Reset metrics</button>
           ${live ? '' : `<button data-remove="${id}" type="button"${restarting && canRestartAgent(s) ? ' disabled' : ''}>Remove agent</button>`}</div></details></div>
       ${agentMetrics(s, b)}
@@ -401,14 +402,14 @@ function renderSessions(sessions, refreshCosts = true) {
       ${["starting", "working"].includes(s.state) && s.startup_stage ? `<progress class="workbar" aria-label="Agent startup"></progress>` : ""}
       ${todo ? `<span class="todo-line">${esc(todo)}</span>${s.can_login && !live && /login|sign.?in/i.test(s.todo || "") ? `<button class="ghost" type="button" data-login="${id}">Sign in to ${esc(s.kind_name)}</button>` : ""}` : ''}
       ${limitAlternativeButton(s)}
-      ${s.provider_waiting ? `<button class="ghost" data-retry-provider="${id}" type="button" ${s.provider_retry_requested ? "disabled" : ""}>${s.provider_retry_requested ? "Provider retry requested…" : "Retry provider now"}</button>` : !s.focus_id && !["readable","globals","filing","playthrough","boundary","assets","data","port","boot"].includes(s.task) && s.state === "waiting" ? `<button class="ghost" data-retry-paused="${id}" type="button">Retry paused functions</button>` : ""}
+      ${s.provider_waiting ? `<button class="ghost" data-retry-provider="${id}" type="button" ${s.provider_retry_requested ? "disabled" : ""}>${s.provider_retry_requested ? "Provider retry requested…" : "Retry provider now"}</button>` : !s.focus_id && !["readable","globals","filing","mods","playthrough","boundary","assets","data","port","boot"].includes(s.task) && s.state === "waiting" ? `<button class="ghost" data-retry-paused="${id}" type="button">Retry paused functions</button>` : ""}
       ${agentUsage(s)}
       <details class="agent-details" data-agent-details="${id}" ${agentDetailsOpen.has(s.id) ? 'open' : ''}><summary>Details</summary><div class="agent-details-body">
       <span class="facts-line">${facts.join(' · ')}</span>
       ${rate == null ? '' : `<span class="small muted">${compactAgentNumber(rate)} reported tokens / match${s.estimated_cost != null && b?.matched ? ` · ≈ ${money(s.estimated_cost / b.matched)} / match` : ''}</span>`}
       ${agentEfficiency(s)}
       ${s.metrics_since ? `<span class="small muted">Metrics since reset · ${new Date(s.metrics_since * 1000).toLocaleString()}</span>` : ''}
-      ${s.focus_id ? "" : `<span class="small muted">Work settings · ${s.per_session || 8} ${s.task==='assets'?'regions':s.task==='data'?'data units':s.task==='globals'?'globals':s.task==='filing'?'batches':s.task==='playthrough'?'milestones':s.task==='boot'?'recipes':'functions'}/session${["readable","globals","filing","playthrough","assets","boundary","data","port"].includes(s.task) ? "" : ` · ${esc(QUEUE_STRATEGIES.find(([v]) => v === (s.selection?.strategy || ""))?.[1] || "Automatic")}${s.automatic_assignment ? " · automatic assignment" : ""}${s.focus_near_matches ? " · focuses on stuck near-matches" : ""}${s.selection?.model_untried ? " · never checked by this model" : ""}${s.selection?.only_after_deep_permuter ? " · after Deep Permuter" : ""}${s.selection?.match_below != null ? ` · below ${esc(s.selection.match_below)}%` : ""}${s.selection?.max_insns || s.selection?.strategy === "finishing" ? ` · up to ${esc(s.selection?.max_insns || 400)} instructions` : ""}${s.selection?.stall_compiles ? ` · move on after ${esc(s.selection.stall_compiles)} without improvement` : ""}${s.selection?.max_tries ? ` · max ${esc(s.selection.max_tries)} tries` : ""}`}</span>`}
+      ${s.focus_id ? "" : `<span class="small muted">Work settings · ${s.per_session || 8} ${s.task==='assets'?'regions':s.task==='data'?'data units':s.task==='globals'?'globals':s.task==='filing'?'batches':s.task==='mods'?'mods':s.task==='playthrough'?'milestones':s.task==='boot'?'recipes':'functions'}/session${["readable","globals","filing","mods","playthrough","assets","boundary","data","port"].includes(s.task) ? "" : ` · ${esc(QUEUE_STRATEGIES.find(([v]) => v === (s.selection?.strategy || ""))?.[1] || "Automatic")}${s.automatic_assignment ? " · automatic assignment" : ""}${s.focus_near_matches ? " · focuses on stuck near-matches" : ""}${s.selection?.model_untried ? " · never checked by this model" : ""}${s.selection?.only_after_deep_permuter ? " · after Deep Permuter" : ""}${s.selection?.match_below != null ? ` · below ${esc(s.selection.match_below)}%` : ""}${s.selection?.max_insns || s.selection?.strategy === "finishing" ? ` · up to ${esc(s.selection?.max_insns || 400)} instructions` : ""}${s.selection?.stall_compiles ? ` · move on after ${esc(s.selection.stall_compiles)} without improvement` : ""}${s.selection?.max_tries ? ` · max ${esc(s.selection.max_tries)} tries` : ""}`}</span>`}
       ${s.last_message ? `<div class="agent-message"><b class="small">Latest agent reply${["starting", "working", "waiting"].includes(s.state) ? " · helper continues" : ""}</b><q class="said">${esc(s.last_message)}</q></div>` : ''}
       </div></details></div>`;
   }).join("");
@@ -826,6 +827,7 @@ const TASKS = [["", "Decompile", "match functions the game has, byte for byte"],
   ["assets","Discover assets","investigate ROM data and propose names and formats for user review"],
   ["data","Write data as C","turn the game's data into C for a port; each definition is kept only if it holds the game's bytes"],
   ["port","Fix C for the PC","fix what Compile for PC lists; each fix is kept only if the console build still matches and the PC build improves"],
+  ["mods","Write mods from their specs","write the C of each mod whose spec is waiting in the Modding tab; a mod is finished only when its checks pass, with a summary of what it changes and what is left"],
   ["boot","Find the dev boot","find how the port can start straight into gameplay, skipping the menus; kept only if a run of the port with it reaches gameplay and one without it doesn't"]];
 const POLISH_FROM_SHARE = 0.5;  // polishing comes once most of the work is matching: before that, agents decompile
 // of the game's own code (cFunctions, as the header counts): an Xbox game whose 33 functions all matched had no Polish
@@ -912,7 +914,7 @@ function renderLauncher(box, compact = true) {
   }
   const ready = a.installed;
   // helpers can also polish matched C (app/readable.py), once half the game matches
-  const availableTasks=TASKS.filter(([key])=>!key || key==='readable'&&polishOffered(S.ov) || key==='globals'&&!!S.ov&&S.ov.kind!=='fork' || key==='filing'&&polishOffered(S.ov)&&S.ov.kind!=='fork' || key==='playthrough'&&!!S.ov&&S.ov.kind!=='fork' || key==='assets'&&!!S.ov&&S.ov.kind!=='fork' || key==='data'&&polishOffered(S.ov)&&S.ov.kind!=='fork' || key==='boot'&&!!S.ov&&S.ov.kind!=='fork'&&LZ.task==='boot');
+  const availableTasks=TASKS.filter(([key])=>!key || key==='readable'&&polishOffered(S.ov) || key==='globals'&&!!S.ov&&S.ov.kind!=='fork' || key==='filing'&&polishOffered(S.ov)&&S.ov.kind!=='fork' || key==='playthrough'&&!!S.ov&&S.ov.kind!=='fork' || key==='assets'&&!!S.ov&&S.ov.kind!=='fork' || key==='data'&&polishOffered(S.ov)&&S.ov.kind!=='fork' || key==='boot'&&!!S.ov&&S.ov.kind!=='fork'&&LZ.task==='boot' || key==='mods'&&!!S.ov&&LZ.task==='mods');
   if(!LZ.replacement && !availableTasks.some(([key])=>key===LZ.task))LZ.task="";
   const tasks = !LZ.replacement && availableTasks.length>1 ?`<label class="field"><span>What they do</span><select data-f="task" aria-label="What they do">${
     availableTasks.map(([k, label]) => `<option value="${k}" ${LZ.task === k ? "selected" : ""}>${label}</option>`).join("")}</select>
@@ -1322,6 +1324,7 @@ function eventHtml(ev) {
     case "stopped": return `${who} stopped: ${esc(d)}`;
     case "autopilot": return `<span class="who">autopilot</span> ${esc(d)}`;
     case "reopen": case "inline_asm": return esc(d);
+    case "needs_asm":
     case "not_c": return `<span class="not-c" aria-hidden="true"></span> ${esc(d)}`;
     case "knowledge": return `${who} and another model agree on something every agent should know (${esc(d)}): What agents learned, below`;
     default: return `${who} ${esc(ev.kind)} ${esc(d)}`;

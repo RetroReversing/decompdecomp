@@ -137,6 +137,7 @@ function renderPortReadiness(report) {
     if (link.duplicates.length) facts.append(portRow("  defined twice", link.duplicates.slice(0, 8)
       .map((d) => `${d.name} (${d.in.join(", ")})`).join("; ")));
   }
+  if (link && report.native_port) for (const [label, value] of nativePortFacts(link)) facts.append(portRow(label, value));
   const calls = report.calls;
   if (calls && calls.calls) {
     facts.append(portRow("Matched but suspicious", `${calls.calls.toLocaleString()} calls in `
@@ -419,10 +420,11 @@ function portSteps(report) {
         : "not tried yet", drawer: pc?.failures?.length ? {label: `${pc.failures.length.toLocaleString()} don't`,
           title: "Show the functions that don't compile, with their first error", open: () => openPortFailures(pc.failures)} : null,
         buttons: report.native_port ? ["portCompile", "portCompileStop"] : ["portCompile"], logs: ["portCompileLog"] },
-    { title: "Links for a PC", stage: "direct", pct: link ? (link.undefined || link.duplicates.length ? null : 100) : 0,
+    { title: "Links for a PC", stage: "direct", pct: link ? ((link.undefined && !link.linked) || link.duplicates.length ? null : link.undefined ? 50 : 100) : 0,
       drawer: link?.missing?.length ? {label: `${link.undefined.toLocaleString()} symbols`,
         title: "Show everything still missing, and what each needs", open: () => openPortMissing(link)} : null,
-      detail: link ? (link.undefined || !report.native_port ? `${link.undefined.toLocaleString()} symbols needed and defined nowhere`
+      detail: link ? (link.undefined && link.linked ? `plays as far as it goes: ${link.undefined.toLocaleString()} things are missing`
+          : link.undefined || !report.native_port ? `${link.undefined.toLocaleString()} symbols needed and defined nowhere`
           : "everything the game reaches is there")
         + (link.duplicates.length ? `, ${link.duplicates.length} defined twice` : "") : "after Compile for PC",
       buttons: needsRenamedCalls(link) ? ["portRenameCalls"] : [], logs: ["portRenameLog"] },
@@ -510,8 +512,8 @@ the calls that now agree.</p>`;
 
 // A list of functions in the shared side drawer, one row each with a link to the function, its details and a sortable
 // table (AGENTS.md: a count that needs action opens this). `cols` are {label, get(row), num?}; the first is the link.
-function openPortTable(title, intro, rows, cols) {
-  let key = 0, dir = 1;
+function openPortTable(title, intro, rows, cols, sortKey = 0) {
+  let key = sortKey, dir = 1;
   const body = dialog(title, `<p class="small muted"></p><table class="compiler-table port-failure-table"><thead><tr></tr></thead><tbody></tbody></table>`, "port-table");
   body.querySelector("p").textContent = intro;
   const draw = () => {
@@ -558,18 +560,37 @@ function openPortFailures(failures) {
       {label: "First error", get: (f) => f.message ? `${f.file || "line"}${f.file ? ":" : " "}${f.line}: ${f.message}` : ""}]);
 }
 
+// Which C a native port of its own (GBA) runs, what stands in for the libraries, and how far the game gets.
+function nativePortFacts(link) {
+  const facts = [], c = link.c, trial = link.trial;
+  if (c) facts.push(["  runs", `${c.matched.toLocaleString()} functions from matched C, ${c.proven.toLocaleString()} from C that doesn't match but `
+    + `behaved as the original on its first calls, ${c.unproven.toLocaleString()} from C that doesn't match and isn't proven`
+    + (c.written ? `, ${c.written.toLocaleString()} from C written for the port` : "")
+    + (c.wrong ? `; ${c.wrong.toLocaleString()} left out because their saved C behaved differently` : "")]);
+  if (link.stand_ins?.length) facts.push(["  stand-ins", link.stand_ins.map((s) => `${s.name} (${s.what})`).join("; ")]);
+  if (link.handler) facts.push(["  interrupts", link.handler]);
+  if (trial) facts.push(["  run with no window", (trial.stops.length
+    ? `stopped at frame ${trial.stops[0].frame.toLocaleString()} at ${trial.stops[0].name}, called by ${trial.stops[0].caller}`
+    : trial.crash ? `crashed in ${trial.crash} at frame ${trial.frames.toLocaleString()}` : trial.ended)]);
+  if (link.stopped) facts.push(["  last played", link.stopped]);
+  return facts;
+}
+
 // What a native port of its own (GBA) still needs before it can link: functions and data, most needed first.
 function openPortMissing(link) {
   const kinds = {asm: "assembly", library: "library code", refused: "doesn't compile", open: "not matched", union: "data, a union",
     conflict: "data, two declarations", address: "no address"};
+  const stops = new Map((link.trial?.stops || []).map((s, i) => [s.name, {...s, order: i + 1}]));
   openPortTable(`${link.missing.length.toLocaleString()} things the native port still needs`,
-    "What the game can reach from its start and has nothing to run or read for this computer. C that only the port needs goes in the "
-    + "project's port/native folder as .c files, or behind #ifdef PORT in the function.", link.missing, [
+    "What the game can reach from its start and has nothing to run or read for this computer. The game stops at the first it needs. "
+    + "Reached: the order a run with no window met them in; after the first it goes on without them, so the order from there is a guide. "
+    + "C that only the port needs goes in the project's port/native folder as .c files, or behind #ifdef PORT in the function.", link.missing, [
       {label: "Name", get: (m) => m.name},
+      {label: "Reached", get: (m) => stops.get(m.name)?.order ?? "", num: true},
       {label: "Kind", get: (m) => kinds[m.kind] || m.kind},
       {label: "Used by", get: (m) => m.users, num: true},
       {label: "For example", get: (m) => m.example},
-      {label: "Why", get: (m) => m.why}]);
+      {label: "Why", get: (m) => m.why}], stops.size ? 1 : 0);
 }
 
 // The lines that read bytes another line wrote at a different size (port/byte_order.py): a PC reads them differently.
@@ -667,8 +688,12 @@ function recommendedPortAction(report) {
   const mode = portBuild.mode || "compatibility";
   if (mode === "direct") {
     if (!report.pc) return { title: "Compile for PC", why: "Check which functions compile cleanly for a 64-bit PC.", button: "portCompile" };
-    if (report.native_port) return report.link?.undefined ? null
-      : { title: "Play the game", why: "Everything it reaches has C: play it as a program of this computer.", button: "portPlay" };
+    if (report.native_port) {
+      if (report.link?.undefined && !report.link.linked) return null;
+      return report.link.undefined
+        ? { title: "Play as far as it goes", why: "It isn't all there: the game stops at the first thing it needs that is missing, and says which.", button: "portPlay" }
+        : { title: "Play the game", why: "Everything it reaches has C: play it as a program of this computer.", button: "portPlay" };
+    }
     if (needsRenamedCalls(report.link)) return { title: "Fix calls by old names", why: "Update callers still using pre-polish function names.", button: "portRenameCalls" };
     if (report.data?.symbols && !(report.data?.units > 0)) return { title: "Write data as C from the code", why: "Lift referenced data symbols into typed C units.", button: "portDrafts" };
     if (!report.assets?.extracted?.current) return { title: "Extract with Torch", why: "Build the asset archive needed by a direct native port.", button: "portExtract" };
@@ -854,6 +879,7 @@ async function loadPortReadiness() {
   if (!$("portPanel") || S.tab !== "porting" || !S.slug) return;
   const slug = S.slug, epoch = ++portEpoch, log = $("portWork");
   loadDevBoot();
+  loadHardwareValues();
   loadInspectorEditor();
   loadSelftest();
   wirePictureOptions();

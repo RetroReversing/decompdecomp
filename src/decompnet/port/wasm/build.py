@@ -48,6 +48,8 @@ HERE = Path(__file__).parent
 # bemem.py make big-endian after it.
 BYTE_ORDER_FOLDER = "build-byte-order"  # the instrumented build's own folder (Check byte order), apart from Play's
 SHIFT_FOLDER = "build-shift"  # the shifted-data build's own folder (Check shiftability), apart from Play's
+MODS_FOLDER = "build-mods"  # the build with the project's mods applied (the Modding tab's Play), apart from Play's:
+# the checks that compare the port with the console read Play's build, which must stay the game as it was made
 DEFAULT_GLOBAL_BASE = 1048576
 IR_FLAGS = ["-target", "wasm32-freestanding", "-std=gnu17", "-DPORT_WASM=1", "-O0", "-g0",
             # WebAssembly has no return address to read: the heap's `#ifdef PORT` branch records 0 as its caller
@@ -76,8 +78,10 @@ LINK_FLAGS = ["--no-entry", "--allow-undefined", "--export-all", "--export-table
               "--initial-memory=4294967296", "--max-memory=4294967296"]
 
 
-def build_folder(*, byte_order: bool = False, data_shift: int = 0) -> str:
+def build_folder(*, byte_order: bool = False, data_shift: int = 0, mods: bool = False) -> str:
     """Which folder under port/wasm/ holds this build's outputs so alternate checks never disturb Play's build."""
+    if mods:
+        return MODS_FOLDER
     if byte_order:
         return BYTE_ORDER_FOLDER
     if int(data_shift or 0) > 0:
@@ -841,12 +845,14 @@ def guard_cross_overlay_calls(
 
 
 def gather(repo: Path, out: Path, leave_out=(), function_headers=None, *, ensure_host_import=False, manifest=None,
-           rewritten: dict | None = None, code_offsets: dict | None = None) -> dict[str, Path]:
+           rewritten: dict | None = None, code_offsets: dict | None = None, mods=None) -> dict[str, Path]:
     """The C the build compiles, in out/src (one file per function, the shared header included) and out/include.
     `leave_out`: more matched files to leave out than exclude.txt names (play.library). `function_headers`: the
     project's own {function: part} (play.function_headers), over the save's, which an older save lacks. Returns
     {file name: where it came from}. `rewritten`, if given, gets {"src": {name: text}, "include": {name: text}} of the
-    files the bitfield rewrite changed, as they were before it (bitfield_layout.check)."""
+    files the bitfield rewrite changed, as they were before it (bitfield_layout.check). `mods`: the project's mods
+    to build in (app/mods.build_plan): called with the gathered {file name: C}, it returns the files they change and
+    add and their headers (mods/native.Applied)."""
     progress, port = repo / "progress", repo / "port" / "wasm"
     if manifest is None:
         manifest = _save_manifest(repo)
@@ -864,6 +870,16 @@ def gather(repo: Path, out: Path, leave_out=(), function_headers=None, *, ensure
                     for folder in (progress / "include", port / "include") for h in folder.glob("*.h")}
     headers = set(header_texts)
     texts = own_functions(chosen, {name: kr_varargs(source.read_text(encoding="utf-8")) for name, source in chosen.items()})
+    mod_headers: dict[str, str] = {}
+    if mods is not None:
+        applied = mods(texts)
+        mod_headers = applied.headers
+        for name, text in applied.sources.items():
+            texts[name] = text
+            # Where it came from is the build's own copy, not the save: a game file a mod changed must compile, not
+            # fall back to the original's code as a saved file may (fallback_failed_sources), or its hooks are lost
+            # without a word.
+            chosen[name] = out / "src" / name
     ovl_deltas, ovl_callees = cross_overlay_targets(manifest, code_offsets)
     from .. import call_fixes as _call_fixes
     for name in chosen:
@@ -903,6 +919,8 @@ def gather(repo: Path, out: Path, leave_out=(), function_headers=None, *, ensure
             if rewritten is not None and after != before:
                 rewritten.setdefault("include", {})[header.name] = before
             _write(out / "include" / header.name, after)
+    for name, text in mod_headers.items():
+        _write(out / "include" / name, text)
     return chosen
 
 
@@ -1459,7 +1477,7 @@ def void_result_callees(calls: Path) -> set[str]:
 def build(repo: Path, *, console: str = "n64", log=print, steps=STEPS, leave_out=(), universal: bool = False,
           library_c=None, library_names=None, recomp=None, function_headers=None, ensure_host_import=False,
           runtime_image=None, code_offsets=None, idle_random=None, byte_order: bool = False,
-          data_shift: int = 0) -> Path:
+          data_shift: int = 0, mods=None) -> Path:
     """Build the game in the save repository `repo` for the PC; returns the program (port/wasm/build/game). Only
     what changed since the last build is made again (the keys, above). `steps` are the progress bar's, when a
     caller adds its own after these (play.py); `leave_out`, library files the host provides (gather). A second
@@ -1470,11 +1488,12 @@ def build(repo: Path, *, console: str = "n64", log=print, steps=STEPS, leave_out
     functions with no C (renames). `idle_random`: the name of the function that is libultra's guRandom when the project
     doesn't call it that (play.idle_random), for the host's one draw per retrace. `recomp`: {"folder", "header"} of the console's recompiler's output, whose C the
     host runs for functions with no C yet (port/wasm/recomp.py). A standalone candidate comparison sets
-    `ensure_host_import` because its C can define a single leaf with no imports of its own."""
+    `ensure_host_import` because its C can define a single leaf with no imports of its own. `mods`: the project's
+    mods to build in (gather), in a build folder of their own."""
     repo = Path(repo).expanduser().resolve()
     from ...app.recompile import build_turn
     recomp_turn = build_turn(recomp["folder"], log) if recomp else nullcontext()
-    folder_name = build_folder(byte_order=byte_order, data_shift=data_shift)
+    folder_name = build_folder(byte_order=byte_order, data_shift=data_shift, mods=mods is not None)
     with build_turn(repo / "port" / "wasm" / folder_name, log,
                     resource="native port build"), recomp_turn:
         def run(extra):
@@ -1484,7 +1503,7 @@ def build(repo: Path, *, console: str = "n64", log=print, steps=STEPS, leave_out
                           library_c=library_c or {}, library_names=library_names or {}, recomp=recomp,
                           function_headers=function_headers, ensure_host_import=ensure_host_import,
                           runtime_image=runtime_image, code_offsets=code_offsets, idle_random=idle_random,
-                          byte_order=byte_order, data_shift=data_shift)
+                          byte_order=byte_order, data_shift=data_shift, mods=mods)
         placed_by_original: set[str] = set()
 
         def attempt(names):
@@ -1526,15 +1545,15 @@ class _PlaceFallback(NetworkError):
 
 def _build(repo: Path, *, console: str, log, steps, leave_out, universal: bool = False, library_c=None,
            library_names=None, recomp=None, function_headers=None, ensure_host_import=False, runtime_image=None,
-           code_offsets=None, idle_random=None, byte_order: bool = False, data_shift: int = 0) -> Path:
+           code_offsets=None, idle_random=None, byte_order: bool = False, data_shift: int = 0, mods=None) -> Path:
     kit = consoles.get(console).port_kit
     if kit is None or kit.wasm is None:
         raise NetworkError(f"{consoles.get(console).name} has no WebAssembly build yet (its port kit has no host)")
     host = Path(kit.wasm)
-    out = repo / "port" / "wasm" / build_folder(byte_order=byte_order, data_shift=data_shift)
+    out = repo / "port" / "wasm" / build_folder(byte_order=byte_order, data_shift=data_shift, mods=mods is not None)
     for name in ("ll", "o", "c", "obj"):
         (out / name).mkdir(parents=True, exist_ok=True)
-    _write(repo / "port" / "wasm" / ".gitignore", f"build/\n{BYTE_ORDER_FOLDER}/\n{SHIFT_FOLDER}/\n")
+    _write(repo / "port" / "wasm" / ".gitignore", f"build/\n{BYTE_ORDER_FOLDER}/\n{SHIFT_FOLDER}/\n{MODS_FOLDER}/\n")
     progress = Progress(log, steps)
     progress.start(STEPS[0])
     toolchains.ensure("zig", log=log)
@@ -1554,7 +1573,7 @@ def _build(repo: Path, *, console: str, log, steps, leave_out, universal: bool =
     leave_out = set(leave_out) | original
     rewritten: dict = {}
     sources = gather(repo, out, leave_out, function_headers, ensure_host_import=ensure_host_import, manifest=manifest,
-                     rewritten=rewritten, code_offsets=code_offsets)
+                     rewritten=rewritten, code_offsets=code_offsets, mods=mods)
     from . import bitfield_layout, fibers
     fiber_image = (Path(runtime_image) if runtime_image
                    else Path(code_offsets["image"]) if (code_offsets or {}).get("image")

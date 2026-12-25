@@ -268,8 +268,8 @@ def check_source(source: str, *, max_bytes: int = MAX_SOURCE_BYTES, inline_asm: 
     """Refuse C that could match without being C (inline asm, asm-include macros, pragmas) or reach outside the
     sandbox (absolute or `..` includes): what the judge accepts must come from a compiler.
 
-    `inline_asm`: the most instructions of inline assembly the user allowed in this function (asm_allowance.py), as
-    short statements only (inline_asm.py); None or 0: none. `context`: its shared header, which can't bring any in."""
+    `inline_asm`: the most instructions of inline assembly this function may have now, and which (asm_allowance.limit),
+    as short statements only (inline_asm.py); None or 0: none. `context`: its shared header, which can't bring any in."""
     if len(source.encode()) > max_bytes:
         raise SourceRejected(f"source too large (max {max_bytes} bytes)")
     for inc in _INCLUDE.findall(source):
@@ -277,7 +277,7 @@ def check_source(source: str, *, max_bytes: int = MAX_SOURCE_BYTES, inline_asm: 
             raise SourceRejected(f"include path not allowed: {inc}")
     if asm_reader.present(source, context):
         if not inline_asm:
-            raise SourceRejected(INLINE_ASM)
+            raise SourceRejected(getattr(inline_asm, "why", "") or INLINE_ASM)
         try:
             asm_reader.check(source, inline_asm, context)
         except asm_reader.AsmRefused as error:

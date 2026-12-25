@@ -24,7 +24,18 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import agent_notes, agents, asm_allowance, claim_routing, inline_asm, routing_experiment, scoring, steering
+from . import (
+    agent_notes,
+    agents,
+    asm_allowance,
+    asm_evidence,
+    claim_routing,
+    inline_asm,
+    routing_experiment,
+    scoring,
+    steering,
+)
+from .asm_type import HAS_ASM, IN_C
 from .candidate_work import trial
 from .compiler import compile_source
 from .elfobj import FunctionObj, Reloc, extract_function
@@ -66,11 +77,15 @@ GAME_CODE = "aside_mark IS NULL"
 # piece of a function, agents' verdict) or it isn't the game's own (GAME_CODE). Every count takes it off the total
 # and off what matched, so a matched library function doesn't count either.
 SET_ASIDE = f"(status = 'asm' OR NOT ({GAME_CODE}))"
-# The counts a project's page and the project list show (functions, matched, bytes, set aside), as SQL columns
+# The counts a project's page and the project list show (functions, matched, bytes, set aside), as SQL columns.
+# `matched` is matched in C: a match with inline assembly counts on its own (asm_type.py), and in the total.
 PROGRESS_COLUMNS = (
-    "COUNT(*) AS total, SUM(status='matched' AND NOT {a}) AS matched, SUM(size) AS bytes, "
-    "SUM(CASE WHEN status='matched' AND NOT {a} THEN size ELSE 0 END) AS matched_bytes, SUM({a}) AS set_aside, "
-    "SUM(CASE WHEN {a} THEN size ELSE 0 END) AS set_aside_bytes").format(a=SET_ASIDE)
+    "COUNT(*) AS total, SUM(status='matched' AND {c} AND NOT {a}) AS matched, SUM(size) AS bytes, "
+    "SUM(CASE WHEN status='matched' AND {c} AND NOT {a} THEN size ELSE 0 END) AS matched_bytes, SUM({a}) AS set_aside, "
+    "SUM(CASE WHEN {a} THEN size ELSE 0 END) AS set_aside_bytes, "
+    "SUM(status='matched' AND {m} AND NOT {a}) AS inline_asm, "
+    "SUM(CASE WHEN status='matched' AND {m} AND NOT {a} THEN size ELSE 0 END) AS inline_asm_bytes").format(
+        a=SET_ASIDE, c=IN_C, m=HAS_ASM)
 # The functions still in the game's build: not one a measure found gone (a piece joined to its function, kept for its
 # attempts and notes; ForkEngine.sync marks it), which the map and every count leave out (meta's gone, copied too)
 IN_BUILD = "gone_mark IS NULL"
@@ -718,8 +733,8 @@ class Network:
                     with self.store.tx() as db:clear(db,agent_ids=identities)
         except BaseException:
             if self._project_files is not None:
-                for store in self._project_files.opened.values():store.conn.close()
-            self.store.conn.close()
+                for store in self._project_files.opened.values():store.close()
+            self.store.close()
             raise
         self.claim_ttl = claim_ttl
         self._compile_ahead_local = threading.local()
@@ -1330,7 +1345,7 @@ class Network:
         return cfg, invocation
 
     def _function_invocation(self, proj, fn=None):
-        """`_invocation`, with how much inline assembly the user allows in `fn` (asm_allowance.py)."""
+        """`_invocation`, with how much inline assembly `fn`'s C may have now (asm_allowance.limit)."""
         cfg, invocation = Network._invocation(proj, fn)
         invocation.inline_asm = asm_allowance.limit(self, proj, fn)
         return cfg, invocation
@@ -1539,8 +1554,9 @@ class Network:
         n_open = self.project_store(proj['id']).one("SELECT COUNT(*) AS n FROM functions WHERE project_id=? AND status='open' "
                                 "AND (size IS NULL OR size > 0)",
                                 proj["id"])["n"]
+        better = self._plain_c_wanted(proj)
         if not n_open:
-            return f"Nothing left to claim in {proj['slug']}: every function{scope} matches. 🎉"
+            return f"Nothing left to claim in {proj['slug']}: every function{scope} matches. 🎉{better}"
         held = self.project_store(proj['id']).all(
             "SELECT f.name,c.agent_id,c.expires_at FROM claims c JOIN functions f ON f.id=c.function_id "
             "WHERE f.project_id=? AND f.status='open' AND (f.size IS NULL OR f.size > 0) ORDER BY c.expires_at",
@@ -1586,6 +1602,11 @@ class Network:
         if proposed:
             lines.append(f'{len(proposed)} wait for the user to decide a proposed boundary change ("Waiting for you"); '
                          'automatic claims skip them until it is approved or dismissed.')
+        if waits := asm_allowance.held(self, proj):
+            lines.append(f"{len(waits)} wait for the user to allow the inline assembly an agent showed they need. Plain C "
+                         "that matches one is still welcome: claim it by name.")
+        if better:
+            lines.append(better.strip())
         if paused:
             lines.append(f'{len(paused)} unchanged candidates are paused after repeated releases. Quality warnings do not block work. Exhausted candidates retry when '
                          'source, build context, symbols or repair rules change. Explicit claim_function(function=name) '
@@ -1611,6 +1632,16 @@ class Network:
                          f"{', '.join(names[:10])}{', ...' if len(names) > 10 else ''}. They come back to you later. "
                          f"To take one now, call claim_function with function=\"{names[0]}\".")
         return "\n".join(lines)
+
+    def _plain_c_wanted(self, proj) -> str:
+        """The lowest-priority work there is: finding plain C for functions matched with inline assembly."""
+        rows = self.project_store(proj["id"]).all("SELECT name FROM functions WHERE project_id=? AND status='matched' AND "
+                                                  "inline_asm>0 ORDER BY n_insns LIMIT 11", proj["id"])
+        if not rows:
+            return ""
+        return (f"\nOne improvement is left for whoever has nothing else: {', '.join(r['name'] for r in rows[:10])}"
+                f"{', ...' if len(rows) > 10 else ''} matched only with inline assembly. Plain C with the same bytes makes "
+                "each an ordinary match: read one with get_function and submit C with compile_and_diff (no claim needed).")
 
     @staticmethod
     def validate_selection(policy: dict | None) -> dict:
@@ -1799,6 +1830,7 @@ class Network:
         unavailable = set(paused) | self._selection_cooling(proj, agent)
         from .app.data_regions import blocked as data_blocked
         excluded.update(data_blocked(self, proj))
+        excluded.update(asm_allowance.held(self, proj))
         store = self.project_store(project)
         deep_filter = self._deep_pass_filter(store, policy)
         row = store.one(
@@ -1845,6 +1877,7 @@ class Network:
             excluded.update(claim_stalls.blocked(self,self._project(project),agent))
         from .app.data_regions import blocked as data_blocked
         excluded.update(data_blocked(self,self._project(project)))
+        excluded.update(asm_allowance.held(self, self._project(project)))
         if available_only:
             excluded.update(self._selection_cooling(self._project(project), agent))
         store = self.project_store(project)
@@ -1959,6 +1992,8 @@ class Network:
         from .app.agent_proposals import pending_boundary
         # a pending boundary proposal waits for the user; only a claim by name takes its functions
         blocked = list(set(blocked) | set(region_blocked) | (set(pending_boundary(self,proj)) if proj is not None and not function else set()))
+        if proj is not None and not function:  # nor what waits for the user to allow inline assembly
+            blocked += asm_allowance.held(self, proj)
         retry_grants = claim_stalls.grants(self,proj,agent) if proj is not None else []
         scope = proj["id"] if proj is not None else self._function(function, None)["project_id"]
         store = self.project_store(scope)
@@ -2028,7 +2063,9 @@ class Network:
                 if fn["gone_mark"] is not None:
                     raise NetworkError("This entry is archived outside the detected build. Review or undo its boundary decision first.")
                 if fn["status"] == "matched":
-                    raise NetworkError(f"{fn['name']} is already matched; use get_function to read its source")
+                    raise NetworkError(f"{fn['name']} is already matched; use get_function to read its source" + (
+                        ". It matched with inline assembly: submit plain C with compile_and_diff, no claim needed, to "
+                        "make it an ordinary match" if fn["inline_asm"] > 0 else ""))
                 if fn["status"] == "asm":
                     raise NetworkError(f"{fn['name']} is set aside ({set_aside(fn)['set_aside']}): claim another")
                 if fn["size"] is not None and fn["size"] <= 0:
@@ -2350,6 +2387,8 @@ class Network:
         verdicts on it are forgotten, and no check sets it aside again."""
         fn = self._function(function, project)
         store = self.project_store(fn["project_id"])
+        if fn["status"] == "open":  # waiting for inline assembly: the same button gives it back
+            return asm_evidence.give_back(self, function, project)
         meta = {k: v for k, v in json.loads(fn["meta"] or "{}").items() if k not in ("not_c", "asm_code", "asm_twin", "verified_assembly")}
         with store.tx() as db:
             db.execute("UPDATE functions SET status='open', meta=? WHERE id=? AND status='asm'",
@@ -2575,7 +2614,8 @@ class Network:
 
     @trial
     def attempt(self, agent: Agent, function: str, source: str, project: str | None = None) -> dict:
-        with self.attempt_turn(agent, self._function(function, project)):
+        with asm_allowance.submitted_by(asm_allowance.by_agent(agent)), \
+                self.attempt_turn(agent, self._function(function, project)):
             result = self._attempt_unlimited(agent, function, source, project)
             for key in ('exact','new_match','adopted'):result.setdefault(key,False)
             return result
@@ -2641,6 +2681,22 @@ class Network:
             raise NetworkError("The compiler could not complete the saved verification. "
                                "Check the toolchain and try again.\n" + result.log.strip())
         return False, None, getattr(result, "effective_settings", None)
+
+    def judge_for_evidence(self, proj, fn, source: str):
+        """(its instructions, its score) of a plain C attempt compiled now, for asm_evidence.check_attempt; None when it
+        doesn't compile. Records nothing."""
+        if settings(proj["config"]).get("kind") == "fork":
+            found = self.forks.evidence_candidate(proj, fn, source)
+            return found and (asm_evidence.object_ops(found[0], fn["name"]), found[1])
+        ctx = self._context(proj["id"], fn["unit"])
+        result = self._compile(proj, ctx["header"], source, fn)
+        if not result.ok:
+            return None
+        cand, verdict, _ = self._evaluate(fn, proj, result.obj)
+        if cand is None:
+            return None
+        return (asm_evidence.candidate_ops(self, proj, fn, result.obj) or [],
+                self._score_candidate(fn, proj, cand, verdict).score)
 
     def _score_candidate(self, fn, proj, cand, verdict):
         return self._compare_candidate(proj, self._target_obj(fn, proj), cand, verdict)
@@ -3075,15 +3131,14 @@ class Network:
             self.on_improvement(store.one("SELECT * FROM projects WHERE id=?", fn["project_id"]), fn["id"])
 
     def _check_recorded_asm(self, fn, source: str, score: int | None, matched: bool) -> None:
-        """No judged C with inline assembly is kept where the user didn't allow it, whichever way it came (a room
-        member's report was scored on their computer); where it is, the function is noted so its match is marked."""
+        """No judged C with inline assembly is kept where it isn't allowed now (asm_allowance.limit), whichever way it
+        came: a room member's report was scored on their computer."""
         if not source or not (matched or score is not None):
             return
         proj = self.project_store(fn["project_id"]).one("SELECT * FROM projects WHERE id=?", fn["project_id"])
         # (a project-mode game's functions are checked as they are submitted, by its own rules: forkengine)
         if settings(proj["config"]).get("kind") != "fork" and (why := asm_allowance.refusal(self, proj, fn, source)):
             raise NetworkError(f"This C for {fn['name']} can't be kept: {why}.")
-        asm_allowance.note(self, proj, fn, source)
 
     PARENT_ROWS_KEPT = 64
 
@@ -3192,7 +3247,7 @@ class Network:
                 new_header = replace_once(header, old, new, "the header")
             else:
                 new_header = header.rstrip("\n") + "\n\n" + new.strip("\n") + "\n"
-            if inline_asm.present(new_header) and not inline_asm.present(header):
+            if inline_asm.brings_more(header, new_header):
                 raise NetworkError("inline assembly doesn't go in the shared header: a match has to come from C")
             members = self._matched_using(proj, unit)
             from .context_preflight import conflicts

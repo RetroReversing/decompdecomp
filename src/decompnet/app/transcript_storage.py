@@ -10,6 +10,8 @@ from ..store import WAL_SIZE_LIMIT_BYTES, Store
 
 
 class TranscriptStore(Store):
+    has_functions = False
+
     def _initialize(self):
         location = Path(self.path).resolve().as_uri()+'?mode=rw' if self.require_existing else self.path
         self.conn = sqlite3.connect(location, uri=self.require_existing, check_same_thread=False, isolation_level=None, factory=Connection)

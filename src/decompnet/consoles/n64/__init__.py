@@ -37,6 +37,7 @@
 - profile_probes.py: the per-function compiler profiles its open functions are judged under automatically (SN 2.7.2 builds, KMC for libultra).
 - port.py: its port kit, libultraship and Torch: what they replace and which graphics microcode they render.
 - crc.py: N64 ROM header CIC checksum recomputation for shifted rebuilds.
+- recomp_mods.py: what a mod from the Modding tab needs to build for N64Recomp's mod loader (reference symbols).
 - shiftability.py: how Check shiftability runs and compares a shifted ROM, its `Console.shiftability` part.
 - emulator/: the reversing emulator (mupenRE, built from source), its `Console.emulator` part: the user's ROM run
   headless with memory dumps and breakpoints (watch_in_emulator).
@@ -60,6 +61,7 @@ from . import (
     emulator,
     profile_probes,
     recomp,
+    recomp_mods,
     runtime_textures,
     sdk_assembly,
     sdk_linked,
@@ -141,6 +143,7 @@ class Nintendo64(Console):
     runtime_asset_script = True
     runtime_controller_pak = True
     recompiler = recomp
+    recomp_mods = recomp_mods
     as_flags = ("-EB", "-march=vr4300", "-mabi=32")
     reference_tools = ("binutils-mips", "mips-ps2-decompals-as", "mips-ps2-decompals-ld")
     image_ext = ".z64"

@@ -85,8 +85,8 @@ def test_only_stamp_differs():
 
 
 def test_the_trigger_reads_the_meta_keys_the_save_shows():
-    assert storage.DIRTY_META_KEYS == saves.SET_ASIDE_META
-    for key in saves.SET_ASIDE_META:
+    assert storage.DIRTY_META_KEYS == saves.SAVED_META
+    for key in saves.SAVED_META:
         assert f"'$.{key}'" in storage.DIRTY_TRIGGERS
 
 

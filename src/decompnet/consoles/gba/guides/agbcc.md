@@ -29,8 +29,9 @@ What moves the output
 - Casts like `(u16)`/`(s32)` on subexpressions change when truncation happens.
 - Don't write `register u32 x asm("r4")`: the judge refuses any `asm`, though pret projects use it.
 - Three `mov r8, r8` in a row (a DMA delay), a push/pop of r12 around one call, and
-  `mov r2, pc; add r2, #5; mov lr, r2; bx r1; nop` (a call into RAM) come from no C. Write the rest as C; only
-  if the brief says INLINE ASM is allowed for this function, put just those instructions in one short `asm("...")`.
+  `mov r2, pc; add r2, #5; mov lr, r2; bx r1; nop` (a call into RAM) come from no C. Write the rest as C, then
+  show it with `needs_inline_asm` (reasons `no_effect`, `saved_around_call`, `pc_call`); only once the brief says
+  INLINE ASM is allowed, put just those instructions in one short `asm("...")`. See `guide("workflow")`.
 
 Project conventions (pret style): `gSomething` globals, `sSomething` statics, `Task_*` callbacks, `FAKEMATCH` and
 `NONMATCHING` markers for hacks. Look at how matched files in the project write similar code before inventing a

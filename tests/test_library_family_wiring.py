@@ -644,20 +644,24 @@ def test_library_rules_the_package_does_not_list_run_in_every_lane(monkeypatch):
     asked = []
 
     def run_json(module, context):
+        if module != 'rule:probe_rule':
+            return []
         asked.append((module, context))
         return [('probe_rule', context['source'].replace('p[0] = a;', 'p[0] = a + 0;'))]
     rule = rust.Repair('rule:probe_rule', ('probe_rule',), rust._runner('rule:probe_rule'), ('source', 'name', 'asm'), 97,
                        ('draft', 'beam', 'local'), ('mips',), rule=True)
     shipped = registry.Repair('rule:abs_idiom', ('abs_idiom',), lambda **_: [], ('source', 'name'), 90,
                               ('draft', 'local'), ())
-    monkeypatch.setattr(rust, 'declared', lambda: [rule, rust.Repair('rule:abs_idiom', ('abs_idiom',), None,
+    monkeypatch.setattr(rust, 'declared', lambda: [rule, rust.Repair('rule:abs_idiom', ('abs_idiom',),
+                                                                    rust._runner('rule:abs_idiom'),
                                                                     ('source', 'name'), 90, ('draft',), (), rule=True)])
     monkeypatch.setattr(rust, 'run_json', run_json)
     monkeypatch.setattr(registry, 'all', lambda: [shipped])
     monkeypatch.setattr(library_registry, '_RULES', [None, []])
-    assert library_registry.library_rules() == [rule]  # a rule the package lists stays the package's
-    assert library_registry.runnable('draft', 'mips') == [shipped, rule]
-    assert library_registry.runnable('draft', 'ppc') == [shipped]
+    assert [item.module for item in library_registry.library_rules()] == ['rule:probe_rule', 'rule:abs_idiom']
+    both = library_registry.runnable('draft', 'mips')
+    assert [item.module for item in both] == ['rule:abs_idiom', 'rule:probe_rule']  # by order, each once
+    assert both[0] is not shipped  # a rule the package lists too is run by the library
     assert 'probe_rule' in library_registry.families()
     labels = {}
     out = draft_repairs.variants(SOURCE, 'f', 'mips', asm='nop', labels=labels, limit=None)

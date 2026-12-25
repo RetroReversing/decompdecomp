@@ -94,6 +94,7 @@ GUIDES = {
     "aarch64": "AArch64 and Clang (Switch): registers, matching Clang output",
     "similarity": "finding similar functions and reusing matched code",
     "port": "fixing matched C so it also builds for a PC, without losing the console match",
+    "mods": "writing a mod from its spec: N64Recomp's mod API, finding what to change, what a native build can do",
     "dev-boot": "finding how a port can start straight into gameplay: the entry, the settings, the evidence",
 }
 
@@ -145,14 +146,16 @@ one claim; one function back is normal.)
    release_function(needs=that one) allows one pivot per unchanged input, respecting pauses. Sure that
    no C makes its code at all (hand-written assembly): not_c=true, saying why. The best attempt scores
    lowest but doesn't do what the game does? release_function(start_from=C that does) makes that the start.
+   Everything matches in C but a few instructions no C makes (a delay of nops, a special register)?
+   needs_inline_asm(function, evidence) with their addresses and why: the app checks it, "I tried" is refused.
    Can you show it is driver or
    SDK code, or that its extent is wrong? propose_change(...) once with the evidence (apply=true when it is conclusive).
    A boundary-review warning comes first: use get_boundary_evidence to inspect the original bytes, overlap,
    and possible data references. Leave boundary decisions to review and move to an eligible function.
    A target ending without a return is not an assembly verdict; report or correct its extent first.
 
-Write plausible original code, pure C (no inline asm, unless the brief says INLINE ASM is allowed for it, and then
-C first). Never fetch or copy code from outside this project
+Write plausible original code, pure C. Inline asm is the last resort: refused unless the brief says INLINE ASM: allowed
+for exactly the instructions it names. Never fetch or copy code from outside this project
 (another repository, a finished decomp of this game, the internet): a match must come from your own C. Be brief in your messages: work, don't narrate.
 """
 
@@ -248,12 +251,13 @@ neighbours may come along in one claim; one function back is normal.)
    differs, what you tried and its judged result (including failed approaches), and one untested
    "Next step: ..." for the next agent. Omit notes if there is nothing useful to pass on. Before that,
    compile the next step instead of releasing; sure that no C makes its code at all (hand-written
-   assembly): not_c=true, saying why. Very large functions: get the structure right first; a near miss
+   assembly): not_c=true, saying why; only a few instructions no C makes, the rest matching:
+   needs_inline_asm(function, evidence), which the app checks. Very large functions: get the structure right first; a near miss
    is worth the extra compiles. A direct callee blocks work?
    release_function(needs=that one) allows one pivot per unchanged input, respecting pauses. A best attempt
    that scores lowest but doesn't do what the game does: release_function(start_from=C that does) makes that the start.
 
-Rules: C/C++ only (no inline asm unless the brief says INLINE ASM is allowed, asm functions or asm includes); don't touch targets, configs or build
+Rules: C/C++ only (no asm functions or asm includes; inline asm only for the instructions a brief's INLINE ASM: allowed names); don't touch targets, configs or build
 scripts (the tools refuse). Never fetch or copy code from outside this project (another repository, a
 finished decomp of this game, the internet): a match must come from your own C. Write code a human would
 have written: match the file's style and names.
@@ -416,12 +420,18 @@ def compact_info_steering(wish, order):
     return steering + (f"\nThe user's instructions for this project (they come first):\n{wish}" if wish else "")
 
 
+def with_asm(totals) -> str:
+    """What a progress line says of the matches that aren't C alone (asm_type.py), or ""."""
+    count = totals["inline_asm"] if totals else 0
+    return f" in C, {count} more with inline asm" if count else ""
+
+
 def _compact_project_info(net, slug):
     """Indexed totals and saved metadata only: no overview, SDK, room or build scans."""
     proj=net._project(slug)
-    totals=net.project_store(slug).one('SELECT total,matched,attempts FROM project_totals WHERE project_id=?',proj['id'])
+    totals=net.project_store(slug).one('SELECT total,matched,attempts,inline_asm FROM project_totals WHERE project_id=?',proj['id'])
     return (compact_info_head(net, proj)
-            + (f"progress: {totals['matched']}/{totals['total']} functions matched; {totals['attempts']} compiles\n" if totals else 'Progress totals unavailable; no project scan performed.\n')
+            + (f"progress: {totals['matched']}/{totals['total']} functions matched{with_asm(totals)}; {totals['attempts']} compiles\n" if totals else 'Progress totals unavailable; no project scan performed.\n')
             + COMPACT_NEXT)
 
 
@@ -517,14 +527,14 @@ def _info_facts(net: RomNetwork, slug: str) -> dict:
     cfg = net.cfg(proj)
     console = net.console(proj)
     store = net.project_store(proj['id'])
-    agg = store.one("SELECT total,matched,bytes,matched_bytes,attempts FROM project_totals WHERE project_id=?", proj['id']) or {}
+    agg = store.one("SELECT total,matched,bytes,matched_bytes,attempts,inline_asm FROM project_totals WHERE project_id=?", proj['id']) or {}
     context = store.one("SELECT version FROM context_versions WHERE project_id=? AND unit='' ORDER BY version DESC LIMIT 1",
                         proj['id'])
     return {"title": console.display_title(proj["name"], cfg.get("rom", {})),
             "rom": {k: cfg["rom"].get(k) for k in ("game_code", "region")},
             "compiler": {"name": consoles.compiler_name(cfg["compiler"]["toolchain"]), "flags": cfg["compiler"]["flags"]},
             "compiler_ranges": net._range_rows(cfg), "compilers": [c.id for c in console.compilers_for(cfg)],
-            **{key: (agg[key] if agg else 0) or 0 for key in ("matched", "bytes", "matched_bytes", "attempts")},
+            **{key: (agg[key] if agg else 0) or 0 for key in ("matched", "bytes", "matched_bytes", "attempts", "inline_asm")},
             "functions": (agg["total"] if agg else 0) or 0, "context_version": context["version"] if context else 0}
 
 
@@ -541,7 +551,7 @@ def _project_info(net: RomNetwork, slug: str, detail: bool = True) -> str:
             + (f"; these address ranges are built with another:{ranges}" if ranges else
                f"; {len(ov['compiler_ranges'])} address-range overrides (each claim shows its applicable compiler)" if ov["compiler_ranges"] else "") + "\n"
             + (f"this platform's compilers (for try_compiler): {', '.join(ov['compilers'])}\n" if len(ov["compilers"]) > 1 else "")
-            + f"progress: {ov['matched']}/{ov['functions']} functions matched ({pct:.1f}% of code), "
+            + f"progress: {ov['matched']}/{ov['functions']} functions matched{with_asm(ov)} ({pct:.1f}% of code), "
             f"{ov['attempts']} compiles so far, context.h v{ov['context_version']}\n"
             f"Next: claim_function(). Guides: guide().")
 
@@ -747,6 +757,11 @@ def _filing_agents():
     return filing_agents
 
 
+def _mod_agents():
+    from . import mod_agents
+    return mod_agents
+
+
 def _source_folders():
     from . import source_folders
     return source_folders
@@ -860,6 +875,8 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "set_global_type": lambda net, agent, slug, name, c_type, source="agent": _set_global_type(net, slug, name, c_type, source),
     "split_function": lambda net, agent, slug, function, at, new_name="":
         net.split_function(agent, slug, function, at, new_name),
+    "needs_inline_asm": lambda net, agent, slug, function, evidence, notes="":
+        net.needs_inline_asm(agent, function, evidence, notes, slug),
     "report_boundary": lambda net, agent, slug, function, end, reason:
         net.request_boundary(agent, slug, function, end, reason),
     "read_data": lambda net, agent, slug, what, length=64: (net.forks.read_data(agent, slug, what, length)
@@ -924,6 +941,14 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "claim_readable": lambda net, agent, slug: net.readability.claim(agent, slug),
     "polish_function": lambda net, agent, slug, function, renames="{}", comment="", types="{}", reuse=False, description="": polish_automation.structured(net.readability, agent, slug, function, renames, comment, types, reuse, description),
     "list_unfiled": lambda net, agent, slug, limit=40: _filing_agents().list_unfiled(net, slug, limit),
+    "claim_mod": lambda net, agent, slug, mod="": _mod_agents().claim(net, agent, slug, mod),
+    "get_mod": lambda net, agent, slug, mod, name="": _mod_agents().get(net, slug, mod, name),
+    "write_mod_file": lambda net, agent, slug, mod, name, source, folder="":
+        _mod_agents().write(net, agent, slug, mod, name, source, folder),
+    "delete_mod_file": lambda net, agent, slug, mod, name, folder="":
+        _mod_agents().delete(net, agent, slug, mod, name, folder),
+    "finish_mod": lambda net, agent, slug, mod, summary: _mod_agents().finish(net, agent, slug, mod, summary),
+    "release_mod": lambda net, agent, slug, mod, note: _mod_agents().release(net, agent, slug, mod, note),
     "set_source_folders": lambda net, agent, slug, folders: _filing_agents().set_many(net, agent, slug, folders),
     "set_source_folder": lambda net, agent, slug, function, folder: _source_folders().set_folder(net, slug, function, folder),
     "tidy_file": lambda net, agent, slug, path: polish_automation.tidy(net.readability, agent, slug, path),
@@ -1216,7 +1241,7 @@ def _judge_preflight(name, args):
 def _invoke_once(net: RomNetwork, agent: Agent, slug: str, name: str, args: dict) -> str:
     """Work tools see pulled changes; the pending compact connection handshake reads saved metadata."""
     if (asset_agents.scope(net,agent) or _data_agents().scope(net,agent) or _boot_agents().scope(net,agent)
-            or _playthrough_agents().scope(net, agent)
+            or _playthrough_agents().scope(net, agent) or _mod_agents().scope(net, agent)
             or (_global_polish().scope(net, agent) and name not in ("polish_global", "rename_symbol", "edit_context"))
             or (_port_agents().scope(net,agent) and name != "fix_for_pc")):
         # their work isn't in the saved progress files: no sync before each call (app/data_agents.py). A kept port
@@ -1280,6 +1305,7 @@ def _dispatch(net,agent,slug,name,args, *, count_usage=True):
     _data_agents().guard(net,agent,slug,name,args)
     _global_polish().guard(net,agent,slug,name,args)
     _filing_agents().guard(net,agent,slug,name,args)
+    _mod_agents().guard(net, agent, slug, name, args)
     _playthrough_agents().guard(net, agent, slug, name, args)
     _port_agents().guard(net,agent,slug,name,args)
     _boot_agents().guard(net,agent,slug,name,args)
@@ -1448,7 +1474,7 @@ QUICK_TOOLS = frozenset({
     'add_note', 'report_repair', 'share_knowledge', 'suggest', 'tidy_done', 'claim_asset_region', 'defer_asset_region',
     'inspect_asset_region', 'report_data_region', 'report_boundary', 'suggest_boundary', 'propose_change', 'port_readiness', 'get_data_unit', 'claim_data', 'release_data',
     'claim_global', 'release_global', 'get_playthrough', 'list_polished_globals', 'save_playthrough_note', 'report_visual_issue',
-    'claim_port_fix', 'release_port_fix', 'get_dev_boot',
+    'claim_port_fix', 'release_port_fix', 'get_dev_boot', 'claim_mod', 'get_mod',
 })
 # Keep handshake reads responsive when Python handles them (for example after
 # a native gateway read falls back). Bulk reads still use the ordinary quick lane.
@@ -1843,6 +1869,33 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
         return await run(ctx, "release_function", function=function, notes=notes, needs=needs, not_c=not_c, move_on=move_on, next_experiment=next_experiment, claim_token=claim_token, start_from=start_from)
 
     @tool
+    async def needs_inline_asm(ctx: Context, function: str, evidence: list[dict], notes: str = "") -> str:
+        """Set a function you hold aside because a few of its instructions can come from no C: the last resort, after
+        everything else in it matches in plain C. The app checks the evidence itself and refuses it with what is
+        missing. "I tried and couldn't" is no evidence.
+
+        Accepted: it waits in a list of its own until the user allows inline assembly for it, and then asm statements
+        for exactly these instructions are accepted, nothing more.
+
+        Args:
+            function: the function you hold
+            evidence: one item for each place: {"at": ["0x08001234-0x0800123A"], "reason": "no_effect", "why": "..."}.
+                at: the exact instruction addresses as get_assembly shows them (ranges include their last
+                instruction; +0x20 is an offset into the function), 12 at most and 7 in a row.
+                reason: "never_emitted" (an instruction or operand form no function matched in plain C here has),
+                and on ARM/Thumb also "no_effect" (nop, mov r3, r3), "special_register" (status register, pc or lr
+                as a value), "pc_call" (a call that makes its return address from pc), "saved_around_call" (push
+                and pop around one call in the middle of the function).
+                why: what these instructions do and why C can't make the compiler print them.
+            notes: optional, for whoever reads it next
+
+        Refused when: an address isn't an instruction, a plain C match of this project has the same form (then C can
+        make it), or no plain C attempt you compiled is equal to the original everywhere else. So first
+        compile_and_diff plain C with nothing, or an ordinary call, in place of these instructions.
+        """
+        return await run(ctx, "needs_inline_asm", function=function, evidence=evidence, notes=notes)
+
+    @tool
     async def release_and_continue(ctx: Context, function: str, notes: str = "", needs: str = "", not_c: bool = False,
                                    move_on: bool = False, next_experiment: dict | None = None, claim_token: str = "",
                                    start_from: str = "") -> str:
@@ -2105,6 +2158,41 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
         run of the port with it has the checks' words at their values at retrace reach.vi (and 120 retraces later)
         and a run without it doesn't. Takes a minute: it builds and runs the port twice."""
         return await run(ctx, "record_dev_boot", recipe=recipe)
+
+    @tool
+    async def claim_mod(ctx: Context, mod: str = "") -> str:
+        """Mod helpers: take the next mod whose spec is waiting to be written (or the one named): its spec, its
+        files as they are, what an earlier helper said of it, and what the checks say."""
+        return await run(ctx, "claim_mod", mod=mod)
+
+    @tool
+    async def get_mod(ctx: Context, mod: str, name: str = "") -> str:
+        """Mod helpers: a mod's spec, files and checks again, or with `name` one of its files whole."""
+        return await run(ctx, "get_mod", mod=mod, name=name)
+
+    @tool
+    async def write_mod_file(ctx: Context, mod: str, name: str, source: str, folder: str = "") -> str:
+        """Mod helpers: write one file of the mod you hold, whole (`name` ending .c goes in src/, .h in include/).
+        Answers with the checks on the mod: each use of the mod API against the project's functions, and whether it
+        compiles where this computer can tell."""
+        return await run(ctx, "write_mod_file", mod=mod, name=name, source=source, folder=folder)
+
+    @tool
+    async def delete_mod_file(ctx: Context, mod: str, name: str, folder: str = "") -> str:
+        """Mod helpers: delete one file of the mod you hold."""
+        return await run(ctx, "delete_mod_file", mod=mod, name=name, folder=folder)
+
+    @tool
+    async def finish_mod(ctx: Context, mod: str, summary: str) -> str:
+        """Mod helpers: record that the mod is written from its spec. Refused while a check fails. `summary` is for
+        the user: what the mod changes in the game and what the spec asked for that it doesn't do yet."""
+        return await run(ctx, "finish_mod", mod=mod, summary=summary)
+
+    @tool
+    async def release_mod(ctx: Context, mod: str, note: str) -> str:
+        """Mod helpers: give a mod back when its spec can't be met from this project, with what you found and what
+        would unblock it."""
+        return await run(ctx, "release_mod", mod=mod, note=note)
 
     @tool
     async def check_for_pc(ctx: Context, function: str, source: str = "", edits: list[dict] | None = None) -> str:

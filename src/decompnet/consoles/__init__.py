@@ -152,7 +152,8 @@ class Console:
     # the console's reversing emulator: a module with run(rom, vis, ...) -> its Run, as consoles/n64/emulator has, which
     # runs the user's own ROM headless with breakpoints (app/emulator_watch.py, the watch_in_emulator tool); None: none yet.
     # Its ensure(log) builds it when missing and never raises: every import calls it, and so does what a user starts
-    # (its run() too)
+    # (its run() too). HELD_RANGES: the memory it can hold words in, and automatic_values(rom), where some cartridges have
+    # hardware it lacks: what to hold for one it recognises (held_values.py; its run asks for_run itself)
     emulator: object = None
     # the checks that run a game in it and compare, each switched on here once it works on the console: "behaviour"
     # (app/behaviour.py), "call_hints", "pictures", "state", "sound" and "shiftability". Watching, the function
@@ -174,6 +175,12 @@ class Console:
     # for the Porting tab, and RUNTIME: the id its own player is asked for by, with MODE, play_command and
     # offer_library (consoles/gba/recomp), or None when the port plays its C; None: no recompiler yet
     recompiler: object = None
+    # what a mod made in the Modding tab needs to build for the recompiler's own mod loader (mods/, docs/MODDING.md): a
+    # module with NAME and files(manifest, segments, functions, data), as consoles/n64/recomp_mods has; None: mods of
+    # this console's games are built into the decomp's own C only (mods/native.py, every console)
+    recomp_mods: object = None
+    # (its common mod specs, 60 fps and the like, are files, found as its guides are: consoles/<id>/mod_specs/*.md,
+    # mods/common_specs.py)
     # its build that plays the project's matched C inside the ROM's own code, where that isn't the port kit's (port/wasm):
     # a module as consoles/gba/matched is, which app/matched_play.py calls; None: none
     matched_build: object = None

@@ -172,7 +172,7 @@ def test_agents_claim_fix_and_release_one_function_at_a_time(project):
     assert row["attempts"] == 1 and row["note"] == "it needs a prototype"
 
 
-@pytest.mark.parametrize("task", ["readable", "data", "port"])
+@pytest.mark.parametrize("task", ["readable", "data", "port", "mods"])
 def test_a_session_that_isnt_matching_gets_no_function_claimed_for_it(tmp_path, monkeypatch, task):
     """A port-fix helper on a finished game was handed claim_function's "nothing to claim" before it started, so the
     app took it for out of work and never asked the model anything."""

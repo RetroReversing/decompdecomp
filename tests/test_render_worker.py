@@ -223,6 +223,20 @@ def test_rust_render_saves_byte_for_byte_parity(workers, monkeypatch):
             (pid, "rec_fn", "main", 0x100, 0x80004000, 8, b"\x01\x02\x03\x04\x05\x06\x07\x08", "[]", "open",
              json.dumps({"found_after_split": True})),
         )
+        # An "Inline asm" match (asm_type.py), and one that waits with accepted evidence (asm_evidence.py).
+        db.execute(
+            "INSERT INTO functions(project_id,name,unit,vram,size,target,relocs,status,matched_source,matched_agent_id,meta) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (pid, "with_asm", "main", 0x80005000, 8, b"\x05" * 8, "[]", "matched",
+             'void with_asm(void) { g(); __asm__("nop"); }', agent.id, "{}"),
+        )
+        db.execute(
+            "INSERT INTO functions(project_id,name,unit,vram,size,target,relocs,status,meta) VALUES(?,?,?,?,?,?,?,?,?)",
+            (pid, "needs_asm_fn", "main", 0x80006000, 8, b"\x06" * 8, "[]", "open",
+             json.dumps({"needs_asm": {"target": "ab", "insns": 1, "agent": "claude-1", "t": 1700000005.25, "groups": [
+                 {"at": [0x80006004], "text": ["nop"], "runs": [1], "reason": "never_emitted", "why": "caf\u00e9 delay",
+                  "forms": ["nop"]}]}})),
+        )
         # Private unit context + updated common context.
         next_ver = (db.execute("SELECT COALESCE(MAX(version),0) FROM context_versions WHERE project_id=?", (pid,)).fetchone()[0]) + 1
         db.execute(
@@ -279,7 +293,7 @@ def test_rust_render_saves_byte_for_byte_parity(workers, monkeypatch):
             (g_id, 1, json.dumps(details), big_matched, "typedef int s32;\n"),
         )
 
-    names = ["f", "g", long_name]
+    names = ["f", "g", long_name, "with_asm", "needs_asm_fn"]
     for headers in (False, True):
         with net.progress.view():
             py_files, py_counts = saves._render_partial(
@@ -291,6 +305,9 @@ def test_rust_render_saves_byte_for_byte_parity(workers, monkeypatch):
         for key in py_files:
             if key == saves.MANIFEST:
                 assert _strip_saved_at(rs_files[key]) == _strip_saved_at(py_files[key])
+                manifest = json.loads(py_files[key])
+                assert manifest["functions"]["with_asm"]["inline_asm"] == 1
+                assert [n["name"] for n in manifest["needs_inline_asm"]] == ["needs_asm_fn"]
                 # Also verify split files (decompdecomp.json, notes.json, verification.json) byte-for-byte.
                 py_split = saves.split_manifest(py_files[key])
                 rs_split = saves.split_manifest(rs_files[key])

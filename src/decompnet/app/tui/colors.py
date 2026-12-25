@@ -14,10 +14,10 @@ import re
 from ..support import static_file
 
 # a map status and the window's CSS variable for its cell (static/js/map.js, readColors and cellColor)
-STATUS_VARS = {"polished": "--polished", "matched": "--match", "in progress": "--hl", "tried": "--tried",
+STATUS_VARS = {"polished": "--polished", "matched": "--match", "inline asm": "--inline-asm", "in progress": "--hl", "tried": "--tried",
                "not C": "--not-c", "open": "--todo"}
 # a text console (8 background colours, no shades): one basic colour each, as different from each other as can be
-CONSOLE = {"polished": "cyan", "matched": "green", "in progress": "yellow", "tried": "blue", "not C": "red",
+CONSOLE = {"polished": "cyan", "matched": "green", "inline asm": "bright_green", "in progress": "yellow", "tried": "blue", "not C": "red",
            "set aside": "magenta", "open": "white"}
 SET_ASIDE = 0.45  # the window paints a function set aside by its shape --not-c at this opacity over its panel
 DEFINITION = re.compile(r"(--[\w-]+)\s*:\s*([^;]+);")

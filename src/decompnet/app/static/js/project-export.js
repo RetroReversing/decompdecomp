@@ -16,7 +16,7 @@ function openExport() {
       const result = await api("/api/open", { method: "POST", body: { slug: S.slug, original: true } });
       if (!result.ok) throw new Error(result.message || "Could not open the original checkout.");
       toast("Opened the original checkout.");
-    } catch (e) { toast(e.message, "error"); }
+    } catch (e) { toast(esc(e.message), "err"); }
     finally { button.disabled = false; button.textContent = "Open original checkout"; }
   };
   renderSource(S.ov);
@@ -70,10 +70,10 @@ function renderSource(ov) {
     return;
   }
   $("srcText").innerHTML = "decompdecomp writes a complete decompilation project: the matched functions as C, everything else as assembly, a linker script and <code>build.py</code>. Then it builds it to prove it rebuilds your game <b>byte for byte</b>. It's the base for ports and mods; game code and data stay out of git, so the tree is safe to put in a repository.";
-  const stale = ex && ex.matched != null && ex.matched < ov.matched;
+  const had = ex && ex.matched != null ? ex.matched + (ex.inline_asm || 0) : null, stale = had != null && had < exactFunctions(ov);
   $("srcState").innerHTML = !ex ? `<span class="muted small">Not exported yet.</span>`
     : `<div class="src-line ${ex.identical === false ? "bad" : "ok"}">${ex.identical === false ? "✕ the last rebuild differed" : "✓ rebuilds byte for byte"}</div>
-       <div class="src-line">${ex.matched != null ? `${ex.matched.toLocaleString()} of ${ex.functions.toLocaleString()} functions in C` : ""}${stale ? ` · <b>${ov.matched - ex.matched} new matches since</b>` : ""}</div>
+       <div class="src-line">${ex.matched != null ? `${ex.matched.toLocaleString()} of ${ex.functions.toLocaleString()} functions in C` : ""}${ex.inline_asm ? ` · ${ex.inline_asm.toLocaleString()} with inline asm` : ""}${stale ? ` · <b>${exactFunctions(ov) - had} new matches since</b>` : ""}</div>
        ${ex.path ? `<div class="src-line">${esc(ex.path)}</div>` : ""}`;
   $("srcExport").textContent = ex ? "Export again" : "Export project";
   renderProjectLayout(ov);
@@ -114,7 +114,7 @@ async function exportNow() {
     if (!exportOpen()) return toast(r.identical === false ? "Exported, but the rebuild differs: Export says why." : "Exported: it rebuilds your game byte for byte.", r.identical === false ? "err" : "match");
     $("expResult").innerHTML = r.identical === false
       ? `<div class="notice bad"><span><b>Exported, but the rebuild differs.</b> ${esc(r.log.split("\n").filter(Boolean).pop() || "")}</span></div>`
-      : `<div class="notice room"><span><b>Rebuilds byte for byte.</b> ${r.matched != null ? `${r.matched} of ${r.functions} functions are C.` : ""}</span></div>${cmdBox(`cd "${r.path}" && python build.py`)}`;
+      : `<div class="notice room"><span><b>Rebuilds byte for byte.</b> ${r.matched != null ? `${r.matched} of ${r.functions} functions are C${r.inline_asm ? `, ${r.inline_asm} more with inline asm` : ""}.` : ""}</span></div>${cmdBox(`cd "${r.path}" && python build.py`)}`;
     wireCopies($("expResult"));
     S.ov = await api(`/api/project?slug=${S.slug}`);
     renderSource(S.ov);

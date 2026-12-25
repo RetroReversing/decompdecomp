@@ -619,6 +619,22 @@ class JudgeMixin:
         self.rangechecks.gave_up(self.project_store(fn['project_id']).one("SELECT * FROM projects WHERE id=?", fn["project_id"]), fn)
         return said
 
+    def needs_inline_asm(self, agent: Agent, function: str, evidence, notes: str = "", project: str | None = None) -> str:
+        """The needs_inline_asm tool: set a function aside for inline assembly, on evidence the app checks
+        (asm_evidence.offer). In a room the host decides, as it judges the match; what it accepts is checked and kept
+        here too, where this agent's compiles ask for it."""
+        from ... import asm_evidence
+        link = self._link(project)
+        if link is None:
+            return asm_evidence.offer(self, agent, function, evidence, notes, project)
+        name = self._function(function, project)["name"]
+        said = link.call("/collab/needs_asm", agent, function=name, evidence=evidence, notes=notes)
+        try:
+            asm_evidence.offer(self, agent, function, evidence, notes, project)
+        except NetworkError as error:
+            said += f"\n(The host accepted it. Here: {error})"
+        return said
+
     @release_operation("function", protect_new=True)
     def release_function(self, agent: Agent, function: str, notes: str, project: str | None = None,
                          needs: str = "", not_c: bool = False, move_on: bool = False, claim_token: str = "", *,

@@ -24,6 +24,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from .. import consoles, toolchains
+from ..asm_type import IN_C
 from ..forks.project import _file_sha1
 from ..hostenv import NO_WINDOW
 from ..https import ssl_context
@@ -203,14 +204,15 @@ def _count_globals(net, proj) -> int:
 
 
 def collect(net, slug: str, names: bool, repo: dict) -> tuple[dict, dict[str, dict]]:
-    """The game's totals and its matched functions by key."""
+    """The game's totals and its matched functions by key: those matched in C. One with inline assembly (asm_type.py) is
+    in the total only."""
     proj = net._project(slug)
     cfg = net.cfg(proj)
     store = net.project_store(proj["id"])
     totals = store.one(f"SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes FROM functions "
                        f"WHERE project_id=? AND NOT {SET_ASIDE}", proj["id"])
     rows = store.all(f"SELECT name, unit, size, meta FROM functions WHERE project_id=? AND status='matched' "
-                     f"AND NOT {SET_ASIDE}", proj["id"])
+                     f"AND {IN_C} AND NOT {SET_ASIDE}", proj["id"])
     code: dict[str, str] = {}
     if repo["kind"] == "none" and names:
         wanted = [r["name"] for r in rows]
@@ -445,8 +447,8 @@ def _matched_at(net, slug: str) -> dict[str, object]:
     return {hashlib.sha256(f"{r['unit'] or ''}\0{r['name']}".encode()).hexdigest()[:24]:
             r["vram"] if r["vram"] is not None else r["name"]
             for r in net.project_store(proj["id"]).all(
-                f"SELECT name, unit, vram FROM functions WHERE project_id=? AND status='matched' AND NOT {SET_ASIDE}",
-                proj["id"])}
+                f"SELECT name, unit, vram FROM functions WHERE project_id=? AND status='matched' AND {IN_C} "
+                f"AND NOT {SET_ASIDE}", proj["id"])}
 
 
 def _remember_rom(home: Path, slug: str, sha1: str) -> tuple[dict, dict]:

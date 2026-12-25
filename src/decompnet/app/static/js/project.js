@@ -102,7 +102,8 @@ async function openProject(slug, tab = "overview") {
     showProjectLoadError(slug, e, "Reading project summary or app settings", () => openProject(slug, tab));
     return;
   }
-  if (S.ov.missing) { renderMissingProject(S.ov); return; }
+  // (the loading state hides everything else in the page, this notice and its Remove button included)
+  if (S.ov.missing) { finishProjectLoading(gen); renderMissingProject(S.ov); return; }
   document.querySelectorAll("#ptabs [data-ptab]").forEach((a) => { a.href = `#/p/${slug}/${a.dataset.ptab}`; });
   const fork = S.ov.kind === "fork";
   $("mapHint").textContent = fork ? "Every square is a function, grouped by source file. Click one to see it." : "Every square is a function, in ROM order. Click one to see it.";
@@ -297,6 +298,7 @@ function setTab(tab) {
   if (tab === "matching") { renderDeepSweep(); renderOffload(); renderLocalMatchingSettings().catch(() => {}); }
   if (tab === "settings") { renderProjectSettings(); renderPublicProgress().catch(error => toast(esc(error.message), "err")); }
   if (tab === "variants") loadVariants(S.slug);
+  if (tab === "modding") loadMods(S.slug);
   if ((tab === "overview" || tab === "functions") && S.primed &&
       (S.mapPending || Date.now() - S.lastMapFetch > MAP_EVERY_MS)) {
     refreshMap(!!S.mapPending).catch(() => {});
@@ -380,7 +382,7 @@ async function poll(only) {
     for (const ev of live.events) {
       S.lastEvent = Math.max(S.lastEvent, ev.id);
       // (the first poll brings the last events from before the page opened: the map it just loaded has them)
-      if (!first && ["match", "split", "rename", "compiler", "reopen", "not_c", "reimport", "analysis", "readable"].includes(ev.kind)) mapDirty = true;
+      if (!first && ["match", "split", "rename", "compiler", "reopen", "not_c", "needs_asm", "reimport", "analysis", "readable"].includes(ev.kind)) mapDirty = true;
       // (most changes come as a delta against the map the page has; a new layout as the whole map)
       if (!first && ["split", "reimport"].includes(ev.kind)) S.mapForce = true;
       if (ev.kind === "match" && !first && ev.created_at >= S.openedAt) S.flash.set(ev.detail, performance.now());
@@ -575,7 +577,7 @@ function renderHeader(ov) {
   $("phPct").textContent = pctNum(pct);
   $("phBar").style.width = pct + "%";
   $("phSub").textContent = fork && !ov.ready ? "set up the project to start"
-    : `${ov.matched.toLocaleString()} / ${cFunctions(ov).toLocaleString()} functions${ov.readable ? ` · ${readableText(ov)}` : ""}${linkedText(ov)} · ${plural(ov.attempts || 0, "compile")}${S.today ? ` · ${S.today} matched today` : ""}`;
+    : `${ov.matched.toLocaleString()} / ${cFunctions(ov).toLocaleString()} functions${inlineAsmText(ov)}${ov.readable ? ` · ${readableText(ov)}` : ""}${linkedText(ov)} · ${plural(ov.attempts || 0, "compile")}${S.today ? ` · ${S.today} matched today` : ""}`;
   $("phSub").title = ov.readable ? "Readable: matched functions renamed, typed and commented by agents, and still matching byte for byte" : "";
   const w = workingAgents();
   $("phWorking").hidden = !w.n;
@@ -770,7 +772,7 @@ function renderCompilerNotice(ov) {
 }
 
 function fnCounts() {
-  const c = { matched: 0, working: 0, tried: 0, open: 0, sdk: 0, asm: 0, boundary: 0 };
+  const c = { matched: 0, inline_asm: 0, needs_asm: 0, working: 0, tried: 0, open: 0, sdk: 0, asm: 0, boundary: 0 };
   for (const f of S.map) c[fnState(f)]++;
   return c;
 }
@@ -784,14 +786,15 @@ function overviewContributor(name) {
 function renderOverview() {
   if (!S.ov || S.tab !== "overview") return;
   const c = fnCounts(), total = Math.max(1, S.map.length);
-  const seg = (k, cls) => (c[k] ? `<i class="${cls}" data-w="${(100 * c[k]) / total}" title="${c[k]} ${k === "open" ? "to do" : k === "sdk" ? "SDK library code" : k}"></i>` : "");
-  $("fnStack").innerHTML = seg("matched", "s-match") + seg("sdk", "s-sdk") + seg("working", "s-work") + seg("tried", "s-tried") + seg("asm", "s-asm") + seg("boundary", "s-work") + seg("open", "s-open");
+  const seg = (k, cls) => (c[k] ? `<i class="${cls}" data-w="${(100 * c[k]) / total}" title="${c[k]} ${k === "open" ? "to do" : k === "sdk" ? "SDK library code" : k === "inline_asm" ? "inline asm: exact, not in C alone" : k === "needs_asm" ? "need inline asm" : k}"></i>` : "");
+  $("fnStack").innerHTML = seg("matched", "s-match") + seg("inline_asm", "s-inline-asm") + seg("sdk", "s-sdk") + seg("working", "s-work") + seg("tried", "s-tried") + seg("needs_asm", "s-tried") + seg("asm", "s-asm") + seg("boundary", "s-work") + seg("open", "s-open");
   setWidths($("fnStack"));
-  const togo = cFunctions(S.ov) - S.ov.matched;
-  $("fnSub").textContent = `${togo.toLocaleString()} to go${c.tried ? ` · ${c.tried.toLocaleString()} tried` : ""}${c.working ? ` · ${c.working} in progress` : ""}${c.sdk ? ` · ${c.sdk} SDK library code` : ""}${c.asm ? ` · ${c.asm} set aside (no C makes them)` : ""}${S.ov.readable ? ` · ${readableText(S.ov)} (renamed, typed and commented, still matching)` : ""}${S.ov.left_out ? ` · ${plural(S.ov.left_out, "function")} left out: library code (see Settings)` : ""}`;
+  const togo = cFunctions(S.ov) - exactFunctions(S.ov);
+  const asm = `${c.inline_asm ? ` · ${c.inline_asm.toLocaleString()} inline asm (exact, not in C alone)` : ""}${c.needs_asm ? ` · ${c.needs_asm.toLocaleString()} need inline asm` : ""}`;
+  $("fnSub").textContent = `${togo.toLocaleString()} to go${c.tried ? ` · ${c.tried.toLocaleString()} tried` : ""}${c.working ? ` · ${c.working} in progress` : ""}${asm}${c.sdk ? ` · ${c.sdk} SDK library code` : ""}${c.asm ? ` · ${c.asm} set aside (no C makes them)` : ""}${S.ov.readable ? ` · ${readableText(S.ov)} (renamed, typed and commented, still matching)` : ""}${S.ov.left_out ? ` · ${plural(S.ov.left_out, "function")} left out: library code (see Settings)` : ""}`;
   if (S.ov.status_breakdown) {
     const b=S.ov.status_breakdown;
-    $("fnSub").textContent = `${b.exact_c.toLocaleString()} exact C · ${b.verified_source_assembly.toLocaleString()} verified source assembly · ${(b.verified_sdk_assembly || 0).toLocaleString()} verified SDK assembly · ${b.other_assembly.toLocaleString()} other set-aside entries · ${b.open.toLocaleString()} open${c.boundary ? ` · ${c.boundary} require boundary review (included in saved counts)` : ""}${c.working ? ` · ${c.working} working` : ""}${S.ov.readable ? ` · ${readableText(S.ov)}` : ""}`;
+    $("fnSub").textContent = `${b.exact_c.toLocaleString()} exact C${b.inline_asm ? ` · ${b.inline_asm.toLocaleString()} inline asm` : ""} · ${b.verified_source_assembly.toLocaleString()} verified source assembly · ${(b.verified_sdk_assembly || 0).toLocaleString()} verified SDK assembly · ${b.other_assembly.toLocaleString()} other set-aside entries · ${b.open.toLocaleString()} open${c.boundary ? ` · ${c.boundary} require boundary review (included in saved counts)` : ""}${c.working ? ` · ${c.working} working` : ""}${S.ov.readable ? ` · ${readableText(S.ov)}` : ""}`;
     $("fnSub").title="Verified source assembly is checked against supplied local source. Other assembly includes unverified fallbacks. Zero open functions does not mean 100% C.";
   }
 
@@ -808,18 +811,19 @@ function renderOverview() {
     const contributors = new Map();
     for (const row of st.agents) {
       const agent = overviewContributor(row.agent);
-      const totals = contributors.get(agent) || { agent, matched: 0, compiles: 0 };
+      const totals = contributors.get(agent) || { agent, matched: 0, asm: 0, compiles: 0 };
       totals.matched += row.matched;
+      totals.asm += row.inline_asm || 0;
       totals.compiles += row.compiles;
       contributors.set(agent, totals);
     }
     const board = [...contributors.values()].sort((a, b) => b.matched - a.matched || b.compiles - a.compiles);
     $("board").innerHTML = board.length ? board.slice(0, 8).map((r) => `<li><span class="who">${esc(r.agent)}</span><span class="grow"></span>
-        <span class="mono small">${r.matched ? `<b class="ok">${r.matched.toLocaleString()}</b> matched · ` : ""}${plural(r.compiles, "compile")}</span></li>`).join("")
+        <span class="mono small">${r.matched ? `<b class="ok">${r.matched.toLocaleString()}</b> matched · ` : ""}${r.asm ? `${r.asm.toLocaleString()} inline asm · ` : ""}${plural(r.compiles, "compile")}</span></li>`).join("")
       : `<li class="muted small">Nobody yet. Matches by agents, the autopilot and you show up here.</li>`;
   }
   const recent = S.map.filter((f) => f.status === "matched" && f.matched_at).sort((a, b) => b.matched_at - a.matched_at).slice(0, 8);
-  $("recentMatches").innerHTML = recent.length ? recent.map((f) => `<li><span class="ok">✓</span>${fnLink(f.name)}<span class="grow"></span><span class="muted small">${esc(overviewContributor(f.matched_by || ""))} · ${esc(since(f.matched_at))}</span></li>`).join("")
+  $("recentMatches").innerHTML = recent.length ? recent.map((f) => `<li><span class="ok">✓</span>${fnLink(f.name)}${asmMark(f.inline_asm)}<span class="grow"></span><span class="muted small">${esc(overviewContributor(f.matched_by || ""))} · ${esc(since(f.matched_at))}</span></li>`).join("")
     : `<li class="muted small">No matches yet.</li>`;
   $("recentMatches").querySelectorAll(".fn").forEach((x) => { x.onclick = () => openFn(x.dataset.fn); });
 }
@@ -850,19 +854,20 @@ const compilerSuggestions = (ov) => (ov.suggestions || []).filter((s) => s.toolc
 
 /* What waits for the user's decision, as the Agents view's "Waiting for you" and the compiler panel count it:
    changes agents proposed, function-end reports, suggestions, and compiler changes. `agents` is how many of them
-   are in the Agents view (the rest are the compiler's, in Settings). */
+   are in the Agents view (the rest are the compiler's and inline assembly's, in Settings). */
 function waitingForYou(ov) {
   const counts = [[ov.proposals || 0, "proposed change"], [(ov.boundaries || []).length, "function-end report"],
-    [(ov.suggestions || []).filter((s) => !s.toolchain).length, "suggestion"], [compilerSuggestions(ov).length, "compiler change"]];
+    [(ov.suggestions || []).filter((s) => !s.toolchain).length, "suggestion"], [compilerSuggestions(ov).length, "compiler change"],
+    [ov.inline_asm?.held || 0, "inline assembly request"]];
   const total = counts.reduce((sum, [n]) => sum + n, 0);
-  return { total, agents: total - counts[3][0], parts: counts.filter(([n]) => n).map(([n, word]) => plural(n, word)) };
+  return { total, agents: total - counts[3][0] - counts[4][0], asm: total === counts[4][0], parts: counts.filter(([n]) => n).map(([n, word]) => plural(n, word)) };
 }
 
 /* What to do next, so a first project is plug and play. */
 function renderNext(ov) {
   const box = $("nextStep");
   const w = workingAgents();
-  const done = ov.functions > 0 && ov.matched >= ov.functions;
+  const done = ov.functions > 0 && exactFunctions(ov) >= ov.functions;
   const compilerOk = ov.kind === "fork" || ov.compiler.installed;
   if (ov.code_coverage?.queue_empty) {
     box.hidden=false;
@@ -871,7 +876,7 @@ function renderNext(ov) {
   }
   if (done) {
     box.hidden = false;
-    setHtml(box, `<div class="next-text"><b>Every function matches.</b><span class="muted small">Export the project: a source tree that rebuilds your game byte for byte.</span></div><button class="primary small-btn" id="nextExport" type="button">Export</button>`);
+    setHtml(box, `<div class="next-text"><b>${inlineAsm(ov) ? `Every function is exact, ${inlineAsm(ov).toLocaleString()} of them only with inline assembly.` : "Every function matches."}</b><span class="muted small">Export the project: a source tree that rebuilds your game byte for byte.</span></div><button class="primary small-btn" id="nextExport" type="button">Export</button>`);
     $("nextExport").onclick = () => openExport();
     return;
   }
@@ -903,6 +908,7 @@ function renderNext(ov) {
     setHtml(box, `<div class="next-text"><b>${plural(waiting.total, "decision")} waiting for you</b><span class="muted small">${esc(waiting.parts.join(" · "))}. Agents found these and can't change them themselves; nothing changes until you decide.</span></div>
       <button class="primary small-btn" id="nextWaiting" type="button">Review</button>`);
     $("nextWaiting").onclick = () => {
+      if (waiting.asm) return openInlineAsm();  // js/inline-asm.js
       location.hash = `#/p/${S.slug}/${where}`;
       const panel = $(waiting.agents ? "suggestPanel" : "compilerWaiting");
       // after the route has shown the pane

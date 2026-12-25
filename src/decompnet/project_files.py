@@ -125,8 +125,7 @@ class Files:
             self.slugs = {k: v for k, v in self.slugs.items() if v != pid}
             self.closed += 1
         try:
-            store.close_readers()
-            store.conn.close()
+            store.close()
         except Exception:
             pass
         return None
@@ -421,10 +420,10 @@ class Files:
             raise CorruptDatabaseError(path,project=row['slug']) from error
         store.project_slug = row['slug']
         if not store.one('SELECT 1 FROM projects WHERE id=? AND slug=?',row['id'],row['slug']):
-            store.conn.close()
+            store.close()
             raise ValueError('The project database belongs to a different project. Restore a consistent backup.')
         if store.one("SELECT 1 FROM settings WHERE key='project-storage-removed'"):
-            store.conn.close()
+            store.close()
             raise ValueError('This project database was removed. Restore a consistent backup.')
         with self.lock:
             existing = self.opened.setdefault(row['id'],store)
@@ -434,7 +433,7 @@ class Files:
             if existing is store:
                 for opened in self._scopes:opened.add(row['id'])
             needs_trim = len(self.opened) > MAX_HOT_STORES
-        if existing is not store:store.conn.close()
+        if existing is not store:store.close()
         else:
             where = _opener()
             with self.lock:
@@ -495,7 +494,7 @@ class Files:
         transcript = TranscriptStore(str(path)+'.transcripts.sqlite3',repair_archive=self.catalog.conn.repair_archive)
         Transcripts(transcript,catalog=self.catalog,sessions=store)
         with transcript.tx() as db:db.execute("INSERT INTO settings VALUES('transcript-project-id',?)",(str(pid),))
-        transcript.conn.close()
+        transcript.close()
         committed = False
         try:
             with store.tx() as db:
@@ -505,13 +504,13 @@ class Files:
             committed = True
             self._publish(pid,values,relative)
             with self.lock:existing = self.opened.setdefault(pid,store)
-            if existing is not store:store.conn.close()
+            if existing is not store:store.close()
         finally:
             if committed:
                 with self.lock:published = self.opened.get(pid) is store
-                if not published:store.conn.close()
+                if not published:store.close()
             else:
-                store.conn.close()
+                store.close()
                 with self.catalog_write() as db:db.execute('DELETE FROM settings WHERE key=?',(PENDING+str(pid),))
                 # IDs never recycle, so no new project can reuse these sidecars.
                 for base in (path,Path(str(path)+'.transcripts.sqlite3')):
@@ -555,7 +554,7 @@ class Files:
             if path.is_file():
                 store = Store(path,project_namespace=item['id'],repair_archive=self.catalog.conn.repair_archive,require_existing=True)
                 try:self._mark_removed(store)
-                finally:store.conn.close()
+                finally:store.close()
             self._unpublish(item['id'],item['path'])
 
     def _mark_removed(self,store):

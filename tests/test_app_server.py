@@ -4223,6 +4223,60 @@ def test_other_release_jobs_start_at_once_and_one_at_a_time(app, monkeypatch):
     assert client.post("/api/regional/names", headers=headers, json={"slug": slug}).status_code == 200
 
 
+def test_the_modding_tabs_route_makes_lists_and_removes_a_mod_and_says_whether_a_modded_game_runs(app, tmp_path, monkeypatch):
+    from decompnet.app import mods
+
+    from .test_loading import tiny_game
+    client, net, _ = app
+    slug = 'mods-route'
+    project = tiny_game(net, slug)
+    with net.store.tx() as db:
+        db.execute('UPDATE projects SET root=? WHERE id=?', (str(tmp_path), project['id']))
+    body = {'slug': slug, 'action': 'create', 'id': 'route_mod', 'display_name': 'Route'}
+    assert client.post('/api/mods', json=body).status_code == 403
+    headers = {'X-Decomp': '1'}
+    assert client.post('/api/mods', json=body, headers=headers).json() == {'id': 'route_mod', 'spec_waiting': False}
+    again = client.post('/api/mods', json=body, headers=headers)
+    assert again.status_code == 400 and 'already has a mod' in again.text
+    listed = client.get(f'/api/mods?slug={slug}').json()
+    assert [m['id'] for m in listed['mods']] == ['route_mod'] and listed['job'] is None and listed['playing'] is None
+    assert client.get(f'/api/mods?slug={slug}&id=route_mod').json()['manifest']['display_name'] == 'Route'
+    # its spec: saved from the tab, then waiting for a helper; the console's common specs come with the listing
+    saved = client.post('/api/mods', json={'slug': slug, 'action': 'save', 'id': 'route_mod', 'spec': 'Make it faster.'}, headers=headers)
+    assert saved.status_code == 200
+    opened = client.get(f'/api/mods?slug={slug}&id=route_mod').json()
+    assert opened['spec'] == 'Make it faster.' and opened['spec_waiting'] is True and opened['written'] is None
+    listed = client.get(f'/api/mods?slug={slug}').json()
+    assert listed['mods'][0]['spec']['waiting'] is True and listed['writing'] == []
+    assert {'sixty_fps', 'skip_intro'} <= {spec['id'] for spec in listed['specs']}
+    assert client.post('/api/mods', json={'slug': slug, 'action': 'enable', 'id': 'route_mod', 'on': True},
+                       headers=headers).json()['enabled'] is True
+    assert client.get(f'/api/mods?slug={slug}').json()['mods'][0]['enabled'] is True
+    assert client.post('/api/mods', json={'slug': slug, 'action': 'nonsense'}, headers=headers).status_code == 400
+    # Build is a job the tab follows; what can't be built answers the click itself, with no job started
+    absent = client.post('/api/mods', json={'slug': slug, 'action': 'build', 'id': 'absent_mod'}, headers=headers)
+    assert absent.status_code == 400 and 'job' not in absent.text
+    monkeypatch.setattr(mods, 'buildable', lambda net, slug, mod_id: None)
+    monkeypatch.setattr(mods, 'build', lambda net, slug, mod_id, log: {'path': f'/downloads/{mod_id}.nrm', 'recomp': 'N64Recomp'})
+    started = client.post('/api/mods', json={'slug': slug, 'action': 'build', 'id': 'route_mod'}, headers=headers).json()
+    for _ in range(200):
+        job = client.get(f"/api/job?id={started['job']}").json()
+        if job['state'] != 'running':
+            break
+        time.sleep(0.02)
+    assert job['state'] == 'done' and job['result']['path'] == '/downloads/route_mod.nrm'
+    assert client.get(f'/api/mods?slug={slug}').json()['build_job'] is None
+    # Play with mods answers the click itself when nothing can be built in, and never mixes with the checks' runs
+    client.post('/api/mods', json={'slug': slug, 'action': 'enable', 'id': 'route_mod', 'on': False}, headers=headers)
+    refused = client.post('/api/play', json={'slug': slug, 'mods': True}, headers=headers)
+    assert refused.status_code == 400 and 'No mod is turned on' in refused.text
+    beside = client.post('/api/play', json={'slug': slug, 'mods': True, 'compare': True}, headers=headers)
+    assert beside.status_code == 400 and 'standard browser/window port' in beside.text
+    assert client.post('/api/mods', json={'slug': slug, 'action': 'delete', 'id': 'route_mod'}, headers=headers).status_code == 200
+    assert client.get(f'/api/mods?slug={slug}').json()['mods'] == []
+    assert client.get(f'/api/mods?slug={slug}', headers={'User-Agent': 'external'}).status_code == 401
+
+
 def test_variants_attach_preserves_targets_and_selector_avoids_operational_reads(app, monkeypatch):
     from decompnet.app import variants
 

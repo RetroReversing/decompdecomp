@@ -73,8 +73,8 @@ Conventions
 <!-- only: x86 -->
   (`unk_0x10`, `D_00402034`, `func_00401000`).
 <!-- end -->
-- No inline assembly, asm functions or asm includes: a match must come from C/C++. Only where the user allowed it
-  (the brief says "INLINE ASM") may a function have a few instructions no C makes, as short statements, C first.
+- No inline assembly, asm functions or asm includes: a match must come from C/C++. For a few instructions no C makes,
+  see `guide("workflow")`, "Inline assembly is the last resort".
 <!-- only: !x86 -->
   Register variables (`register u32 x asm("r4")`) are fine where the project uses them.
 <!-- end -->

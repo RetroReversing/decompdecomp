@@ -3,9 +3,15 @@
 1. Each function's C with its header, preprocessed as agbcc's builds do with PORT defined, made ready for clang
    (matched/source.py), and compiled by the pinned Zig's clang to LLVM IR for a 64-bit Mac: "does the C compile for 64-bit".
 2. Everything it names is placed (place.py): "what's missing to link".
-3. When nothing the game needs is missing: each file's IR is lowered (lower.py) and compiled, the tables the hardware layer
-   reads are written, what the game's start-up code leaves in RAM is recorded, and this computer's compiler links them with
-   runtime.c and the pinned mGBA's core into one program.
+3. Each file's IR is lowered (lower.py) and compiled, the tables the hardware layer reads are written, what the game's
+   start-up code leaves in RAM is recorded, and this computer's compiler links them with runtime.c and the pinned mGBA's core
+   into one program. A function with no C for this computer is a stub that stops the game naming it, so the program plays as
+   far as the C goes.
+4. The program is run once with no window and no stops (`trial`), to list what it reaches that isn't there, in order.
+
+A function without a match may bring `attempts`, C saved for it that compiles and isn't byte-identical: the first that compiles
+here and agrees with the matched C about the data is used (never one app/native_port.py found to behave differently), and
+counted apart from the matched C. SDK library functions bring none: they have the port's stand-ins (standins.py).
 
 Every made file keeps the hash of what it was made from beside it, so a rebuild redoes only what changed.
 """
@@ -18,23 +24,27 @@ import platform
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
+import time
 import zlib
 from pathlib import Path
 
-from .... import toolchains
+from .... import limits, toolchains
 from ....port import pc_compile
 from ....port.wasm import build as wasm_build  # (as a module: it imports the consoles)
 from .. import emulator
 from ..matched import pipeline as shared
 from ..matched import source
 from ..matched.pipeline import BuildError, _first_error, _run
-from . import lower
+from ..sdk_library import identify
+from . import dispatch, lower
 from .place import GROUPS, ROM, Placement
+from .standins import STAND_INS
 
 HERE = Path(__file__).parent
-STEPS = ("Compiling the C for 64-bit", "Checking what's missing", "Compiling the game", "Linking")
+STEPS = ("Compiling the C for 64-bit", "Checking what's missing", "Compiling the game", "Linking", "Running it to see how far it goes")
 CHECK_TOOLS = ("arm-gnu", "agbcc", "zig")
 JOBS = 3
 STARTS = ("AgbMain", "main", "Main", "agb_main", "GameMain")
@@ -43,6 +53,11 @@ WINDOW = 0x142000000  # the game's data and stack: no console address has this l
 VECTOR = 0x03007FFC  # where the BIOS finds the interrupt handler
 OWN_C = "port/native"  # the project's folder of C written for the port
 FRAMEWORKS = ("CoreFoundation",)
+TRIAL = 3600  # frames of the run that lists what is reached: a minute
+TRIAL_SECONDS = 240
+PROOF_FRAMES = TRIAL  # and of the console's run that records the calls saved attempts are compared on
+# a button now and then, to get past a title screen
+TRIAL_INPUT = ",".join(f"{at}:{button},{at + 8}:" for at, button in zip(range(240, TRIAL, 90), ["START", "A"] * TRIAL))
 _LONG_LONG = re.compile(r"\blong\s+(?:int\s+)?long\b|\blong\s+(unsigned|signed)\s+long\b")
 _SUFFIX = re.compile(r"\b(0[xX][0-9a-fA-F]+|\d+)([uU]?)[lL]([uU]?)\b")
 _TOKENS = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'")
@@ -165,11 +180,17 @@ def _environment(out: Path) -> dict:
 
 class Project:
     """What a build is made from. `functions`: every function, each {name, vram, size, thumb, code, status} with `c` (its C with the
-    header it compiles with) when it is matched, `why` when that C is known not to do, `library` when it's proven library code.
+    header it compiles with) when it is matched and `why` when that C is known not to do; without a match, `attempts`, a list of
+    {c, proven} to try in order, and `wrong` when a saved attempt was left out as behaving differently.
     `extra`: {file name: C} written for the port. `address(name)`, `next_after(address)`: the project's names. `image`: the ROM."""
 
     def __init__(self, functions: list[dict], extra: dict[str, str], address, next_after, image: bytes):
         self.functions, self.extra, self.address, self.next_after, self.image = functions, extra, address, next_after, image
+
+
+def guessable(code: bytes) -> bool:
+    """Whether a function without a match may use a saved attempt: not SDK library code, which has its stand-in or its stop."""
+    return not (code and identify(code))
 
 
 def check(project: Project, out: Path, *, log=print, stop=lambda: False, step=lambda phase, done=None, total=None: None):
@@ -181,13 +202,34 @@ def check(project: Project, out: Path, *, log=print, stop=lambda: False, step=la
     files += [{"stem": f"{f['vram']:08x}", "c": f["c"], "own": [f["name"]], "name": f["name"]} for f in project.functions if f.get("c") and "why" not in f]
     if not files:
         raise BuildError("No function is matched yet, so there is no C to compile.")
-    results = _each(files, lambda f: compile_file(f, objects, use, env), step, STEPS[0], stop)
+    guessed = [{"stem": f"{f['vram']:08x}", "own": [f["name"]], "name": f["name"], "choices": f["attempts"]}
+               for f in project.functions if f.get("attempts") and not f.get("c") and guessable(f["code"])]
+    files += guessed
+
+    def made(f, skip=0):
+        if "choices" not in f:
+            return compile_file(f, objects, use, env)
+        first = None
+        for n, choice in enumerate(f["choices"][skip:], skip):
+            r = compile_file({**f, "c": choice["c"]}, objects, use, env)
+            if "facts" in r:
+                return {**r, "proven": choice["proven"], "choice": n}
+            first = first or r
+        return first
+
+    results = _each(files, made, step, STEPS[0], stop)
     step(STEPS[1])
-    facts, failed = {}, {}
+    facts, failed, proven, unusable = {}, {}, {}, {}
+    taken: dict[str, tuple[dict, int]] = {}  # stem -> (the file, which saved attempt of it is in)
     for i, f in enumerate(files):
         r = results[i]
         if "facts" in r:
             facts[f["stem"]] = r["facts"]
+            if "choices" in f:
+                proven[f["stem"]] = r["proven"]
+                taken[f["stem"]] = f, r["choice"]
+        elif "choices" in f:
+            unusable[f["name"]] = "no saved attempt of it compiles for 64-bit (" + r["why"] + ")"
         else:
             failed[f["name"]] = r
     # C written for the port stands in for the function's own
@@ -196,19 +238,82 @@ def check(project: Project, out: Path, *, log=print, stop=lambda: False, step=la
         if f["own"] and f["own"][0] in own:
             facts.pop(f["stem"], None)
             failed.pop(f["name"], None)
+    for f in files:
+        if f.get("choices") and f["name"] in own:
+            proven.pop(f["stem"], None)
     functions = [{**f, "why": failed[f["name"]]["why"]} if f["name"] in failed else f for f in project.functions]
     if broken := [n for n in project.extra if n in failed]:
         raise BuildError(f"{OWN_C}/{broken[0]} doesn't compile: {failed[broken[0]]['why']}")
-    place = Placement(facts, functions, project.address, project.next_after, project.image)
+    byvram = {f"{f['vram']:08x}": f["name"] for f in functions}
+    while True:  # leave out the attempts that disagree with the matched C, then place again
+        functions = [{**f, "guess_why": unusable[f["name"]]} if f["name"] in unusable else f for f in functions]
+        place = Placement(facts, functions, project.address, project.next_after, project.image, guesses=set(proven))
+        if not place.rejected:
+            break
+        for stem, why in place.rejected.items():
+            f, n = taken[stem]
+            r = made(f, n + 1) if n + 1 < len(f["choices"]) else None
+            if r and "facts" in r:  # another saved attempt of it may agree
+                facts[stem], proven[stem], taken[stem] = r["facts"], r["proven"], (f, r["choice"])
+                continue
+            unusable[byvram[stem]] = why
+            facts.pop(stem, None)
+            proven.pop(stem, None)
     starts = next((n for n in STARTS if n in place.byname or n in place.home), None)
     if starts is None and (at := entered(project.image)) and (main := place.at.get(at & ~1)):
         starts = main["name"]
     begins = place.byname.get(starts) if starts else None
-    roots = [starts] if starts else []
-    if begins and emulator.installed() is not None and (handler := first_handler(start_file(project, begins, Path(out), use), project)):
-        roots.append(handler)
+    roots, table = [starts] if starts else [], None
+    if begins and emulator.installed() is not None:
+        memory = start_file(project, begins, Path(out), use)
+        handler = first_handler(memory, project)
+        if handler is None or handler not in place.home:
+            table = handler_table(memory, project.image)
+        if table:
+            roots += tabled(table, memory, project.image, place)
+        elif handler:
+            roots.append(handler)
     needed = place.needed(roots or sorted(place.home))  # (no start: all of the C there is)
-    return {"files": files, "failed": failed, "own": sorted(own), "start": starts}, place, needed, use, env
+    return {"files": files, "failed": failed, "own": sorted(own), "start": starts, "proven": proven, "table": table}, place, needed, use, env
+
+
+def _reached(place: Placement, needed: set[str]) -> set[str]:
+    """The functions the needed files call."""
+    return {place.canonical(n) for file in needed for n in place.files[file]["calls"]}
+
+
+def _sources(project: Project, found: dict, place: Placement) -> dict:
+    """How many functions run from matched C, from a saved attempt proven to behave the same, and from one not proven."""
+    proven = found["proven"]
+    guesses = [bool(proven[s]) for s in proven if s in place.files]
+    return {"matched": sum(1 for f in found["files"] if f["own"] and "choices" not in f and f["stem"] in place.files),
+            "proven": sum(guesses), "unproven": len(guesses) - sum(guesses),
+            "written": sum(1 for f in project.functions if f["name"] in found["own"]),
+            "wrong": sum(1 for f in project.functions if f.get("wrong"))}
+
+
+def handler_table(memory: bytes, image: bytes) -> dispatch.Table | None:
+    """What the interrupt handler the start-up code set does, when it is ARM code this can follow."""
+    address = int.from_bytes(emulator.read(memory, VECTOR, 4), "little")
+    if address & 1:
+        return None
+    if address >> 24 in (2, 3):  # copied to RAM: find its first instructions in the ROM
+        found = image.find(emulator.read(memory, address, 64))
+        if found < 0:
+            return None
+        address = ROM + found
+    return dispatch.analyse(image, address) if ROM <= address < ROM + len(image) else None
+
+
+def tabled(table: dispatch.Table, memory: bytes, image: bytes, place: Placement) -> list[str]:
+    """The functions the handler's table already holds when the game starts: nothing in the C need name them."""
+    found = []
+    for slot in sorted(set(table.slots) - {0}):
+        data = image[slot - ROM:slot - ROM + 4] if ROM <= slot < ROM + len(image) else emulator.read(memory, slot, 4)
+        value = int.from_bytes(data, "little")
+        if f := place.at.get(value & ~1):
+            found.append(f["name"])
+    return found
 
 
 def report(project: Project, found: dict, place: Placement, needed: set[str]) -> dict:
@@ -229,7 +334,11 @@ def report(project: Project, found: dict, place: Placement, needed: set[str]) ->
         if names:
             groups.append({"kind": kind, "about": about, "symbols": len(names), "examples": names[:12],
                            "users": len(set().union(*(wanted[n]["users"] for n in names)))})
-    link = {"functions": len(place.files), "unread": len(refused), "zeroed": 0, "undefined": len(wanted) + (0 if found["start"] else 1),
+    stands = sorted({(n, how[1]) for n, how in place.supplied.items() if how[0] == "standin" and n in _reached(place, needed)})
+    link = {"stand_ins": [{"name": n, "what": f"{library}: {STAND_INS[library][1]}"} for n, library in stands],
+            "handler": "the port's own, from what the start-up code's handler does" if found["table"] else "",
+            "c": _sources(project, found, place),
+            "functions": len(place.files), "unread": len(refused), "zeroed": 0, "undefined": len(wanted) + (0 if found["start"] else 1),
             "provided": len(place.supplied), "groups": groups, "duplicates": [], "needed": len(needed), "start": found["start"],
             "missing": [{"name": n, "kind": m["kind"], "why": m["why"], "users": len(m["users"]), "example": min(m["users"])}
                         for n, m in sorted(wanted.items(), key=lambda x: (-len(x[1]["users"]), x[0]))]}
@@ -242,50 +351,72 @@ def report(project: Project, found: dict, place: Placement, needed: set[str]) ->
 
 # ---- the tables the hardware layer reads ----
 
-def tables(place: Placement, linked: set[str], project: Project, start: str) -> str:
-    """tables.c: the functions by address, the data the port moved, and what it supplies itself."""
-    functions, supplied, declared = [], [], []
+def tables(place: Placement, linked: set[str], project: Project, start: str, table: dispatch.Table | None = None) -> str:
+    """tables.c: the functions by address, the data the port moved, what it supplies itself, the stubs for what nothing does and
+    the interrupt handler's table."""
+    rows, supplied, stubs, declared = [], [], {}, []
+
+    def stub(name: str) -> None:
+        stubs[name] = f"u64 game__{name}(void) {{ port_missing({json.dumps(name)}, __builtin_return_address(0)); return 0; }}"
+
     for f in sorted(project.functions, key=lambda f: f["vram"]):
         name = f["name"]
         if place.at.get(f["vram"]) is not f and place.at[f["vram"]]["name"] != name:
             continue
-        here = name in place.supplied or place.home.get(name) in linked
         if name in place.supplied:
             how = place.supplied[name]
-            body = []
+            body, result = [], "r[0]"
             if how[0] == "bios":
                 for one in how[1]:
                     body.append(f"r[{one[1]}] = {one[2]};" if one[0] == "set" else f"port_swi({one[1]}, r);" if one[0] == "swi" else "r[0] = r[1];")
             elif how[0] == "runtime":
                 body.append(f"r[0] = port_rt_{how[1]}(r);")
-            supplied.append(f"u64 game__{name}(u64 a, u64 b, u64 c, u64 d) {{ u64 r[4] = {{a, b, c, d}}; {' '.join(body)} return r[0]; }}")
-        elif here:
+            elif how[0] == "standin":
+                if runtime := STAND_INS[how[1]][0]:
+                    body.append(f"r[0] = port_rt_{runtime}(r);")
+                else:
+                    result = "0"
+            supplied.append(f"u64 game__{name}(u64 a, u64 b, u64 c, u64 d) {{ u64 r[4] = {{a, b, c, d}}; (void)r; {' '.join(body)} return {result}; }}")
+        elif place.home.get(name) in linked:
             declared.append(f"extern void game__{name}(void);")
+        else:
+            stub(name)
         code = place.at[f["vram"]]["code"]
         offset = project.image.find(code) if not ROM <= f["vram"] < ROM + len(project.image) else f["vram"] - ROM
-        functions.append(f'{{0x{f["vram"]:08x}u, {len(code)}u, 0x{max(offset, 0):x}u, {f"(void *)game__{name}" if here else "0"}, {json.dumps(name)}}},')
+        rows.append((f["vram"], f'{{0x{f["vram"]:08x}u, {len(code)}u, 0x{max(offset, 0):x}u, (void *)game__{name}, {json.dumps(name)}}},'))
     for name, at in place.synthetic.items():
         if place.home[name] in linked:
             declared.append(f"extern void game__{name}(void);")
-            functions.append(f'{{0x{at:08x}u, 0, 0, (void *)game__{name}, {json.dumps(name)}}},')
-    # a function only unused code calls: calling it says so
-    absent = {place.canonical(n) for file in linked for n in place.files[file]["calls"] if not place.have(n) or
-              (place.canonical(n) in place.home and place.home[place.canonical(n)] not in linked)}
-    supplied += [f"void game__{n}(void) {{ port_missing({json.dumps(n)}); }}" for n in sorted(absent)]
+            rows.append((at, f'{{0x{at:08x}u, 0, 0, (void *)game__{name}, {json.dumps(name)}}},'))
+    # what linked C calls and nothing defines: a function left out, or a name with none
+    for file in linked:
+        for n in place.files[file]["calls"]:
+            name = place.canonical(n)
+            if name not in place.supplied and place.home.get(name) not in linked and name not in stubs:
+                stub(name)
+    if start not in place.supplied and place.home.get(start) not in linked and start not in stubs:
+        stub(start)
+    irqs = "const struct port_irqs port_irqs = {0};"
+    if table:
+        rows = [r for r in rows if r[0] != table.address]
+        rows.append((table.address, f'{{0x{table.address:08x}u, {table.size}u, 0x{table.address - ROM:x}u, (void *)port_dispatch, '
+                                    '"the start-up code\'s interrupt handler"},'))
+        values = lambda items: "{" + ",".join(f"{v}u" for v in items) + "}"  # noqa: E731
+        irqs = (f"const struct port_irqs port_irqs = {{{len(table.order)}u, {int(table.clears_all)}u, {values(table.slots)}, "
+                f"{values(table.notes)}, {values(table.order)}}};")
     shapes, moved, room = [], [], []
     for i, (name, m) in enumerate(sorted(place.moved.items(), key=lambda x: x[1]["at"])):
-        used = m["defined"] and any(place.files[f]["data"].get(name, {}).get("how") == "defines" for f in linked)
-        if m["defined"] and not used:
-            continue
+        # a datum only a file that isn't linked defines is filled from where the console has it
+        defined = m["defined"] and any(place.files[f]["data"].get(name, {}).get("how") == "defines" for f in linked)
         shapes.append(f"static const struct port_field fields_{i}[] = {{{','.join(f'{{{a},{b},{s},{int(p)}}}' for a, b, s, p in m['fields'])}}};")
         size = m["count"] * m["size"]
-        room.append(f"extern unsigned char game__{name}[];" if m["defined"] else
-                    f'OWN unsigned char game__{name}[{size}] = {{0}};')
+        room.append(f"extern unsigned char game__{name}[];" if defined else f'OWN unsigned char game__{name}[{size}] = {{0}};')
         moved.append(f'{{0x{m["at"]:08x}u, {m["count"]}u, {m["size32"]}u, {m["size"]}u, {len(m["fields"])}u, fields_{i}, game__{name}, '
-                     f'{int(m["defined"])}, {json.dumps(name)}}},')
+                     f'{int(defined)}, {json.dumps(name)}}},')
     return "\n".join([
-        '#include "runtime.h"', f'#define OWN __attribute__((section("{SECTION}"), aligned(8)))', *declared, *supplied,
-        "const struct port_function port_functions[] = {", *functions, "{0}};", f"const u32 port_function_count = {len(functions)};",
+        '#include "runtime.h"', f'#define OWN __attribute__((section("{SECTION}"), aligned(8)))', *declared, *supplied, *stubs.values(),
+        "const struct port_function port_functions[] = {", *(row for _, row in sorted(rows)), "{0}};",
+        f"const u32 port_function_count = {len(rows)};", irqs,
         *shapes, *room, "const struct port_moved port_moved[] = {", *moved, "{0}};", f"const u32 port_moved_count = {len(moved)};",
         f"const u32 port_rom_crc = 0x{zlib.crc32(project.image):08x}u;",
         f"void port_main(void) {{ ((void (*)(u64, u64))game__{start})(0, 0); }}", ""])
@@ -364,18 +495,66 @@ def program(out: Path, window: bool = False) -> Path:
     return Path(out) / ("game-window" if window else "game")
 
 
+def trial(out: Path, image: bytes, frames: int = TRIAL, stop=lambda: False) -> dict:
+    """Run the program with no window, going on past each function that isn't there: {"frames", "stops": [{name, caller,
+    frame}] in the order reached, "crash": the function it crashed in, "ended": why it ended}. Only the first stop is what a
+    real game meets; after it the game isn't doing what the original does, so the rest is a guide."""
+    out = Path(out)
+    with tempfile.TemporaryDirectory(prefix="native-trial-", dir=out) as tmp:
+        rom, saved, printed = (Path(tmp) / name for name in ("rom.gba", "game.sav", "printed"))
+        rom.write_bytes(image)
+        if (out / "game.sav").is_file():  # a copy: what the run saves isn't the player's
+            shutil.copyfile(out / "game.sav", saved)
+        argv = ["nice", "-n", "10", str(program(out)), str(rom), "--frames", str(frames), "--input", TRIAL_INPUT, "--survey", "1",
+                "--save", str(saved)]
+        with open(printed, "wb") as sink:
+            proc = subprocess.Popen(limits.capped(argv), cwd=tmp, stdout=sink, stderr=subprocess.STDOUT)
+        until, code = time.monotonic() + TRIAL_SECONDS, None
+        try:
+            while code is None and time.monotonic() < until:
+                if stop():
+                    raise BuildError("Stopped.")
+                try:
+                    code = proc.wait(0.3)
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        text = printed.read_text(encoding="utf-8", errors="replace")
+    found = {"frames": 0, "stops": [], "crash": None, "ended": ""}
+    for line in text.splitlines():
+        kind, _, rest = line.partition(" ")
+        words_ = rest.split()
+        if kind == "reached" and len(words_) == 3:
+            found["stops"].append({"name": words_[0], "caller": words_[1], "frame": int(words_[2])})
+            found["frames"] = max(found["frames"], int(words_[2]))
+        elif kind == "crashed" and len(words_) == 2:
+            found["crash"], found["frames"] = words_[0], max(found["frames"], int(words_[1]))
+        elif kind == "stopped" and words_:
+            found["frames"], found["ended"] = int(words_[0]), f"ran all {int(words_[0]):,} frames"
+        elif kind == "error":
+            found["ended"] = rest
+    if not found["ended"]:
+        found["ended"] = "it didn't finish in four minutes" if code is None else f"it ended with status {code}"
+    return found
+
+
 def build(project: Project, out: Path, *, window: bool = False, log=print, stop=lambda: False,
-          step=lambda phase, done=None, total=None: None) -> dict:
-    """The check and, when nothing is missing and this computer can run it, the program with no window (`window`: the window's too): the
-    report, with "linked"."""
+          step=lambda phase, done=None, total=None: None, tried: bool = True) -> dict:
+    """The check and, when this computer can run it, the program with no window (`window`: the window's too): the report, with
+    "linked". `tried`: then run it once to list what it reaches that isn't there."""
     out = Path(out)
     found, place, needed, use, env = check(project, out, log=log, stop=stop, step=step)
     result = report(project, found, place, needed)
     result["linked"] = False
-    if result["link"]["undefined"] or refusal():
+    if refusal() or not found["start"] or emulator.installed() is None:
         return result
     lacking = {n for n, m in place.missing.items() if m["kind"] in ("address", "union", "conflict") and n not in place.byname}
-    linked = {f for f, facts in place.files.items() if f in needed or not lacking & {*facts["data"], *facts["calls"]}}
+    linked = {f for f, facts in place.files.items() if not lacking & {*facts["data"], *facts["calls"]}}
+    # a needed file that names data nothing can place is left out too: its functions stop the game like the rest
+    unplaced = {f: sorted(lacking & set(place.files[f]["data"])) for f in needed - linked}
     costs = {f["name"]: shared.original_cost(f["code"], f["thumb"]) for f in project.functions if f["name"] in place.home and f["code"]}
     objects = out / "o"
 
@@ -392,22 +571,24 @@ def build(project: Project, out: Path, *, window: bool = False, log=print, stop=
         key = wasm_build._digest(text, use["key"])
         if not wasm_build._fresh(obj, key):
             lowered.write_text(text, encoding="utf-8")
-            done = _run([use["zig"], "cc", "-target", target(), "-O2", "-fno-sanitize=all", "-Wno-everything", "-c", lowered, "-o", obj], objects, env)
+            done = _run([use["zig"], "cc", "-target", target(), "-O2", "-fno-optimize-sibling-calls", "-fno-sanitize=all", "-Wno-everything", "-c", lowered, "-o", obj], objects, env)
             if done.returncode:
                 return stem, "its lowered form doesn't compile: " + _first_error(done.stderr)
             wasm_build._stamp(obj, key)
         return stem, None
 
     made = _each(sorted(linked), compile_one, step, STEPS[2], stop)
-    if bad := {stem: why for stem, why in made.values() if why}:
+    bad = {stem: why for stem, why in made.values() if why}
+    linked -= set(bad)
+    bad |= {stem: f"it uses {names[0]}, which the port can't place" for stem, names in unplaced.items()}
+    if bad := {s: w for s, w in bad.items() if place.files[s]["defines"]}:
         names = {stem: place.files[stem]["defines"][0] for stem in bad}
         result["link"]["undefined"] += len(bad)
         result["link"]["missing"] += [{"name": names[s], "kind": "refused", "why": w, "users": 1, "example": ""} for s, w in sorted(bad.items())]
         result["link"]["groups"].append({"kind": "refused", "about": GROUPS["refused"], "symbols": len(bad), "examples": sorted(names.values())[:12],
                                          "users": len(bad)})
-        return result
     step(STEPS[3])
-    (out / "tables.c").write_text(tables(place, linked, project, found["start"]), encoding="utf-8")
+    (out / "tables.c").write_text(tables(place, linked, project, found["start"], found["table"]), encoding="utf-8")
     start = place.byname.get(found["start"])
     if start is None:
         raise BuildError(f"{found['start']} has no address in the project, so what the game's start-up code does isn't known.")
@@ -418,7 +599,7 @@ def build(project: Project, out: Path, *, window: bool = False, log=print, stop=
     core = emulator.current(core, log)
     host = wasm_build.host_compiler(use["zig"])
     listed = out / "objects.txt"
-    listed.write_text("\n".join(str(objects / f"{s}.o") for s in sorted(linked)), encoding="utf-8")
+    listed.write_text("\n".join(f'"{objects / f"{s}.o"}"' for s in sorted(linked)), encoding="utf-8")
     for shown in (False, True) if window else (False,):
         sources, extra = [HERE / "runtime.c", out / "tables.c"], []
         if shown:
@@ -435,4 +616,7 @@ def build(project: Project, out: Path, *, window: bool = False, log=print, stop=
     shutil.copyfile(core / "LICENSE", out / "mGBA-LICENSE.txt")
     result["linked"] = True
     result["files"] = len(linked)
+    if tried:
+        step(STEPS[4])
+        result["trial"] = trial(out, project.image, stop=stop)
     return result

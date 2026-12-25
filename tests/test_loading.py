@@ -288,7 +288,7 @@ def test_the_counts_marks_follow_meta_and_come_to_an_older_database_once(tmp_pat
     store.conn.execute('DROP TABLE project_totals')
     store.conn.execute('DROP INDEX idx_functions_deep_ready')
     store.conn.executescript("DROP TRIGGER functions_marks_insert; DROP TRIGGER functions_marks_update; "
-                             "DROP INDEX idx_functions_tally; ALTER TABLE functions DROP COLUMN aside_mark; "
+                             "DROP INDEX idx_functions_totals; ALTER TABLE functions DROP COLUMN aside_mark; "
                              "ALTER TABLE functions DROP COLUMN gone_mark")
     store.conn.close()
     assert marks(Store(tmp_path / "app.db")) == {"lib": ("the C runtime", None), "own": (None, "1"), "odd": (None, None)}
