@@ -880,7 +880,8 @@ The gateway deduplicates pending calls by connection, tool and arguments.
   game data, identify the app's data home as described in AGENTS.md and read the project files there.
 - Game data (ROMs, extracted code) is read only and never copied into the repo or a PR.
 - Use the scratchpad for experiments, a worktree + branch + PR for repo changes (AGENTS.md workflow).
-- **Builders only: a decomp-repair change in Rust starts from a warm slot, never a fresh worktree** (a JSON rule compiles
+- **Builders only: a decomp-repair change in Rust starts from a quick worktree (a module: step 5, "A module: the quick
+  build") or a warm slot (the rule engine, anything else outside `src/modules/`), never a fresh worktree** (a JSON rule compiles
   nothing and takes no slot: step 5, "Checking a rule"). A few repairs are built at once on this machine
   (`warm_repair.sh limit`, 4 unless the user changed it) and the rest queue: `claim` waits 90 seconds, then prints NO
   REPAIR SLOT YET and exits 75; run the same command again (the place is kept for 15 minutes) and never build in a
@@ -1589,10 +1590,26 @@ For each manual step that moved the score, answer: **could the permuter have don
   `release` workflow tests every shipped rule before it tags. If `tool` finds no binary recent enough, a matcher
   puts the rule on the repair list with its JSON in the report; a builder builds the binary once in
   a slot (`cargo build --release --bin decomprepair`) and every later rule uses that.
-  **An engine change or a module is Rust, so it is compiled and tested**, in a warm slot, one cargo command at a time:
+  **A module: the quick build, no slot and no queue.** The changed modules are compiled alone (about a second) over a
+  library built once, and a finished pull request waits for a batch, which builds all of them together:
+  ```bash
+  dr=$(scripts/quick_repair.py new feat/<name>)   # a worktree of its own; `base` first if it says there is none
+  tool=$(scripts/quick_repair.py build "$dr")     # compiles what you changed, runs its unit tests, prints the binary
+  "$tool" run <module> FILE.c --function F --asm TARGET.s    # its children, from the request's C
+  git -C "$dr" push -u origin feat/<name>         # after committing the files you changed, by name
+  gh pr create --repo RetroReversing/decomp-repair --head feat/<name> --label quick ...   # and don't merge it yourself
+  scripts/quick_repair.py batch                   # builds and merges the waiting ones once 5 wait or one waited 2 hours
+  scripts/quick_repair.py drop "$dr"              # after the merge
+  ```
+  `batch` exits 75 while too few wait or no slot is free: go on with the next request and run it again after it (`--now`
+  when no request is left). When it fails it merges nothing and names the module: fix that pull request, or pass
+  `--without N`. A pull request it leaves out conflicts: rebase it. `build` refuses a change the rule engine sees and says
+  so: that one takes a slot, below. Never run cargo in a quick worktree. Renew the base (`quick_repair.py base`, a full
+  compile) only when you need a shared module or engine change merged since; a batch renews it about twice a day.
+  **An engine change is compiled and tested in a warm slot**, one cargo command at a time:
   ```bash
   cargo test --release --test rule_files       # a change to the rule engine
-  cargo test --release --lib -- <module>       # a module: its own unit tests
+  cargo test --release --lib -- <module>       # a module the quick build refused: its own unit tests
   cargo test --release --test golden           # only when you changed an answer the recorded corpus holds
   ```
   **Never run the whole suite (`cargo test --release` with no `--test NAME` or `--lib`) in a slot**: it compiles the
@@ -1623,11 +1640,12 @@ A builder is an agent of its own, started by a coordinator or the user, with no 
    wait. `list` shows them all; when one missing rule capability would answer several, `take <your name> ID` those too.
 2. Check decomp-repair's main first (`families.py`, `decomprepair rules list`): a family that has it already ends the
    request (`drop ID --why "..."`).
-3. Build it in the order above. Only a change that touches Rust claims a slot (`warm_repair.sh claim`, which queues). To score
+3. Build it in the order above: a module with `quick_repair.py`; only an engine change claims a slot (`warm_repair.sh claim`, which queues). To score
    a child, open a session that claims nothing (`setup.py SLUG --no-claim`) and use its `fast_judge.py`; a request comes
    from a function that is usually matched by now, so never submit to the app.
-4. Prove it on the request's `before` C, run the targets the change touches, merge the PR, `warm_repair.sh release`, then
-   `repair_queue.py done ID --pr URL`. If you must stop, `back ID` puts it back.
+4. Prove it on the request's `before` C and run the targets the change touches. A quick module's PR gets the label `quick` and
+   `quick_repair.py batch` merges it; an engine change's you merge yourself, then `warm_repair.sh release`. Once it is merged,
+   `repair_queue.py done ID --pr URL`; before you stop, run `batch --now` for the PRs still waiting. If you must stop, `back ID` puts it back.
 
 ### Batch mode (matching N functions per batch, e.g. 10)
 

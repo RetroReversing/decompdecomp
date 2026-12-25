@@ -110,6 +110,10 @@ write_wrapper() {  # $1: path, $2: default token count, $3: default niceness, $4
 # The cap is soft: a token whose holder died is taken back, and two waiters may both reclaim one.
 case " \$* " in *" --crate-name "*) ;; *) exec "\$@" ;; esac   # version and target probes
 case " \$* " in *" --crate-name ___ "*) exec "\$@" ;; esac
+case "\$PWD/" in "$SLOTS"/quick/*)
+  echo "warm_repair: a quick worktree compiles its own modules only: quick_repair.py build \$PWD" >&2
+  exit 1 ;;
+esac
 # The whole test suite is not built in a slot (see warm_repair.sh, setup): only the targets the command names.
 if [ -z "\${DECOMP_REPAIR_FULL_TESTS:-}" ]; then
   cargo_line="\$(ps -o command= -p "\$PPID" 2>/dev/null || true)"
@@ -510,6 +514,7 @@ case "${1:-}" in
            *) mkdir -p "$SLOTS"; echo "$2" >"$SLOTS/limit"; limit ;;
          esac ;;
   tool) tool ;;
+  setup) setup ;;  # quick_repair.py: the shared clone and the cargo config its base build runs under
   abandon) abandon "${2:-}" ;;
   *) sed -n '2,42p' "$0"; exit 2 ;;
 esac
