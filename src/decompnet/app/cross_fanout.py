@@ -18,6 +18,8 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
+from .mcp_gateway import WRITE_SECRET_FILE
+
 _COUNTS = threading.Lock()
 
 
@@ -108,13 +110,13 @@ class Fanout:
             slots = max(self.width, int(getattr(job, 'donor_compile_slots', 0) or 0) or self.width)
             self._compile_gate = threading.BoundedSemaphore(min(256, slots))
             self._writes = queue.Queue()
-            self._gateway_ports = set()
+            self._gateway_ports = {}
             self._writer = threading.Thread(target=self._write_loop, name='cross-game-db-writer', daemon=True)
             self._writer.start()
         else:
             self._compile_gate = None
             self._writes = None
-            self._gateway_ports = set()
+            self._gateway_ports = {}
             self._writer = None
 
     def record_attempt(self, store, attempt_row, miss_row=None):
@@ -139,6 +141,18 @@ class Fanout:
                     return None
         return None
 
+    @staticmethod
+    def _headers(port_file_folder_of):
+        """What the gateway's write routes ask for: the secret the app left beside the port."""
+        path = Path(port_file_folder_of)
+        for parent in (path.parent, path.parent.parent):
+            if (parent / 'mcp-gateway.port').is_file():
+                try:
+                    return {'X-Decomp-Write-Secret': (parent / WRITE_SECRET_FILE).read_text().strip()}
+                except OSError:
+                    break
+        return {}
+
     @classmethod
     def _flush_batch(cls, store, items):
         port = cls._gateway_port(store)
@@ -151,7 +165,7 @@ class Fanout:
             req = urllib.request.Request(
                 f'http://127.0.0.1:{port}/internal/db-write',
                 data=payload,
-                headers={'Content-Type': 'application/json'},
+                headers={'Content-Type': 'application/json', **cls._headers(store.path)},
                 method='POST',
             )
             try:
@@ -198,7 +212,7 @@ class Fanout:
                 for store, rows in batches.items():
                     port = self._gateway_port(store)
                     if port:
-                        self._gateway_ports.add(port)
+                        self._gateway_ports[port] = self._headers(store.path)
                     self._flush_batch(store, rows)
             except BaseException as error:
                 with self._lock:
@@ -274,8 +288,9 @@ class Fanout:
         future.add_done_callback(done)
 
     def _flush_gateways(self):
-        for port in list(self._gateway_ports):
-            req = urllib.request.Request(f'http://127.0.0.1:{port}/internal/db-flush', data=b'', method='POST')
+        for port, headers in list(self._gateway_ports.items()):
+            req = urllib.request.Request(f'http://127.0.0.1:{port}/internal/db-flush', data=b'', headers=headers,
+                                         method='POST')
             try:
                 with urllib.request.urlopen(req, timeout=10.0):
                     pass
