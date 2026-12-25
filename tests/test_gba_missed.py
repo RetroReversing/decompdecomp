@@ -104,6 +104,15 @@ def test_a_function_cut_short_is_completed_and_a_start_in_its_pool_is_none():
     assert not false and grown == {BASE + 0x200: len(code)}
 
 
+def test_a_function_cut_in_the_middle_of_a_call_is_completed():
+    # A real game's list of calls ended after the first halfword of its last `bl`: no branch or load named the rest.
+    whole = half(0xB500) + bl(0x202, 0x300) + bl(0x206, 0x320) + half(0xBC01, 0x4700)
+    image = rom({0x200: whole, 0x300: half(0x4770), 0x320: half(0x4770)})
+    others = [(BASE + 0x300, 2, True), (BASE + 0x320, 2, True)]
+    assert missed.complete(image, [(BASE + 0x200, 8, True), *others])[1] == {BASE + 0x200: len(whole)}
+    assert missed.complete(image, [(BASE + 0x200, len(whole), True), *others])[1] == {}
+
+
 def test_a_table_word_needs_a_frame_and_data_far_from_the_code_is_never_searched():
     framed, leaf = half(0xB510, 0x2001, 0xBC10, 0xBC01, 0x4700), half(0x2001, BX_LR)
     image = rom({0x200: half(0x2001, BX_LR), 0x20000: word(BASE + 0x30001, BASE + 0x30101),
