@@ -291,3 +291,16 @@ def test_a_saved_report_is_drawn_with_what_is_true_of_the_console_now(project):
     assert drawn["native_port"] and drawn["recomp_available"]
     assert checklist(net, "game")["native_port"]  # the short form carries the same facts
     assert refreshed(net, proj, {"mode": "rom"}) == {"cache_miss": True}  # too old to judge: nothing is said
+
+
+def test_a_cartridge_listed_as_one_segment_still_has_data_outside_its_code(monkeypatch):
+    from decompnet.app import rom_explorer
+    from decompnet.port import readiness
+
+    cfg = {"segments": [{"rom_start": 0, "rom_end": 1000}]}  # a GBA game: code and data in one
+    monkeypatch.setattr(rom_explorer, "listing", lambda net, slug: {"available": False})
+    assert readiness._rom_data(None, "g", cfg, 1000, 300)["bytes"] == 700
+    regions = [{"kind": "code", "size": 250}, {"kind": "texture", "size": 150}, {"kind": "unknown", "size": 600}]
+    monkeypatch.setattr(rom_explorer, "listing", lambda net, slug: {"available": True, "regions": regions})
+    got = readiness._rom_data(None, "g", cfg, 1000, 300)
+    assert got["bytes"] == 750 and got["unshaped"] == 600
