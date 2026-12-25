@@ -282,7 +282,7 @@ LENGTH_MISS = 'Compiled donor length differs'
 def optimization_trials(settings, replacement):
     """Offer bounded IDO alternatives without altering the compiler or ABI settings."""
     primary = replacement[1] if replacement and replacement[1] else settings
-    if not primary or primary['toolchain'] not in ('ido-5.3', 'ido-7.1', 'ido-7.1-ncc'):
+    if not primary or primary['toolchain'] not in ('ido-5.3', 'ido-7.1', 'ido-7.1-ncc', 'ido-5.3-ncc'):
         return
 
     def switch(profile, level):
