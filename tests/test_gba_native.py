@@ -11,7 +11,7 @@ from starlette.testclient import TestClient
 from decompnet import toolchains
 from decompnet.app import matched_play, native_port, window
 from decompnet.app.server import build as build_app
-from decompnet.consoles.gba import emulator, native
+from decompnet.consoles.gba import emulator, labels, native
 from decompnet.consoles.gba.native import dispatch, lower, pipeline
 from decompnet.consoles.gba.native.place import Placement, bios_call
 from decompnet.network import NetworkError
@@ -124,6 +124,23 @@ def test_saved_c_is_left_out_where_it_disagrees_with_the_matched():
     place = Placement(facts, rows, {"g_table": 0x02000000}.get, lambda at: None, bytes(64), guesses={"other", "guess", "unknown"})
     assert set(place.rejected) == {"other", "guess", "unknown"}, place.rejected
     assert "g_table" in place.moved and "otherwise than the matched C" in place.rejected["other"]
+
+
+def test_a_label_in_saved_c_is_placed_by_the_address_in_its_name():
+    """Machine drafts name the words of literal pools by where they are (_0800XXXX): nothing in the project has those names,
+    so saved C using them was left out. A call to one is a jump into code, which stays refused."""
+    assert labels.address("_08000124") == 0x08000124 and labels.address("gUnk_03001234") == 0x03001234
+    assert labels.address("_8000124") == 0x08000124
+    assert labels.address("_12345678") is None and labels.address("sub_08000124_b") is None and labels.address("g_x") is None
+    resolve = labels.resolver({"g_x": 0x02000000, "_08000124": 0x02000010}.get)
+    assert resolve("_08000124") == 0x02000010, "the project's own names come first"
+    facts = {name: {"data": data, "defines": [name], "signatures": {name: {}}, "calls": calls} for name, data, calls in (
+        ("reads", {"_08000020": datum()}, []), ("jumps", {}, ["_08000022"]))}
+    rows = [{"name": n, "vram": 0x08000000 + 4 * i, "size": 4, "thumb": True, "code": bytes(4), "status": "open"}
+            for i, n in enumerate(facts)]
+    place = Placement(facts, rows, labels.resolver({}.get), lambda at: None, bytes(64), guesses={"reads", "jumps"})
+    assert set(place.rejected) == {"jumps"} and "where no function starts" in place.rejected["jumps"]
+    assert place.data("_08000020") == f"inttoptr (i64 {0x08000020} to ptr)"
 
 
 def test_a_library_function_with_a_stand_in_needs_no_c(monkeypatch):
@@ -243,6 +260,28 @@ def test_saved_c_runs_but_is_never_matched(small, monkeypatch):
     seen.clear()
     native_port.check(net, "game", quiet)
     assert len(compared) == 2, "the verdicts are kept until the C changes"
+
+
+def test_a_function_with_no_saved_c_gets_the_machine_draft(small, monkeypatch):
+    net, root = small
+    pid = net.project_row("game", sync=False)["id"]
+    asked, seen = [], {}
+
+    def draft(row, proj):
+        asked.append(row["name"])
+        with net.project_store(pid).tx() as db:
+            db.execute("UPDATE functions SET seed='void two(void) { drafted(); }' WHERE id=?", (row["id"],))
+
+    monkeypatch.setattr(net, "can_draft", lambda proj: True)
+    monkeypatch.setattr(net, "_seed_for", draft)
+    monkeypatch.setattr(native_port.behaviour, "attempts", lambda *a, **how: {})
+    monkeypatch.setattr(native_port, "_proofs", proofs_with(net, native_port._proofs))
+    monkeypatch.setattr(native, "_build", lambda project, out, **how: (seen.setdefault("project", project), result())[1])
+    native_port.check(net, "game", quiet)
+    [two] = [f for f in seen["project"].functions if f["name"] == "two"]
+    assert asked == ["two"] and "drafted" in two["attempts"][0]["c"] and not two["attempts"][0]["proven"]
+    row = net.project_store(pid).one("SELECT status, matched_source, attempts FROM functions WHERE name='two'")
+    assert (row["status"], row["matched_source"], row["attempts"]) == ("open", None, 0)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a script")
@@ -405,12 +444,13 @@ def test_wrong_c_shows(demo):
 
 @needs_tools
 @needs_mac
-def test_the_demo_plays_as_far_as_its_c_goes(demo):
+def test_the_demo_plays_as_far_as_its_c_goes(demo, monkeypatch):
     """One function's match taken away: the game stops at it, naming it and its caller; with C saved for it that doesn't match,
     it runs, counted apart. The interrupt handler is the port's own (the demo's is assembly in the start-up code)."""
     net, root, folder = demo
     (root / "port" / "native" / "interrupt.c").unlink(missing_ok=True)  # another test's C for the handler
     text = net.project_store(net.project_row("game", sync=False)["id"]).one("SELECT matched_source AS c FROM functions WHERE name='move_ball'")["c"]
+    monkeypatch.setattr(native_port, "_draft_missing", lambda *a: None)  # (the machine draft would stand in for it)
     with net.store.tx() as db:
         db.execute("UPDATE functions SET status='open', matched_source=NULL WHERE name='move_ball'")
     try:
@@ -423,6 +463,9 @@ def test_the_demo_plays_as_far_as_its_c_goes(demo):
         with net.store.tx() as db:
             db.execute("INSERT INTO attempts(function_id,score,compiled,source) "
                        "SELECT id, 4, 1, ? FROM functions WHERE name='move_ball'", (text,))
+            db.execute("INSERT INTO attempts(function_id,score,compiled,source) "  # a better score, but it names what isn't there
+                       "SELECT id, 1, 1, ? FROM functions WHERE name='move_ball'",
+                       (text + "\nvoid beside(void) { extern int nowhere_at_all; nowhere_at_all = 1; }",))
         report = headless_build(net)
         assert report["link"]["undefined"] == 0 and report["link"]["c"]["unproven"] + report["link"]["c"]["proven"] == 1
         out = folder / "saved"

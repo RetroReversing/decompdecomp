@@ -42,6 +42,16 @@ def test_the_table_and_arms_are_written_out():
     assert '\tmovs r2, #0x00\n_0800012A:\n\tadds r0, r2, #0x0' in out  # the label the arm's branch needed
 
 
+def test_an_arm_whose_pool_word_is_past_the_rows():
+    """A game's main: its switch's arms loaded from a pool after the function's tail, itself `.byte` rows with no label, and
+    the whole function had no draft."""
+    listing = LISTING.replace('\tpop {pc}\n', '\tpop {pc}\n\t.byte 0x00, 0x00\n\t.byte 0x32, 0x0B, 0x00, 0x03\n')
+    # ldr r2 at 0x0800011C now loads the word at 0x08000130, past _08000128's three instructions and their padding
+    listing = listing.replace('0x00, 0x4A, 0x04, 0xE0', '0x04, 0x4A, 0x04, 0xE0')
+    out = switch_listing(listing, _nothing)
+    assert '\tldr r2, _08000130\n' in out and '_08000130: .4byte 0x03000B32' in out, out
+
+
 def test_a_table_whose_first_case_goes_back_before_it():
     """A crash report: with no entry past the table read yet, the reader took the lowest of nothing."""
     listing = LISTING.replace('\tcmp r0', '_08000102:\n\tcmp r0').replace(

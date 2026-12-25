@@ -77,16 +77,18 @@ def _switch(lines: list[str], start: int, stop: int, name_at, tables: list) -> l
     if not targets or not any(t > table for t in targets) or pos != min(t for t in targets if t > table):
         return None
     missing: set[int] = set()  # branch targets in the code after the rows that luvdis gave no label
-    arms = _arms(data, base, pos, end, known, set(targets), name_at, missing)
-    if arms is None or not _label(lines, stop, end, missing):
+    late: set[int] = set()  # pool words past the rows that luvdis wrote as `.byte` rows too
+    arms = _arms(data, base, pos, end, known, set(targets), name_at, missing, late)
+    if arms is None or not _label(lines, stop, end, missing | late, late):
         return None
     tables.append(table)
     return [f'_{table:08X}:', *(f'.4byte _{target:08X}' for target in targets), *arms]
 
 
-def _label(lines: list[str], at: int, address: int, missing: set[int]) -> bool:
+def _label(lines: list[str], at: int, address: int, missing: set[int], words: set[int] = frozenset()) -> bool:
     """Writes a `_ADDR:` line in front of each instruction after the rows (`lines[at]` is at `address`) a branch of
-    an arm goes to (the arms of a switch end in the middle of its common code). False when one isn't there."""
+    an arm goes to (the arms of a switch end in the middle of its common code), and writes each pool word of `words`
+    out of the `.byte` row it starts. False when one isn't there."""
     places = []
     wanted = sorted(missing)
     while wanted and at < len(lines):
@@ -98,6 +100,16 @@ def _label(lines: list[str], at: int, address: int, missing: set[int]) -> bool:
             at += 1
             continue
         if address == wanted[0]:
+            if address in words:
+                row = _BYTES.match(line)
+                values = [int(v, 16) for v in row[1].split(',')] if row else []
+                if len(values) < 4:
+                    return False
+                lines[at] = f"_{address:08X}: .4byte 0x{int.from_bytes(bytes(values[:4]), 'little'):08X}"
+                if values[4:]:
+                    lines.insert(at + 1, '\t.byte ' + ', '.join(f'0x{v:02X}' for v in values[4:]))
+                wanted.pop(0)
+                continue  # (read again, as the word it is now)
             places.append((at, wanted.pop(0)))
         if found := _BYTES.match(line):
             size = len(found[1].split(','))
@@ -115,7 +127,7 @@ def _label(lines: list[str], at: int, address: int, missing: set[int]) -> bool:
 
 
 def _arms(data: bytes, base: int, code: int, end: int, known: set, targets: set, name_at,
-          missing: set[int]) -> list[str] | None:
+          missing: set[int], late: set[int]) -> list[str] | None:
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
     pool: dict[int, int] = {}
     decoded: dict[int, str] = {}
@@ -140,6 +152,9 @@ def _arms(data: bytes, base: int, code: int, end: int, known: set, targets: set,
                 labels.add(at)
                 op = f'{literal[1]}, _{at:08X} @ =0x{pool[at]:08X}'
             elif at in known:
+                op = f'{literal[1]}, _{at:08X}'
+            elif at >= end:
+                late.add(at)
                 op = f'{literal[1]}, _{at:08X}'
             else:
                 return None

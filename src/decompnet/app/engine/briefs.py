@@ -334,6 +334,9 @@ class BriefMixin:
                 inputs.append('shared switch default')
             if uncached_read_repairs.applies(fn['asm'] or ''):
                 inputs.append('uncached word read')
+        # a switch written as bytes (a Thumb `mov pc` table) is read further than it was: an arm's pool word past the rows
+        if re.search(r'\bmov\s+pc,', fn['asm'] or '') and '.byte' in (fn['asm'] or ''):
+            inputs.append('switch arms with later pools')
         if refresh := generation(self,fn['id'],project_id=proj['id']):
             inputs.append(('regeneration',refresh))
         key = hashlib.sha1(json.dumps(inputs).encode()).hexdigest()[:16]

@@ -1575,9 +1575,13 @@ window to say which of them the game reaches, in order.
 ### Playing a game that isn't all C
 
 - **Saved C that doesn't match.** A function without a match may run from a saved attempt that compiles (the best score first,
-  up to four tried). Nothing about the function changes: it stays unmatched, the judge isn't involved, and the report counts it
-  apart. An attempt that disagrees with the matched C about a datum's pointers, or names something the project doesn't have, is
-  left out. SDK library functions never use one.
+  up to four tried, then the app's machine draft of it). A function with no saved C at all gets that draft made, as the
+  background drafter makes it. Nothing about the function changes: it stays unmatched, the judge isn't involved, and the report
+  counts it apart. An attempt that disagrees with the matched C about a datum's pointers, or names something the project doesn't
+  have, is left out and the next one tried. SDK library functions never use one.
+- **Address labels.** Drafts name what they read by where it is (`_0801XXXX` for a literal pool's word, `D_`, `gUnk_`); the
+  project has no symbol for most, so the address in the name places it, for this port and its comparison only. A call to
+  such a name where no function starts is a jump into the middle of code, which no C symbol can be: refused.
 - **Proof.** Before a build, each such attempt is compared with the original as Check behaviour compares matched C: mGBA records
   the function's first three calls in a minute of play (START and A pressed now and then), and gba-recomp replays each on the ROM's
   code and on the attempt. The report counts functions that run from **matched** C, from unmatched C that **behaved the same** on

@@ -206,26 +206,28 @@ def check(project: Project, out: Path, *, log=print, stop=lambda: False, step=la
                for f in project.functions if f.get("attempts") and not f.get("c") and guessable(f["code"])]
     files += guessed
 
-    def made(f):
+    def made(f, skip=0):
         if "choices" not in f:
             return compile_file(f, objects, use, env)
         first = None
-        for n, choice in enumerate(f["choices"]):
+        for n, choice in enumerate(f["choices"][skip:], skip):
             r = compile_file({**f, "c": choice["c"]}, objects, use, env)
             if "facts" in r:
-                return {**r, "proven": choice["proven"]}
+                return {**r, "proven": choice["proven"], "choice": n}
             first = first or r
         return first
 
     results = _each(files, made, step, STEPS[0], stop)
     step(STEPS[1])
     facts, failed, proven, unusable = {}, {}, {}, {}
+    taken: dict[str, tuple[dict, int]] = {}  # stem -> (the file, which saved attempt of it is in)
     for i, f in enumerate(files):
         r = results[i]
         if "facts" in r:
             facts[f["stem"]] = r["facts"]
             if "choices" in f:
                 proven[f["stem"]] = r["proven"]
+                taken[f["stem"]] = f, r["choice"]
         elif "choices" in f:
             unusable[f["name"]] = "no saved attempt of it compiles for 64-bit (" + r["why"] + ")"
         else:
@@ -249,6 +251,11 @@ def check(project: Project, out: Path, *, log=print, stop=lambda: False, step=la
         if not place.rejected:
             break
         for stem, why in place.rejected.items():
+            f, n = taken[stem]
+            r = made(f, n + 1) if n + 1 < len(f["choices"]) else None
+            if r and "facts" in r:  # another saved attempt of it may agree
+                facts[stem], proven[stem], taken[stem] = r["facts"], r["proven"], (f, r["choice"])
+                continue
             unusable[byvram[stem]] = why
             facts.pop(stem, None)
             proven.pop(stem, None)
