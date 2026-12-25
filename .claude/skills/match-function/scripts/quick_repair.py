@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Build one decomp-repair module in about a second, and the finished ones together: one full build per batch of PRs.
+"""Build one decomp-repair change in seconds, and the finished ones together: one full build per batch of PRs.
 
-The library is one crate of 3,400 modules (36 MB of Rust), so every build of it costs 10 to 20 CPU-minutes and 8 to 11 GB,
+The library is a crate of 3,400 modules (36 MB of Rust), so every build of it costs 10 to 20 CPU-minutes and 8 to 11 GB,
 and four slots of builders did little but wait for those. Nearly every module is a leaf no other module uses, so a changed
 one is compiled here as a small crate of its own against a library built once (the base), which looks a repair up in that
-crate first. That takes no slot and no place in the queue. What it can't show is that the changes work together: `batch`
+crate first. The rule engine is a small crate already (engine/), and a change to it is compiled and tested alone.
+Neither takes a slot or a place in the queue. What it can't show is that the changes work together: `batch`
 does that once for all the waiting pull requests, in a slot, and merges them when it passes.
 
     quick_repair.py new BRANCH        a worktree on the new BRANCH, at the commit the base was built from; prints its path
     quick_repair.py build DIR [TEST]  compile the modules DIR changed, run their unit tests (only those whose name holds
-                                      TEST), and print the path of a `decomprepair` that has them (run, propose, registry)
+                                      TEST), and print the path of a `decomprepair` that has them (run, propose, registry);
+                                      for a rule engine change, of a `decomprepair-rules` (check, list, run)
     quick_repair.py drop DIR          remove the worktree; refused while it has uncommitted or unpushed work
     quick_repair.py base              build the base again from origin/main: when there is none, or main has a shared module
                                       or engine change you need. A full compile: it waits for a compile token like any other
@@ -17,8 +19,8 @@ does that once for all the waiting pull requests, in a slot, and merges them whe
                                       Exits 75 while fewer than 5 wait and none for 2 hours (--now: don't wait for more),
                                       or while no slot is free (run it again: the place in the queue is kept)
 
-Not for the rule engine (src/modules/rules.rs, src/rule_files.rs) or anything else outside src/modules/, nor for a module
-the engine itself uses: `build` says so, and that change takes a slot (warm_repair.sh claim). Standard library only."""
+Not for a change to both the engine and a module, nor to the rest of the library (search, registry...) or a module that uses: `build`
+says so, and that change takes a slot (warm_repair.sh claim). Standard library only."""
 import argparse
 import calendar
 import contextlib
@@ -40,7 +42,8 @@ BASE_AGE = 12 * 3600  # a batch renews the base only when it is older than this 
 MOST_MODULES = 400  # changed modules and those that use them; more than this and a slot's incremental build is the better one
 LABEL = "quick"
 FIXED = {"mod", "fmt", "helpers"}
-BATCH_TESTS = ("golden", "registry", "registry_extra", "rule_files", "service")
+ENGINE = "decomprepair-engine"
+BATCH_TESTS = ("abs_idiom", "golden", "registry", "registry_extra", "rule_files", "service")
 
 
 def slots():
@@ -103,25 +106,37 @@ def with_users(changed, folder):
     return found
 
 
+def engine_files(tree):
+    """The files the rule engine's crate is made of: its own folder's, and those of src/ it lists. None before the crate."""
+    if not (tree / "engine").is_dir():
+        return set()
+    listed = {path for name in ("lib.rs", "modules.rs") for path in re.findall(r'"\.\./(src/[^"]+)"', (tree / "engine" / name).read_text())}
+    return listed | {str(path.relative_to(tree)) for path in (tree / "engine").rglob("*")}
+
+
+def changed_files(tree, base):
+    """(state, path) of the Rust that `tree` changed since the base's commit."""
+    rows = git(tree, "diff", "--no-renames", "--name-status", base, "--", "src", "engine", "build.rs", "Cargo.toml", "Cargo.lock").splitlines()
+    rows += [f"A\t{path}" for path in git(tree, "ls-files", "--others", "--exclude-standard", "--", "src", "engine").splitlines()]
+    return [tuple(row.split("\t", 1)) for row in rows]
+
+
 def changed_modules(tree, base):
     """The modules `tree` changed since the base's commit; ends with a sentence when the change needs a full build."""
-    modules, refused = set(), []
-    rows = git(tree, "diff", "--no-renames", "--name-status", base, "--", "src", "build.rs", "Cargo.toml").splitlines()
-    rows += [f"A\t{path}" for path in git(tree, "ls-files", "--others", "--exclude-standard", "--", "src").splitlines()]
-    for row in rows:
-        state, path = row.split("\t", 1)
+    modules, refused, engine = set(), [], engine_files(tree)
+    for state, path in changed_files(tree, base):
         name = re.fullmatch(r"src/modules/(\w+)\.rs", path)
-        if not name or name[1] in FIXED or state == "D":
+        if not name or name[1] in FIXED or state == "D" or path in engine:
             refused.append(path)
         else:
             modules.add(name[1])
     core = set().union(*(uses(p.read_text()) for p in (tree / "src").glob("*.rs")))
     needed = with_users(modules, tree / "src/modules")
-    refused += [f"src/modules/{name}.rs (the engine uses it)" for name in sorted(modules & core)]
+    refused += [f"src/modules/{name}.rs (the library's own code uses it)" for name in sorted(modules & core)]
     if refused:
         sys.exit("a quick build can't show what this changes: " + ", ".join(refused) + ". Build it in a slot: warm_repair.sh claim")
     if core & needed:
-        say("note: the engine keeps the base's copy of", ", ".join(sorted(core & needed)), "- the batch build has the new one")
+        say("note: the library's own code keeps the base's copy of", ", ".join(sorted(core & needed)), "- the batch build has the new one")
     if len(needed) > MOST_MODULES:
         sys.exit(f"{len(needed)} modules use what this changes: build it in a slot instead (warm_repair.sh claim)")
     if not modules:
@@ -171,17 +186,15 @@ def patch(tree, rules):
     written = 'fs::write(out_dir.join("modules_generated.rs"), out)'
     swap(tree / "build.rs", written, 'let out = out.replace("pub fn rust_only_repairs()", "pub fn shipped_repairs()")'
          '.replace("pub fn dispatch(name", "pub fn shipped_dispatch(name");\n    ' + written)
-    swap(tree / "build.rs", 'manifest.join("rules")', f"std::path::Path::new({json.dumps(str(rules))})")
-    swap(tree / "build.rs", "&std::path::Path::new", "std::path::Path::new")
+    swap(tree / "engine/build.rs", 'PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).parent().expect("the library\'s folder").join("rules")',
+         f"PathBuf::from({json.dumps(str(rules))})")
     swap(tree / "Cargo.toml", 'crate-type = ["rlib", "cdylib"]', 'crate-type = ["rlib"]')
     table = tree / "src/modules/mod.rs"
     table.write_text(table.read_text() + HOOK)
     for path in (tree / "src").rglob("*.rs"):  # a module compiled outside the crate still reaches what its siblings share
         text = path.read_text()
         opened = re.sub(r"\bpub\((?:crate|super)\)", "pub", text)
-        # and what its tests share: `fmt::wire` is there only when the crate itself is built for tests
-        opened = re.sub(r"(?m)^#\[cfg\(test\)\]\n(?=pub fn )", "", opened)
-        if path == table or path.parent == tree / "src" and path.name == "lib.rs":
+        if path == tree / "src/lib.rs":
             opened = re.sub(r"(?m)^mod (\w+);", r"pub mod \1;", opened)
         if opened != text:
             path.write_text(opened)
@@ -203,7 +216,7 @@ def current_base():
 def shared_change(base):
     """Whether main's Rust that other code uses moved since `base`; a new or changed leaf module doesn't make a base old."""
     repo = slots() / "repo.git"
-    paths = git(repo, "diff", "--no-renames", "--name-only", "--diff-filter=MD", base, "origin/main", "--", "src", "build.rs").splitlines()
+    paths = git(repo, "diff", "--no-renames", "--name-only", "--diff-filter=MD", base, "origin/main", "--", "src", "engine", "build.rs").splitlines()
     if any(not path.startswith("src/modules/") for path in paths):
         return True
     names = "|".join(Path(path).stem for path in paths)
@@ -235,10 +248,11 @@ def build_base():
         done = subprocess.run(["cargo", "build", "--release", "--lib", "--config", "profile.release.opt-level=1",
                                "--message-format=json-render-diagnostics"], cwd=tree, stdout=subprocess.PIPE, text=True)
         built = [name for line in done.stdout.splitlines() if line.startswith("{")
-                 for name in json.loads(line).get("filenames") or [] if name.endswith("libdecomprepair_core.rlib")]
-        if done.returncode or not built:
+                 for name in json.loads(line).get("filenames") or [] if re.search(r"/libdecomprepair_(core|engine)[^/]*\.rlib$", name)]
+        if done.returncode or not any("libdecomprepair_core" in name for name in built):
             sys.exit("the base did not compile")
-        shutil.copyfile(built[-1], folder / "libdecomprepair_core.rlib")
+        for library in built:
+            shutil.copyfile(library, folder / Path(library).name)
         facts = {"commit": commit, "library": str(folder / "libdecomprepair_core.rlib"), "rustc": rustc(), "at": time.time()}
         temporary = home / "latest.tmp"
         temporary.write_text(json.dumps(facts))
@@ -322,9 +336,23 @@ def overlay(tree, names):
     }
 
 
+def build_engine(tree, only):
+    """Test the rule engine's crate and build its command. Cargo does it, so it waits for a compile token like any other compile."""
+    cargo = ["cargo", "--config", "build.jobs=4"]
+    for command in ([*cargo, "test", "--release", "-p", ENGINE, "--lib", "--test", "rule_files", *(["--", only] if only else [])],
+                    [*cargo, "build", "--release", "-p", ENGINE, "--bin", "decomprepair-rules"]):
+        if subprocess.run(command, cwd=tree, stdout=sys.stderr).returncode:
+            sys.exit("the rule engine does not compile, or a test fails")
+    say("the library's modules were not compiled against it: the batch build does that")
+    print(tree / "target/release/decomprepair-rules")
+
+
 def build(tree, only):
     tree = tree.resolve()
     base = read_base(tree)
+    changed = {path for _state, path in changed_files(tree, base["commit"])}
+    if changed and changed <= engine_files(tree):
+        return build_engine(tree, only)
     if base["rustc"] != rustc():
         sys.exit("rustc changed since this worktree's base was built: commit, run `quick_repair.py base`, and start a new worktree")
     names = changed_modules(tree, base["commit"])
@@ -335,7 +363,7 @@ def build(tree, only):
     version = re.search(r'(?m)^version = "(.*)"', (tree / "Cargo.toml").read_text())[1]
     env = {**os.environ, "CARGO_PKG_VERSION": f"{version}+quick"}
     command = ["nice", "-n", "20", "rustc", "--edition=2021", "--crate-name", "decomprepair", "-O", "-C", "codegen-units=4",
-               "--extern", f"decomprepair_core={base['library']}", str(out / "main.rs")]
+               "--extern", f"decomprepair_core={base['library']}", "-L", f"dependency={Path(base['library']).parent}", str(out / "main.rs")]
     say(f"compiling {len(names)} module(s):", " ".join(sorted(names)))
     jobs = [subprocess.Popen([*command, *extra], env=env) for extra in
             (["-o", str(out / "decomprepair")], ["--test", "-o", str(out / "tests")])]
@@ -442,7 +470,8 @@ def build_batch(tree, branch, pulls):
     log = slots() / "batch.log"
     say(f"building {numbers} together in {tree} (log: {log})")
     with open(log, "w") as out:
-        for command in (["build", "--release"], ["test", "--release", *(word for test in BATCH_TESTS for word in ("--test", test))]):
+        for command in (["build", "--release"], ["test", "--release", *(word for test in BATCH_TESTS for word in ("--test", test))],
+                        ["test", "--release", "-p", ENGINE, "--lib"]):
             if subprocess.run(["cargo", *command], cwd=tree, stdout=out, stderr=subprocess.STDOUT).returncode:
                 out.flush()
                 say("\n".join(log.read_text(errors="replace").splitlines()[-60:]))

@@ -31,16 +31,25 @@ fn main() {
         .filter(|n| !matches!(n.as_str(), "mod" | "fmt" | "helpers")).collect();
     names.sort();
     let mut out = String::new();
-    for n in &names { out.push_str(&format!("#[path = \\"{}/{n}.rs\\"]\\npub mod {n};\\n", folder.display())); }
+    let engine = fs::read_to_string(manifest.join("engine/modules.rs")).unwrap();
+    for n in &names {
+        if engine.contains(&format!("pub mod {n};")) { out.push_str(&format!("pub use decomprepair_engine::modules::{n};\\n")); continue; }
+        out.push_str(&format!("#[path = \\"{}/{n}.rs\\"]\\npub mod {n};\\n", folder.display()));
+    }
     out.push_str("pub fn rust_only_repairs() -> &'static [&'static RustRepairMeta] { &[\\n");
     for n in &names { if fs::read_to_string(folder.join(format!("{n}.rs"))).unwrap().contains("REPAIR_META:") { out.push_str(&format!("&{n}::REPAIR_META,\\n")); } }
     out.push_str("] }\\npub fn dispatch(name: &str, args: &[&str]) -> Option<String> { match name.split_once('.')?.0 {\\n");
     for n in &names { if fs::read_to_string(folder.join(format!("{n}.rs"))).unwrap().contains("pub fn dispatch") { out.push_str(&format!("\\"{n}\\" => {n}::dispatch(name, args),\\n")); } }
     out.push_str("_ => None } }\\n");
     fs::write(out_dir.join("modules_generated.rs"), out).expect("write modules_generated.rs");
-    fs::write(out_dir.join("rules_generated.rs"), shipped_rules(&manifest.join("rules"))).unwrap();
 }
-fn shipped_rules(folder: &std::path::Path) -> String { format!("pub const RULES: &str = {:?};", folder) }
+'''
+
+ENGINE_BUILD_RS = '''use std::{env, fs, path::PathBuf};
+fn main() {
+    let rules = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).parent().expect("the library's folder").join("rules");
+    fs::write(PathBuf::from(env::var("OUT_DIR").unwrap()).join("rules_generated.rs"), format!("pub const RULES: &str = {rules:?};")).unwrap();
+}
 '''
 
 
@@ -52,14 +61,24 @@ def module(name, answer, body=""):
 
 FILES = {
     "Cargo.toml": '[package]\nname = "decomprepair-core"\nversion = "0.6.1"\nedition = "2021"\n\n[lib]\nname = "decomprepair_core"\n'
-                  'crate-type = ["rlib", "cdylib"]\n',
+                  'crate-type = ["rlib", "cdylib"]\n\n[workspace]\nmembers = ["engine"]\ndefault-members = [".", "engine"]\n\n'
+                  '[dependencies]\ndecomprepair-engine = { path = "engine" }\n',
+    "engine/Cargo.toml": '[package]\nname = "decomprepair-engine"\nversion = "0.0.0"\nedition = "2021"\n\n[lib]\nname = "decomprepair_engine"\n'
+                         'path = "lib.rs"\n\n[[bin]]\nname = "decomprepair-rules"\npath = "main.rs"\n',
+    "engine/build.rs": ENGINE_BUILD_RS,
+    "engine/lib.rs": '#[path = "../src/rule_files.rs"]\npub mod rule_files;\npub mod modules;\n',
+    "engine/modules.rs": '#[path = "../src/modules/fmt.rs"]\npub mod fmt;\n#[path = "../src/modules/rules.rs"]\npub mod rules;\n'
+                         '#[path = "../src/modules/helpers.rs"]\nmod helpers;\npub use helpers::RustRepairMeta;\n',
+    "engine/main.rs": 'fn main() { println!("{}", decomprepair_engine::rule_files::answer()); }\n',
     ".gitignore": "target\nCargo.lock\n",
     "build.rs": BUILD_RS,
     "rules/a.json": "{}\n",
-    "src/lib.rs": 'pub mod modules;\nmod engine;\npub fn ask(name: &str) -> String { modules::dispatch(name, &[]).unwrap_or("none".into()) }\n',
-    "src/engine.rs": "pub fn run() -> u32 { crate::modules::core_text::size() }\n",
-    "src/modules/mod.rs": 'mod helpers;\npub mod fmt;\npub use helpers::RustRepairMeta;\ninclude!(concat!(env!("OUT_DIR"), "/modules_generated.rs"));\n',
-    "src/modules/fmt.rs": "#[cfg(test)]\npub fn wire() -> &'static str { \"wire\" }\n",
+    "src/lib.rs": 'pub use decomprepair_engine::rule_files;\npub mod modules;\nmod search;\npub fn ask(name: &str) -> String { modules::dispatch(name, &[]).unwrap_or("none".into()) }\n',
+    "src/search.rs": "pub fn run() -> u32 { crate::modules::core_text::size() }\n",
+    "src/rule_files.rs": 'include!(concat!(env!("OUT_DIR"), "/rules_generated.rs"));\npub fn answer() -> &\'static str { crate::modules::rules::word() }\n',
+    "src/modules/rules.rs": 'pub fn word() -> &\'static str { "old engine" }\n',
+    "src/modules/mod.rs": 'pub use decomprepair_engine::modules::{fmt, RustRepairMeta};\ninclude!(concat!(env!("OUT_DIR"), "/modules_generated.rs"));\n',
+    "src/modules/fmt.rs": "pub fn wire() -> &'static str { \"wire\" }\n",
     "src/modules/helpers.rs": "pub struct RustRepairMeta { pub module: &'static str }\n",
     "src/modules/core_text.rs": "pub fn size() -> u32 { 1 }\n",
     "src/modules/shared.rs": 'pub(super) fn word() -> &\'static str { "old word" }\n',
@@ -72,7 +91,7 @@ fn main() {
     println!("{}", ask(&name));
 }
 ''',
-    **{f"tests/{name}.rs": "#[test]\nfn passes() {}\n" for name in quick.BATCH_TESTS},
+    **{f"{'engine/' if name == 'rule_files' else ''}tests/{name}.rs": "#[test]\nfn passes() {}\n" for name in quick.BATCH_TESTS},
 }
 FAKE_GH = '''#!/usr/bin/env python3
 import json, os, sys
@@ -157,17 +176,25 @@ def test_a_changed_module_answers_through_the_prebuilt_library(world):
     (tree / "src/modules/beta.rs").write_text("pub fn broken( {}\n")
     assert "does not compile" in run("build", tree, code=1)
 
+    git(tree, "add", "-A")
+    git(tree, "reset", "-q", "--hard")
+    (tree / "src/modules/rules.rs").write_text(FILES["src/modules/rules.rs"].replace("old", "new"))
+    engine = run("build", tree)  # the rule engine's own crate, by cargo
+    assert subprocess.run([engine], capture_output=True, text=True, check=True).stdout.strip() == "new engine"
+    assert subprocess.run(["cargo", "build"], cwd=tree, capture_output=True).returncode  # never the library, in a quick worktree
+    (tree / "src/modules/alpha.rs").write_text(module("alpha", '"alpha two"'))
+    assert "Build it in a slot" in run("build", tree, code=1)
+
     assert "still has work in it" in run("drop", tree, code=1)
     git(tree, "reset", "-q", "--hard")
-    (tree / "src/modules/beta.rs").unlink()
     run("drop", tree)
     assert not tree.exists()
 
 
-def test_a_change_the_engine_sees_is_sent_to_a_slot(world):
+def test_a_change_the_library_itself_sees_is_sent_to_a_slot(world):
     remote = world / "remote"
     base = git(remote, "rev-parse", "HEAD")
-    for name in ("src/engine.rs", "src/modules/core_text.rs", "src/modules/fmt.rs"):
+    for name in ("src/search.rs", "src/modules/core_text.rs", "src/modules/fmt.rs"):
         (remote / name).write_text(FILES[name] + "// changed\n")
         with pytest.raises(SystemExit, match="warm_repair.sh claim"):
             quick.changed_modules(remote, base)
@@ -207,3 +234,7 @@ def test_a_batch_waits_for_company_but_not_forever():
     assert not quick.ready([one], at + 60)
     assert quick.ready([one] * quick.BATCH_SIZE, at + 60)
     assert quick.ready([one], at + quick.BATCH_WAIT)
+
+
+def test_a_worktree_from_before_the_engine_crate_has_no_engine_files(tmp_path):
+    assert quick.engine_files(tmp_path) == set()
