@@ -51,3 +51,40 @@ def test_the_draft_declares_the_prototypes_it_was_given(monkeypatch):
     context = 'typedef float f32;\nvoid spawn(f32); ' + seeds.CALLEE_MARK
     draft = seeds.generate_from_asm('', 'outer', 'gcc-2.7.2-kmc', context, valid=True)
     assert draft.startswith('void spawn(f32); ' + seeds.CALLEE_MARK + '\n')
+
+
+def test_a_pass_through_stub_takes_the_libm_prototype_it_forwards_to():
+    class Store:
+        def all(self, query, project, *names):
+            return [{'name': 'f32Sqrt', 'matched_source': 'void f32Sqrt(void) {\n    sqrtf();\n}\n'},
+                    {'name': 'go', 'matched_source': 'void go(void) {\n    helper();\n}\n'}]
+
+    class Net:
+        def project_store(self, project):
+            return Store()
+
+    lines, _ = callee_prototypes.of_callees(Net(), {'id': 1}, {'name': 'outer'}, 'jal f32Sqrt\njal go\n', HEADER)
+    assert lines == ['float f32Sqrt(float); ' + seeds.CALLEE_MARK]  # an unknown forwarded function: m2c's own guess
+
+
+def test_the_function_takes_its_parameters_from_its_matched_callers():
+    caller = 'void tick(void *enemy, f32 param) {\n    update(enemy, param);\n}\n'
+    row = {'name': 'tick', 'status': 'matched', 'matched_source': caller}
+
+    class Store:
+        def one(self, query, project, name):
+            return row
+
+    class Net:
+        def project_store(self, project):
+            return Store()
+
+        def xrefs(self, proj, fn):
+            return {'called_by': {0x80: {0x40}}, 'names': {0x40: 'tick'}}
+
+    asm = 'mtc1 $at, $f12\nsw $a2, 0x40($sp)\njal helper\nlwc1 $f4, 0x40($sp)\n'
+    fn = {'name': 'update', 'vram': 0x80}
+    line = callee_prototypes.own_prototype(Net(), {'id': 1}, fn, asm, HEADER)
+    assert line == 'void update(void *, float, float);'
+    assert callee_prototypes.own_prototype(Net(), {'id': 1}, fn, 'sw $a2, 0x40($sp)\n', HEADER) == ''
+    assert callee_prototypes.own_prototype(Net(), {'id': 1}, fn, asm, HEADER + 'void update(void);\n') == ''
