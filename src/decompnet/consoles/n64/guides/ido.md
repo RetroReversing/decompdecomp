@@ -71,6 +71,10 @@ Traits
   re-reading a global instead of keeping it in a local, `*(&x)`.
 
 Floats
+- A target that subtracts and then compares the difference with zero (`sub.s $f10, ..; c.lt.s $f18, $f10`) is
+  `(a + -b) > 0.0f`: `(a - b) > 0.0f` folds to `c.lt.s b, a` at -O2, through a local too. When only float registers
+  differ, read the floats as record members (`p->x`) rather than through `*(f32 *) (p + K)`
+  (docs/learnings/function/ido53-terrain-tile-queue.md).
 - IDO keeps float constants in .rodata (`lwc1 $f4, %lo(D_...)`) unless they're simple: writing `1.0f`
   vs `1.0` (double) matters.
 
