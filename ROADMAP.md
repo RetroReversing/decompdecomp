@@ -1171,7 +1171,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Guided boundary repair and advisory agent investigation (local mapped ROM) | ✓ | ✓ | ✓ (scalar decoder) | — | — | ✓ | — | — | — | — | — | — | — |
 | Function-end reports (`report_boundary`) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (2-byte boundaries) | — | ✓ (agents agree, the rebuild checks) | ✓ | ✓ shared, not run on a game | — | — |
 | Agents propose setting a function aside (assembly or SDK code); you approve or dismiss it, undoable (`propose_change`) | ✓ | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | — | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared, not run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game |
-| Agents propose boundary changes, including stray words between two functions (`split_gap`); you approve, undoable | ✓ | ✓ shared MIPS path, not yet run on a game | ✓ shared MIPS path, not yet run on a game | — | — | ✓ shared MIPS path, not yet run on a game | — | — boundary repairs are mapped MIPS ROM only | — boundary repairs are mapped MIPS ROM only | — | — | — boundary repairs are mapped MIPS ROM only | — the project's build decides extents |
+| Agents propose boundary changes, including stray words between two functions (`split_gap`); you approve, undoable | ✓ | ✓ shared MIPS path, not yet run on a game | ✓ shared MIPS path, not yet run on a game | — | — | ✓ shared MIPS path, not yet run on a game | ✓ `join_previous` only, run on a copy of a GBA game | — boundary repairs are mapped MIPS ROM only | — boundary repairs are mapped MIPS ROM only | — | — | — boundary repairs are mapped MIPS ROM only | — the project's build decides extents |
 | Your own compiler (Setup: another build of one it has) | ✓ | ✓ | ✓ | ✓ your SDK | — | ✓ | ✓ and your ProDG for GBA | — | ✓ your Visual C++ (x86 and x64 copies): 32-bit and 64-bit games the pack's build doesn't match exactly | ✓ your XDK | ✓ your XDK (one or several copies), under wine | — | the project's own build |
 | Compiler ranges and suggestions | ✓ | ✓ | ✓ | ✓ (ps3dev GCC, your SDK's) | — | ✓ | ✓ per function or address range (agbcc, old_agbcc, agbcc_arm, agbcp for C++) | from scratch: per source file (`try_compiler`, Settings); else the project's build | per source file (`try_compiler`, Settings) | per source file (`try_compiler`, Settings): Visual C++ 7.0 / 7.1, your XDK's own | per source file (`try_compiler`, Settings): your XDK copies, ranked by the XDK survey | from scratch: per source file (`try_compiler`, Settings); else the project's build | the project's build |
 | Verified cleanup of rare compiler profiles | ✓ ROM mode | ✓ ROM mode | ✓ ROM mode | — | — | ✓ ROM mode | — | — | — | — | — | — | — |
@@ -1662,7 +1662,9 @@ owner's judge decides, so it only misleads the contributor).
   and isn't applied. One reviewed step, `split_gap`, now ends a function after its return, keeps the stray words out of
   any function (archived as padding with their original bytes, undoable) and starts the next function, from Review
   function boundaries, from a proposal, and as the answer `split_function` gives where it refused. Set-aside proposals
-  work in every mode; boundary proposals reach mapped MIPS ROM projects only, like the rest of boundary repair.
+  work in every mode; boundary proposals reach mapped MIPS ROM projects only, like the rest of boundary repair, except
+  `join_previous`, which every ROM project has (a GBA import had cut functions at the target of their own conditional
+  branch; that join has no undo, `split_function` cuts it again).
   Planned: run both on a PS1, PS2 and PSP game, and boundary proposals for other processors and project mode once
   boundary repair reaches them.
 

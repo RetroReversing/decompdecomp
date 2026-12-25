@@ -389,3 +389,45 @@ def test_only_a_set_aside_function_can_be_given_back(game):
     net, agent = game
     with pytest.raises(NetworkError, match='only a set-aside function'):
         proposals.propose(net, agent, 'game', 'merged', 'reopen', EVIDENCE)
+
+
+def _thumb_game(tmp_path):
+    """A GBA ROM whose import cut one function at the target of its own conditional branch."""
+    net = RomNetwork(tmp_path / 'thumb.db', tmp_path)
+    image = bytes.fromhex('002801d0012070470020 7047'.replace(' ', ''))
+    (tmp_path / 'game.gba').write_bytes(image)
+    config = {'kind': 'rom', 'platform': 'gba', 'rom': {'file': 'game.gba', 'sha1': 'toy'},
+              'segments': [{'name': 'rom', 'rom_start': 0, 'rom_end': len(image), 'vram': 0x08000000}]}
+    with net.store.tx() as db:
+        db.execute('INSERT INTO projects(id,slug,name,root,config,arch) VALUES(1,?,?,?,?,?)',
+                   ('thumb', 'thumb', str(tmp_path), json.dumps(config), 'arm'))
+        for name, offset, size in (('head', 0, 8), ('tail', 8, 4)):
+            db.execute('INSERT INTO functions(project_id,name,size,n_insns,target,relocs,asm,status,unit,vram,rom_offset,meta) '
+                       "VALUES(1,?,?,?,?,'[]',?,'open','rom',?,?,'{}')",
+                       (name, size, size // 2, image[offset:offset + size], f'thumb_func_start {name}', 0x08000000 + offset, offset))
+            db.execute('INSERT INTO symbols(project_id,name,address,size,kind) VALUES(1,?,?,?,?)',
+                       (name, 0x08000000 + offset, size, 'func'))
+    agent, _ = net.local_agent('claude-opus-1')
+    return net, agent
+
+
+def test_join_previous_is_proposed_and_approved_on_a_thumb_rom(tmp_path):
+    net, agent = _thumb_game(tmp_path)
+    said = proposals.propose(net, agent, 'thumb', 'tail', 'join_previous', 'beq at 0x08000002 enters tail, which has no push')
+    assert said.startswith('Proposal saved'), said
+    item = proposals.listing(net, 'thumb')['items'][0]
+    assert item['extent'] == {'join': ['head', 'tail']} and not item['stale']
+    proposals.approve(net, 'thumb', item['id'])
+    assert net._function('head', 'thumb')['size'] == 12
+    assert not net.store.one("SELECT 1 FROM functions WHERE name='tail'")
+    assert not proposals.listing(net, 'thumb')['items'][0]['undoable']
+
+
+def test_join_previous_on_a_thumb_rom_refuses_what_it_could_not_join(tmp_path):
+    net, agent = _thumb_game(tmp_path)
+    with pytest.raises(NetworkError, match='nothing to join'):
+        proposals.propose(net, agent, 'thumb', 'head', 'join_previous', 'There is no function before this one here')
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET status='matched' WHERE name='head'")
+    with pytest.raises(NetworkError, match='matched'):
+        proposals.propose(net, agent, 'thumb', 'tail', 'join_previous', 'beq at 0x08000002 enters tail, which has no push')
