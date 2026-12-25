@@ -1,0 +1,39 @@
+{
+ "refused": {
+  "absolute": "#include \"/etc/passwd\"\n",
+  "parent": "#include \"../x.h\"\n",
+  "parent inside": "#include \"a/../../x.h\"\n",
+  "windows drive": "#include \"C:\\\\secret.h\"\n",
+  "windows parent": "#include \"..\\\\x.h\"\n",
+  "macro operand": "#define H \"/etc/passwd\"\n#include H\n",
+  "macro include_next": "#include_next H\n",
+  "import": "#import H\n",
+  "digraph": "%:include \"/etc/passwd\"\n",
+  "trigraph": "??=include \"/etc/passwd\"\n",
+  "comment before name": "#/**/include \"/etc/passwd\"\n",
+  "comment before hash": "/**/#include \"/etc/passwd\"\n",
+  "comment before operand": "#include/**/\"/etc/passwd\"\n",
+  "spliced name": "#inc\\\nlude \"/etc/passwd\"\n",
+  "spliced operand": "#define H \"/etc/passwd\"\n#include \\\nH\n",
+  "loose splice": "#inc\\ \nlude H\n",
+  "carriage return": "int x;\r#include H\r",
+  "form feed": "\f#\u000binclude H\n",
+  "after an open quote": "#define Q ' /*\n#include H\n// */\n",
+  "after an apostrophe in skipped text": "#if 0\ndon't\n#endif\n#include H\nchar c = 'a';\n",
+  "system": "#include <stdio.h>\n",
+  "attribute": "__attribute__((section(\".text\"))) int f;\n",
+  "underscored attribute": "int x __attribute__((__section__(\".text\"))) = 1;\n",
+  "listed attribute": "__attribute__((unused, aligned(4), __section__(\".text\"))) int f;\n",
+  "declspec": "__declspec(naked) void f(void) {}\n",
+  "has_include": "#if __has_include(\"/etc/passwd\")\nint yes;\n#endif\n"
+ },
+ "accepted": {
+  "plain": "int f(void) { return 1; }\n",
+  "relative includes": "#include \"context.h\"\n# include \"sub/dir.h\" // why\n",
+  "commented include": "// #include H\nint x; /* #include H */\n",
+  "in a string": "char *s = \"#include H\";\n",
+  "aligned attribute": "__attribute__((aligned(4))) int section;\n",
+  "declspec align": "__declspec(align(16)) float naked;\n",
+  "words": "int include, embed, import;\n"
+ }
+}

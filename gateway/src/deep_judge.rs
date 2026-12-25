@@ -23,6 +23,7 @@
 //! the app's own (it hashes the unlinked object, this the linked code and relocations); see deep_records.py. Not kept: what only
 //! the app's process can hold in memory (the search's evidence pool and the last diff rows an agent's brief reads).
 
+use crate::source_rules;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -45,14 +46,13 @@ const BATCH_SYNTH_PREFIX: &str = "__decomp_cand_";
 
 static COMMENTS_AND_STRINGS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?s)//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"#).unwrap());
-static INCLUDE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"#\s*include\s*"([^"]+)""#).unwrap());
 static FORBIDDEN: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     [
         (r"\b(__)?asm(__)?\b", "inline assembly is not allowed: matches must come from C"),
         (r"\b(GLOBAL_ASM|INCLUDE_ASM|INCLUDE_RODATA|NON_MATCHING)\b", "asm-include macros are not allowed"),
         (r"\.incbin\b", ".incbin is not allowed"),
-        (r"__attribute__\s*\(\(\s*(section|naked)\b", "section/naked attributes are not allowed"),
-        (r"(#\s*pragma|\b_Pragma)\b", "pragmas are not allowed (ask the project admin to whitelist one)"),
+        (source_rules::PLACEMENT, "section/naked attributes are not allowed"),
+        (r"(#\s*pragma|\b_Pragma|\b__pragma)\b", "pragmas are not allowed (ask the project admin to whitelist one)"),
         (r"#\s*include\s*<", "system includes are not allowed; everything you need is in context.h"),
     ]
     .into_iter()
@@ -150,15 +150,16 @@ pub fn check_source(source: &str, max_bytes: usize) -> Result<(), &'static str> 
     if source.len() > max_bytes {
         return Err("source too large");
     }
-    for found in INCLUDE.captures_iter(source) {
-        let path = &found[1];
-        if path.starts_with('/') || path.split('/').any(|part| part == "..") {
-            return Err("include path not allowed");
-        }
+    if let Some(why) = source_rules::include_problem(source) {
+        return Err(why);
     }
-    let code = COMMENTS_AND_STRINGS.replace_all(source, " ");
+    // every way a compiler may read it: a stray quote hid what followed from a single reading
+    let mut codes = vec![COMMENTS_AND_STRINGS.replace_all(source, " ").into_owned()];
+    if ["'", "\"", "\\", "??", "%:"].iter().any(|mark| source.contains(mark)) {
+        codes.extend(source_rules::blanked(source));
+    }
     for (pattern, why) in FORBIDDEN.iter() {
-        if pattern.is_match(&code) {
+        if codes.iter().any(|code| pattern.is_match(code)) {
             return Err(why);
         }
     }

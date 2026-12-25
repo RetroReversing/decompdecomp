@@ -33,6 +33,7 @@ from . import (
     inline_asm,
     routing_experiment,
     scoring,
+    source_rules,
     steering,
 )
 from .asm_type import HAS_ASM, IN_C
@@ -3249,6 +3250,9 @@ class Network:
                 new_header = header.rstrip("\n") + "\n\n" + new.strip("\n") + "\n"
             if inline_asm.brings_more(header, new_header):
                 raise NetworkError("inline assembly doesn't go in the shared header: a match has to come from C")
+            had = source_rules.problems(header, angled=True)
+            if brought := [why for why, what in source_rules.problems(new_header, angled=True) if (why, what) not in had]:
+                raise NetworkError(brought[0])
             members = self._matched_using(proj, unit)
             from .context_preflight import conflicts
             incompatible=conflicts(new_header,members)

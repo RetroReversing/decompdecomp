@@ -16,6 +16,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -33,6 +34,8 @@ from . import (
     compile_timing,
     limits,
     linuxvm,
+    seatbelt,
+    source_rules,
     spawner,
     stamped,
     wsl,
@@ -250,11 +253,10 @@ _COMMENTS_AND_STRINGS = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\'(?:\
 _FORBIDDEN = [
     (re.compile(r"\b(GLOBAL_ASM|INCLUDE_ASM|INCLUDE_RODATA|NON_MATCHING)\b"), "asm-include macros are not allowed"),
     (re.compile(r"\.incbin\b"), ".incbin is not allowed"),
-    (re.compile(r"__attribute__\s*\(\(\s*(section|naked)\b"), "section/naked attributes are not allowed"),
-    (re.compile(r"(#\s*pragma|\b_Pragma)\b"), "pragmas are not allowed (ask the project admin to whitelist one)"),
-    (re.compile(r"#\s*include\s*<"), "system includes are not allowed; everything you need is in context.h"),
+    (source_rules.PLACEMENT, "section/naked attributes are not allowed"),
+    (re.compile(r"(#\s*pragma|\b_Pragma|\b__pragma)\b"), "pragmas are not allowed (ask the project admin to whitelist one)"),
+    (re.compile(r"#\s*include\s*<"), source_rules.SYSTEM),
 ]
-_INCLUDE = re.compile(r'#\s*include\s*"([^"]+)"')
 
 
 class SourceRejected(ValueError):
@@ -273,9 +275,10 @@ def check_source(source: str, *, max_bytes: int = MAX_SOURCE_BYTES, inline_asm: 
     as short statements only (inline_asm.py); None or 0: none. `context`: its shared header, which can't bring any in."""
     if len(source.encode()) > max_bytes:
         raise SourceRejected(f"source too large (max {max_bytes} bytes)")
-    for inc in _INCLUDE.findall(source):
-        if inc.startswith("/") or ".." in inc.split("/"):
-            raise SourceRejected(f"include path not allowed: {inc}")
+    for why, _what in source_rules.problems(source):
+        raise SourceRejected(why)
+    for why, _what in source_rules.problems(context, angled=True) if context else ():
+        raise SourceRejected(f"in the shared header, {why}")
     if asm_reader.present(source, context):
         if not inline_asm:
             raise SourceRejected(getattr(inline_asm, "why", "") or INLINE_ASM)
@@ -283,9 +286,12 @@ def check_source(source: str, *, max_bytes: int = MAX_SOURCE_BYTES, inline_asm: 
             asm_reader.check(source, inline_asm, context)
         except asm_reader.AsmRefused as error:
             raise SourceRejected(str(error)) from error
-    code = _COMMENTS_AND_STRINGS.sub(" ", source)
+    # every way a compiler may read it: a stray quote hid what followed from a single reading
+    codes = [_COMMENTS_AND_STRINGS.sub(" ", source)]
+    if any(mark in source for mark in ("'", '"', "\\", "??", "%:")):
+        codes += asm_reader.blanked(source)
     for pattern, why in _FORBIDDEN:
-        if pattern.search(code):
+        if any(pattern.search(code) for code in codes):
             raise SourceRejected(why)
 
 
@@ -352,11 +358,34 @@ def _root(cfg: CompilerConfig, work: Path) -> str:
     return "/work" if mode in ("bwrap", "linux-vm") else wsl.stage_dir() if mode == "wsl" else str(work)
 
 
-def _wrap(cfg: CompilerConfig, work: Path, argv: list[str]) -> list[str]:
+def _can_start(program: str, work: Path) -> bool:
+    path = program if os.path.dirname(program) else _which(program)
+    return bool(path) and os.access(os.path.join(work, path), os.X_OK)
+
+
+def _reads(cfg: CompilerConfig) -> tuple[str, ...]:
+    """What a confined compile may read besides its own folder: the toolchains, what the config mounts, the Python
+    that runs a compiler's driver and the app's own drivers, and anything its command names."""
+    from . import toolchains
+
+    named = []
+    for arg in cfg.cmd:
+        path = arg[2:] if arg.startswith(("-I", "-B")) else arg
+        if os.path.isabs(path) and os.path.exists(path):
+            named.append(path)
+    parent = scratch_parent()  # (the gateway's judge keeps cached includes beside its compile folders)
+    return (str(toolchains.root()), *cfg.ro_paths, sys.prefix, sys.base_prefix, str(Path(__file__).parent),
+            *((str(parent),) if parent else ()), *named)
+
+
+def _wrap(cfg: CompilerConfig, work: Path, argv: list[str], *, confine: bool = True) -> list[str]:
     mode = _sandbox_mode(cfg)
     if mode in ("none", "bwrap") and _which("prlimit"):
         argv = ["prlimit", *LIMITS, "--", *argv]
     if mode == "none":
+        # (a program that isn't there must fail to launch as itself, not inside sandbox-exec)
+        if confine and cfg.sandbox == "auto" and seatbelt.available() and _can_start(argv[0], work):
+            return seatbelt.wrap(argv, work, _reads(cfg))
         return argv
 
     if mode == "bwrap":
@@ -393,15 +422,15 @@ def _private_tmp(cfg: CompilerConfig, work: Path) -> dict[str, str]:
 
 
 def _exec(cfg: CompilerConfig, work: Path, argv: list[str], timeout: float, cwd: Path | None = None, *,
-          private_tmp: bool = True, **stage):
+          private_tmp: bool = True, confine: bool = True, **stage):
     # Driver internals are opaque; do not pretend its assembler time is separable.
     mode = _sandbox_mode(cfg)
     with compile_timing.phase('driver_' + (mode if mode in ('linux-vm', 'wsl') else 'native')):
-        return _exec_driver(cfg, work, argv, timeout, cwd, private_tmp=private_tmp, **stage)
+        return _exec_driver(cfg, work, argv, timeout, cwd, private_tmp=private_tmp, confine=confine, **stage)
 
 
 def _exec_driver(cfg: CompilerConfig, work: Path, argv: list[str], timeout: float, cwd: Path | None = None, *,
-                 private_tmp: bool = True, **stage):
+                 private_tmp: bool = True, confine: bool = True, **stage):
     """`stage`: in WSL, run on a copy in WSL's own file system (wsl.run's outputs, inputs and stage)."""
     if _sandbox_mode(cfg) == "linux-vm":
         check = _CANCEL_CHECK.get()
@@ -417,7 +446,7 @@ def _exec_driver(cfg: CompilerConfig, work: Path, argv: list[str], timeout: floa
     check = _CANCEL_CHECK.get()
     timeout = min(timeout, limits.compiler_time_limit())
     with compile_timing.phase('runtime_setup'):
-        wrapped = _wrap(cfg, work, argv)
+        wrapped = _wrap(cfg, work, argv, confine=confine)
     with compile_timing.phase('process_launch'):
         # posix_spawn on macOS: forking the whole app per compile serialized concurrent compiles (spawner.py)
         try:
@@ -469,7 +498,8 @@ def run_in(cfg: CompilerConfig, work: Path, argv: list[str], timeout: float = 30
     Paths in `argv` must be relative to `work`. In WSL, naming the files it reads (`inputs`) and writes (`outputs`)
     lets old 32-bit compilers work on a copy in WSL's own file system, which they need (see wsl.run)."""
     # (a project's own folder, which a hidden scratch folder of ours must not litter: its build makes its own)
-    return _exec(cfg, Path(work), argv, timeout, cwd=Path(work), private_tmp=False,
+    # not confined: a project's build runs its own tools, and no submitted C that wasn't compiled here first
+    return _exec(cfg, Path(work), argv, timeout, cwd=Path(work), private_tmp=False, confine=False,
                  **({} if outputs is None else {"inputs": inputs, "outputs": outputs}))
 
 
