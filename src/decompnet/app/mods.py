@@ -183,8 +183,7 @@ def status(net, slug: str) -> dict:
             "functions": len(game.names), "matched": game.matched, "inline_asm": game.inline_asm,
             **capabilities(net, proj),
             "writing": sorted(_being_written(net, proj)),
-            "specs": [{"id": s.id, "title": s.title, "summary": s.summary, "text": s.text}
-                      for s in common_specs.for_console(net.console(proj))],
+            "specs": common_specs.offered(net.console(proj), folder),
             "specs_not_offered": [{"title": s.title, "why": s.summary}
                                   for s in common_specs.not_offered(net.console(proj))]}
 
@@ -270,6 +269,22 @@ def save(net, slug: str, data: dict) -> dict:
             raise NetworkError("A file is saved with its text")
         store.write_file(folder, mod_id, str(data.get("folder") or "src"), str(data["name"]), data["text"])
     return {"id": mod_id}
+
+
+def keep_spec(net, slug: str, data: dict) -> dict:
+    """Keep a spec in the project to start mods from again ({"title", "summary", "text"}): the Start from list has
+    it from then on. One kept under the same name is replaced, which is how a kept spec is improved."""
+    proj = _project(net, slug)
+    if not all(isinstance(data.get(key, ""), str) for key in ("title", "summary", "text")):
+        raise NetworkError("A spec is kept with its name, a one-line summary and its text")
+    spec, replaced = common_specs.keep(root(net, proj), data.get("title", ""), data.get("summary", ""), data.get("text", ""))
+    return {"spec": spec.id, "title": spec.title, "replaced": replaced}
+
+
+def forget_spec(net, slug: str, data: dict) -> dict:
+    proj = _project(net, slug)
+    common_specs.forget(root(net, proj), str(data.get("spec") or ""))
+    return {"spec": str(data["spec"])}
 
 
 def remove(net, slug: str, data: dict) -> dict:

@@ -398,15 +398,76 @@ $("modsImport").onclick = async () => {
 /* The common specs for this project's console, in New mod's "Start from". The choice is kept across refreshes. */
 function fillModsSpecs(data) {
   const select = $("modNewFrom"), chosen = select.value;
+  const options = (specs) => specs.map((spec) => `<option value="${esc(spec.id)}">${esc(spec.title)}</option>`).join("");
+  const own = data.specs.filter((spec) => spec.own), common = data.specs.filter((spec) => !spec.own);
+  // the project's own first: they were written for this game
   select.innerHTML = '<option value="">My own words, or no spec</option>'
-    + data.specs.map((spec) => `<option value="${esc(spec.id)}">${esc(spec.title)}</option>`).join("");
+    + (own.length ? `<optgroup label="This project's specs">${options(own)}</optgroup><optgroup label="Common for ${esc(data.console)} games">${options(common)}</optgroup>` : options(common));
   select.value = data.specs.some((spec) => spec.id === chosen) ? chosen : "";
   modsSpecAbout();
+}
+
+/* The id the server gives a kept spec from its name (mods/common_specs.py spec_id), to say what saving replaces. */
+function modsSpecId(title) {
+  let slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  if (slug && !/^[a-z]/.test(slug)) slug = `spec_${slug}`;
+  return slug.slice(0, 41).replace(/_+$/, "");
+}
+function modsKeepHint(title) {
+  const had = modsData?.specs.find((spec) => spec.id === modsSpecId(title));
+  if (!had) return "New mod will offer it under Start from, in this project.";
+  if (had.own) return `Replaces "${had.title}", the spec this project keeps under that name.`;
+  return `Takes the place of the common spec "${had.title}" in this project; removing it later brings the common one back.`;
+}
+
+/* Keep a spec in the project to start other mods from: its name and summary are asked in the side drawer. */
+function keepModsSpec(text, title, summary, status) {
+  const slug = S.slug;
+  if (!text.trim()) { status.dataset.state = "error"; status.textContent = "Say what the mod should do first: there is no spec to keep yet."; return; }
+  const body = dialog("Keep as a reusable spec", `<p>Keeps this spec in the project, so other mods here can start from it. Keep it again under the same name to improve it.</p>
+    <label class="field">Name <input data-keep="title" maxlength="80" placeholder="60 frames per second"></label>
+    <label class="field">One-line summary <input data-keep="summary" maxlength="200" placeholder="What a mod made from it does"></label>
+    <p class="muted small" data-keep="hint"></p>
+    <button class="primary" type="button" data-keep="save">Keep spec</button>
+    <p role="status" data-keep="status"></p>`, "mods-keep");
+  const part = (name) => body.querySelector(`[data-keep="${name}"]`);
+  const name = part("title"), about = part("summary"), save = part("save"), said = part("status");
+  name.value = title || ""; about.value = summary || "";
+  const hint = () => { part("hint").textContent = name.value.trim() ? modsKeepHint(name.value) : ""; };
+  name.oninput = hint; hint();
+  let saving = false;
+  save.onclick = async () => {
+    if (saving) return;
+    saving = true; save.disabled = true;
+    said.dataset.state = "running"; said.textContent = "Keeping the spec…";
+    try {
+      const kept = await api("/api/mods", { method: "POST", body: { slug, action: "keep_spec", title: name.value, summary: about.value, text } });
+      if (S.slug !== slug) return;
+      if (S.dialogKind === "mods-keep") closeDialog();
+      status.dataset.state = ""; status.textContent = `${kept.replaced ? "Replaced" : "Kept"} "${kept.title}": New mod offers it under Start from.`;
+      await refreshMods(slug).catch(() => {});
+    } catch (error) {
+      said.dataset.state = "error"; said.textContent = error.message;
+      save.disabled = false;
+    } finally { saving = false; }
+  };
+}
+async function forgetModsSpec() {
+  const slug = S.slug, status = $("modNewStatus"), spec = modsData?.specs.find((item) => item.id === $("modNewFrom").value);
+  if (!spec?.own || !confirm(`Remove "${spec.title}" from this project's specs? Mods already made from it keep their own copy.`)) return;
+  const ok = await modsBusy(status, "Removing the spec", async () => {
+    await api("/api/mods", { method: "POST", body: { slug, action: "forget_spec", spec: spec.id } });
+  });
+  if (ok === undefined || S.slug !== slug) return;
+  status.textContent = spec.common ? `Removed "${spec.title}": the common spec is offered again.` : `Removed "${spec.title}".`;
+  await refreshMods(slug).catch(() => {});
 }
 function modsSpecAbout() {
   const spec = modsData?.specs.find((item) => item.id === $("modNewFrom").value);
   const without = (modsData?.specs_not_offered || []).map((item) => `${item.title}: ${item.why}`).join(" ");
-  $("modNewFromAbout").textContent = spec ? `${spec.summary} A starting point for ${modsData.console} games: change it to say what you want from this one.` : without;
+  $("modNewFromAbout").textContent = !spec ? without : spec.own ? `${spec.summary} Kept in this project${spec.common ? ", in place of the common spec" : ""}.`.trim()
+    : `${spec.summary} A starting point for ${modsData.console} games: change it to say what you want from this one.`;
+  $("modNewForget").hidden = !spec?.own;
 }
 $("modNewFrom").onchange = () => {
   const spec = modsData?.specs.find((item) => item.id === $("modNewFrom").value);
@@ -433,6 +494,15 @@ $("modCreate").onclick = async () => {
 };
 $("modSpec").oninput = () => { $("modSpecStatus").dataset.state = ""; showModsSpec(); };
 $("modSpecSave").onclick = () => saveModsSpec("Saving the spec");
+$("modSpecKeep").onclick = () => {
+  const open = modsOpen.get(S.slug), mod = modsData?.mods.find((item) => item.id === open?.id);
+  keepModsSpec($("modSpec").value, mod?.display_name || "", mod?.short_description || "", $("modSpecStatus"));
+};
+$("modNewKeep").onclick = () => {
+  const from = modsData?.specs.find((item) => item.id === $("modNewFrom").value);
+  keepModsSpec($("modNewSpec").value, $("modNewName").value.trim() || from?.title || "", $("modNewShort").value.trim() || from?.summary || "", $("modNewStatus"));
+};
+$("modNewForget").onclick = forgetModsSpec;
 $("modSpecAgain").onclick = async () => { if (await saveModsSpec("Asking for another try", true)) startModsHelper(); };
 $("modSpecWrite").onclick = async () => {
   const changed = modsDetail && $("modSpec").value.trim() !== modsDetail.spec.trim();

@@ -4249,6 +4249,14 @@ def test_the_modding_tabs_route_makes_lists_and_removes_a_mod_and_says_whether_a
     listed = client.get(f'/api/mods?slug={slug}').json()
     assert listed['mods'][0]['spec']['waiting'] is True and listed['writing'] == []
     assert {'sixty_fps', 'skip_intro'} <= {spec['id'] for spec in listed['specs']}
+    # a spec the project keeps is offered first from then on, until it is removed
+    keep = {'slug': slug, 'action': 'keep_spec', 'title': 'Faster routes', 'summary': 'Routes load at once.', 'text': 'Make it faster.'}
+    assert client.post('/api/mods', json=keep, headers=headers).json() == {'spec': 'faster_routes', 'title': 'Faster routes', 'replaced': False}
+    first = client.get(f'/api/mods?slug={slug}').json()['specs'][0]
+    assert first == {'id': 'faster_routes', 'title': 'Faster routes', 'summary': 'Routes load at once.', 'text': 'Make it faster.', 'own': True, 'common': False}
+    assert client.post('/api/mods', json=keep | {'text': ''}, headers=headers).status_code == 400
+    assert client.post('/api/mods', json={'slug': slug, 'action': 'forget_spec', 'spec': 'faster_routes'}, headers=headers).status_code == 200
+    assert not any(spec['own'] for spec in client.get(f'/api/mods?slug={slug}').json()['specs'])
     assert client.post('/api/mods', json={'slug': slug, 'action': 'enable', 'id': 'route_mod', 'on': True},
                        headers=headers).json()['enabled'] is True
     assert client.get(f'/api/mods?slug={slug}').json()['mods'][0]['enabled'] is True
