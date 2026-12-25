@@ -291,6 +291,16 @@ def second_thunk(name: str, dest: int, symbols) -> bool:
     return name.startswith(_OWN_CALLS) and symbols.resolve(f"{name}_{dest:08X}") == dest
 
 
+def runtime_copy(target: ArmTarget, pointer: int, inner: int, read) -> bool:
+    """Whether `pointer`, where the original has a pointer to its own +`inner`, is that place in the function this one
+    is a copy of. A ROM can hold its program twice, the second copy byte for byte and so still holding the first one's
+    addresses (a switch's jump table): the same C, linked where the first copy is. Proven by the whole function's
+    bytes being at `pointer - inner` too, never by the pointer alone."""
+    home = ((pointer & ~1) - inner) & 0xFFFFFFFF
+    return (home != target.vram and 0 <= inner < len(target.code)
+            and read(home, len(target.code)) == target.code)
+
+
 def _sym_name(elf: ELFFile, symtab, idx: int):
     sym = symtab.get_symbol(idx)
     if sym["st_info"]["type"] == "STT_SECTION":
@@ -354,7 +364,8 @@ def link(obj: bytes, name: str, target: ArmTarget, symbols, read) -> LinkResult:
                 original = int.from_bytes(tcode[at:at + 4], "little")
                 if _defined(sym) and sym["st_shndx"] == shndx:  # a pointer into this function (a switch's jump table)
                     inner = (0 if is_section else (sym["st_value"] & ~1)) + addend - start
-                    if (target.vram + inner) & 0xFFFFFFFF != original & ~1 and (target.vram + inner) != original:
+                    if ((target.vram + inner) & 0xFFFFFFFF != original & ~1 and (target.vram + inner) != original
+                            and not runtime_copy(target, original, inner & ~1, read)):
                         problem(f"a pointer to your function +0x{inner:X} where the original points at 0x{original:08X}")
                 elif not _defined(sym) or (not is_section and symbols.resolve(sname) is not None):
                     base = symbols.resolve(sname)
@@ -479,8 +490,11 @@ def _verify_own(elf: ELFFile, symtab, name: str, fn_shndx: int, fn_start: int, t
                 unplaced = True
                 break
             word = read(addr + at, 4)
-            if word is not None and (int.from_bytes(word, "little") & ~1) == (dest & ~1):
-                dest = int.from_bytes(word, "little")  # a Thumb function's address has its low bit set
+            if word is not None:
+                there = int.from_bytes(word, "little")
+                inner = dest - target.vram  # (a pointer into this function, from a table in its own section)
+                if there & ~1 == dest & ~1 or key is None and runtime_copy(target, there, inner, read):
+                    dest = there  # a Thumb function's address has its low bit set
             mine[at:at + 4] = (dest & 0xFFFFFFFF).to_bytes(4, "little")
         if unplaced:
             continue
