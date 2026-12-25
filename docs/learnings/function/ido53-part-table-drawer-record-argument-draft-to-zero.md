@@ -20,7 +20,7 @@ matrix, then 0 with the inner loop on one line. The same match from m2c's untouc
 | the goto loop as a `for` with `continue` and `break` (`m2c_goto_counter_last_pass_break_skip_continue_for`) | 1726 |
 | `if (A \|\| (v = 1, B)) { v = 0; }` as `if`/`else` (`m2c_or_comma_one_flag_if_else`) | 343 |
 | one shared store as `/=` and `*=` in the two arms (`m2c_float_member_scaled_in_arms_shared_store`) | 146 |
-| `T[p->id]` for the byte sum (`m2c_pointer_table_sum_subscript`, widened to a field as the index) | 47 |
+| `T[p->id]` for the byte sum (`m2c_pointer_table_sum_field_index`) | 47 |
 | the inner count on one line (`guarded_do_while_second_counter_one_line_for`) | 27 |
 | the row offset and the element's second address written in place (`m2c_row_offset_temp_in_place`) | 13 |
 | `ido_spill_home_order` | 0 |
