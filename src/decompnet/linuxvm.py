@@ -40,10 +40,13 @@ _worked = False  # the runner answered once in this process: a failed check afte
 BLIP_RETRIES = 2  # looks again 1 s and 2 s later before a runner that worked counts as not ready
 FAILED_FOR = 2  # seconds a failed check is remembered (a working one: 10)
 RESTART_EVERY = 600  # seconds between restarts of a VM that died, so one that can't start isn't restarted forever
+CLIENT_EXIT = 3  # seconds a cancelled `docker run` gets to end by itself once its container is gone
 RESTARTING = ('The Linux compiler VM stopped working, so decompdecomp is restarting it. '
               'Compilers that run in it are back in a few minutes.')
 _restarted: float | None = None  # when the app last restarted the VM
 _restarting = threading.Lock()  # held while a restart runs
+_running = 0  # compiler containers this process has running
+_running_lock = threading.Lock()
 
 
 class VMError(RuntimeError):
@@ -292,6 +295,40 @@ def _container(name: str, *, write_tools: bool = False) -> list[str]:
     return [*command, '-i', IMAGE, 'python3', '-c', _worker()]
 
 
+def _forward_broken(result: subprocess.CompletedProcess) -> bool:
+    """Docker answers but no container can start: the forward of its socket is broken. Once 1017 connections that
+    earlier runs left open filled it, `docker version` and `docker ps` still answered while every `docker run`, `echo`
+    included, created its container and failed with a broken pipe, and every compiler run in the VM failed with it."""
+    if not result.returncode or b'broken pipe' not in result.stderr or b'docker.sock' not in result.stderr:
+        return False
+    try:
+        return _plain([*_docker(), 'version'], 10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False  # it does not answer at all: a dead VM, which `status` finds and restarts
+
+
+def _repair_forward(name: str) -> str:
+    """Remove the containers that never started and, when no compile is running, restart the VM. Says what was done."""
+    idle = False
+    try:
+        _plain([*_docker(), 'rm', '--force', name], 10)
+        created = _plain([*_docker(), 'ps', '--all', '--quiet', '--filter', 'status=created', '--filter', 'name=decomp-'], 10)
+        if not created.returncode and (ids := created.stdout.decode(errors='replace').split()):
+            _plain([*_docker(), 'rm', '--force', *ids], 20)
+        # another app may share this VM: ask Docker too, not only this process's count
+        running = _plain([*_docker(), 'ps', '--quiet', '--filter', 'status=running', '--filter', 'name=decomp-'], 10)
+        with _running_lock:
+            idle = not _running and not running.returncode and not running.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired) as error:
+        logging.getLogger('decompdecomp').warning('Could not clean up after a broken Docker socket forward: %s', error)
+    what = ("\nThe Linux compiler VM's Docker socket no longer starts containers (broken pipe while Docker still answers), "
+            'usually because connections left open by earlier runs filled it. ')
+    if (idle and _recover()) or _restarting.locked():
+        return what + 'decompdecomp is restarting the VM: try again in a minute.'
+    return what + (f'With nothing compiling, restart it: colima stop --force {profile()} && colima start {profile()} '
+                   '--activate=false')
+
+
 def _invoke(argv: list[str], payload: bytes, timeout: float, name: str, check_cancel=None) -> subprocess.CompletedProcess:
     """Cancellation/timeout removes the container, including all of the compiler's children."""
     from .hostenv import stop_process_tree
@@ -301,26 +338,41 @@ def _invoke(argv: list[str], payload: bytes, timeout: float, name: str, check_ca
     transfer = tempfile.TemporaryFile()
     transfer.write(payload)
     transfer.seek(0)
+    global _running
     proc = subprocess.Popen(argv, stdin=transfer, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=_env(), creationflags=NO_WINDOW)
     started = time.monotonic()
+    with _running_lock:
+        _running += 1
+    result = None
     try:
         while True:
             if check_cancel:
                 check_cancel()
             try:
                 out, err = proc.communicate(timeout=0.1)
-                return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+                result = subprocess.CompletedProcess(argv, proc.returncode, out, err)
+                break
             except subprocess.TimeoutExpired:
                 if time.monotonic() - started > timeout:
                     raise subprocess.TimeoutExpired(argv, timeout)
     except BaseException:
         try:
             _plain([*_docker(), 'rm', '--force', name], 10)
+            # With its container gone the client ends by itself and closes its connection to the socket. Killed at
+            # once it may not: the likely source (not proven) of the connections that filled the forward.
+            proc.wait(CLIENT_EXIT)
+        except subprocess.TimeoutExpired:
+            pass
         finally:
             stop_process_tree(proc)
         raise
     finally:
         transfer.close()
+        with _running_lock:
+            _running -= 1
+    if _forward_broken(result):
+        result.stderr += _repair_forward(name).encode()
+    return result
 
 
 def prepare_tools(directories: tuple[Path, ...]) -> tuple[str, ...]:

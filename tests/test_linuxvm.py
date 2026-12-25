@@ -205,13 +205,18 @@ def test_cancellation_removes_the_container_and_process_tree(vm, monkeypatch):
         n += 1
         if n == 2:
             raise Cancelled()
-    proc = object()
+    class Client:
+        def wait(self, timeout):
+            calls.append('waited')
+
+    proc = Client()
     monkeypatch.setattr(linuxvm.subprocess, 'Popen', lambda *a, **kw: proc)
     monkeypatch.setattr(linuxvm, '_plain', lambda argv, timeout: calls.append(argv))
     monkeypatch.setattr(hostenv, 'stop_process_tree', lambda p: calls.append(p))
     with pytest.raises(Cancelled):
         linuxvm._invoke(['docker'], b'data', 1, 'decomp-compile-only-this-job', check)
-    assert calls[0][-3:] == ['rm', '--force', 'decomp-compile-only-this-job'] and calls[1] is proc
+    assert calls[0][-3:] == ['rm', '--force', 'decomp-compile-only-this-job'] and calls[1:] == ['waited', proc]
+    assert linuxvm._running == 0
 
 
 def test_worker_limits_paths_before_reading_input(vm):
@@ -640,3 +645,48 @@ def test_setup_says_how_to_grow_a_small_vm_but_never_restarts_it(vm, monkeypatch
     assert linuxvm.setup(log=said.append)['ready']
     assert any('--cpus 5 --memory 7' in line and 'colima stop test-compilers' in line for line in said)
     assert not any('colima' in Path(argv[0]).name for argv in calls)  # only `docker info` ran
+
+
+BROKEN = b'docker: Error response from daemon: write unix ->/home/u/.colima/x/docker.sock: write: broken pipe'
+
+
+def _docker_answers(monkeypatch, *, running=b'', version=0):
+    """Docker as it was with a full socket forward: it answers, and lists one container that never started."""
+    calls = []
+
+    def plain(args, timeout=30, **kwargs):
+        calls.append(args[3:])
+        if args[3] == 'version':
+            return subprocess.CompletedProcess(args, version, b'', b'')
+        if args[3] == 'ps':
+            return subprocess.CompletedProcess(args, 0, b'abc\n' if 'status=created' in args else running, b'')
+        return subprocess.CompletedProcess(args, 0, b'', b'')
+
+    monkeypatch.setattr(linuxvm, '_plain', plain)
+    return calls
+
+
+def _run_broken(stderr=BROKEN):
+    return linuxvm._invoke([sys.executable, '-c', f'import sys; sys.stderr.buffer.write({stderr!r}); sys.exit(125)'],
+                           b'', 30, 'decomp-compile-mine')
+
+
+@pytest.mark.parametrize('running, restarts', [(b'', 1), (b'def\n', 0)])
+def test_a_broken_socket_forward_is_named_cleaned_and_restarted_only_when_idle(vm, monkeypatch, running, restarts):
+    calls = _docker_answers(monkeypatch, running=running)
+    recovered = []
+    monkeypatch.setattr(linuxvm, '_recover', lambda: recovered.append(1) or True)
+    result = _run_broken()
+    assert ['rm', '--force', 'decomp-compile-mine'] in calls and ['rm', '--force', 'abc'] in calls
+    assert len(recovered) == restarts and linuxvm._running == 0
+    assert b'broken pipe while Docker still answers' in result.stderr
+    assert (b'is restarting the VM' in result.stderr) == bool(restarts)
+    assert (b'colima stop --force test-compilers' in result.stderr) == (not restarts)
+
+
+@pytest.mark.parametrize('stderr, version', [(b'no such image', 0), (BROKEN, 1)])
+def test_other_failures_and_a_silent_docker_are_not_a_broken_forward(vm, monkeypatch, stderr, version):
+    calls = _docker_answers(monkeypatch, version=version)
+    monkeypatch.setattr(linuxvm, '_recover', lambda: pytest.fail('restarted'))
+    assert _run_broken(stderr).stderr == stderr
+    assert not any(c[0] in ('rm', 'ps') for c in calls)
