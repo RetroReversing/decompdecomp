@@ -332,3 +332,21 @@ def test_the_gba_console_maps_and_previews_cartridge_assets():
     found = console.asset_regions(image)
     assert [r['kind'] for r in found] == ['container', 'archive file', 'archive file']
     assert console.asset_preview(image, found[0], {}) is None
+
+
+def test_the_gba_console_draws_a_stream_the_bios_unpacks():
+    """A game with no archive showed its packed pictures and stage tiles as "data" and "strings"."""
+    import struct
+
+    from decompnet.consoles import get
+
+    # A 64 by 64 picture of bars that step to the right every four rows, as run lengths.
+    rows = [(3+y//4 % 6, 8, 8, 8, 8, 8, 8, 13-y//4 % 6) for y in range(64)]
+    packed = b'\x30'+(64*64).to_bytes(3, 'little')+b''.join(
+        bytes((0x80 | length-3, 1+n)) for row in rows for n, length in enumerate(row))
+    image = bytes(64)+packed+struct.pack('<I', 0x08000040)
+    console = get('gba')
+    stream, picture = console.asset_regions(image)
+    assert (stream['kind'], stream['confidence'], stream['size']) == ('compressed', 'validated', len(packed))
+    assert (picture['kind'], picture['confidence']) == ('image', 'tentative')
+    assert console.asset_preview(image, picture, {})['details']['width'] == 64
