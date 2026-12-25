@@ -7,6 +7,7 @@ from decomprepair.call_lifetime_repairs import block_path
 from decomprepair.integer_repair_support import IDENT, edit, locals_for, split_args, view
 
 from ..forks.csource import _blank
+from . import library_regexes
 
 FAMILY = 'promoted_entry_local'
 LIMIT = 4
@@ -53,7 +54,7 @@ def variants(source, name, header='', *, language=None, int_bits=None):
         if not scalar or scalar[1] != 'int':
             continue  # Unsigned wide values have different usual arithmetic conversions.
         formal = scalar[0]['name']
-        if zero_argument_repairs.shadowed(part, formal, context):
+        if library_regexes.shadowed(part, formal, context):
             continue
         pattern = re.compile(r'\b'+re.escape(formal)+r'\s*=\s*\(\s*('+matched_prototype_repairs.TYPE+r')\s*\)\s*('+re.escape(formal)+r')\s*;')
         masks = list(pattern.finditer(part.clean, part.opening+1, part.end))

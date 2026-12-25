@@ -1,12 +1,12 @@
 """Bounded advisory review of explicit callback arguments, never a signature rewrite."""
 import re
 
-from decomprepair import zero_argument_repairs
 from decomprepair.integer_repair_support import IDENT, calls, split_args, view
 from decomprepair.pattern_repairs import close
 
 from ..forks.csource import _blank, find
 from . import callee_contracts as contracts
+from . import library_regexes
 
 LIMIT = 2
 POINTER = re.compile(r'\s*(void|int|s32|u32)\s*\(\s*\*\s*(?:'+IDENT+r')?\s*\)\s*\(([^()]*)\)\s*')
@@ -36,7 +36,7 @@ def leads(source, name, selected, limit=LIMIT):
     formals = clean[focal_span[0]:part.opening] if focal_span else ''
     def shadowed(variable):
         return (bool(re.search(r'\b'+re.escape(variable)+r'\b',formals))
-                or zero_argument_repairs.shadowed(part,variable,clean)
+                or library_regexes.shadowed(part,variable,clean)
                 or bool(re.search(r'\b(?!(?:return|if|while|for|switch)\b)'+IDENT+r'\s+[*()\s]*'+re.escape(variable)+r'\b',part.body)))
     # A constructor/helper declaration can contain an explicit function-pointer
     # parameter. Typedef callback types and indirect calls require fuller evidence.
