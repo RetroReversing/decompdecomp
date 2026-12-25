@@ -42,7 +42,8 @@ Requests:
   (matched_neighbours; the skill's neighbours.py).
 - {"op": "signatures", "slug", "name", "source" (optional: the saved best)} -> {"text", "findings"}: every call in
   that C checked against the callee's matched C, the shared header and the target's call sites, and the function's own
-  parameters against its matched callers (call_signatures; the skill's signatures.py, printed after a claim).
+  parameters against its matched callers; a callee without matched C against the argument registers its own code
+  reads (call_signatures; the skill's signatures.py, printed after a claim).
 - {"op": "candidates", "slug", "max_insns" (optional)} -> {"items"}: open, unclaimed functions worth a small
   model's try, each with its saved C, stored draft and candidate profiles (match_brief; the skill's haiku.py).
 - {"op": "brief", "slug", "name"} -> that function's assembly, saved C, a fresh draft, candidate profiles, matched
@@ -370,8 +371,11 @@ def signatures_for(net, proj, fn, source, call_signatures=None):
         "SELECT name, vram FROM functions WHERE project_id=? AND vram IN (SELECT value FROM json_each(?))",
         proj["id"], json.dumps(addresses))}
     header = net._context(proj["id"], fn["unit"])["header"]
+    from . import arch as _arch
     findings = call_signatures.check(fn["name"], source, header, callees, callers, asm, aliases,
-                                     mips=proj["arch"] == "mips")
+                                     mips=proj["arch"] == "mips",
+                                     callee_asm=call_signatures.unmatched_listings(store, proj, names, callees),
+                                     processor=_arch.get(proj["arch"]))
     return {"text": "\n".join(call_signatures.render(findings)), "findings": findings}
 
 

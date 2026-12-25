@@ -25,6 +25,59 @@ def test_call_contract_uses_delay_slot_and_callee_entry(monkeypatch):
     assert repairs.call_variants(net, {'id': 1}, fn, source, 'typedef int s32;', asm.replace('addiu $a1, $zero, 7', 'nop')) == []
 
 
+MISSING_SOURCE = """u8 callee(void);
+void f(u16 *list, u16 prev) {
+    s32 t;
+    u16 cur;
+    cur = list[0];
+    if (cur != prev) {
+        t = cur << 4;
+        if (callee()) {
+            list[1] = t;
+        }
+    }
+}
+"""
+MISSING_ASM = ("glabel f\n/* */ lhu $s4, 0x0($a0)\n/* */ andi $a0, $s4, 0xFFFF\n/* */ beq $a0, $v0, .L1\n"
+               "/* */ sll $s1, $a0, 4\n/* */ jal callee\n/* */ nop\n.L1:\n/* */ jr $ra\n/* */ nop\n")
+MISSING_CALLEE = "glabel callee\n/* */ beq $v1, $v0, .L2\n/* */ andi $v0, $a0, 0xFFFF\n/* */ jr $ra\n/* */ nop\n.L2:\n"
+
+
+def _missing_net(listing, matched=()):
+    def rows(sql, *_):
+        if "matched_source" in sql:
+            return [{"name": name} for name in matched]
+        return [{"name": "callee", "vram": 0x80002000, "asm": listing}]
+    return SimpleNamespace(project_store=lambda _: SimpleNamespace(all=rows))
+
+
+def test_an_argument_the_unmatched_callee_reads_is_added_to_the_call_and_the_prototype():
+    fn, proj = {"id": 1, "name": "f"}, {"id": 1, "arch": "mips"}
+    children = repairs.missing_argument_variants(_missing_net(MISSING_CALLEE), proj, fn, MISSING_SOURCE, "", MISSING_ASM)
+    assert {family for family, _ in children} == {repairs.MISSING} and repairs.MISSING in repairs.FAMILIES
+    # the u16 values first (the target left an `andi ..., 0xFFFF` in $a0), the nearest of them before the others
+    assert children[0][1] == MISSING_SOURCE.replace("callee(void)", "callee(u16)").replace("callee()", "callee(cur)")
+    assert "callee(prev)" in children[1][1] and "u8 callee(u16);" in children[1][1]
+    assert "callee(t)" in children[2][1] and "u8 callee(s32);" in children[2][1]
+    # nothing when the callee writes $a0 first, has matched C (its C decides), or the processor has no reader
+    writes = "glabel callee\n/* */ addiu $a0, $zero, 1\n/* */ jr $ra\n/* */ nop\n"
+    assert repairs.missing_argument_variants(_missing_net(writes), proj, fn, MISSING_SOURCE, "", MISSING_ASM) == []
+    assert repairs.missing_argument_variants(_missing_net(MISSING_CALLEE, ["callee"]), proj, fn, MISSING_SOURCE, "",
+                                             MISSING_ASM) == []
+    assert repairs.missing_argument_variants(_missing_net(MISSING_CALLEE), {"id": 1, "arch": "x86"}, fn,
+                                             MISSING_SOURCE, "", MISSING_ASM) == []
+
+
+def test_the_prototype_is_only_changed_where_the_source_owns_it():
+    add = repairs.add_argument
+    assert add("s32 g(s32);\nvoid f(s32 a) { g(a); }\n", "f", "g", 0, "a", "s32") == (
+        "s32 g(s32, s32);\nvoid f(s32 a) { g(a, a); }\n")
+    # the header owns the prototype: a second declaration here would contradict it
+    assert add("void f(s32 a) { g(); }\n", "f", "g", 0, "a", "s32", header="s32 g(void);\n") is None
+    assert add("void f(s32 a) { g(); }\n", "f", "g", 0, "a", "s32") == "void f(s32 a) { g(a); }\n"
+    assert add("s32 g(void);\nvoid f(s32 a) { g(); }\n", "f", "g", 1, "a", "s32") is None  # no such call
+
+
 def test_typed_draft_requires_independent_consistent_field_reads():
     source = ('int f(void *p) { return M2C_FIELD(p, short *, 0) + '
               'M2C_FIELD(p, int *, 4); }')

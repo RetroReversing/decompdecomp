@@ -1,4 +1,5 @@
 """Select bounded library repairs using evidence owned by the project."""
+import json
 import re
 
 from decomprepair import (
@@ -7,17 +8,26 @@ from decomprepair import (
     matched_prototype_repairs,
     target_call_arity_repairs,
 )
-from decomprepair.integer_repair_support import split_args, view
+from decomprepair.integer_repair_support import calls as call_spans
+from decomprepair.integer_repair_support import edit, locals_for, split_args, view
 
+from .. import arch as processors
 from .. import structs
 from ..arch import mips_returns
 from ..candidate_scope import callees
+from . import call_signatures
 from . import model_replay_evidence as trace
 from .measured_mips_repairs import _indexed_fields
 
 CALL = 'cross_function_call'
 RECORD = 'cross_function_record'
-FAMILIES = (CALL, RECORD, array_stride_repairs.FAMILY)
+# A call that passes fewer arguments than its callee's own code reads, the callee having no matched C: the argument
+# added to the call and the prototype, one child per value it could be (call_signatures.unpassed_arguments). It lives
+# here, not in the library, because the gate is another function's assembly, which a library repair never sees.
+MISSING = 'callee_reads_unpassed_argument'
+FAMILIES = (CALL, RECORD, array_stride_repairs.FAMILY, MISSING)
+MISSING_CHILDREN = 4  # per call
+MISSING_REACH = 480  # characters of the function's text before the call a candidate value must appear in
 
 
 def argument_reads(asm):
@@ -119,6 +129,88 @@ def record_variants(net, proj, fn, source):
     return result
 
 
+def add_argument(source, name, callee, index, value, ctype, header=''):
+    """`source` with `value` appended to the `index`th call of `callee` in `name` and a `ctype` parameter appended to
+    `callee`'s prototype, or None when the edit is not plainly safe: the prototype must be the source's own single
+    declaration (one the header owns cannot be changed from here, and a second declaration would contradict it), or
+    absent everywhere (an implicit declaration takes the argument as it is)."""
+    part = view(source, name)
+    if not part:
+        return None
+    spans = list(call_spans(part, callee))
+    if index >= len(spans):
+        return None
+    start, end = spans[index]
+    inner = part.source[start:end]
+    edits = [(start, end, f'{inner.rstrip()}, {value}' if inner.strip() else value)]
+    declared = [m for m in re.finditer(rf'\b{re.escape(callee)}\s*\(([^(){{}};]*)\)\s*;', part.clean)
+                if not part.opening < m.start() < part.end]
+    if len(declared) == 1:
+        parameters = declared[0][1].strip()
+        if parameters.endswith('...'):
+            return None
+        edits.append((declared[0].start(1), declared[0].end(1),
+                      ctype if parameters in ('', 'void') else f'{parameters}, {ctype}'))
+    elif declared or callee in call_signatures.prototypes(header):
+        return None
+    return edit(source, edits)
+
+
+def _scalars(part, name):
+    """{identifier: its declared type} for the function's plain integer locals and parameters."""
+    found = {decl['name']: ' '.join(decl['type'].split()) for decl in locals_for(part)}
+    signature = re.search(r'\b' + re.escape(name) + r'\s*\(([^()]*)\)\s*$', part.clean[:part.opening])
+    for start, end in split_args(signature[1]) if signature else ():
+        parameter = re.fullmatch(r'\s*((?:unsigned\s+|signed\s+)?\w+)\s+([A-Za-z_]\w*)\s*', signature[1][start:end])
+        if parameter and call_signatures.CANON.get(' '.join(parameter[1].split())):
+            found.setdefault(parameter[2], ' '.join(parameter[1].split()))
+    return found
+
+
+def missing_argument_variants(net, proj, fn, source, header, asm):
+    """One child per candidate value for each call whose callee, without matched C, reads one argument register
+    more than the call passes. Candidates are the function's integer locals and parameters named in the text just
+    before the call, nearest first; when the target shows what left the value in that register (an
+    `andi ..., 0xFFFF`: a u16), the ones of that type come first. The judge keeps what matches."""
+    processor = processors.get(proj['arch'])
+    part = view(source, fn['name'])
+    if not processor.entry_arguments or not part:
+        return []
+    own = call_signatures.body(source, fn['name']) or source
+    names = sorted({c['callee'] for c in call_signatures.calls(own)} - {fn['name']})
+    if not names:
+        return []
+    store = net.project_store(proj['id'])
+    matched = {r['name'] for r in store.all(
+        "SELECT name FROM functions WHERE project_id=? AND status='matched' AND matched_source IS NOT NULL AND name "
+        "IN (SELECT value FROM json_each(?))", proj['id'], json.dumps(names))}
+    listings = call_signatures.unmatched_listings(store, proj, names, matched)
+    found = call_signatures.unpassed_arguments(fn['name'], source, header, None, asm, None, listings, processor)
+    scalars = _scalars(part, fn['name'])
+    result = []
+    for entry in found:
+        register = f"$a{entry['passed']}"
+        if entry['reads'] != entry['passed'] + 1 or entry['registers'] != [register]:
+            continue  # two or more missing, or a float: which value goes where is not one edit
+        spans = list(call_spans(part, entry['callee']))
+        if entry['index'] >= len(spans):
+            continue
+        at = spans[entry['index']][0]
+        before = part.clean[max(part.opening + 1, at - MISSING_REACH):at]
+        seen = {}
+        for hit in re.finditer(r'[A-Za-z_]\w*', before):
+            if hit[0] in scalars:
+                seen[hit[0]] = hit.start()
+        wanted = (entry['held'].get(register) or {}).get('ctype')
+        ordered = sorted(seen, key=lambda v: (bool(wanted) and call_signatures.CANON.get(scalars[v]) != wanted,
+                                              -seen[v]))
+        for value in ordered[:MISSING_CHILDREN]:
+            child = add_argument(source, fn['name'], entry['callee'], entry['index'], value, scalars[value], header)
+            if child and child != source and (MISSING, child) not in result:
+                result.append((MISSING, child))
+    return result
+
+
 def variants(net, proj, fn, source, header):
     if proj['arch'] != 'mips' or not getattr(net, 'is_rom', lambda _: False)(proj):
         return []
@@ -134,4 +226,5 @@ def variants(net, proj, fn, source, header):
             code = [(False, ' '.join(line.split())) for line in mips_returns.instructions(listing)]
             groups, _ = _indexed_fields(code, separate_accesses=True)
             indexed += array_stride_repairs.global_variants(source, fn['name'], header, groups)
-    return list(dict.fromkeys(indexed))[:4] + call_variants(net, proj, fn, source, header, asm) + record_variants(net, proj, fn, source)
+    return (list(dict.fromkeys(indexed))[:4] + call_variants(net, proj, fn, source, header, asm)
+            + record_variants(net, proj, fn, source) + missing_argument_variants(net, proj, fn, source, header, asm))
