@@ -392,6 +392,14 @@ def generator(judge, name, families=None):
                                        entry_scope=getattr(judge, "entry_scope", None),
                                        words=getattr(judge, "words", None))
         found = draft_repairs.pairs(texts, labels)  # every family of a source: --families may name any of them
+        from decompnet.app import library_registry
+        for helper in library_registry.helpers(source, name):  # the static helpers the target inlines, whole-file children
+            labels = draft_repairs.Labels()
+            texts = draft_repairs.variants(source, helper, judge.arch, asm, judge.compiler["flags"], labels,
+                                           limit=None, header=judge.header, tables=getattr(judge, "tables", ()),
+                                           callees=getattr(judge, "callees", ""), words=getattr(judge, "words", None))
+            known = set(found)
+            found += [pair for pair in draft_repairs.pairs(texts, labels) if pair not in known]
         # The families that read the judge's differing rows (diff_gated_repairs: the Deep Permuter calls them with
         # the candidate's diff) are not in draft_repairs.variants; without them a chain never sees what the permuter's
         # diff-gated lane would offer (boolean_guard_operands' sink, measured_* repairs).
@@ -410,7 +418,6 @@ def generator(judge, name, families=None):
         found += [pair for pair in map(tuple, gated) if pair not in seen and not seen.add(pair)]
         # The declared modules that read those rows run in the Deep Permuter's local lane, which the draft pass above
         # is not (stage_vector_subtractions, fold_measured_byte_clamp): ask them too, with the rows.
-        from decompnet.app import library_registry
         from decomprepair import registry
         context = library_registry.draft_context(source, name, judge.header, judge.arch, asm, judge.compiler["flags"],
                                                  getattr(judge, "words", None), getattr(judge, "callees", ""),
