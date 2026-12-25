@@ -22,7 +22,7 @@ against the saved best with `fast_judge.py` (the app's judge agrees on the final
 - `(p == G) ? A : B` for `(p != G) ? B : A` in the four arms: 4150 alone.
 - no `(void *)` casts on the two array symbols: 4695 alone, 1640 -> 110. With the casts the element's address reuses the
   scaled index's register (`addu $v1, $v1, $v0`) and the stores after it share it; without them it has its own.
-- the reader's call without a leading argument its matched callers do not pass: 110 -> 0.
+- the pak header reader called with two arguments, as in the matched sibling, not a leading third one: 110 -> 0.
 
 Failed experiments that would otherwise be repeated:
 Declaring the table as an array of records in place of the cast on a byte array, reading the just-stored global back,
