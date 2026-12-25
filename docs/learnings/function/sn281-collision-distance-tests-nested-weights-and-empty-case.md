@@ -37,7 +37,7 @@ Failed experiments that would otherwise be repeated: for the two tests, one deep
 deep on both 390. For the tested value: `1 == v`, `v << n`, a local for the value or for the constant, `!=` with
 the arms exchanged, `else { flag = 1; }`, a shared label, and a switch with only `case 1`, all 25; an early `return` or
 `goto` with its own `flag = 1;` 395; `case 0` as the empty case 2935; `flag = 1;` before the `if` (the matched sibling's
-order) no better; a one-shot block round the `if` 730, and one begun earlier 420 to 8619.
+order) 745 from the 55 state; a one-shot block round the `if` 730, and one begun earlier 420 to 8619.
 
 What is controlled evidence and what is one function: the depth table and the empty-case table are controlled (one
 edit at a time on otherwise exact C). That the original had nested macros and an empty case is a guess from the code.
