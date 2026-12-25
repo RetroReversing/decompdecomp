@@ -746,6 +746,7 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
             prelude = toolchains.source_prelude(toolchains.get(compiler_for(cfg, row["vram"], row)["toolchain"]), row["matched_source"]+"\n"+hdr)
             src.write_text(exported_source(prelude, include, row["matched_source"]), encoding="utf-8")
             f["kind"] = "c"
+            f["inline_asm"] = (row["inline_asm"] or 0) > 0  # exact, but not matched in C (asm_type.py)
             f["src"] = src.relative_to(out).as_posix()
             f["obj"] = f"build/src/{folder}/{f['name']}.o"
             private += [(f["obj"], section, base) for section, base in bases.items()]
@@ -1004,7 +1005,8 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
                                       encoding="utf-8")
     matched = sum(1 for f in functions if f["kind"] == "c") + len(overlays)
     total_functions = len(functions) + len(analysis_only)
-    _write_docs(out, proj["name"], console.name, base, matched, total_functions, as_fallback)
+    with_asm = sum(1 for f in functions if f["kind"] == "c" and f.get("inline_asm"))
+    _write_docs(out, proj["name"], console.name, base, matched - with_asm, total_functions, as_fallback, with_asm)
     if overlays:
         with (out / 'README.md').open('a', encoding='utf-8') as readme:
             readme.write("\nMatched USO text is compiled and checked against the original relocation bindings. "
@@ -1041,7 +1043,7 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
     identical = proc.returncode == 0 and "identical" in proc.stdout
     if not identical:
         log((proc.stdout + proc.stderr)[-3000:])
-    return {"path": str(out), "identical": identical, "matched": matched, "functions": total_functions,
+    return {"path": str(out), "identical": identical, "matched": matched - with_asm, "inline_asm": with_asm, "functions": total_functions,
             "data": len(data_c),
             "fallback": as_fallback, "log": (proc.stdout + proc.stderr)[-3000:]}
 
@@ -1130,12 +1132,13 @@ OLD_BUILD_STEP = ("2. `python3 build.py` (it uses decompdecomp's period compiler
                   "so decompdecomp must be installed).")
 
 
-def _write_docs(out: Path, title: str, console_name: str, base: str, matched: int, total: int, fallback) -> None:
+def _write_docs(out: Path, title: str, console_name: str, base: str, matched: int, total: int, fallback, with_asm: int = 0) -> None:
+    asm = f"{with_asm} more are C with a few instructions of inline assembly; " if with_asm else ""
     notes = "".join(f"\n- `{n}`: kept as assembly, {why}" for n, why in fallback)
     (out / "README.md").write_text(f"""# {title} (decompilation)
 
 A matching decompilation of {title} for the {console_name}, started with {DECOMPDECOMP}.
-{matched} of {total} functions are C that compiles to exactly the original code; the rest are still assembly.
+{matched} of {total} functions are C that compiles to exactly the original code; {asm}the rest are still assembly.
 `build.py` rebuilds the game from this tree and checks it against your original, byte for byte.
 
 {START_YOUR_OWN}

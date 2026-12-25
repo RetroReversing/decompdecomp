@@ -334,7 +334,8 @@ class MapScreen(Base):
         if overview := data.get("overview"):
             working = len(self.claims)
             self.overview_line = (f" {overview.get('functions', 0)} functions · {overview.get('matched', 0)} matched"
-                                  f" · {overview.get('set_aside', 0)} set aside"
+                                  + (f" · {asm} with inline asm" if (asm := overview.get("inline_asm_functions")) else "")
+                                  + f" · {overview.get('set_aside', 0)} set aside"
                                   + (f" · {working} at work" if working else ""))
             self.app.say_project(str(overview.get("title") or self.slug))
         self.relayout()

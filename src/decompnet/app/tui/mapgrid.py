@@ -12,7 +12,7 @@ the functions in the API's order (address, then unit). layout() decides it (mapv
   high as they're wide: it looks square); a column of space after it and, from 3 lines up, a line under it keep
   neighbours apart.
 
-A function's status follows the window's cellColor (static/js/map.js), in its order: matched (polished apart), then
+A function's status follows the window's cellColor (static/js/map.js), in its order: matched (polished apart, and those with inline asm), then
 work in progress (a claim on a function not yet matched or set aside), then set aside — not C when agents agreed no
 C makes it, set aside (lighter in the window) when its shape told (assembly, a piece) — then tried, open (status_of).
 A cell of several functions, which the window never has, shows the status most of them have; a tie goes by ORDER,
@@ -28,13 +28,15 @@ from dataclasses import dataclass
 
 ROWS = 5  # the map's height before the screen has said how many lines it has free
 # a cell's status when several tie for most: work done first, work happening now before what it happens to
-ORDER = ("polished", "matched", "in progress", "tried", "not C", "set aside", "open")
+ORDER = ("polished", "matched", "inline asm", "in progress", "tried", "not C", "set aside", "open")
 
 
 def status_of(row) -> str:
-    """One function's status from its /api/map row: polished, matched, in progress, not C, set aside, tried or
+    """One function's status from its /api/map row: polished, matched, inline asm, in progress, not C, set aside, tried or
     open."""
     if row.get("status") == "matched":
+        if row.get("inline_asm"):  # exact, but not C alone (asm_type.py)
+            return "inline asm"
         return "polished" if row.get("polished") else "matched"
     if row.get("status") == "working":  # (a set-aside function an agent holds still shows as set aside)
         return "in progress"

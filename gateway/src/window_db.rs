@@ -219,21 +219,24 @@ impl WindowDb {
             }
         }
 
+        // A match with inline assembly isn't one in C: counted beside them (gui.py stats).
         let mut matched: HashMap<String, i64> = HashMap::new();
+        let mut with_asm: HashMap<String, i64> = HashMap::new();
         {
             let mut stmt = proj
                 .prepare(
-                    "SELECT matched_agent_id, COUNT(*) FROM functions \
+                    "SELECT matched_agent_id, SUM(inline_asm<=0), SUM(inline_asm>0) FROM functions \
                      WHERE project_id=?1 AND status='matched' GROUP BY matched_agent_id",
                 )
                 .ok()?;
             let rows = stmt
-                .query_map([pid], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, i64>(1)?)))
+                .query_map([pid], |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
                 .ok()?;
             for row in rows {
-                let (aid_opt, count) = row.ok()?;
+                let (aid_opt, count, asm) = row.ok()?;
                 if let Some(name) = aid_opt.and_then(|aid| names.get(&aid)) {
                     matched.insert(name.clone(), count);
+                    with_asm.insert(name.clone(), asm);
                 }
             }
         }
@@ -271,6 +274,7 @@ impl WindowDb {
                     "compiles": r.compiles,
                     "worked": r.worked.len(),
                     "matched": m,
+                    "inline_asm": with_asm.get(name).copied().unwrap_or(0),
                     "last": r.last,
                     "polished": p,
                     "improved": imp,
@@ -286,6 +290,7 @@ impl WindowDb {
                     "agent": name,
                     "compiles": 0,
                     "matched": m,
+                    "inline_asm": with_asm.get(&name).copied().unwrap_or(0),
                     "last": Value::Null,
                     "polished": p,
                     "improved": 0,
@@ -300,6 +305,7 @@ impl WindowDb {
                     "agent": name,
                     "compiles": 0,
                     "matched": 0,
+                    "inline_asm": 0,
                     "polished": p,
                     "last": Value::Null,
                     "improved": 0,
@@ -383,7 +389,7 @@ impl WindowDb {
                  LEFT JOIN agents a ON a.id=e.agent_id \
                  WHERE NOT (COALESCE(a.name, '') IN ('progress-judge', '@progress-judge') \
                             OR COALESCE(a.name, '') LIKE 'progress-judge.%') \
-                   AND e.kind IN ('match','link','autopilot','compiler','reopen','not_c','knowledge',\
+                   AND e.kind IN ('match','link','autopilot','compiler','reopen','not_c','needs_asm','knowledge',\
                                   'collab','import','reimport','files','paused','stopped','regression') \
                    AND e.id > ?1 AND e.id <= ?2 \
                  ORDER BY e.id LIMIT ?3",
@@ -1281,7 +1287,8 @@ mod tests {
              CREATE TABLE agents(id INTEGER PRIMARY KEY, name TEXT);
              CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);
              CREATE TABLE functions(id INTEGER PRIMARY KEY, project_id INTEGER, name TEXT, n_insns INTEGER,
-                                    status TEXT, matched_agent_id INTEGER, matched_at REAL);
+                                    status TEXT, matched_agent_id INTEGER, matched_at REAL,
+                                    inline_asm INTEGER NOT NULL DEFAULT 0);
              CREATE TABLE attempts(id INTEGER PRIMARY KEY, function_id INTEGER, agent_id INTEGER,
                                    compiled INTEGER, score INTEGER, created_at REAL,
                                    source TEXT, source_hash TEXT, source_digest TEXT);
@@ -1329,12 +1336,12 @@ mod tests {
         conn.execute("INSERT INTO agents VALUES(10, 'alice')", []).unwrap();
         conn.execute("INSERT INTO agents VALUES(11, 'bob')", []).unwrap();
         conn.execute(
-            "INSERT INTO functions VALUES(100, 1, 'f1', 10, 'matched', 10, ?1)",
+            "INSERT INTO functions(id, project_id, name, n_insns, status, matched_agent_id, matched_at) VALUES(100, 1, 'f1', 10, 'matched', 10, ?1)",
             [now - 100.0],
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO functions VALUES(101, 1, 'f2', 10, 'open', NULL, NULL)",
+            "INSERT INTO functions(id, project_id, name, n_insns, status, matched_agent_id, matched_at) VALUES(101, 1, 'f2', 10, 'open', NULL, NULL)",
             [],
         )
         .unwrap();
@@ -1434,8 +1441,8 @@ mod tests {
         )
         .unwrap();
         conn.execute("INSERT INTO agents VALUES(10, 'alice')", []).unwrap();
-        conn.execute("INSERT INTO functions VALUES(100, 1, 'func_a', 10, 'open', NULL, NULL)", []).unwrap();
-        conn.execute("INSERT INTO functions VALUES(101, 1, 'func_b', 10, 'open', NULL, NULL)", []).unwrap();
+        conn.execute("INSERT INTO functions(id, project_id, name, n_insns, status, matched_agent_id, matched_at) VALUES(100, 1, 'func_a', 10, 'open', NULL, NULL)", []).unwrap();
+        conn.execute("INSERT INTO functions(id, project_id, name, n_insns, status, matched_agent_id, matched_at) VALUES(101, 1, 'func_b', 10, 'open', NULL, NULL)", []).unwrap();
         conn.execute(
             "INSERT INTO knowledge VALUES(1, 1, 'Use struct copy for grouped loads.', 'accepted', 100.0, 101.0)",
             [],
@@ -1499,7 +1506,7 @@ mod tests {
         let conn = init_db(&db_path);
         conn.execute("INSERT INTO projects(id, slug, name) VALUES(1, 'game', 'Game')", []).unwrap();
         conn.execute("INSERT INTO agents VALUES(10, 'alice')", []).unwrap();
-        conn.execute("INSERT INTO functions VALUES(100, 1, 'f1', 10, 'open', NULL, NULL)", []).unwrap();
+        conn.execute("INSERT INTO functions(id, project_id, name, n_insns, status, matched_agent_id, matched_at) VALUES(100, 1, 'f1', 10, 'open', NULL, NULL)", []).unwrap();
 
         let src = "int f1(void) { return 42; }";
         let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());

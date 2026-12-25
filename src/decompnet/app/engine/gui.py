@@ -13,13 +13,13 @@ import time
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from ... import asm_allowance, compilermap, consoles, toolchains
+from ... import asm_allowance, asm_evidence, compilermap, consoles, toolchains
 from ...network import CLAIM_ORDERS, IN_BUILD, Network, NetworkError, set_aside
 from ...project import compiler_for
 from .. import attempt_workers, saves
 
 # What the notification centre tells: news a person wants to hear about, not every claim and attempt agents make.
-NOTIFY_KINDS = ("match", "link", "autopilot", "compiler", "reopen", "not_c", "knowledge", "collab", "import", "reimport", "files",
+NOTIFY_KINDS = ("match", "link", "autopilot", "compiler", "reopen", "not_c", "needs_asm", "knowledge", "collab", "import", "reimport", "files",
                 "paused", "stopped", "regression")
 EVENTS_PER_ASK = 200  # events the notification centre gets per ask (it asks again for more)
 # what the project's page gets on each poll (about once a second): the newest since its last ask, at most
@@ -49,6 +49,11 @@ def _same_source(a: str | None, b: str | None) -> bool:
     """Whether two pieces of C are the same text, whitespace aside."""
     return (a is not None and b is not None
             and re.sub(r"\s+", " ", a).strip() == re.sub(r"\s+", " ", b).strip())
+
+
+def asm_counts(totals) -> dict:
+    """The matches that aren't C alone (asm_type.py), from project_totals: in no other count but the total."""
+    return {"inline_asm_functions": totals["inline_asm"] or 0, "inline_asm_bytes": totals["inline_asm_bytes"] or 0}
 
 
 class GuiMixin:
@@ -445,7 +450,7 @@ class GuiMixin:
         from ..globals_view import globals_count
         cfg = self.cfg(proj)
         agg = self.project_store(proj['id']).one("SELECT * FROM project_totals WHERE project_id=?", proj["id"]) or dict.fromkeys(
-            ('total','matched','bytes','matched_bytes','set_aside','set_aside_bytes','attempts'), 0)
+            ('total','matched','bytes','matched_bytes','set_aside','set_aside_bytes','attempts','inline_asm','inline_asm_bytes'), 0)
         # a project made with a compiler decompdecomp doesn't have still opens: the page says so, and its Settings
         # let the user pick one that's here (#118)
         compiler_id = cfg["compiler"]["toolchain"]
@@ -473,7 +478,7 @@ class GuiMixin:
             "third_party": third_party.facts(cfg),
             "functions": agg["total"] or 0, "globals": globals_count(self, proj), "matched": agg["matched"] or 0, "bytes": agg["bytes"] or 0,
             "matched_bytes": agg["matched_bytes"] or 0, "set_aside": agg["set_aside"] or 0,
-            "set_aside_bytes": agg["set_aside_bytes"] or 0, "attempts": agg["attempts"] or 0,
+            "set_aside_bytes": agg["set_aside_bytes"] or 0, "attempts": agg["attempts"] or 0, **asm_counts(agg),
             "context_version": (self.project_store(proj['id']).one("SELECT version FROM context_versions WHERE project_id=? AND unit='' ORDER BY version DESC LIMIT 1", proj["id"]) or {'version':0})['version'],
             "folder": proj["root"],
             "coverage_notes": cfg.get('coverage_notes', []),
@@ -504,7 +509,7 @@ class GuiMixin:
     def summary_batch(self):
         local = self.__dict__.setdefault('_summary_local', threading.local())
         previous = getattr(local, 'rows', None)
-        query = ("SELECT p.*,t.total,t.matched,t.bytes,t.matched_bytes,t.set_aside,t.set_aside_bytes, "
+        query = ("SELECT p.*,t.total,t.matched,t.bytes,t.matched_bytes,t.set_aside,t.set_aside_bytes, t.inline_asm, t.inline_asm_bytes, "
                  "(SELECT MAX(created_at) FROM events e WHERE e.project_id=p.id) AS last_activity "
                  "FROM projects p LEFT JOIN project_totals t ON t.project_id=p.id")
         catalog = self.store.all(query + ' ORDER BY p.id DESC')
@@ -541,7 +546,7 @@ class GuiMixin:
         proj = batch[slug] if batch is not None and slug in batch else Network._project(self, slug)
         cfg = self.cfg(proj)
         agg = proj if batch is not None and slug in batch else self.project_store(proj['id']).one("SELECT * FROM project_totals WHERE project_id=?", proj["id"]) or dict.fromkeys(
-            ('total','matched','bytes','matched_bytes','set_aside','set_aside_bytes'), 0)
+            ('total','matched','bytes','matched_bytes','set_aside','set_aside_bytes','inline_asm','inline_asm_bytes'), 0)
         console = self.console(proj)
         missing = self.project_missing(proj)
         if cfg.get("kind") == "fork":
@@ -554,7 +559,7 @@ class GuiMixin:
         return {"slug": proj["slug"], "title": console.display_title(proj["name"], cfg.get("rom", {})), **console.project_facts(),
                 "functions": agg["total"] or 0, "matched": agg["matched"] or 0, "bytes": agg["bytes"] or 0,
                 "matched_bytes": agg["matched_bytes"] or 0, "set_aside": agg["set_aside"] or 0,
-                "set_aside_bytes": agg["set_aside_bytes"] or 0,
+                "set_aside_bytes": agg["set_aside_bytes"] or 0, **asm_counts(agg),
                 "last_activity": proj['last_activity'] if batch is not None and slug in batch else self.project_store(proj['id']).one(
                     "SELECT MAX(created_at) AS t FROM events WHERE project_id=?", proj['id'])['t'],
                 "room": 'guest' if slug in self.links else 'host' if slug in self.rooms else None,
@@ -616,6 +621,7 @@ class GuiMixin:
         proof_cfg=parsed_settings(proj['config'])  # once for the map, not three times per asm function
         proofs={r['id']:assembly_detail(proj,self._function(r['name'],slug),proof_cfg) for r in rows if r['status']=='asm' and 'verified_assembly' in (r['meta'] or '')}
         with_asm = asm_allowance.matches(self, proj)
+        waiting = {r["id"]: r["asm"] for r in asm_evidence.waiting(self, proj)}
         return [{"id": r["id"], "inline_asm": with_asm.get(r["id"], 0), "cross_project": r["id"] in cross_project, **name_state(r), **{k: recency.get(r["id"], {}).get(k) for k in ("last_checked", "last_improved")}, "sdk": sdk.get(r["id"]), "display_name": display_name(sdk.get(r["id"]),r["name"]), "assembly_verification":proofs.get(r["id"]), "name": r["name"], "vram": r["vram"], "size": r["size"], "insns": r["n_insns"], "unit": r["unit"],
                  # the folder its C is exported to (app/source_folders.py): the list shows it where a fork shows its file
                  # Always present: the map's columns are the first row's keys (view_snapshots), so a game whose first
@@ -626,6 +632,8 @@ class GuiMixin:
                  "matched_at": r["matched_at"], "matched_by": r["matched_by"],
                  "analysis_state":"boundary_review" if r["name"] in incomplete else None,
                  "boundary_review":incomplete.get(r["name"]) or (json.loads(r["meta"] or "{}").get("boundary_review") if r["status"]!="matched" else None),
+                 # open, but its evidence says a few of its instructions need inline assembly (asm_evidence.py)
+                 "needs_asm": waiting.get(r["id"], 0),
                  "not_c": r["status"] == "asm" and '"not_c"' in (r["meta"] or ""),
                  # library code set aside on its SDK proof: its own colour and filter, apart from the game's assembly
                  "sdk_verified": r["status"] == "asm" and bool((proofs.get(r["id"]) or {}).get("verified"))
@@ -819,9 +827,11 @@ class GuiMixin:
         names = {r['id']: r['name'] for r in self.store.all('SELECT id,name FROM agents')}
         rows = [{'agent': names[aid], 'compiles': r['compiles'], 'worked': len(r['worked']), 'last': r['last']}
                 for aid, r in history.items() if aid in names]
-        matched = {names[r['agent_id']]: r['n'] for r in self.project_store(pid).all(
-            "SELECT matched_agent_id AS agent_id,COUNT(*) n FROM functions WHERE project_id=? "
-            "AND status='matched' GROUP BY matched_agent_id", pid) if r['agent_id'] in names}
+        # (a match with inline assembly isn't one in C: it is counted beside them, as everywhere)
+        found = {names[r['agent_id']]: r for r in self.project_store(pid).all(
+            "SELECT matched_agent_id AS agent_id,SUM(inline_asm<=0) n,SUM(inline_asm>0) asm FROM functions "
+            "WHERE project_id=? AND status='matched' GROUP BY matched_agent_id", pid) if r['agent_id'] in names}
+        matched = {name: r['n'] for name, r in found.items()}
         board = [{"agent": r["agent"], "compiles": r["compiles"], "worked": r["worked"], "matched": matched.pop(r["agent"], 0), "last": r["last"]}
                  for r in rows]
         board += [{"agent": a, "compiles": 0, "matched": n, "last": None} for a, n in matched.items()]
@@ -838,6 +848,7 @@ class GuiMixin:
         improved = {names[aid]: len(r['improved']) for aid, r in history.items() if aid in names}
         for row in board:
             row["improved"] = improved.get(row["agent"], 0)
+            row["inline_asm"] = found[row["agent"]]["asm"] if row["agent"] in found else 0
         board.sort(key=lambda r: (-r["matched"], -r["compiles"]))
         per_hour = [0] * 24
         for r in self.project_store(pid).all("SELECT matched_at FROM functions WHERE project_id=? AND status='matched' AND matched_at > ?",
@@ -860,7 +871,7 @@ class GuiMixin:
         identity = self.store.one('SELECT id FROM agents WHERE name=?', agent)
         if identity is None:return {'functions':[], 'more':False}
         agent = identity['id']
-        fields='f.id,f.name,f.status,f.best_score,f.n_insns'
+        fields='f.id,f.name,f.status,f.best_score,f.n_insns,f.inline_asm'
         if kind=='worked':
             rows=self.project_store(pid).all('SELECT DISTINCT '+fields+' FROM attempts t JOIN functions f ON f.id=t.function_id '
                                 'WHERE f.project_id=? AND t.agent_id=? '

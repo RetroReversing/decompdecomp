@@ -1497,10 +1497,13 @@ def register(app: App) -> None:
     def p_try(slug, request, data):
         """You, editing a function in the GUI: judged like an agent's attempt (and credited to "you")."""
         def run(log=None):
+            from ... import asm_allowance
             from ...attempt_status import watch
             name = str(data.get('name', ''))
             observer = watch(name, log.progress) if log is not None else nullcontext()
-            with observer, net.progress.foreground():
+            # (only the C editor of the app's own page is the user's hand; a CLI without a holder judges as "you" too)
+            who = asm_allowance.YOU if data.get("editor") is True and not data.get("holder") else asm_allowance.CLI
+            with observer, net.progress.foreground(), asm_allowance.submitted_by(who):
                 agent, _ = net.local_agent(_holder(data))
                 res = net.attempt(agent, name, str(data.get("source", "")), slug, publish=False)
                 return {"score": res["score"], "matched": res["matched"], "exact": res.get('exact',False),

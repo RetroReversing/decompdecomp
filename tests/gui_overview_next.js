@@ -11,6 +11,7 @@ const ctx = vm.createContext({
   S: {slug: 'my game', st: {}}, $: id => ({nextStep: box, nextWaiting: link, nextGo: {}, nextExport: {}, ...panels})[id], location,
   esc: s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;'), setHtml: (node, html) => { node.html = html; },
   plural: (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`, workingAgents: () => ({n: working}),
+  inlineAsm: ov => ov.inline_asm_functions || 0, exactFunctions: ov => ov.matched + (ov.inline_asm_functions || 0), openInlineAsm() { panels.scrolled = 'inline asm'; },
   setTimeout: fn => fn(), encodeURIComponent, showLaunch() {}, openExport() {},
 });
 vm.runInContext(source.slice(source.indexOf('const compilerSuggestions'), source.indexOf('/* ------------------------------------------------------------------ team (rooms)')), ctx);
@@ -33,6 +34,11 @@ link.onclick();
 assert.equal(location.hash, '#/p/my game/settings', 'a compiler change alone is decided in Settings');
 assert.equal(panels.scrolled, 'compilerWaiting');
 
+next({inline_asm: {held: 2}});
+assert.match(box.html, /<b>2 decisions waiting for you<\/b>.*2 inline assembly requests/s);
+link.onclick();
+assert.equal(panels.scrolled, 'inline asm', 'functions waiting for inline assembly alone open their list');
+
 working = 0;
 next({proposals: 1});
 assert.match(box.html, /1 decision waiting/, 'decisions come before starting more agents');
@@ -40,5 +46,7 @@ next({});
 assert.match(box.html, /Next: start your agents/, 'the first-run step is unchanged');
 next({matched: 100, proposals: 3});
 assert.match(box.html, /Every function matches/, 'a finished game still says so');
+next({matched: 98, inline_asm_functions: 2});
+assert.match(box.html, /Every function is exact, 2 of them only with inline assembly/, 'exact, but not all matched in C');
 next({build_problem: 'no compiler', proposals: 3});
 assert.match(box.html, /doesn't build on this computer/, 'a build problem still comes first');

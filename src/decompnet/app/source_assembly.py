@@ -9,6 +9,7 @@ from itertools import chain
 from pathlib import Path
 
 from .. import toolchains
+from ..asm_type import HAS_ASM, IN_C
 from ..compiler import compile_assembly
 from ..network import IN_BUILD, NetworkError
 from ..project import compiler_config, compiler_for, settings
@@ -54,12 +55,12 @@ def verified(proj, fn, cfg=None):
 
 def breakdown(net, proj):
     with getattr(net.project_store(proj['id']),'lock',nullcontext()):
-        counts=net.project_store(proj['id']).one(f"SELECT SUM(status='matched') c,SUM(status='asm') a,SUM(status='open') o,SUM(size) bytes,SUM(CASE WHEN status='matched' THEN size ELSE 0 END) cbytes FROM functions WHERE project_id=? AND {IN_BUILD}",proj['id'])
+        counts=net.project_store(proj['id']).one(f"SELECT SUM(status='matched' AND {IN_C}) c,SUM(status='matched' AND {HAS_ASM}) i,SUM(status='asm') a,SUM(status='open') o,SUM(size) bytes,SUM(CASE WHEN status='matched' AND {IN_C} THEN size ELSE 0 END) cbytes FROM functions WHERE project_id=? AND {IN_BUILD}",proj['id'])
         checked=0;sdk=0;cfg=settings(proj['config'])
         for row in net.project_store(proj['id']).all(f"SELECT name,unit,vram,size,target,relocs,meta,status FROM functions WHERE project_id=? AND {IN_BUILD} AND status='asm' AND json_type(meta,'$.verified_assembly')='object'",proj['id']):
             current=verified(proj,row,cfg);checked+=int(current)
             sdk+=int(current and json.loads(row['meta'] or '{}').get('verified_assembly',{}).get('kind')=='sdk')
-    return {'exact_c':counts['c'] or 0,'verified_source_assembly':checked-sdk,'verified_sdk_assembly':sdk,
+    return {'exact_c':counts['c'] or 0,'inline_asm':counts['i'] or 0,'verified_source_assembly':checked-sdk,'verified_sdk_assembly':sdk,
             'other_assembly':(counts['a'] or 0)-checked,'open':counts['o'] or 0,
             'exact_c_bytes':counts['cbytes'] or 0,'total_bytes':counts['bytes'] or 0}
 

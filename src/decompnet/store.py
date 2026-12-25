@@ -20,6 +20,7 @@ from pathlib import Path
 from time import thread_time
 
 from .app import maintenance
+from .asm_type import settle as settle_asm_type
 from .read_cache import ReadCache
 
 
@@ -336,6 +337,7 @@ MIGRATIONS = [
     ("functions", "description", "TEXT"),                     # what it does, from its polished C's comment (readable.py)
     ("functions", "source_folder", "TEXT"),                   # folder under src/ the ROM export writes its C to (app/source_folders.py)
     ("functions", "description_source", "TEXT"),              # who wrote it: "agent" (readable.py), "sdk" (sdk_functions.py)
+    ("functions", "inline_asm", "INTEGER NOT NULL DEFAULT 0"),  # a match's instructions of inline asm (asm_type.py)
     ("symbols", "c_type", "TEXT"),                            # a data symbol's C type, once known (app/globals_view.py)
     ("symbols", "type_source", "TEXT"),                       # who said so: "agent", "emulator", ...
     ("symbols", "description", "TEXT"),                       # plain-English meaning of a data symbol (app/global_polish.py)
@@ -358,9 +360,9 @@ BEGIN UPDATE functions SET {MARKS} WHERE id=NEW.id; END;
 # Created after the migrations above: they name columns older databases get from MIGRATIONS. A trigger only marks what
 # a progress folder's render actually reads (saves._render), so work that stays in the database costs nothing.
 # The update triggers also check the value changed: `UPDATE OF col` fires on any write to col, so a write of the same
-# value, or of a functions.meta key the render doesn't read (only saves.SET_ASIDE_META's), re-rendered and rewrote a
+# value, or of a functions.meta key the render doesn't read (only saves.SAVED_META's), re-rendered and rewrote a
 # 27 MB manifest identical but for its stamp. DIRTY_UPDATE_TRIGGERS older databases have are replaced (_initialize).
-DIRTY_META_KEYS = ("asm_code", "not_c", "asm_twin", "verified_assembly")  # = saves.SET_ASIDE_META (a test checks)
+DIRTY_META_KEYS = ("asm_code", "not_c", "asm_twin", "verified_assembly", "needs_asm")  # = saves.SAVED_META (a test checks)
 DIRTY_UPDATE_TRIGGERS = ("progress_dirty_functions_update", "progress_dirty_notes_update",
                          "progress_dirty_headers_update", "progress_dirty_symbols_update", "progress_dirty_agent_rename")
 DIRTY_TRIGGERS = """
@@ -373,17 +375,19 @@ BEGIN
     SELECT NEW.project_id, NEW.name, token FROM progress_dirty WHERE project_id=NEW.project_id;
 END;
 CREATE TRIGGER IF NOT EXISTS progress_dirty_functions_update
-AFTER UPDATE OF name,vram,size,status,matched_source,matched_agent_id,best_source,best_score,best_agent_id,readable,meta
+AFTER UPDATE OF name,vram,size,status,matched_source,matched_agent_id,best_source,best_score,best_agent_id,readable,meta,inline_asm
 ON functions
 WHEN (OLD.name IS NOT NEW.name OR OLD.vram IS NOT NEW.vram OR OLD.size IS NOT NEW.size OR OLD.status IS NOT NEW.status
       OR OLD.matched_source IS NOT NEW.matched_source OR OLD.matched_agent_id IS NOT NEW.matched_agent_id
       OR OLD.best_source IS NOT NEW.best_source OR OLD.best_score IS NOT NEW.best_score
       OR OLD.best_agent_id IS NOT NEW.best_agent_id OR OLD.readable IS NOT NEW.readable
+      OR (OLD.inline_asm>0) IS NOT (NEW.inline_asm>0)
       OR (OLD.meta IS NOT NEW.meta AND CASE WHEN json_valid(COALESCE(OLD.meta,'{}')) AND json_valid(COALESCE(NEW.meta,'{}'))
           THEN json_extract(COALESCE(OLD.meta,'{}'),'$.asm_code') IS NOT json_extract(COALESCE(NEW.meta,'{}'),'$.asm_code')
             OR json_extract(COALESCE(OLD.meta,'{}'),'$.not_c') IS NOT json_extract(COALESCE(NEW.meta,'{}'),'$.not_c')
             OR json_extract(COALESCE(OLD.meta,'{}'),'$.asm_twin') IS NOT json_extract(COALESCE(NEW.meta,'{}'),'$.asm_twin')
             OR json_extract(COALESCE(OLD.meta,'{}'),'$.verified_assembly') IS NOT json_extract(COALESCE(NEW.meta,'{}'),'$.verified_assembly')
+            OR json_extract(COALESCE(OLD.meta,'{}'),'$.needs_asm') IS NOT json_extract(COALESCE(NEW.meta,'{}'),'$.needs_asm')
           ELSE 1 END))
  AND EXISTS (SELECT 1 FROM projects WHERE id=NEW.project_id AND CASE WHEN json_valid(config) THEN json_extract(config,'$.kind') END='rom')
 BEGIN
@@ -578,8 +582,14 @@ def code_stamp() -> str | None:
     return _code_stamp or None
 
 
+_SHM_LOCK = threading.Lock()  # opening and closing any Store's -shm descriptor (moments; never held for a read)
+
+
 class Store:
+    has_functions = True  # (a transcript's database has none)
     project_slug = None  # set on a project's own database, for diagnostics (db_diagnostics)
+    _shm_fd = None  # the -shm file, open for _wal_stamp from its first call until close()
+    _shm_closed = False  # close() was called: _wal_stamp opens nothing again
 
     def __init__(self, path: str | Path, *, repair_archive=None, project_namespace=None, stable_ids=False, require_existing=False):
         self.path = str(path)
@@ -602,6 +612,7 @@ class Store:
                     self._initialize()
                     self._mark_current()
         except BaseException as error:
+            self._close_shm()
             if hasattr(self,'conn'):self.conn.close()
             if isinstance(error, sqlite3.DatabaseError) and corrupt_database(error):
                 raise CorruptDatabaseError(self.path) from error
@@ -757,7 +768,8 @@ class Store:
         # no write between the drop and the create goes unmarked.
         stale = [row[0] for row in sqlite3.Connection.execute(self.conn,
                  "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND name IN (%s)" % ",".join("?" * len(DIRTY_UPDATE_TRIGGERS)),
-                 DIRTY_UPDATE_TRIGGERS).fetchall() if "IS NOT NEW." not in (row[1] or "")]
+                 DIRTY_UPDATE_TRIGGERS).fetchall() if "IS NOT NEW." not in (row[1] or "")
+                 or row[0] == "progress_dirty_functions_update" and "needs_asm" not in row[1]]
         if stale:
             dirty = ("BEGIN IMMEDIATE;" + "".join(f"DROP TRIGGER IF EXISTS {name};" for name in stale) + dirty + "COMMIT;")
         self.conn.executescript(dirty)
@@ -830,9 +842,9 @@ class Store:
         # index instead of reading every function's assembly and sources: 31 ms -> about 2 for 36,000 functions
         # (with the set-aside and gone marks, whether it's polished and who matched it: the sidebar's and the project's
         # counts read every function's whole row without them, 58 ms for a 28,900-function game; now 7)
-        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_functions_tally ON functions(project_id, status, size, "
-                          "attempts, best_score, matched_at, readable, matched_agent_id, aside_mark, gone_mark)")
-        for old in ("idx_functions_progress", "idx_functions_counts"):  # (the second: this index on json_extract)
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_functions_totals ON functions(project_id, status, size, "
+                          "attempts, best_score, matched_at, readable, matched_agent_id, aside_mark, gone_mark, inline_asm)")
+        for old in ("idx_functions_progress", "idx_functions_counts", "idx_functions_tally"):  # (the second: this index on json_extract)
             self.conn.execute(f"DROP INDEX IF EXISTS {old}")
         # agents created before `origin` existed were all minted by the operator on the CLI
         self.conn.execute("UPDATE agents SET trusted = 1, origin = 'cli' WHERE origin IS NULL")
@@ -861,8 +873,6 @@ class Store:
                 DROP TABLE gave_up;
                 INSERT INTO settings(key, value) VALUES('abandons_recounted', '1');
                 COMMIT;""")
-        from .project_views import install as install_views
-        install_views(self.conn)
         # what the last run left in the log goes into the database now, and the log starts empty
         # This pragma returns a row. Leaving its cursor active can make the
         # savepoint below fail until Python happens to collect the cursor.
@@ -957,6 +967,11 @@ class Store:
         self._wal_watch = None if self.path == IN_MEMORY else WalWatch(self.path)
         from .large_text_storage import install as install_large_text
         install_large_text(self.conn)
+        # (both after the views that functions are read through, which have a column just added only now)
+        from .project_views import install as install_views
+        install_views(self.conn)
+        from .asm_type import install as install_asm_type
+        install_asm_type(self.conn)
         from .shard_ids import remember
         remember(self.conn)
         from .polish_names import install as install_polish_names
@@ -1011,17 +1026,60 @@ class Store:
             # Windows has no pread. The -shm file was opened and then dropped on every call there, until a long
             # restore ran out of files ("[Errno 24] Too many open files").
             return None
-        fd = getattr(self, '_shm_fd', None)
+        fd = self._shm_fd
         try:
             if fd is None:
-                fd = self._shm_fd = os.open(self.path + '-shm', os.O_RDONLY)
+                fd = self._open_shm()
             header = os.pread(fd, 48, 0)
         except OSError:
-            if fd is not None:
-                os.close(fd)
-            self._shm_fd = None
+            self._close_shm(fd)
             return None
         return header if len(header) == 48 else None
+
+    def _open_shm(self) -> int:
+        """The -shm file's descriptor, opened once (two threads asking first at once each opened one, and one was
+        lost). OSError when there is no file, or after close()."""
+        with _SHM_LOCK:
+            if self._shm_fd is None:
+                if self._shm_closed:
+                    raise OSError('the store is closed')
+                self._shm_fd = os.open(self.path + '-shm', os.O_RDONLY)
+            return self._shm_fd
+
+    def _close_shm(self, only: int | None = None) -> None:
+        """Close the -shm descriptor (`only`: if it is still this one). Taken out under the lock, so it is closed
+        once: two threads whose reads failed both closed it, the second a number another file may have had by then."""
+        with _SHM_LOCK:
+            fd = self._shm_fd
+            if fd is None or (only is not None and fd != only):
+                return
+            self._shm_fd = None
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+    def close(self) -> None:
+        """Release everything this Store holds open: its idle readers, the -shm descriptor and the writer's
+        connection. Closing only `conn` left the descriptor open for good: nothing else closed it, so every project
+        database opened and closed again (hundreds on a large home, over and over) cost one, up to "[Errno 24] Too
+        many open files"."""
+        self._shm_closed = True
+        try:
+            self.close_readers()
+        finally:
+            self._close_shm()
+            if hasattr(self, 'conn'):
+                self.conn.close()
+
+    def __del__(self):
+        # For a Store dropped by a path that only closed its connection (tests, older callers). Never waits.
+        fd, self._shm_fd = self._shm_fd, None
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
     def _snapshot_version(self, key):
         """read_revisions from one whole-table read, kept until any commit changes the WAL index or this process
@@ -1198,6 +1256,8 @@ class Store:
                     _transactions.depth = getattr(_transactions, 'depth', 0) + 1
                     try:
                         yield self.conn
+                        if self.has_functions:
+                            settle_asm_type(self.conn)  # (a match whose source changed: C alone, or with inline asm)
                         self.conn.execute("COMMIT")
                         self._commit_seq = next(_commits)  # (read_version's held revisions are stale now)
                     except BaseException:

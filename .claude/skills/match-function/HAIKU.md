@@ -16,6 +16,8 @@ run from `/tmp/dd-skill` itself, and never link a checkout's folder into `/tmp`.
    header declarations, neighbours. Note the holder name.
 2. Write the whole function into `/tmp/dd-HOLDER/work.c` (callee prototypes and externs the header lacks go on top).
 3. `python3 $H try HOLDER /tmp/dd-HOLDER/work.c`. Read the scores and rows, change one thing, try again.
+   Never write `asm`: it is refused. If the only rows left look like instructions no C makes, say so in the note with
+   their addresses.
 4. Repeat about 15 times. Do not stop after 2 or 3. Stop early only on MATCHED.
 5. `python3 $H done HOLDER` (add `--note "what you tried, what is left"`). ALWAYS run it, matched or not. It submits
    your best C, runs the repair library on a close one under another profile (a few minutes; it may match it),

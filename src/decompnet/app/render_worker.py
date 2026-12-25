@@ -82,7 +82,8 @@ def _supports_render_saves(exe: Path) -> bool:
             check=False,
             creationflags=NO_WINDOW,
         )
-        ok = proc.returncode == 0 and "render_partial" in proc.stdout
+        # ("inline_asm": an older gateway would leave that type and its evidence out of the save)
+        ok = proc.returncode == 0 and "render_partial" in proc.stdout and "inline_asm" in proc.stdout
     except (OSError, subprocess.SubprocessError):
         ok = False
     with _PROBE_LOCK:

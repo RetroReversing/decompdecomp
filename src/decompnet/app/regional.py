@@ -29,6 +29,7 @@ from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 
+from ..asm_type import HAS_ASM
 from ..network import IN_BUILD, NetworkError
 from ..rom.symbols import address_name
 from . import polish_checklist
@@ -89,7 +90,8 @@ def shared_fraction(net, proj, other) -> float:
 def _summary(net, proj) -> dict:
     rom = net.cfg(proj).get('rom') or {}
     counts = {r['status']: r['n'] for r in net.project_store(proj['id']).all(
-        f"SELECT status, COUNT(*) AS n FROM functions WHERE project_id=? AND {IN_BUILD} GROUP BY status", proj['id'])}
+        f"SELECT CASE WHEN status='matched' AND {HAS_ASM} THEN 'inline_asm' ELSE status END AS status, COUNT(*) AS n "
+        f"FROM functions WHERE project_id=? AND {IN_BUILD} GROUP BY 1", proj['id'])}
     return dict(slug=proj['slug'], name=proj['name'] or proj['slug'], title=rom.get('title', ''),
                 region=rom.get('region', ''), game_code=rom.get('game_code', ''),
                 matched=counts.get('matched', 0), functions=sum(counts.values()))

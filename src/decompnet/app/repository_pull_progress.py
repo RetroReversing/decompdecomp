@@ -128,7 +128,7 @@ def _merge_notes(base, local, remote):
 
 
 # Lists of independent records in the manifest, and what tells one record from another.
-_RECORDS = {'layout': 'name', 'symbols': 'name', 'set_aside': 'name', 'global_types': 'address'}
+_RECORDS = {'layout': 'name', 'symbols': 'name', 'set_aside': 'name', 'needs_inline_asm': 'name', 'global_types': 'address'}
 
 
 # Fields that only say how a record was produced, not what it says (a compiler profile's run timeout).

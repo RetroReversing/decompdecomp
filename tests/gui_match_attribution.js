@@ -24,7 +24,7 @@ const ctx = {
     if (!elements.has(id)) elements.set(id, {querySelectorAll: () => []});
     return elements.get(id);
   },
-  setWidths() {}, cFunctions: () => matches.length, esc: String, fnState: f => f.status,
+  setWidths() {}, cFunctions: () => matches.length, asmMark: () => "", inlineAsm: (ov) => ov.inline_asm_functions || 0, inlineAsmText: () => "", exactFunctions: (ov) => (ov.matched || 0) + (ov.inline_asm_functions || 0), esc: String, fnState: f => f.status,
   fnLink: name => `<a>${name}</a>`, since: () => "just now",
   plural: (n, label) => `${n} ${label}${n === 1 ? "" : "s"}`,
 };

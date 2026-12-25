@@ -733,6 +733,11 @@ def _manifest(files: dict[str, str], cfg: dict, known_names=()) -> dict:
             raise ValueError("knowledge must be a list of text")
         if not isinstance(manifest.get('knowledge_evidence', {}), dict):
             raise ValueError('knowledge_evidence must be an object')
+        claims = manifest.get("needs_inline_asm", [])
+        if not isinstance(claims, list) or any(
+                not isinstance(item, dict) or not isinstance(item.get("name"), str) or not isinstance(item.get("vram"), int)
+                or not isinstance(item.get("evidence"), dict) for item in claims):
+            raise ValueError("needs_inline_asm entries need a name, an address and their evidence")
         for item in manifest.get("set_aside", []):
             if (not isinstance(item, dict) or not (IDENT.fullmatch(item.get("name", "")) or LOCAL_PIECE.fullmatch(item.get("name", "")))
                     or not isinstance(item.get("vram"), int)
@@ -758,13 +763,16 @@ def _manifest(files: dict[str, str], cfg: dict, known_names=()) -> dict:
             previous = manifest.get("functions", {}).get(name, {})
             if f"src/{saves._source_file(name)}" in files:
                 functions[name] = {"vram": info["vram"], "matched_by": previous.get("matched_by", ""),
-                                   "readable": previous.get("readable", False)}
+                                   "readable": previous.get("readable", False),
+                                   **({"inline_asm": previous["inline_asm"]} if previous.get("inline_asm") else {})}
             elif f"best/{saves._source_file(name)}" in files:
                 functions[name] = {"vram": info["vram"], "best_by": previous.get("best_by", "")}
             elif "matched_by" in previous and isinstance(previous.get("build"), str):
                 # a match a full repository's build holds: listed, with no copy in the save (build_copies.py)
                 functions[name] = {"vram": info["vram"], "matched_by": previous["matched_by"],
-                                   "readable": previous.get("readable", False), "build": previous["build"]}
+                                   "readable": previous.get("readable", False),
+                                   **({"inline_asm": previous["inline_asm"]} if previous.get("inline_asm") else {}),
+                                   "build": previous["build"]}
         manifest["functions"] = functions
         return manifest
     except (KeyError, TypeError, ValueError, AttributeError) as e:
@@ -787,7 +795,7 @@ def _merge_manifest(old, new, current, key: str = ""):
             else:
                 merged[field] = new[field]
         return merged
-    if key in ("layout", "symbols", "set_aside", "notes", "knowledge", "global_types", "recovered") \
+    if key in ("layout", "symbols", "set_aside", "needs_inline_asm", "notes", "knowledge", "global_types", "recovered") \
             and all(isinstance(value, list) for value in (old, new, current)):
         def identity(item):
             if key == "knowledge":
@@ -797,7 +805,7 @@ def _merge_manifest(old, new, current, key: str = ""):
             if isinstance(item, dict):
                 if key == "global_types":
                     return item.get("address")  # (a typed global may still have its D_ name: the address is its identity)
-                return (item.get("name"),item.get("vram")) if key == "set_aside" else item.get("name")
+                return (item.get("name"),item.get("vram")) if key in ("set_aside", "needs_inline_asm") else item.get("name")
             return None
 
         old_items = {identity(item): item for item in old if identity(item) is not None}
@@ -952,7 +960,8 @@ def _initial_merge(manifest: dict, projected: dict[str, str], disk: dict[str, st
 
     identities = {"layout": lambda item: item.get("name"), "symbols": lambda item: item.get("name"),
                   "notes": lambda item: (item.get("function"), item.get("text"), item.get("by", "")),
-                  "knowledge": lambda item: item, "set_aside": lambda item: (item.get("name"),item.get("vram"))}
+                  "knowledge": lambda item: item, "set_aside": lambda item: (item.get("name"),item.get("vram")),
+                  "needs_inline_asm": lambda item: (item.get("name"),item.get("vram"))}
     for key, identity in identities.items():
         current = manifest.get(key) or []
         known = {identity(item) for item in current}
@@ -961,7 +970,8 @@ def _initial_merge(manifest: dict, projected: dict[str, str], disk: dict[str, st
             if ident not in known and (key != "layout" or not any(row.get("vram") == item.get("vram") for row in current)):
                 current.append(item)
                 known.add(ident)
-        manifest[key] = current
+        if current or key != "needs_inline_asm":  # (a save says nothing of it when there is none)
+            manifest[key] = current
     if records := _merge_manifest({}, local.get('knowledge_evidence', {}), manifest.get('knowledge_evidence', {})):
         manifest['knowledge_evidence'] = records
 

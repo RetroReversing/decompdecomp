@@ -332,6 +332,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   test and ends in a dead `addiu $v0, $v0, 4`:** the function is `void` and every arm is alike, in `va_arg`'s comma form; under `s32` as1 can't
   lift the rounding and no spelling of the arm closes it (120 -> 0; decomp-repair `ido_vararg_out_pointer_reader`, `valueless_return_void`,
   docs/learnings/function/ido-o2-variadic-out-pointer-reader.md).
+- **IDO `-O2`, a counter masked into a temporary and moved back (`andi $t2, $s1, 0xff; slt ..; move $s1, $t2`):** it is `ido-5.3` (70 matched functions of
+  one game have it, none on ido-7.1) and a plain `u8 i` in a `for`, the element read as `list[i]` at every use, no local for it. The right C scores worse than the
+  best under 7.1 (4250 against 2300; 0 under 5.3; decomp-repair `masked_step_copy_fold_start_before_guard`, `m2c_element_object_virtual_call_reread`,
+  docs/learnings/function/ido53-list-updater-u8-counter-and-element-reread.md).
 - **IDO 5.3 `-O2`, `$tN` rows only, from a block copy on (`lw $at, 0($t0); sw $at; lw $t3, 4($t0)` where ours loads `$t2`):** a written
   zero compare anywhere before the copy: `if (x)` / `if (!x)` for `if (x != 0)` / `if (x == 0)`, every test at once (165 -> 0, one test alone
   165; decomp-repair `truth_test_zero_compare_drop`,
@@ -552,9 +556,16 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   value iterator that has a copy constructor, everything else in `extern "C"` (4812 -> 0; the same class gave a second function 0 at the first
   compile; docs/learnings/finding/sn281-inlined-list-code-is-cplusplus-write-the-class.md). In C the slot records stall in the hundreds.
 - **SN GCC 2.8.1, a search's found arm lying before the loop (at the start of the switch), m2c's `loop: if (i < n) { ..; if (f == 0) { i++; goto
-  loop; } FOUND }`:** `while (1) { if (i >= n) break; ..; if (f) { FOUND break; } i++; }`; a flag zeroed, set by `xor; sltiu` and tested is an
-  inlined predicate, not `&&`; a table address formed again on each pass in C is formed once in C++ (9656 -> 0; decomp-repair #5613's rules,
-  docs/learnings/function/sn281-roster-setup-search-loops-cplusplus.md).
+  loop; } FOUND }`:** `while (1) { if (i >= n) break; ..; if (f) { FOUND break; } i++; }`; a flag zeroed, set by `xor; sltiu` and tested is a
+  local flag or an inlined predicate, not `&&`; a table address formed again on each pass in C is formed once in C++ (9656 -> 0; decomp-repair #5613's and
+  #5624's rules, docs/learnings/function/sn281-roster-setup-search-loops-cplusplus.md).
+- **SN GCC 2.8.1, display-list packets in switch arms (`addu $v0, $t0, $zero; addiu $t0, $t0, 8` a packet, one shared last packet), stuck in the thousands:** one
+  function-level `Gfx *gfx`, loaded and stored in every arm, `{ Gfx *_g = gfx++; _g->w0 = A; _g->w1 = B; }` with record members (not `u32 *`) and no local for
+  a table element (a cursor per arm 320, one local 0; decomp-repair #5620's rules, docs/learnings/function/sn281-light-packets-global-cursor-shared-tail-switch.md).
+- **SN GCC 2.8.1, m2c's `goto` loop with an `if (v != A) { if (v < A + 1) ..` tree and pointers `p = off + &D` set above it, stuck in the
+  thousands:** write a `while` with a `switch` and subscripts, `T[i]`, at every read (the loop hoists the addresses itself; either half
+  alone is worse), the case the dispatch falls into first (5520 -> 0 at the first compile; from the draft decomp-repair #5619's rules,
+  docs/learnings/function/sn281-random-ladder-switch-from-m2c-draft.md).
 - **SN GCC 2.7.2, register rows in the prologue only, and the target copies one argument register into two saved ones**
   (`addu $s1,$a2,$zero` in the prologue, `addu $s4,$a2,$zero` in the entry guard's delay slot): the parameter is narrow and
   so is the local copied from it (`s16 startX` with `s16 x = startX;`); the parameter alone 600, the local alone 45, both
@@ -621,6 +632,16 @@ Do not grind these; say so in the note and release.
   "boundary" verdict. The user fixes boundaries in Review function boundaries.
 - **Probably SDK or hand-written assembly:** a short leaf that reads a hardware status register with unfilled delay slots.
   Say so in the note.
+- **A few instructions no C makes (inline assembly) is the last resort, and needs evidence.** Plain C first: finish the C
+  until every difference is one of those instructions, and submit it. Then `mcp.py <holder> needs_inline_asm` with, for
+  each group, the exact addresses, a `reason` and `why`:
+  `{"function":"F","evidence":[{"at":["0x08001234-0x0800123A"],"reason":"no_effect","why":"..."}]}`. Reasons:
+  `never_emitted` (any processor); ARM/Thumb also `no_effect`, `special_register`, `pc_call`, `saved_around_call`.
+  The app refuses it when the attempt differs elsewhere, when a function matched in C has the same form (find how that
+  C does it), or past 7 instructions in a row or 12 in the function. "I couldn't match it" is not evidence. Accepted, the
+  function waits for the user: say so in the note and release. Never ask for the switch or write `asm` before the brief
+  says INLINE ASM is allowed, and then only the instructions the evidence covers. The result is an "Inline asm" function,
+  not a match in C: count it apart, and plain C that matches replaces it.
 - **Callbacks stored as `func_X + 8`** reveal a real entry offset.
 
 ## Tool gotchas

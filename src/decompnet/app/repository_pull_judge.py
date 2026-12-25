@@ -11,7 +11,7 @@ from ..network import NetworkError
 from ..rom.symbols import Symbol
 from . import repository_sync
 
-_VERDICT = ('matched_by', 'readable', 'best_by', 'best_score')
+_VERDICT = ('matched_by', 'readable', 'best_by', 'best_score', 'inline_asm')
 
 
 class Unjudgeable(Exception):
@@ -32,7 +32,8 @@ def _judged(info, exact, score):
     record = {key: value for key, value in info.items() if key not in _VERDICT}
     author = info.get('matched_by') or info.get('best_by') or 'restored'
     if exact:
-        return {**record, 'matched_by': author, 'readable': bool(info.get('readable'))}
+        return {**record, 'matched_by': author, 'readable': bool(info.get('readable')),
+                **({'inline_asm': info['inline_asm']} if info.get('inline_asm') else {})}
     return {**record, 'best_by': author, 'best_score': score}
 
 

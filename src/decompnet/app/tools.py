@@ -146,14 +146,16 @@ one claim; one function back is normal.)
    release_function(needs=that one) allows one pivot per unchanged input, respecting pauses. Sure that
    no C makes its code at all (hand-written assembly): not_c=true, saying why. The best attempt scores
    lowest but doesn't do what the game does? release_function(start_from=C that does) makes that the start.
+   Everything matches in C but a few instructions no C makes (a delay of nops, a special register)?
+   needs_inline_asm(function, evidence) with their addresses and why: the app checks it, "I tried" is refused.
    Can you show it is driver or
    SDK code, or that its extent is wrong? propose_change(...) once with the evidence (apply=true when it is conclusive).
    A boundary-review warning comes first: use get_boundary_evidence to inspect the original bytes, overlap,
    and possible data references. Leave boundary decisions to review and move to an eligible function.
    A target ending without a return is not an assembly verdict; report or correct its extent first.
 
-Write plausible original code, pure C (no inline asm, unless the brief says INLINE ASM is allowed for it, and then
-C first). Never fetch or copy code from outside this project
+Write plausible original code, pure C. Inline asm is the last resort: refused unless the brief says INLINE ASM: allowed
+for exactly the instructions it names. Never fetch or copy code from outside this project
 (another repository, a finished decomp of this game, the internet): a match must come from your own C. Be brief in your messages: work, don't narrate.
 """
 
@@ -249,12 +251,13 @@ neighbours may come along in one claim; one function back is normal.)
    differs, what you tried and its judged result (including failed approaches), and one untested
    "Next step: ..." for the next agent. Omit notes if there is nothing useful to pass on. Before that,
    compile the next step instead of releasing; sure that no C makes its code at all (hand-written
-   assembly): not_c=true, saying why. Very large functions: get the structure right first; a near miss
+   assembly): not_c=true, saying why; only a few instructions no C makes, the rest matching:
+   needs_inline_asm(function, evidence), which the app checks. Very large functions: get the structure right first; a near miss
    is worth the extra compiles. A direct callee blocks work?
    release_function(needs=that one) allows one pivot per unchanged input, respecting pauses. A best attempt
    that scores lowest but doesn't do what the game does: release_function(start_from=C that does) makes that the start.
 
-Rules: C/C++ only (no inline asm unless the brief says INLINE ASM is allowed, asm functions or asm includes); don't touch targets, configs or build
+Rules: C/C++ only (no asm functions or asm includes; inline asm only for the instructions a brief's INLINE ASM: allowed names); don't touch targets, configs or build
 scripts (the tools refuse). Never fetch or copy code from outside this project (another repository, a
 finished decomp of this game, the internet): a match must come from your own C. Write code a human would
 have written: match the file's style and names.
@@ -417,12 +420,18 @@ def compact_info_steering(wish, order):
     return steering + (f"\nThe user's instructions for this project (they come first):\n{wish}" if wish else "")
 
 
+def with_asm(totals) -> str:
+    """What a progress line says of the matches that aren't C alone (asm_type.py), or ""."""
+    count = totals["inline_asm"] if totals else 0
+    return f" in C, {count} more with inline asm" if count else ""
+
+
 def _compact_project_info(net, slug):
     """Indexed totals and saved metadata only: no overview, SDK, room or build scans."""
     proj=net._project(slug)
-    totals=net.project_store(slug).one('SELECT total,matched,attempts FROM project_totals WHERE project_id=?',proj['id'])
+    totals=net.project_store(slug).one('SELECT total,matched,attempts,inline_asm FROM project_totals WHERE project_id=?',proj['id'])
     return (compact_info_head(net, proj)
-            + (f"progress: {totals['matched']}/{totals['total']} functions matched; {totals['attempts']} compiles\n" if totals else 'Progress totals unavailable; no project scan performed.\n')
+            + (f"progress: {totals['matched']}/{totals['total']} functions matched{with_asm(totals)}; {totals['attempts']} compiles\n" if totals else 'Progress totals unavailable; no project scan performed.\n')
             + COMPACT_NEXT)
 
 
@@ -518,14 +527,14 @@ def _info_facts(net: RomNetwork, slug: str) -> dict:
     cfg = net.cfg(proj)
     console = net.console(proj)
     store = net.project_store(proj['id'])
-    agg = store.one("SELECT total,matched,bytes,matched_bytes,attempts FROM project_totals WHERE project_id=?", proj['id']) or {}
+    agg = store.one("SELECT total,matched,bytes,matched_bytes,attempts,inline_asm FROM project_totals WHERE project_id=?", proj['id']) or {}
     context = store.one("SELECT version FROM context_versions WHERE project_id=? AND unit='' ORDER BY version DESC LIMIT 1",
                         proj['id'])
     return {"title": console.display_title(proj["name"], cfg.get("rom", {})),
             "rom": {k: cfg["rom"].get(k) for k in ("game_code", "region")},
             "compiler": {"name": consoles.compiler_name(cfg["compiler"]["toolchain"]), "flags": cfg["compiler"]["flags"]},
             "compiler_ranges": net._range_rows(cfg), "compilers": [c.id for c in console.compilers_for(cfg)],
-            **{key: (agg[key] if agg else 0) or 0 for key in ("matched", "bytes", "matched_bytes", "attempts")},
+            **{key: (agg[key] if agg else 0) or 0 for key in ("matched", "bytes", "matched_bytes", "attempts", "inline_asm")},
             "functions": (agg["total"] if agg else 0) or 0, "context_version": context["version"] if context else 0}
 
 
@@ -542,7 +551,7 @@ def _project_info(net: RomNetwork, slug: str, detail: bool = True) -> str:
             + (f"; these address ranges are built with another:{ranges}" if ranges else
                f"; {len(ov['compiler_ranges'])} address-range overrides (each claim shows its applicable compiler)" if ov["compiler_ranges"] else "") + "\n"
             + (f"this platform's compilers (for try_compiler): {', '.join(ov['compilers'])}\n" if len(ov["compilers"]) > 1 else "")
-            + f"progress: {ov['matched']}/{ov['functions']} functions matched ({pct:.1f}% of code), "
+            + f"progress: {ov['matched']}/{ov['functions']} functions matched{with_asm(ov)} ({pct:.1f}% of code), "
             f"{ov['attempts']} compiles so far, context.h v{ov['context_version']}\n"
             f"Next: claim_function(). Guides: guide().")
 
@@ -866,6 +875,8 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "set_global_type": lambda net, agent, slug, name, c_type, source="agent": _set_global_type(net, slug, name, c_type, source),
     "split_function": lambda net, agent, slug, function, at, new_name="":
         net.split_function(agent, slug, function, at, new_name),
+    "needs_inline_asm": lambda net, agent, slug, function, evidence, notes="":
+        net.needs_inline_asm(agent, function, evidence, notes, slug),
     "report_boundary": lambda net, agent, slug, function, end, reason:
         net.request_boundary(agent, slug, function, end, reason),
     "read_data": lambda net, agent, slug, what, length=64: (net.forks.read_data(agent, slug, what, length)
@@ -1856,6 +1867,33 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
                 agent to start from, although it scores worse. The lower-scoring C stays among the attempts.
         """
         return await run(ctx, "release_function", function=function, notes=notes, needs=needs, not_c=not_c, move_on=move_on, next_experiment=next_experiment, claim_token=claim_token, start_from=start_from)
+
+    @tool
+    async def needs_inline_asm(ctx: Context, function: str, evidence: list[dict], notes: str = "") -> str:
+        """Set a function you hold aside because a few of its instructions can come from no C: the last resort, after
+        everything else in it matches in plain C. The app checks the evidence itself and refuses it with what is
+        missing. "I tried and couldn't" is no evidence.
+
+        Accepted: it waits in a list of its own until the user allows inline assembly for it, and then asm statements
+        for exactly these instructions are accepted, nothing more.
+
+        Args:
+            function: the function you hold
+            evidence: one item for each place: {"at": ["0x08001234-0x0800123A"], "reason": "no_effect", "why": "..."}.
+                at: the exact instruction addresses as get_assembly shows them (ranges include their last
+                instruction; +0x20 is an offset into the function), 12 at most and 7 in a row.
+                reason: "never_emitted" (an instruction or operand form no function matched in plain C here has),
+                and on ARM/Thumb also "no_effect" (nop, mov r3, r3), "special_register" (status register, pc or lr
+                as a value), "pc_call" (a call that makes its return address from pc), "saved_around_call" (push
+                and pop around one call in the middle of the function).
+                why: what these instructions do and why C can't make the compiler print them.
+            notes: optional, for whoever reads it next
+
+        Refused when: an address isn't an instruction, a plain C match of this project has the same form (then C can
+        make it), or no plain C attempt you compiled is equal to the original everywhere else. So first
+        compile_and_diff plain C with nothing, or an ordinary call, in place of these instructions.
+        """
+        return await run(ctx, "needs_inline_asm", function=function, evidence=evidence, notes=notes)
 
     @tool
     async def release_and_continue(ctx: Context, function: str, notes: str = "", needs: str = "", not_c: bool = False,
