@@ -35,7 +35,7 @@ Under GCC 2.96 a member too far for the store's offset is built as `movs r3, #0x
 the offset is a byte shifted, and comes from the literal pool otherwise (`0x5E4`), so a run of neighbouring words
 alternates between the two. That is one array, not two kinds of access.
 
-decomp-repair rules `m2c_byte_reads_walk_parameter` and `thumb_unread_first_parameter_forwarded` go from the draft to 0 in two
-steps, in either order.
+decomp-repair's `passthrough_param_gap` gives the parameter (680 -> 520) and the rule `m2c_byte_reads_walk_parameter` the walk: draft
+to 0 in two steps. Before that rule, `prove_chain.py --families all` stopped at 520 after 400 judged children.
 
 One function and its copy; which pass folds the steps was not checked in the compiler's source.
