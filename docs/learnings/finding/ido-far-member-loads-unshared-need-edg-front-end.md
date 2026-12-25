@@ -35,4 +35,25 @@ From m2c's untouched draft, the same scores for both: `m2c_frame_copy_and_header
 `m2c_matrix_address_and_translation_row_elements` 3 (the matrix's address named at each use, its last row as elements 12 to 14),
 `ido_sp_declaration_order` 0.
 
-One function and its twin.
+Seven more functions of the game had the sign and all seven are byte-identical under an EDG front end over the 5.3 back end, so the sign
+alone was a reliable reason to change profile there. Six are matched in the app under `ido-5.3-ncc` (`func_802B2B64`, `func_802FED98`,
+`func_802C815C`, `func_802B23C8`, `func_802FEF48`, `func_802C7938`); `func_802C8A58` is 0 in the isolated judge only, under another profile.
+
+- **A jump table too.** `func_802C8A58` has the unshared far loads, the block copy through `$at` and a jump table. `ido-5.3-ncc` writes its
+  switch as a `beq` chain, `mipspro-7.2.1-ncc` gives 250 (no `$at` copy), and the best plain `ido-5.3` C was 1130.
+  `mipspro-7.2.1-ido5.3-ncc` gives 0. The selector has to be `s32`: with `u32` this front end makes no table (4230 -> 1880 on the way).
+- **Frame order under ncc.** Locals of the function come before the compiler's temporaries, those of a nested block after them. A frame that
+  is one word off, or a run of locals shifted together, is a declaration in the wrong scope: sinking seven declarations into their
+  blocks took `func_802C7938` from 18 to 0. An unread local takes no frame word.
+- **An embedded member's address by itself** (`addiu $v1, $a0, S`, then the store at `K($v1)`) is an inline method of the member; the plain
+  store folds it to `S + K`.
+- **`if (!f(x)) { continue; } flag = 0;`** in a loop spills the counter and cursor around the call; `if (f(x)) { flag = 0; }` keeps them in
+  saved registers (10119 -> 8178 with the loop indexed).
+- **A float limit read by one arm just after another arm's indexed load.** In `func_802C7938` the literal `0.04f` gives the same code as
+  the original, but the judge scores 1: it takes the `lui $at; addu $at, $at, $s0` of the other arm as an index for the literal's own
+  `lui $at; lwc1`, and compares the word after it. The match reads the constant through an `extern f32` instead. Suspect the judge when
+  the only row left is such a constant.
+
+The routes from m2c's drafts are the rules of decomp-repair PR #6043.
+
+Nine functions of one game, two of them twins.
