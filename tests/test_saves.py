@@ -222,10 +222,11 @@ def test_a_restore_onto_an_open_game_names_the_project_holding_it(tmp_path, monk
     which project has the game."""
     net = RomNetwork(tmp_path / "app.db", tmp_path / "workspace")
     save = tmp_path / "save"
-    save.mkdir()
+    (save / "include").mkdir(parents=True)
+    (save / "include/common.h").write_text("", encoding="utf-8")
     (save / saves.MANIFEST).write_text(json.dumps({
         "format": saves.FORMAT, "title": "Game", "platform": "n64", "game": {"sha1": "demo"},
-        "functions": {}, "knowledge": [], "notes": []}), encoding="utf-8")
+        "headers": {"": "common.h"}, "functions": {}, "knowledge": [], "notes": []}), encoding="utf-8")
     monkeypatch.setattr(saves.consoles, "identify",
                         lambda _: type("Console", (), {"read_game": lambda *args: type(
                             "Picked", (), {"info": {"sha1": "demo"}})()})())
