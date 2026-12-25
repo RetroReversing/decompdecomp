@@ -503,6 +503,9 @@ Preserve all other branches and local changes, then verify it serves its port ag
 A checkout's app also notices new code by itself (app/code_watch.py: its commit and the installed library versions):
 the sidebar shows a Restart button, which restarts it in place on the same port, and Settings can restart it when nothing is
 working. That is the user's own control; it is not authorization for an agent to restart their app.
+On macOS and Linux that restart replaces the process in place (`execve`, app/updates.py `restart`), so the app keeps
+its PID, start time, port and secret, and `ps` makes it look as if it never restarted. To tell whether it has, check
+when `<home>/.decomp/server.json` was last written (`ls -l`): every start writes it again, its contents unchanged.
 Experiments must still use isolated homes and must not mutate live projects.
 
 When a change requires clients to update, build a fresh shareable macOS app after testing
