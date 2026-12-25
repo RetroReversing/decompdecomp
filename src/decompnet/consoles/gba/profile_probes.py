@@ -12,7 +12,8 @@ the autopilot's saved-source pass and the Deep Permuter).
   moves a short arm above the compare, -O1 keeps both), and at -O1 with -O2's passes named one by one: GCC 2.96's
   BRANCH_COST is 1 at -O2 and 0 at -O1, so ifcvt.c moves no arm while the rest is still -O2's code (2315 -> 0). A function already built with 2.96 is
   judged that way whatever follows its epilogue, and always without strict aliasing as well. One whose prologue
-  sets a high register to a constant after lowering sp is judged with -mno-sched-prolog (60 -> 0 with a repair).
+  sets a high register to a constant after lowering sp is judged with -mno-sched-prolog (60 -> 0 with a repair), and
+  one with a loop that stores through a base and a stepped offset with -fno-strength-reduce (7860 -> 0 with repairs).
 - GCC 2.96 for ARM code set to agbcc_arm, in a game that builds with 2.96 elsewhere (its project's compiler, or that of
   functions already moved to it) or when only registers and order differ: 2.96 makes both kinds of code, by `-mthumb`.
   A game's run of ARM functions stayed at 1145 and 1545 under agbcc_arm, and was 80 and 25 with no C change under 2.96.
@@ -64,6 +65,22 @@ def zero_after_stack(code: bytes) -> bool:
     words = [int.from_bytes(code[at:at + 2], 'little') for at in range(0, min(len(code) - 1, 2 * PROLOGUE), 2)]
     return any(sub & 0xFF80 == 0xB080 and load & 0xF800 == 0x2000 and move & 0xFF80 == 0x4680
                and (move >> 3) & 0xF == (load >> 8) & 7 for sub, load, move in zip(words, words[1:], words[2:]))
+
+
+def indexed_store_in_loop(code: bytes) -> bool:
+    """Whether a Thumb loop stores through a register pair, adds that same pair and steps one of the two (`adds r3, r0,
+    r1; strh r6, [r1, r0]; ..; adds r1, #8`): GCC 2.96's strength reduction would make the address one stepped pointer."""
+    words = [int.from_bytes(code[at:at + 2], 'little') for at in range(0, len(code) - 1, 2)]
+    for end, word in enumerate(words):
+        if word & 0xF000 != 0xD000 or word & 0x0F00 >= 0x0E00 or not word & 0x80:  # a conditional branch backwards
+            continue
+        body = words[max(0, end + 2 + (word & 0xFF) - 0x100):end]
+        pairs = [{(w >> 3) & 7, (w >> 6) & 7} for w in body if w & 0xFE00 in (0x5000, 0x5200, 0x5400)]
+        sums = [{(w >> 3) & 7, (w >> 6) & 7} for w in body if w & 0xFE00 == 0x1800]
+        stepped = {(w >> 8) & 7 for w in body if w & 0xF800 == 0x3000}
+        if any(pair in sums and pair & stepped for pair in pairs):
+            return True
+    return False
 
 
 def unsaved_registers(code: bytes) -> list[str]:
@@ -150,6 +167,11 @@ def probes(facts) -> list[dict]:
                         'family': 'gcc_296_prolog', 'lead': True, 'children': CHILDREN,
                         'why': 'the target lowers sp before it sets a high register to a constant, which the scheduler '
                                'turns round unless the prologue is left unscheduled'})
+        if indexed_store_in_loop(facts.code) and '-fno-strength-reduce' not in flags:
+            out.append({'toolchain': GCC_296, 'flags': [*(flags or GCC_296_REORDER), '-fno-strength-reduce'],
+                        'family': 'gcc_296_indexed', 'lead': True, 'children': CHILDREN,
+                        'why': 'a loop of the target stores through a base and a stepped offset, which strength '
+                               'reduction would make one stepped pointer'})
         return out
     if fixed := [f for f in unsaved_registers(facts.code) if f not in flags]:
         for reserved in [fixed[:1], fixed] if len(fixed) > 1 else [fixed]:
