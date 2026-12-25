@@ -775,6 +775,20 @@ decomp agents start south-park --agent claude --model haiku    # --count 3 for t
 decomp agents restart south-park                               # every stopped or paused one; --paused, or name ids
 ```
 
+So can a project's default compiler, as its Settings' Compiler panel does it:
+
+```bash
+decomp compiler south-park                             # the compiler and flags now, and the installed ones that fit
+decomp compiler south-park gcc2.7.2-kmc                # set it: the same compiler keeps its flags, another gets its defaults
+decomp compiler south-park gcc2.7.2-kmc -O2 -g2 -G0    # set it with these flags (everything after the compiler)
+decomp compiler south-park gcc2.7.2-kmc --default-flags
+```
+
+(The ids are examples: the first command lists the ones for your game.) The app rechecks the matched functions the
+change affects, and the command follows that job and says what happened; if a match wouldn't hold, nothing changes.
+Where each source file has its own compiler (Nintendo DS), give only the compiler: each file switches if its matches
+still hold. A public decomp whose build decides its compilers has no default to change.
+
 It binds **127.0.0.1 only**. Direct LAN binding and public HTTPS serving are not enabled. Private HTTPS through Tailscale Serve uses
 the explicitly trusted remote address configured in Settings. A private SSH forward can reach a remote machine's localhost server while keeping the same forwarded port.
 Browser file uploads still work; folder/file-path chooser buttons ask for a path **on the server computer**.
