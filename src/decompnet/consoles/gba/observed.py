@@ -58,7 +58,7 @@ def words(root: Path, rom: Path, image: bytes, *, inputs: str = "", frames: int 
     copies = {(int(source), int(size)) for source, size in saved.get("copies", ())}
     key = f"{frames} {''.join(inputs.split()).upper()}"
     if key not in saved["runs"]:
-        if emulator.installed() is None:
+        if emulator.ensure(log) is None:
             log("The reference emulator (mGBA) isn't installed, so only what the code itself shows is written as a "
                 "name: install it under Compilers & tools to watch the game use the rest.")
         else:
