@@ -76,6 +76,14 @@ picture is projected there; one with nothing after its `---` says the spec isn't
 isn't on a handheld). They name no game's functions: finding those in the project is the helper's work. The spec
 and its record (`spec.md`, `spec.json` in the mod's folder) travel in the shared zip.
 
+A project keeps specs of its own as well. **Keep as a reusable spec…**, beside a mod's spec and in New mod, asks
+for a name and a one-line summary and saves the spec in the project (`_specs/<id>.md` in its mods folder, the same
+Markdown format); "Start from" lists the project's specs first. Keeping one again under the same name replaces
+it, which is how a kept spec is improved. One named as a common spec ("Widescreen") takes the common one's place
+in that project, for a game whose version of it you have worked out; **Remove this kept spec** brings the common
+one back. A kept spec may name the game's functions: it is this game's. A mod made from one has its own copy, so
+changing or removing the kept spec changes no mod.
+
 ## Checks
 
 The tab reads each mod's source as text (`mods/api.py`), without compiling it, and lists every use of the API with

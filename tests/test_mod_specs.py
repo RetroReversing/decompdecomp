@@ -78,6 +78,49 @@ def test_every_console_offers_the_common_specs_with_what_it_knows_and_without_wh
     assert common_specs.not_offered(get("n64")) == []
 
 
+def test_a_project_keeps_specs_of_its_own_and_one_named_as_a_common_spec_takes_its_place(tmp_path):
+    net, root = project(tmp_path)
+    mods_root, console = root / "mods", get("n64")
+    assert common_specs.project(mods_root) == {} and all(not s["own"] for s in app_mods.status(net, "game")["specs"])
+    kept = app_mods.keep_spec(net, "game", {"title": "  Faster   text ", "summary": "Dialogue prints\nat once.", "text": SPEC})
+    assert kept == {"spec": "faster_text", "title": "Faster text", "replaced": False}
+    assert (mods_root / "_specs" / "faster_text.md").read_text().startswith("# Faster text\n\nDialogue prints at once.\n\n---\n")
+    offered = app_mods.status(net, "game")["specs"]
+    assert offered[0] == {"id": "faster_text", "title": "Faster text", "summary": "Dialogue prints at once.",
+                          "text": SPEC.strip(), "own": True, "common": False}
+    assert [s["id"] for s in offered[1:]] == [s.id for s in common_specs.for_console(console)]
+    assert store.ids(mods_root) == []  # the folder of specs is no mod (no mod's id starts with "_")
+    # kept again under the same name: improved, not listed twice
+    better = app_mods.keep_spec(net, "game", {"title": "faster TEXT", "summary": "", "text": SPEC + "\nAnd menus too."})
+    assert better["replaced"] and [s["id"] for s in app_mods.status(net, "game")["specs"] if s["own"]] == ["faster_text"]
+    assert "And menus too." in app_mods.status(net, "game")["specs"][0]["text"]
+    # one named as a common spec takes its place in this project, and removing it brings the common one back
+    common = {s.id: s for s in common_specs.for_console(console)}["widescreen"]
+    assert common_specs.spec_id(common.title) == "widescreen_16_9" and common_specs.spec_id("Widescreen") == "widescreen"
+    app_mods.keep_spec(net, "game", {"title": "Widescreen", "summary": "This game's.", "text": "Patch func_80000430."})
+    wide = [s for s in app_mods.status(net, "game")["specs"] if s["id"] == "widescreen"]
+    assert wide == [{"id": "widescreen", "title": "Widescreen", "summary": "This game's.", "text": "Patch func_80000430.",
+                     "own": True, "common": True}]
+    assert app_mods.forget_spec(net, "game", {"spec": "widescreen"}) == {"spec": "widescreen"}
+    back = [s for s in app_mods.status(net, "game")["specs"] if s["id"] == "widescreen"]
+    assert back[0]["text"] == common.text and not back[0]["own"]
+    # a mod made from a kept spec has its own copy: removing the kept one changes no mod
+    app_mods.create(net, "game", {"id": "fast", "spec": app_mods.status(net, "game")["specs"][0]["text"]})
+    app_mods.forget_spec(net, "game", {"spec": "faster_text"})
+    assert "And menus too." in store.read(mods_root, "fast")["spec"] and common_specs.project(mods_root) == {}
+    assert common_specs.spec_id("60 fps") == "spec_60_fps" and len(common_specs.spec_id("x" * 90)) == 41
+    for data, why in [({"title": "", "text": SPEC}, "Give the spec a name"), ({"title": "ワイド", "text": SPEC}, "letters or digits"),
+                      ({"title": "Wide", "text": "  "}, "no spec to save yet"), ({"title": "Wide", "text": "x" * 40_000}, "at most 32 KB"),
+                      ({"title": "Wide", "text": 3}, "kept with its name")]:
+        with pytest.raises(NetworkError, match=why):
+            app_mods.keep_spec(net, "game", data)
+    for missing in ("faster_text", "../fast/spec", ""):
+        with pytest.raises(NetworkError, match="keeps no spec of that name"):
+            app_mods.forget_spec(net, "game", {"spec": missing})
+    (mods_root / "_specs" / "broken.md").write_text("no title or rule")  # one broken by hand isn't offered
+    assert "broken" not in {s["id"] for s in app_mods.status(net, "game")["specs"]}
+
+
 def helper(net, name="claude-fable-5.2"):
     return net.local_agent(name)[0]
 

@@ -9,11 +9,14 @@ function node() {
 }
 const $ = id => { if (!nodes.has(id)) nodes.set(id, {...node(), id}); return nodes.get(id); };
 const calls = [], state = {slug:'game', tab:'modding'}, LZ = {task:''}; let launched = 0;
+const drawer = {};
 const controls = [$('modCreate'), $('modsImport'), $('modsStop')];
 const context = vm.createContext({$, S:state, LZ, showLaunch(){ launched++; }, Date, Map, Set, Promise, Error, JSON, Object, String, console, esc:String,
   encodeURIComponent, confirm:()=>true, prompt:()=>'', window:{open(){}},
   document:{querySelectorAll:()=>controls, createElement:()=>node()},
-  dialog(){}, openFn(){}, showJobError(){}, beginWork:()=>()=>{}, followJob:async()=>({}),
+  dialog(title, html, kind){ drawer.title = title; drawer.html = html; drawer.parts = new Map(); state.dialogKind = kind;
+    return {querySelector: selector => { if (!drawer.parts.has(selector)) drawer.parts.set(selector, node()); return drawer.parts.get(selector); }}; },
+  closeDialog(){ drawer.closed = (drawer.closed || 0) + 1; state.dialogKind = ''; }, openFn(){}, showJobError(){}, beginWork:()=>()=>{}, followJob:async()=>({}),
   api:(url, options)=>new Promise((resolve, reject)=>calls.push({url, options, resolve, reject}))});
 vm.runInContext(fs.readFileSync('src/decompnet/app/static/js/modding.js', 'utf8'), context);
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
@@ -82,6 +85,44 @@ const listing = mods => ({mods, notes:[], recomp:'N64Recomp', play:true, build:t
   assert.match($('modSpecStatus').textContent, /could not write the mod from this spec/); assert.equal($('modSpecAgain').hidden, false);
   assert.match($('modSpecSaid').innerHTML, /Why it stopped<\/b><p>The pacing function has no C yet\./);
   context.closeModsEditor();
+
+  // Keeping a spec for the project: its name is asked in the side drawer, the click is acknowledged before its
+  // request, a second click does nothing, an error stays in the drawer, and the kept spec is then offered first.
+  const part = name => drawer.parts.get(`[data-keep="${name}"]`);
+  $('modNewSpec').value = '  '; $('modNewKeep').onclick();
+  assert.match($('modNewStatus').textContent, /no spec to keep yet/); assert.equal(drawer.title, undefined);
+  $('modNewSpec').value = 'Patch speed_get.'; $('modNewName').value = '60 frames per second'; $('modNewShort').value = '';
+  $('modNewKeep').onclick();
+  assert.equal(drawer.title, 'Keep as a reusable spec'); assert.equal(part('title').value, '60 frames per second');
+  assert.match(part('hint').textContent, /Replaces|Takes the place|New mod will offer it/);
+  part('title').value = 'Sixty fps'; part('title').oninput();
+  assert.match(part('hint').textContent, /Takes the place of the common spec "60 frames per second"/);
+  part('title').value = 'Fast here'; part('title').oninput();
+  assert.match(part('hint').textContent, /New mod will offer it under Start from/);
+  const keeping = part('save').onclick(), keepCalls = calls.length;
+  assert.equal(part('status').textContent, 'Keeping the spec…'); assert.equal(part('save').disabled, true);
+  await part('save').onclick(); assert.equal(calls.length, keepCalls);
+  assert.deepEqual({...calls.at(-1).options.body}, {slug:'game', action:'keep_spec', title:'Fast here', summary:'', text:'Patch speed_get.'});
+  calls.at(-1).reject(Error('A project keeps at most 100 specs')); await keeping;
+  assert.equal(part('status').textContent, 'A project keeps at most 100 specs'); assert.equal(part('save').disabled, false);
+  assert.equal(drawer.closed, undefined);
+  const kept = part('save').onclick();
+  calls.at(-1).resolve({spec:'fast_here', title:'Fast here', replaced:false}); await flush();
+  const own = {id:'fast_here', title:'Fast here', summary:'For this game.', text:'Patch speed_get.', own:true, common:false};
+  calls.at(-1).resolve({...listing([mod]), specs:[own, ...listing([]).specs]}); await kept;
+  assert.equal(drawer.closed, 1); assert.match($('modNewStatus').textContent, /Kept "Fast here": New mod offers it/);
+  assert.match($('modNewFrom').innerHTML, /<optgroup label="This project's specs"><option value="fast_here">Fast here<\/option><\/optgroup><optgroup label="Common for Nintendo 64 games">/);
+  // the kept spec can be removed where it is chosen; a common one can't
+  $('modNewFrom').value = 'sixty_fps'; $('modNewFrom').onchange(); assert.equal($('modNewForget').hidden, true);
+  $('modNewFrom').value = 'fast_here'; $('modNewFrom').onchange(); assert.equal($('modNewForget').hidden, false);
+  assert.match($('modNewFromAbout').textContent, /For this game\. Kept in this project\./);
+  const forgetting = $('modNewForget').onclick();
+  assert.equal($('modNewStatus').textContent, 'Removing the spec…');
+  assert.deepEqual({...calls.at(-1).options.body}, {slug:'game', action:'forget_spec', spec:'fast_here'});
+  calls.at(-1).resolve({spec:'fast_here'}); await flush();
+  calls.at(-1).resolve(listing([mod])); await forgetting;
+  assert.match($('modNewStatus').textContent, /Removed "Fast here"\./); assert.doesNotMatch($('modNewFrom').innerHTML, /optgroup/);
+  for (const field of ['modNewSpec', 'modNewName', 'modNewShort', 'modNewFrom']) $(field).value = '';
 
   // A click says what it is doing before its request, holds the controls, and ignores a second click.
   $('modNewId').value = 'second';
