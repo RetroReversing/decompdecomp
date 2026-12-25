@@ -866,6 +866,17 @@
         </details>
       </div>
     </section>
+    <details class="panel settings-disclosure" id="hardwarePanel" hidden><summary class="panel-head"><h2>Hardware values</h2><span class="disclosure-context muted small" id="hardwareContext"></span></summary><div class="pad">
+      <p class="small">Hold values in the game's memory whenever the reversing emulator runs it. Use this when a cartridge waits for hardware the emulator doesn't have, such as a switch on its case. Watching, function trace, playthroughs and every check use them.</p>
+      <label class="small" for="hardwareValues">One value per line: address, 32-bit value (both in hex), then a note if you like</label>
+      <textarea id="hardwareValues" rows="4" spellcheck="false" class="mono" placeholder="0x09FE01C0 0x00006000 switch: ON"></textarea>
+      <p class="small muted" id="hardwareRanges"></p>
+      <div class="row port-actions">
+        <button class="primary small-btn" id="hardwareSave" type="button" title="Use these values in every emulator run from now on. An empty list holds nothing.">Save values</button>
+        <button class="ghost small-btn" id="hardwareReset" type="button" title="Forget your own values and use what decompdecomp recognises in this cartridge.">Use automatic values</button>
+      </div>
+      <p class="small" id="hardwareStatus" role="status"></p>
+    </div></details>
     <details class="panel settings-disclosure" id="devBootPanel"><summary class="panel-head"><h2>Dev boot</h2><span class="disclosure-context muted small" id="devBootContext">Start the port in gameplay</span></summary><div class="pad">
       <p class="small">Start the port straight into gameplay, skipping the menus, so a test or a comparison reaches the same state in seconds every time. An agent finds the entry that starts gameplay and the settings the menus would have written; its recipe is kept only after a run of the port with it reaches gameplay and a run without it doesn't.</p>
       <div id="devBootState" class="small" role="status"></div>
@@ -1831,6 +1842,7 @@
 <script defer src="/assets/js/port-play.js"></script>
 <script defer src="/assets/js/port-devtools.js"></script>
 <script defer src="/assets/js/function-trace.js"></script>
+<script defer src="/assets/js/hardware-values.js"></script>
 <script defer src="/assets/js/touch.js"></script>
 <script defer src="/assets/js/port-options.js"></script>
 <script defer src="/assets/js/boundary-repairs.js"></script>

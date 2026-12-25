@@ -134,6 +134,9 @@ def start(rom: Path, shared: Shared, *, expansion_pak: bool = False, saves: Path
         env.pop(key, None)
     if expansion_pak:
         env["EMU_8MB"] = "1"
+    from .... import held_values
+    from .. import emulator
+    patches = {**held_values.for_run(rom, emulator), **(patches or {})}
     if patches:
         env["EMU_PATCH"] = ",".join(f"{a & 0xFFFFFFFF:X}:{w & 0xFFFFFFFF:X}" for a, w in sorted(patches.items()))
     if writes:  # a dev boot's settings, written at their retrace (emulator.writes_env)
