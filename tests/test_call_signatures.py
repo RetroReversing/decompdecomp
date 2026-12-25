@@ -205,6 +205,95 @@ def test_the_worker_reads_callees_and_callers_from_the_project(tmp_path):
     assert "no saved best" in hosted_judge.signatures_report(net, {"slug": "game", "name": "f3"})["error"]
 
 
+UNPASSED = """u8 callee(void);
+s32 other(s32);
+void f(u16 *list, u16 prev) {
+    u16 cur;
+    s32 t;
+    cur = list[0];
+    if (cur != prev) {
+        t = cur << 4;
+        if (callee()) {
+            other(t);
+        }
+    }
+}
+"""
+UNPASSED_ASM = """glabel f
+/* 0 80001000 */ lhu $s4, 0x0($a0)
+/* 4 80001004 */ andi $a0, $s4, 0xFFFF
+/* 8 80001008 */ andi $v0, $a1, 0xFFFF
+/* C 8000100C */ beq $a0, $v0, .L80001030
+/* 10 80001010 */ sll $s1, $a0, 4
+/* 14 80001014 */ jal callee
+/* 18 80001018 */ nop
+/* 1C 8000101C */ beqz $v0, .L80001030
+/* 20 80001020 */ nop
+/* 24 80001024 */ jal other
+/* 28 80001028 */ move $a0, $s1
+.L80001030:
+/* 30 80001030 */ jr $ra
+/* 34 80001034 */ nop
+"""
+READS_A0 = "glabel callee\n/* */ beq $v1, $v0, .L1\n/* */ andi $v0, $a0, 0xFFFF\n/* */ jr $ra\n/* */ nop\n.L1:\n"
+WRITES_A0 = "glabel callee\n/* */ addiu $a0, $zero, 1\n/* */ jr $ra\n/* */ addu $v0, $a0, $zero\n"
+
+
+def test_an_unmatched_callee_that_reads_a0_called_with_no_arguments():
+    # A list drawer's `callee()` (m2c: `s32 callee(void)`) was three register rows from exact for hours: the target
+    # sets nothing at the `jal` (the compare's zero-extension already sat in $a0), the callee had no matched C, and
+    # the check said every call agreed. The callee's own code reads $a0 first: 615 -> 0 with `callee(cur)`.
+    from decompnet import arch
+    mips = arch.get("mips")
+    found = cs.check("f", UNPASSED, "", {}, {}, UNPASSED_ASM, callee_asm={"callee": READS_A0}, processor=mips)
+    [finding] = [f for f in found if f["kind"] == "callee-reads-argument"]
+    assert finding["callee"] == "callee" and finding["registers"] == ["$a0"]
+    assert "callee reads $a0: missing argument 1" in finding["text"]
+    assert "`andi $a0, $s4, 0xFFFF` (a `u16` value)" in finding["text"]  # the candidate, from the caller's target
+    assert "callee reads $a0: missing argument 1" in "\n".join(cs.render(found))
+    # a callee that writes $a0 before reading it takes nothing from it
+    assert cs.check("f", UNPASSED, "", {}, {}, UNPASSED_ASM, callee_asm={"callee": WRITES_A0}, processor=mips) == []
+    # a call that already passes it, and a varargs or locally defined callee, are left alone
+    passed = UNPASSED.replace("callee(void)", "callee(u16)").replace("callee()", "callee(cur)")
+    assert cs.check("f", passed, "", {}, {}, UNPASSED_ASM, callee_asm={"callee": READS_A0}, processor=mips) == []
+    varargs = UNPASSED.replace("callee(void)", "callee(...)")
+    assert cs.unpassed_arguments("f", varargs, "", {}, UNPASSED_ASM, None, {"callee": READS_A0}, mips) == []
+
+
+def test_a_callee_with_matched_c_keeps_the_matched_check():
+    from decompnet import arch
+    matched = {"callee": "u8 callee(u16 id) {\n    return id;\n}\n"}
+    found = cs.check("f", UNPASSED, "", matched, {}, UNPASSED_ASM, callee_asm={"callee": READS_A0},
+                     processor=arch.get("mips"))
+    assert ("missing-argument", "callee") in kinds(found)
+    assert "callee-reads-argument" not in {f["kind"] for f in found}
+
+
+def test_another_processor_gives_no_verdict_on_a_callees_code():
+    from decompnet import arch
+    for other in ("x86", "ppc", "arm", None):
+        assert cs.check("f", UNPASSED, "", {}, {}, UNPASSED_ASM, mips=False, callee_asm={"callee": READS_A0},
+                        processor=arch.get(other)) == []
+    assert cs.check("f", UNPASSED, "", {}, {}, UNPASSED_ASM, callee_asm={"callee": READS_A0}) == []  # no reader named
+
+
+def test_the_worker_reads_an_unmatched_callees_listing(tmp_path):
+    net = project(tmp_path)
+    store = net.project_store(1)
+    source = "u8 f2(void);\nvoid f1(void) {\n    if (f2()) {\n    }\n}\n"
+    with store.tx() as db:
+        db.execute("UPDATE functions SET best_source=?, asm=? WHERE name='f1'",
+                   (source, "glabel f1\n/* */ andi $a0, $s4, 0xFF\n/* */ jal f2\n/* */ nop\n"))
+        db.execute("UPDATE functions SET asm=? WHERE name='f2'", (READS_A0.replace("callee", "f2"),))
+    reply = hosted_judge.signatures_report(net, {"slug": "game", "name": "f1"})
+    assert "callee reads $a0: missing argument 1" in reply["text"] and "(a `u8` value)" in reply["text"]
+    with store.tx() as db:  # once the callee is matched, its C decides (here: it takes one)
+        db.execute("UPDATE functions SET status='matched', matched_source='u8 f2(u16 a) {\n}\n' WHERE name='f2'")
+    reply = hosted_judge.signatures_report(net, {"slug": "game", "name": "f1"})
+    assert "callee-reads-argument" not in {f["kind"] for f in reply["findings"]}
+    assert ("missing-argument", "f2") in kinds(reply["findings"])
+
+
 def test_setup_prints_signatures_after_a_claim():
     spec = importlib.util.spec_from_file_location("setup_for_signatures", SCRIPTS / "setup.py")
     setup = importlib.util.module_from_spec(spec)

@@ -9,7 +9,9 @@ twelve spellings of the cursor block around it compiled identically. This prints
   - a header prototype that disagrees with the callee's matched C (parameters, or the return type's width/sign);
   - (MIPS) a call whose target site sets more argument registers than the C passes, reads $v0 the C ignores, or
     overwrites $v0 the C uses;
-  - the function's own parameters against what its matched callers pass and what its target reads first.
+  - the function's own parameters against what its matched callers pass and what its target reads first;
+  - (MIPS) a callee with no matched C that reads an argument register before writing it, called with fewer
+    arguments ("callee reads $a0: missing argument 1"), and the value this function's target left in that register.
 
     signatures.py --slug SLUG --function FUNC [CAND.c]
 

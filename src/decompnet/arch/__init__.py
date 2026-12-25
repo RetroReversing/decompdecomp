@@ -28,6 +28,7 @@ from . import (
     mips_debug,
     mips_debugger,
     mips_drafts,
+    mips_entry_arguments,
     mips_fields,
     mips_hazards,
     mips_immediates,
@@ -112,6 +113,12 @@ class Arch:
     # each call of a function in a caller's assembly and whether the caller reads its result: (asm, name, before,
     # after) -> [site dicts] (app/call_evidence.py, get_callers; MIPS only, the others ROADMAP)
     call_sites: Callable[..., list] | None = None
+    # the argument registers a function's own code reads before writing them: asm -> {'count', 'registers',
+    # 'evidence'}, and for each call of a listing the instruction that last left a value in each argument register:
+    # asm -> [{'callee', 'held'}] (app/call_signatures.py: a callee without C called with too few arguments, and the
+    # value to pass; MIPS only: mips_entry_arguments.py, the others ROADMAP)
+    entry_arguments: Callable[[str], dict] | None = None
+    call_argument_holders: Callable[[str], list] | None = None
     # what a function takes and reads through its arguments, from its code and recorded real calls:
     debugger: Any = None  # what its reference emulator's hits say (watch_in_emulator): mips_debugger, arm_debugger
     # (asm, [recordings]) -> hints dict (app/call_hints.py; MIPS and ARM, where a console records calls), and the hints
@@ -164,7 +171,7 @@ _X86_REGISTERS = re.compile(r'\b(?:[re]?(?:ax|bx|cx|dx|si|di|bp|sp)|[abcd][lh]|[
 ARCHES = [
     Arch("mips", "MIPS", mips.CAPSTONE, mips.RELOC_MASKS, mips.asm_reason, True,
          frozenset({COMPILER_MAP, CODE_HABITS, CLASSES, BOUNDARIES, STRUCTS}), mips_fields.read_facts, called_code_extent=mips_code_recovery.called_extent, debugger=mips_debugger, padding_reason=mips.padding_reason, access_shape=mips_shape.access_shape, gcc_register_aliases=mips.gcc_register_aliases,
-         asset_flow=mips_assets.read, source_local_storage=mips_local_storage.read, source_scalar_destination=mips_local_storage.scalar_destination, initial_draft_evidence=mips_drafts.read, source_hazard_rows=mips_hazards.rows_witness, source_return_paths=mips_return_paths.read, return_contract=mips_return_paths.contract, call_sites=mips_callsites.sites, call_hints=mips_call_hints.summarize, call_hint_lines=mips_call_hints.lines, source_return_contract=mips_returns.result, source_stack_call_store=mips_returns.stack_call_store, repair_search_hints=mips_search.read, learning_tags=mips_learning_tags.read, object_functions=mips_debug.functions, object_placeholders=mips_debug.placeholders, instruction_regions=mips_regions.read, build_tool_paths=mips_tools.build_paths, stack_frame_growth=mips_stack.frame_growth, stack_layout=mips_stack.repair_layout, source_operand_changes=mips_source_recovery.operand_changes, source_extra_narrowing=mips_source_recovery.extra_narrowing, source_private_abi=mips_source_recovery.private_abi, source_pointer_lifetime=mips_pointer_lifetime.read, source_pointer_snapshot=mips_source_recovery.pointer_snapshot_order, source_switch_blocks=mips_source_recovery.blocks, source_recovery_hints=mips_source_recovery.recovery_hints, source_tail_branch=mips_source_recovery.tail_branch, source_tail_dispatch=mips_tail_dispatch.read, source_symbol_bindings=mips_source_symbols.bindings, boundary_reason=mips.boundary_reason, boundary_instruction=mips.boundary_instruction, built_floats=mips.built_floats, edit_hint=mips.edit_hint, variants={mips.ALLEGREX: mips.allegrex_lines},
+         asset_flow=mips_assets.read, source_local_storage=mips_local_storage.read, source_scalar_destination=mips_local_storage.scalar_destination, initial_draft_evidence=mips_drafts.read, source_hazard_rows=mips_hazards.rows_witness, source_return_paths=mips_return_paths.read, return_contract=mips_return_paths.contract, call_sites=mips_callsites.sites, entry_arguments=mips_entry_arguments.read, call_argument_holders=mips_entry_arguments.holders, call_hints=mips_call_hints.summarize, call_hint_lines=mips_call_hints.lines, source_return_contract=mips_returns.result, source_stack_call_store=mips_returns.stack_call_store, repair_search_hints=mips_search.read, learning_tags=mips_learning_tags.read, object_functions=mips_debug.functions, object_placeholders=mips_debug.placeholders, instruction_regions=mips_regions.read, build_tool_paths=mips_tools.build_paths, stack_frame_growth=mips_stack.frame_growth, stack_layout=mips_stack.repair_layout, source_operand_changes=mips_source_recovery.operand_changes, source_extra_narrowing=mips_source_recovery.extra_narrowing, source_private_abi=mips_source_recovery.private_abi, source_pointer_lifetime=mips_pointer_lifetime.read, source_pointer_snapshot=mips_source_recovery.pointer_snapshot_order, source_switch_blocks=mips_source_recovery.blocks, source_recovery_hints=mips_source_recovery.recovery_hints, source_tail_branch=mips_source_recovery.tail_branch, source_tail_dispatch=mips_tail_dispatch.read, source_symbol_bindings=mips_source_symbols.bindings, boundary_reason=mips.boundary_reason, boundary_instruction=mips.boundary_instruction, built_floats=mips.built_floats, edit_hint=mips.edit_hint, variants={mips.ALLEGREX: mips.allegrex_lines},
          is_padding=mips.is_padding, ends_in_delay_branch=mips.ends_in_delay_branch, split_immediates=mips_immediates.split_immediates,
          object_draft_assembly=mips_object_drafts.assembly, register_names=_MIPS_REGISTERS),
     Arch("ppc", "PowerPC", ppc.CAPSTONE, ppc.RELOC_MASKS, ppc.asm_reason, is_padding=ppc.is_padding,
