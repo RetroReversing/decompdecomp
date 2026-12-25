@@ -61,6 +61,7 @@ class _Function:
     flow: arm_flow.Flow
     facts: set = field(default_factory=set)  # (value rooted at a parameter, "data" or "code")
     stores: set = field(default_factory=set)  # (RAM address, value rooted at a parameter kept there)
+    read_callees: dict | None = None  # call target -> what was known of it (`known_of`) at the last run; None: not run
 
 
 class _Analysis:
@@ -78,6 +79,8 @@ class _Analysis:
         self.called: set[int] = set()  # ROM addresses the code runs, read from a word
         self.found: set[int] = set()  # functions read here that the project doesn't list
         self.copies: set = set()  # (pool word of a ROM source, pool word of the RAM it is copied to)
+        self._ranges: tuple = (None, [])  # copied_ranges(), and what it was worked out from
+        self._slots: dict = {}  # slots() answers, for one settle(): nothing they read changes while it proves
         for address, size, thumb in functions:
             self.add(address, size, thumb)
 
@@ -90,6 +93,9 @@ class _Analysis:
         code = self.image[address - BASE:address - BASE + size]
         if address < BASE or not code:
             return
+        if address in self.functions:  # read again (as ARM code): every caller looks at it afresh
+            for function in self.functions.values():
+                function.read_callees = None
         self.functions[address] = _Function(address, thumb, arm_flow.read(code, address, thumb))
 
     # ------------------------------------------------------------------------------------------ words and addresses
@@ -127,7 +133,19 @@ class _Analysis:
 
     # ------------------------------------------------------------------------------------------------ one function
 
+    def known_of(self, target: int) -> tuple[int, int] | None:
+        """What a caller reads of the function at `target`: how many facts and stores it has (they only grow)."""
+        callee = self.functions.get(target)
+        return None if callee is None else (len(callee.facts), len(callee.stores))
+
     def run(self, function: _Function) -> None:
+        """Follow one function's values. Everything it finds goes into sets, and all it reads that changes between
+        passes is its callees' facts and stores: with those as they were, another run would find nothing new, so it is
+        skipped (most functions, after the first pass)."""
+        read = function.read_callees
+        if read is not None and all(self.known_of(target) == known for target, known in read.items()):
+            return
+        function.read_callees = {}
         flow = function.flow
         if not flow.reached:
             return
@@ -417,6 +435,7 @@ class _Analysis:
             self.stored.setdefault(at, set()).add(value)
 
     def call(self, function: _Function, target: int, state: dict) -> None:
+        function.read_callees.setdefault(target, self.known_of(target))
         callee = self.functions.get(target)
         if callee is None:
             return
@@ -470,7 +489,9 @@ class _Analysis:
     def slots(self, address, kind: str, limits: list[int]) -> list[int]:
         """The words an address value reads: one, or a table's entries for as long as they can be what it is used as
         and nothing else the code names starts."""
-        out = []
+        if (found := self._slots.get((address, kind))) is not None:
+            return found
+        out = self._slots[(address, kind)] = []
         for start in self.resolve(address, "data", limits):
             if not address[2]:
                 out.append(start)
@@ -575,19 +596,36 @@ class _Analysis:
                     break
         return fresh
 
+    def copied_ranges(self) -> list[tuple[int, int, int]]:
+        """(RAM start, RAM end, ROM start) of each copy whose length the code shows. Worked out again only when a copy
+        or a comparison is new (both sets only grow): working it out on every `rom_of` was most of a large game's
+        export, 111 of 114 seconds of one pass, with 388 copies asked 400,000 times."""
+        key = len(self.copies), len(self.pairs)
+        if self._ranges[0] != key:
+            compared: dict[int, list[int]] = {}
+            for a, b in self.pairs:
+                compared.setdefault(a, []).append(b)
+                compared.setdefault(b, []).append(a)
+            ranges = []
+            for source, target in self.copies:  # (the set's own order: the first range that holds an address wins)
+                start, to = self.word(source), self.word(target)
+                if start is None or to is None or not (BASE <= start < self.end) or not any(l <= to < h for l, h in RAM):
+                    continue
+                end = min((e for at in compared.get(target, ()) if (e := self.word(at)) is not None and e > to), default=to)
+                if end > to:
+                    ranges.append((to, end, start))
+            self._ranges = key, ranges
+        return self._ranges[1]
+
     def rom_of(self, address: int) -> int:
         """Where a RAM address's first value is in the ROM, when a loop copies it there (.data); else the address."""
-        for source, target in self.copies:
-            start, to = self.word(source), self.word(target)
-            if start is None or to is None or not (BASE <= start < self.end) or not any(l <= to < h for l, h in RAM):
-                continue
-            ends = [self.word(b) for a, b in self.pairs if a == target] + [self.word(a) for a, b in self.pairs if b == target]
-            end = min((e for e in ends if e is not None and e > to), default=to)
+        for to, end, start in self.copied_ranges():
             if to <= address < end:
                 return start + address - to
         return address
 
     def settle(self) -> None:
+        self._slots = {}
         # where the code's own words point: a table stops where the next thing starts
         limits = sorted({*self.entries, *(word for at in self.proof.loaded
                                           if (word := self.word(at)) is not None and BASE <= word < self.end)})
@@ -698,7 +736,14 @@ def _limit(values) -> frozenset:
 
 
 def _join(a: dict, b: dict) -> dict:
-    return {key: _limit(a.get(key, frozenset()) | b.get(key, frozenset())) for key in a.keys() | b.keys()}
+    out = dict(a)
+    for key, values in b.items():
+        old = out.get(key)
+        out[key] = values if old is None else old if old is values else old | values
+    for key, values in out.items():
+        if len(values) > _MANY:
+            out[key] = _limit(values)
+    return out
 
 
 def kin(image: bytes, functions: list[tuple[int, int, bool]], words) -> set[int]:

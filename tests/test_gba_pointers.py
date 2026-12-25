@@ -65,6 +65,39 @@ def test_a_word_is_an_address_only_when_the_code_uses_it_as_one():
     assert not proof.ends and not proof.fixed_ram
 
 
+def test_a_fact_found_two_calls_down_reaches_the_first_caller_in_a_later_pass():
+    """Functions run again only when what they call has learnt something: the pool word is passed through two calls to
+    the function that reads through it, and each caller is read before its callee."""
+    rom = bytearray(0x400)
+
+    def at(address: int, *halves: int) -> None:
+        struct.pack_into(f"<{len(halves)}H", rom, address, *halves)
+
+    def bl(address: int, target: int) -> tuple[int, int]:
+        off = target - address - 4
+        return 0xF000 | (off >> 12) & 0x7FF, 0xF800 | (off >> 1) & 0x7FF
+
+    struct.pack_into("<I", rom, 0, 0xEA00002E)
+    at(0x100, 0x4802, *bl(0x102, 0x120), 0x4770)  # ldr r0,=data; bl middle; bx lr
+    struct.pack_into("<I", rom, 0x10C, BASE + 0x300)
+    at(0x120, *bl(0x120, 0x140), 0x4770)  # bl leaf; bx lr
+    at(0x140, 0x6801, 0x4770)  # ldr r1,[r0]; bx lr
+    functions = [(BASE + 0x100, 0x10, True), (BASE + 0x120, 6, True), (BASE + 0x140, 4, True)]
+    assert BASE + 0x10C in pointers.analyze(bytes(rom), functions).words
+
+
+def test_a_copy_found_after_a_lookup_is_used_by_the_next_one():
+    rom = bytearray(0x400)
+    for address, value in ((0x100, BASE + 0x200), (0x104, 0x02000000), (0x108, 0x02000010)):
+        struct.pack_into("<I", rom, address, value)
+    analysis = pointers._Analysis(bytes(rom), [])
+    assert analysis.rom_of(0x02000004) == 0x02000004
+    analysis.copies.add((BASE + 0x100, BASE + 0x104))
+    assert analysis.rom_of(0x02000004) == 0x02000004  # the loop's end isn't known yet
+    analysis.pairs.add((BASE + 0x104, BASE + 0x108))
+    assert analysis.rom_of(0x02000004) == BASE + 0x204 and analysis.rom_of(0x02000010) == 0x02000010
+
+
 def test_padding_never_parts_code_from_what_it_reaches_by_distance():
     image, functions = _rom()
     glued = pointers.analyze(image, functions).glued
