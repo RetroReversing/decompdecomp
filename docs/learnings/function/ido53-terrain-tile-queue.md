@@ -10,8 +10,8 @@ What the function (or case) looked like and the exact compiler and flags:
 
 A 391-instruction N64 pass that queues the terrain tiles in view: float slopes of a polygon's edges kept in four frame
 tables, a grid walk with early exits, a loop of `getWrappedCellNeighbor` masks, a record appended to a global table.
-The project's
-default is ido-7.1; the same source is 0 with ido-5.3 and 620 with ido-7.1.
+The
+project's default is ido-7.1; the same source is 0 with ido-5.3 and 620 with ido-7.1.
 
 The source change, and the measured result before and after (scores, the judge used):
 
@@ -41,3 +41,6 @@ The fold of `(a - b) > 0` is controlled (snippets under the three compilers). Th
 packing and the quotient locals are measured on this one function by changing only that; the reason given for the
 members (uopt numbers a dereferenced cast's address arithmetic, and not a member's) is a hypothesis, not read in the
 compiler.
+
+Every step but one is a decomprepair rule (the draft goes to 0 with them); the one left is a float constant m2c names
+as an extern (`2140143616.0f` here), whose value has to be read from the game's data.
