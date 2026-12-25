@@ -555,6 +555,9 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   loop; } FOUND }`:** `while (1) { if (i >= n) break; ..; if (f) { FOUND break; } i++; }`; a flag zeroed, set by `xor; sltiu` and tested is an
   inlined predicate, not `&&`; a table address formed again on each pass in C is formed once in C++ (9656 -> 0; decomp-repair #5613's rules,
   docs/learnings/function/sn281-roster-setup-search-loops-cplusplus.md).
+- **SN GCC 2.8.1, display-list packets in switch arms (`addu $v0, $t0, $zero; addiu $t0, $t0, 8` a packet, one shared last packet), stuck in the thousands:** one
+  function-level `Gfx *gfx`, loaded and stored in every arm, `{ Gfx *_g = gfx++; _g->w0 = A; _g->w1 = B; }` with record members (not `u32 *`) and no local for
+  a table element (a cursor per arm 320, one local 0; decomp-repair #5620's rules, docs/learnings/function/sn281-light-packets-global-cursor-shared-tail-switch.md).
 - **SN GCC 2.7.2, register rows in the prologue only, and the target copies one argument register into two saved ones**
   (`addu $s1,$a2,$zero` in the prologue, `addu $s4,$a2,$zero` in the entry guard's delay slot): the parameter is narrow and
   so is the local copied from it (`s16 startX` with `s16 x = startX;`); the parameter alone 600, the local alone 45, both
