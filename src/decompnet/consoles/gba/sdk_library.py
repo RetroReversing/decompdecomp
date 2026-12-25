@@ -14,7 +14,7 @@ Three kinds, as on the N64:
 - hand-written assembly with no such field (`swi 11; bx lr`): the exact body, SDK assembly;
 - functions the SDK's makers compiled from C, and assembly with linked fields: library code found by detection, set
   aside by the project's library setting (`from_c`), and never called an exact body;
-- the compiler's runtime: libgcc.py's divisions, the `_call_via_rN` thunks (split.call_via), and what agbcc's own
+- the compiler's runtime: libgcc.py's divisions and __muldi3, the `_call_via_rN` thunks (split.call_via), and what agbcc's own
   libgcc.a and libc.a have.
 
 What a function's own bytes can't tell, its place can (`placed`). `bx lr` is an empty function too, and the EEPROM and
@@ -269,8 +269,10 @@ def identify(code: bytes) -> dict | None:
             return _identity(name, _corpus(libraries), code,
                              f"{what}: {how}; excluded from C matching by the library setting.", True, libraries)
     if name := libgcc.identity(code):
-        return _identity(name, RUNTIME, code, "The compiler's division routine: every byte matches except its "
-                                             "call to __div0; excluded from C matching by the library setting.", True)
+        how = ("every byte matches" if libgcc.zero_call(code) is None
+               else "every byte matches except its call to __div0")
+        return _identity(name, RUNTIME, code, f"The compiler's arithmetic routine: {how}; excluded from C matching "
+                                             "by the library setting.", True)
     return None
 
 
