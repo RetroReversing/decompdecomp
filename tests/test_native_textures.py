@@ -142,7 +142,8 @@ def test_native_recognition_checks_stop_and_does_not_mutate_inputs():
 
 def test_media_budget_exhaustion_never_promotes_unvalidated_signatures(monkeypatch):
     monkeypatch.setattr(explorer,'MAX_DECODE_PROBES',1)
-    report=explorer.analyse(bytes.fromhex('ffd8ffc40001')*3,[],[],[])
+    # PNG, not JPEG: a JPEG check takes nothing from the budget.
+    report=explorer.analyse(b'\x89PNG\r\n\x1a\n'*3,[],[],[])
     assert not any(r['kind']=='image' for r in report['regions'])
     assert report['media_probes']==1 and 'budget reached' in report['note']
 
