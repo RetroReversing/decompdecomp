@@ -30,9 +30,10 @@ What the last rows needed, each measured with the project judge under that profi
 - `if (T[0] == 0) { T[0] = 0x14; } else { T[0]--; }` where the target works the address out once before the test: one store of a
   `?:` (275 -> 0); and a member read as the subscript in every arm of a switch: one `s16` local before the switch (3430 -> 0).
 
-The decomp-repair rules `constant_minuend_member_loaded_first`, `stepped_copy_then_smaller_step_in_place`,
+The decomp-repair rules `constant_minuend_member_loaded_first`,
 `signed_cast_of_byte_global_step_as_view`, `zero_wrap_or_decrement_store_ternary`, `switch_arms_shared_element_member_local` and
 `tile_line_width_from_corners` (docs/learnings/finding/cancelled-term-in-width-macro-leaves-frame-words.md) make these edits, each
-from its before to 0. `call_arg_load_hoist` and `counted_for_cursor_step_to_header` had the argument local and the header steps.
+from its before to 0. The library already had the
+argument local (`call_arg_load_hoist`), the two steps (`halfword_arithmetic`) and the header steps (`counted_for_cursor_step_to_header`).
 
 What is controlled evidence and what is one function: each edit was scored alone from the same source, on one function each.
