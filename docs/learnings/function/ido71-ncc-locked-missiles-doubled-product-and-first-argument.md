@@ -25,6 +25,9 @@ brings `mul.s` back under C, but 0.2f and 1.0f then take the two saved registers
 sibling volley in `ido-o2-missile-volley-frame-arrays-and-shared-two.md` matched as C with such a local: when the local
 stalls on float registers, judge the literal products under NCC.
 
+The sign is not proof: the C front end also keeps `mul.s` for the integer, `x * 2` (`ido53-sight-test-integer-two-and-one-case-switch.md`).
+That spelling was not judged on this function.
+
 From m2c's own draft (7392 under `ido-7.1`) the library gets there too, all under NCC:
 
 | step | score |
