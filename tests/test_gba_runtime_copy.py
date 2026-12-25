@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from elftools.elf.elffile import ELFFile
 
 from decompnet import toolchains
 from decompnet.arch import arm
@@ -89,3 +90,7 @@ def test_the_export_writes_the_first_copys_addresses(tmp_path):
         subprocess.run([str(gnu / "arm-none-eabi-objcopy"), "-O", "binary", "-j", ".text", "g.elf", "g.bin"],
                        cwd=tmp_path, check=True)
         assert (tmp_path / "g.bin").read_bytes()[:len(first)] == first
+        # objdiff refuses an object with an empty relocation, and the whole progress report with it
+        with open(tmp_path / "g.o", "rb") as f:
+            rels = ELFFile(f).get_section_by_name(".rel.text")
+            assert [r["r_info_type"] for r in rels.iter_relocations()] == ([2] if at == FIRST else [])

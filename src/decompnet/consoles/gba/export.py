@@ -41,15 +41,21 @@ def sync_fields(functions: list[dict]) -> bool:
 
 def objdiff_json(functions: list[dict]) -> str:
     """objdiff's units, one per function: its original assembly (`build.py targets` makes the object) against the C
-    object the build makes for it, once it has C."""
+    object the build makes for it, once it has C. Exact C with inline assembly has a category, so a report tells it
+    apart from plain C."""
     units = []
     for fn in functions:
         unit = {"name": f"{fn['seg']}/{fn['name']}", "target_path": f"build/asm/fn/{fn['name']}.o",
                 "metadata": {"complete": bool(fn.get("c")), "source_path": fn.get("c")}}
+        if fn.get("c") and fn.get("inline_asm"):
+            unit["metadata"]["progress_categories"] = ["inline_asm"]
         if fn.get("c"):
             unit["base_path"] = "build/" + Path(fn["c"]).with_suffix(".o").as_posix()
         units.append(unit)
-    return json.dumps({"build_base": False, "build_target": False, "units": units}, indent=2)
+    config = {"build_base": False, "build_target": False, "units": units}
+    if any("progress_categories" in unit["metadata"] for unit in units):
+        config["progress_categories"] = [{"id": "inline_asm", "name": "Inline assembly"}]
+    return json.dumps(config, indent=2)
 
 
 def migrate_export(stage: Path, manifest: dict) -> set[str]:
@@ -113,6 +119,8 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
             src.parent.mkdir(exist_ok=True)
             src.write_text(f'#include "common.h"\n\n{row["matched_source"].strip()}\n', encoding="utf-8")
             f["c"] = src.relative_to(out).as_posix()
+            if (row["inline_asm"] or 0) > 0:
+                f["inline_asm"] = True  # exact, but not matched in C (asm_type.py)
 
     progress_step(log, 3, 'Writing data and layout')
     names = {f["name"] for f in functions}
@@ -159,8 +167,9 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
     (out / "objdiff.json").write_text(objdiff_json(functions), encoding="utf-8")
     shutil.copyfile(Path(__file__).with_name("export_build.py"), out / "build.py")
     shutil.copyfile(work / cfg["rom"]["file"], out / "baserom.gba")
-    matched = sum(1 for f in functions if f.get("c"))
-    _docs(out, proj["name"], matched, len(functions), fallback)
+    with_asm = sum(1 for f in functions if f.get("inline_asm"))
+    matched = sum(1 for f in functions if f.get("c")) - with_asm
+    _docs(out, proj["name"], matched, len(functions), fallback, with_asm)
     (out / ".gitignore").write_text("build/\nbaserom*\nasm/\n", encoding="utf-8")
 
     log("building the exported project to check it rebuilds the game byte for byte")
@@ -168,7 +177,7 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
     identical = proc.returncode == 0 and "identical" in proc.stdout
     if not identical:
         log((proc.stdout + proc.stderr)[-3000:])
-    return {"path": str(out), "identical": identical, "matched": matched, "functions": len(functions),
+    return {"path": str(out), "identical": identical, "matched": matched, "inline_asm": with_asm, "functions": len(functions),
             "fallback": fallback, "log": (proc.stdout + proc.stderr)[-3000:]}
 
 
@@ -231,13 +240,14 @@ def _check_c(net, proj, row, thumb: bool, header: str) -> str | None:
     return None
 
 
-def _docs(out: Path, title: str, matched: int, total: int, fallback) -> None:
+def _docs(out: Path, title: str, matched: int, total: int, fallback, with_asm: int = 0) -> None:
+    asm = f"{with_asm} more are C with a few instructions of inline assembly; " if with_asm else ""
     notes = "".join(f"\n- `{n}`: kept as assembly, {why}" for n, why in fallback)
     (out / "README.md").write_text(f"""# {title} (decompilation)
 
 A matching decompilation of {title} for the Game Boy Advance, started with {DECOMPDECOMP}.
 {matched} of {total} functions are C that agbcc (or old_agbcc and agbcc_arm, where the game used them) compiles to
-exactly the original code; the rest is still assembly.
+exactly the original code; {asm}the rest is still assembly.
 `build.py` rebuilds the ROM from this tree and checks it against your original, byte for byte.
 
 {START_YOUR_OWN}
@@ -259,7 +269,7 @@ function, using the names in `functions.cfg`.
 | `include/common.h` | Types, structs and prototypes worked out so far. |
 | `functions.cfg` | Every function's address and name (rename here, then delete `asm/` to regenerate). |
 | `build.json`, `build.py` | What's where, and the build. `build/game.ld` puts every piece at its address. |
-| `objdiff.json` | Per-function units for [objdiff](https://github.com/encounter/objdiff) and the ByteMatch report (`python build.py targets` makes their targets). |
+| `objdiff.json` | Per-function units for [objdiff](https://github.com/encounter/objdiff) and the ByteMatch report (`python build.py targets` makes their targets; build first, so it knows how the C writes each address). |
 
 Keep going with any tool: write a function as `src/<name>.c`, run `python build.py check <name>`, then
 `python build.py`. When it says *identical*, the ROM still matches. This is the base for ports and mods: once
