@@ -38,6 +38,11 @@ def _open_paren(text, close):
     return None
 
 
+# Words and stars only (`extern Node *`). A word starts only where the last one ended: `(?:\w+\s*)+` tried every way to cut a
+# long name in two and froze the app on `aLongName = f(...)` (library_regexes.py has the others).
+_DECLARING = re.compile(r'\s*(?:(?<!\w)[A-Za-z_]\w*(?:\s*\*+)?\s*)+')
+
+
 def c_uses(source, name):
     """How C source uses each call of `name`: 'value' (assigned, returned, tested, an operand or an argument),
     'statement' (the result is dropped). Declarations of `name` are skipped."""
@@ -54,7 +59,7 @@ def c_uses(source, name):
             out.append('statement')
         elif word and word[1] == 'return':
             out.append('value')
-        elif re.fullmatch(r'\s*(?:[A-Za-z_]\w*\s*\**\s*)+', stmt):
+        elif _DECLARING.fullmatch(stmt):
             continue  # a declaration (`s32 g(`, `extern Node *g(`)
         elif prev == ')':
             opening = _open_paren(before, len(before) - 1)

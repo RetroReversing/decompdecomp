@@ -20,7 +20,10 @@ import re
 
 from decomprepair import registry
 
-from . import rules_signature  # noqa: F401  (installs the cheaper rules.signature)
+from . import (
+    library_regexes,  # noqa: F401  (replaces the package's expressions that can freeze the app)
+    rules_signature,  # noqa: F401  (installs the cheaper rules.signature)
+)
 
 EXPLICIT = frozenset()   # declared modules that stay wired by hand because the order of their call matters
 
