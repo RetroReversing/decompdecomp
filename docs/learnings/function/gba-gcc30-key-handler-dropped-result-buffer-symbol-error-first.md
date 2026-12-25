@@ -24,12 +24,14 @@ was 2085 at the first compile. All scores are the isolated judge's; the app reco
 - **The error arm first.** `if (n > 0) { work; return K; } report(n); return E;` and `if (n <= 0) { report(n); return E; }
   work; return K;` give the same branches, but in the first cse carries a member offset (`movs r3, #0x98; lsls r3, r3, #1`)
   from the call's arguments into the work. The target builds it again: 2185 -> 0.
-- **The result stepped in place.** `adds r4, r0, #0; movs r3, #3; adds r4, #1; ands r4, r3` is `v = f(); v++; v &= 3;`;
-  `v = (f() + 1) & 3` adds on the way (`adds r4, r0, #1`): 1080 -> 0.
+- **One local per arm.** Two arms each held a bank number in one shared `bank`, and `bank = (f() + 1) & 3` in one of them came out
+  as `adds r4, r0, #1` where the target copies first (`adds r4, r0, #0; movs r3, #3; adds r4, #1; ands r4, r3`): 1080. With a
+  local of its own for each arm the same expression is exact (0). The match recorded in the app keeps the shared local and
+  spells the sum in three statements (`bank = f(); bank++; bank &= 3;`), which is exact too.
 
-From the typed C with all four undone the rules get there alone, 2085 -> 1320 -> 1230 -> 150 -> 0:
-`thumb_positive_result_work_after_error_return`, `thumb_buffer_literal_arguments_as_symbol`,
-`thumb_call_result_step_and_mask_staged` (new) and `thumb_callee_returns_word_first_argument_last`.
+From the typed C with all four undone the library gets there alone, 2085 -> 1320 -> 1230 -> 150 -> 0:
+`thumb_positive_result_work_after_error_return` and `thumb_buffer_literal_arguments_as_symbol` (new rules, decomp-repair #5927),
+then `split_integer_phase` and `thumb_callee_returns_word_first_argument_last`.
 
 What failed: `-fno-gcse` (6680), the fixed global read as `*(T **) 0x03001C3C` instead of a symbol (5705), the repeated
 redraw calls as a `static inline` or a macro (no change).
