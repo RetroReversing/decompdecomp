@@ -73,11 +73,11 @@ def results(net, slug, sessions):
         json.dumps([s.agent_name for s in sessions]))}
     placeholders = ','.join('(?,?)' for _ in sessions)
     # A polishing helper improves no scores, so its card times its latest polish instead; a filing helper's
-    # (app/filing_agents.py) counts the functions it filed in a folder the same way.
+    # (app/filing_agents.py) counts the functions it filed in a folder the same way, and the writer's (app/docs_writer.py) the facts it wrote up.
     counts = {r['agent_id']:(r['n'], r['last']) for r in net.project_store(pid).all(
         f'WITH boundary(agent_id,after_id) AS (VALUES {placeholders}) '
         'SELECT e.agent_id,COUNT(DISTINCT e.detail) n,MAX(e.created_at) last FROM events e JOIN boundary b ON b.agent_id=e.agent_id '
-        "WHERE e.project_id=? AND e.kind IN ('readable','global_polished','source_folder','mod_written') AND e.id>b.after_id GROUP BY e.agent_id",
+        "WHERE e.project_id=? AND e.kind IN ('readable','global_polished','source_folder','mod_written','doc_written') AND e.id>b.after_id GROUP BY e.agent_id",
         *(v for s in sessions for v in (workers.get(s.agent_name, -1), int(s.options.get('_metrics', {}).get('event', 0)))), pid)}
     polished = {name:counts[aid] for name, aid in workers.items() if aid in counts}
     pt_rows = net.project_store(pid).all(

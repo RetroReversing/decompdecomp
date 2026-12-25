@@ -432,9 +432,10 @@ def agent_search(net, slug: str, query: str) -> str:
     return "\n".join(lines) or f"Nothing in the Docs mentions {query!r}. docs() lists the pages there are."
 
 
-def agent_write(net, agent, slug: str, title: str, text: str, topic: str = "other", page: str = "", revision: int = 0) -> str:
-    """The `write_doc` tool."""
-    from . import docs_view
+def agent_write(net, agent, slug: str, title: str, text: str, topic: str = "other", page: str = "", revision: int = 0,
+                facts="") -> str:
+    """The `write_doc` tool. `facts`: the kept facts the page now says (docs_writer.py)."""
+    from . import doc_facts, docs_view
     proj = net.project_row(slug)
     title, topic, body = _checked(title, topic, text)
     names, pages = links(body)
@@ -449,6 +450,8 @@ def agent_write(net, agent, slug: str, title: str, text: str, topic: str = "othe
     here = {p["id"] for p in listing(net, slug)} | set(docs_view.PAGES)
     if unknown := [name for name in pages if name not in here]:
         raise NetworkError(f"Not saved: there is no page {unknown[0]!r} to link to. docs() lists the pages.")
+    told = doc_facts.chosen(net, slug, facts) if facts else []
+    doc_facts.shown_on(told, names)
     name = page or _new_slug(title)
     row = next(iter(_pages(net, slug, "slug=?", name)), None)
     if page and (row is None or row["deleted"]):
@@ -463,5 +466,7 @@ def agent_write(net, agent, slug: str, title: str, text: str, topic: str = "othe
             raise NetworkError(f"The page {name!r} exists, at revision {row['revision']}. Read it with docs(page=\"{name}\"), "
                                f"then send its whole new text with page=\"{name}\" and revision={row['revision']}.")
     _put(net, proj, row, name, title, topic, body, agent.name, True)
+    if told:
+        doc_facts.written_up(net, agent, slug, told, name)
     saved(net, slug)
     return f"Saved \"{title}\" as docs(page=\"{name}\"), revision {row['revision'] + 1 if row is not None else 1}."

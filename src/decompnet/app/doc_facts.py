@@ -10,6 +10,8 @@ moves on. `propose_doc` keeps that sentence with the code it cites and its basis
 The user keeps or dismisses a fact. Until then agents find it by searching, marked as not reviewed, and it stays out
 of every brief: one model's guess must not read like something known (knowledge.py has the same rule).
 
+Once kept, the writer (docs_writer.py) puts it on a page: `written` says it is on `page`, `aside` why it was left off.
+
 A cite remembers the code as it was (written_docs.stamp). A fact whose code changed since is flagged, for the user or
 for an agent, who checks it again with `propose_doc(fact=N, ...)`. The tables are made by the first fact.
 """
@@ -30,7 +32,7 @@ SCHEMA = (
       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       text TEXT NOT NULL, basis TEXT NOT NULL, evidence TEXT NOT NULL, page TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL, author TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, updated_at REAL NOT NULL,
-      UNIQUE(project_id, uid))""",
+      written INTEGER NOT NULL DEFAULT 0, aside TEXT NOT NULL DEFAULT '', UNIQUE(project_id, uid))""",
     """CREATE TABLE IF NOT EXISTS doc_fact_cites(
       fact_id INTEGER NOT NULL REFERENCES doc_facts(id) ON DELETE CASCADE, name TEXT NOT NULL,
       function_id INTEGER, address INTEGER, code TEXT, matched INTEGER, PRIMARY KEY(fact_id, name))""",
@@ -54,10 +56,15 @@ def _ready(store) -> bool:
 
 
 def _prepare(store) -> None:
-    if not _ready(store):
-        with store.tx() as db:
-            for sql in SCHEMA:
-                db.execute(sql)
+    has = {row["name"] for row in store.all("PRAGMA table_info(doc_facts)")}
+    if "written" in has:
+        return
+    with store.tx() as db:
+        for sql in SCHEMA:
+            db.execute(sql)
+        if has:  # made before facts were written up
+            db.execute("ALTER TABLE doc_facts ADD COLUMN written INTEGER NOT NULL DEFAULT 0")
+            db.execute("ALTER TABLE doc_facts ADD COLUMN aside TEXT NOT NULL DEFAULT ''")
 
 
 def _rows(net, slug: str, where: str = "1", *args) -> list:
@@ -68,6 +75,11 @@ def _rows(net, slug: str, where: str = "1", *args) -> list:
     return store.all(f"SELECT * FROM doc_facts WHERE project_id=? AND {where} ORDER BY id DESC", proj["id"], *args)
 
 
+def _placed(row) -> dict:
+    """Whether the fact is on its page, or why it was left off. Tables from before the writer say neither."""
+    return {"written": bool(row["written"]), "aside": row["aside"]} if "written" in row.keys() else {"written": False, "aside": ""}
+
+
 def _shown(net, row) -> dict:
     store = net.project_store(row["project_id"])
     cites = store.all("SELECT * FROM doc_fact_cites WHERE fact_id=?", row["id"])
@@ -75,7 +87,8 @@ def _shown(net, row) -> dict:
     evidence, more = written_docs.current(store, row["project_id"], row["evidence"], cites)
     return {"id": row["number"], "text": text, "evidence": evidence, "cites": links | more, "basis": row["basis"],
             "basis_title": BASES[row["basis"]], "page": row["page"], "status": row["status"], "author": row["author"],
-            "updated_at": row["updated_at"], "changed": written_docs.changes(store, row["project_id"], cites)}
+            "updated_at": row["updated_at"], "changed": written_docs.changes(store, row["project_id"], cites),
+            "address": min((cite["address"] or 0 for cite in cites), default=0), **_placed(row)}
 
 
 def listing(net, slug: str) -> list[dict]:
@@ -90,6 +103,13 @@ def count(net, slug: str) -> int:
 
 def waiting(net, slug: str) -> int:
     return len(_rows(net, slug, "status=?", PROPOSED))
+
+
+def unwritten(net, slug: str) -> list[dict]:
+    """The kept facts that wait for the writer, by page and then address: neighbouring code is often one system. One
+    whose code changed waits for the user first."""
+    facts = [_shown(net, row) for row in _rows(net, slug, "status=?", KEPT) if not any(_placed(row).values())]
+    return sorted((fact for fact in facts if not fact["changed"]), key=lambda fact: (fact["page"], fact["address"], fact["id"]))
 
 
 def of_page(net, slug: str, page: str) -> list[dict]:
@@ -223,26 +243,80 @@ def _again(net, proj, store, agent, fact: int, basis: str, evidence: str) -> str
     order = list(BASES)
     if not shown["changed"] and order.index(basis) <= order.index(row["basis"]):
         raise NetworkError(f"Fact {fact} already rests on {BASES[row['basis']].lower()} and its code hasn't changed: nothing to add.")
+    _prepare(store)
     with store.tx() as db:
-        db.execute("UPDATE doc_facts SET text=?,basis=?,evidence=?,author=?,updated_at=? WHERE id=?",
+        db.execute("UPDATE doc_facts SET text=?,basis=?,evidence=?,author=?,updated_at=?,aside='' WHERE id=?",
                    (shown["text"], basis, evidence, agent.name, time.time(), row["id"]))
         _write_cites(db, row["id"], cites)
     written_docs.saved(net, proj["slug"])
     return f"Fact {fact} now rests on {BASES[basis].lower()}, checked against today's code."
 
 
+# ---------------------------------------------------------------------------------------------- writing them up
+
+def chosen(net, slug: str, facts) -> list[dict]:
+    """The facts an agent names ("3, 5" or a list) to write up or leave off: kept ones on no page yet."""
+    said = facts if isinstance(facts, (list, tuple)) else re.findall(r"\d+", str(facts))
+    numbers = list(dict.fromkeys(int(number) for number in said))
+    waiting = {fact["id"]: fact for fact in unwritten(net, slug)}
+    if wrong := [str(number) for number in numbers if number not in waiting]:
+        raise NetworkError(f"Not saved: {'fact' if len(wrong) == 1 else 'facts'} {', '.join(wrong[:10])} can't be written up: already on "
+                           "a page, left off, not kept by the user, or its code changed. facts_to_write() lists those that can.")
+    return [waiting[number] for number in numbers]
+
+
+def shown_on(facts: list[dict], names) -> None:
+    """Refuse a page that says it covers a fact but links none of the code the fact cites."""
+    if missing := [fact for fact in facts if not set(fact["cites"]) & set(names)]:
+        raise NetworkError("Not saved: the page links none of the code these facts cite. Say each fact and link its code: "
+                           + "; ".join(f"fact {fact['id']} cites {', '.join(f'[[{name}]]' for name in fact['cites'])}"
+                                       for fact in missing[:5]) + ".")
+
+
+def _place(net, agent, slug: str, facts: list[dict], kind: str, said: str, **values) -> None:
+    proj = net.project_row(slug)
+    store = net.project_store(proj["id"])
+    _prepare(store)
+    with store.tx() as db:
+        for fact in facts:
+            db.execute(f"UPDATE doc_facts SET {','.join(f'{key}=?' for key in values)},updated_at=? WHERE project_id=? AND number=?",
+                       (*values.values(), time.time(), proj["id"], fact["id"]))
+            net._event(db, proj["id"], agent.id, kind, f"fact {fact['id']}: {said}")
+
+
+def written_up(net, agent, slug: str, facts: list[dict], page: str) -> None:
+    _place(net, agent, slug, facts, "doc_written", page, written=1, page=page)
+
+
+def leave_off(net, agent, slug: str, facts, why: str) -> str:
+    """The `leave_facts_off` tool."""
+    why = _short("reason", why, MAX_EVIDENCE)
+    if not why:
+        raise NetworkError("Say why: the user reads it beside the fact.")
+    left = chosen(net, slug, facts)
+    if not left:
+        raise NetworkError('Name the facts, like facts="4".')
+    _place(net, agent, slug, left, "doc_left_off", why, aside=why)
+    written_docs.saved(net, slug)
+    return f"Left off the pages: {', '.join(str(fact['id']) for fact in left)}. {len(unwritten(net, slug))} still to write up."
+
+
 # ---------------------------------------------------------------------------------------------- the user
 
 def decide(net, slug: str, fact: int, action: str) -> dict:
-    """keep, dismiss, or `checked`: the user looked again at a flagged fact and it still holds."""
+    """keep, dismiss, `checked` (the user looked again at a flagged fact and it still holds), or `write`: the writer
+    should take a fact it left off, or whose page is gone."""
     row = _find(net, slug, fact)
     store = net.project_store(row["project_id"])
-    if action not in ("keep", "dismiss", "checked"):
-        raise NetworkError("A fact can be kept, dismissed or marked as checked.")
+    if action not in ("keep", "dismiss", "checked", "write"):
+        raise NetworkError("A fact can be kept, dismissed, marked as checked or written up.")
+    _prepare(store)
     shown = _shown(net, row)
     with store.tx() as db:
         db.execute("UPDATE doc_facts SET text=?,evidence=?,status=?,updated_at=? WHERE id=?",
                    (shown["text"], shown["evidence"], DISMISSED if action == "dismiss" else KEPT, time.time(), row["id"]))
+        if action == "write":
+            db.execute("UPDATE doc_facts SET written=0,aside='',page='' WHERE id=?", (row["id"],))
         if action == "checked":
             cites = written_docs.resolve(store, row["project_id"], written_docs.links(f"{shown['text']}\n{shown['evidence']}")[0])
             _write_cites(db, row["id"], cites)
@@ -260,7 +334,7 @@ def saved_rows(net, slug: str, proj) -> dict[str, dict]:
         cites = store.all("SELECT * FROM doc_fact_cites WHERE fact_id=?", row["id"])
         now = lambda said, cites=cites: written_docs.current(store, proj["id"], said, cites)[0]  # noqa: E731
         out[row["uid"]] = {**{key: row[key] for key in ("basis", "page", "status", "created_at", "updated_at")},
-                           "by": row["author"], "text": now(row["text"]), "evidence": now(row["evidence"]),
+                           **_placed(row), "by": row["author"], "text": now(row["text"]), "evidence": now(row["evidence"]),
                            "cites": written_docs.saved_cites(store, proj["id"], cites)}
     return dict(sorted(out.items()))
 
@@ -277,14 +351,14 @@ def take_in(net, slug: str, proj, facts: dict) -> int:
         cites = written_docs.restored(store, proj["id"], written_docs.links(f"{text}\n{evidence}")[0], saved.get("cites"))
         _prepare(store)
         values = (text, saved["basis"], evidence, str(saved.get("page") or ""), saved["status"], str(saved.get("by") or ""),
-                  saved["updated_at"])
+                  int(bool(saved.get("written"))), str(saved.get("aside") or ""), saved["updated_at"])
         with store.tx() as db:
             if row is None:
-                fact = db.execute("INSERT INTO doc_facts(text,basis,evidence,page,status,author,updated_at,uid,project_id,created_at,number) "
-                                  f"VALUES(?,?,?,?,?,?,?,?,?,?,{NEXT})", (*values, uid, proj["id"], saved["updated_at"], proj["id"])).lastrowid
+                fact = db.execute("INSERT INTO doc_facts(text,basis,evidence,page,status,author,written,aside,updated_at,uid,"
+                                  f"project_id,created_at,number) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,{NEXT})", (*values, uid, proj["id"], saved["updated_at"], proj["id"])).lastrowid
             else:
                 fact = row["id"]
-                db.execute("UPDATE doc_facts SET text=?,basis=?,evidence=?,page=?,status=?,author=?,updated_at=? WHERE id=?",
+                db.execute("UPDATE doc_facts SET text=?,basis=?,evidence=?,page=?,status=?,author=?,written=?,aside=?,updated_at=? WHERE id=?",
                            (*values, fact))
             _write_cites(db, fact, cites)
         taken += 1

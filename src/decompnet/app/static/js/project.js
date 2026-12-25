@@ -398,6 +398,7 @@ async function poll(only) {
     addActivity(live.events, live.attempts, first);
     S.claims = live.claims;
     S.sessions = live.sessions;
+    if (S.tab === "docs") docsWriterChanged();
     if (S.fnDetail && !$("drawer").hidden) renderFunctionFocusedAgents(S.fnDetail, slug);
     for (const s of live.sessions) {
       if (s.feed.length) S.seq[s.id] = Math.max(S.seq[s.id] || 0, s.feed[s.feed.length - 1].seq);  // (a late poll can't move it back)

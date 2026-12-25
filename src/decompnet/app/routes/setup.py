@@ -327,6 +327,8 @@ def register(app: App) -> None:
             return fail(ValueError("choose specific models or one model, not both"))
         if options.get('task') == 'boundary' and total != 1:
             return fail(ValueError('Choose one agent and one model for a boundary investigation.'))
+        if options.get('task') == 'docs' and total != 1:
+            return fail(ValueError('Start one writer: two would write the same pages.'))
         if options.get('focus_function') and total!=1:
             return fail(ValueError('Choose one agent and one model for a focused run.'))
         picked: list[str] = []
@@ -339,7 +341,7 @@ def register(app: App) -> None:
                     net.project_row(slug)
             else:
                 net.project_row(slug)
-            if not options.get('focus_function') and options.get("task") not in {"readable", "boundary", "assets", "data", "port", "boot"}:
+            if not options.get('focus_function') and options.get("task") not in {"readable", "boundary", "assets", "data", "port", "boot", "docs"}:
                 net.warm_briefs_soon(slug)  # matching briefs and machine drafts are not polishing inputs
             if given.get("effort") in kinds.get(kind).efforts:  # an endpoint helper's (the others' rides on the model)
                 options["effort"] = given["effort"]

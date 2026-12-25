@@ -37,7 +37,7 @@ def test_matched_c_is_checked_and_every_fact_cites_code(game):  # noqa: F811
     with game.project_store("game").tx() as db:  # a real project's rows start in the billions; its facts still count from 1
         for sql in doc_facts.SCHEMA:
             db.execute(sql)
-        db.execute("INSERT INTO doc_facts VALUES(60129542145,'x',0,?,'x','guess','','','dismissed','',0,0)",
+        db.execute("INSERT INTO doc_facts VALUES(60129542145,'x',0,?,'x','guess','','','dismissed','',0,0,0,'')",
                    (game.project_row("game")["id"],))
     assert "Proposed as fact 1 (matched c)" in call(game, "opus", "propose_doc", **FACT | {"basis": "matched"})
 

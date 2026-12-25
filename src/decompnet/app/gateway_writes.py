@@ -42,12 +42,13 @@ RELEASES = ("release_function", "release_and_continue")
 
 def _assigned_elsewhere(net, agent) -> bool:
     """A helper the app wraps every call of in an assignment of another kind (an asset, boundary, data, polish,
-    playthrough, filing, mod, port or dev-boot assignment, or a focused run)."""
+    playthrough, filing, docs, mod, port or dev-boot assignment, or a focused run)."""
     from . import (
         asset_agents,
         boundary_investigations,
         data_agents,
         dev_boot_agents,
+        docs_writer,
         filing_agents,
         focused_agents,
         global_polish,
@@ -57,7 +58,7 @@ def _assigned_elsewhere(net, agent) -> bool:
     )
     return bool(asset_agents.scope(net, agent) or boundary_investigations.scope(net, agent) or data_agents.scope(net, agent)
                 or global_polish.scope(net, agent) or playthrough_agents.scope(net, agent)
-                or filing_agents.scope(net, agent) or mod_agents.scope(net, agent)
+                or filing_agents.scope(net, agent) or docs_writer.scope(net, agent) or mod_agents.scope(net, agent)
                 or port_agents.scope(net, agent) or dev_boot_agents.scope(net, agent)
                 or focused_agents.scope(net, agent))
 
