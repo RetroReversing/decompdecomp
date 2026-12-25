@@ -39,7 +39,7 @@ checked with the `ido-5.3-listing` build's `-Wo,-zdbug:5/6` tables and ~3,000 lo
 
 The source change, and the measured result before and after (scores, the judge used):
 
-No match yet (score 3 stays). Measured with local `cc -S` compiles compared to the score-3 assembly:
+Matched later (3 -> 0) by keeping both negations in a local array: `function/ido-o2-negated-step-pair-frame-array.md`. The scalar forms below stay at 3. Measured with local `cc -S` compiles compared to the score-3 assembly:
 
 - every one of the 64 `a <= b` / `b >= a` spellings of the six float compares, x3 spellings of `2 * step`: code
   identical, slots unchanged (0 movement).
