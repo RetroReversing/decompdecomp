@@ -27,7 +27,8 @@ The app's judge accepted it under a per-function `-mfp32` profile.
 Under `-mfp64` the compiler stores the pair to the frame and loads it with `ldc1`, and the frame is 8 bytes larger.
 
 Spellings of the quotient, the rest exact (-mfp32): `k = DOT * S; k = n / (k + 1.0); d = -k;` 0; the quotient negated in the same
-variable, `k = -(n / (k + 1.0));`, 40; the dot product in `d` and the quotient in `k`, 40; `k = k + 1.0;` as a step of its own,
+variable, `k = -(n / (k + 1.0));`, 40; the dot product alone in `d`, 20; the dot product and its scaling in
+`d`, 40; `k = k + 1.0;` as a step of its own,
 125; everything in one expression, or the negation inside it (`d = -(n / (k + 1.0));`), 360. So the quotient and its
 negation are two variables, and the product is made in the quotient's.
 
@@ -35,7 +36,7 @@ From m2c's own draft with typed records (the frame scalars written as vectors, t
 alone reach 0, one best child a step: `m2c_vector_component_temp_read_back` twice, `sunk_vector_z_update_back`,
 `element_address_array_base_local`, `m2c_float_member_temp_reread`, `vector_member_updates_xyz_order` and
 `float_divisor_product_into_quotient_first` (decomp-repair #5650). m2c's order inside such runs is the scheduler's
-(`.x`, `.z`, `.y`; a `.z` update nine lines late): the source has them x, y, z.
+(`.x`, `.z`, `.y`; a `.z` update seven lines late): the source has them x, y, z.
 
 Worse alone: rereading the record's members before the sunk `.z` update is moved back (3365 -> 4490, then 785 once it is).
 
