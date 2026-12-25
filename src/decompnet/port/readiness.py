@@ -699,7 +699,9 @@ def describe(report: dict) -> str:
     state = report.get("state")
     if state:
         lines.append(f"Game state against the console (Check state, {state['frames']} frames): "
-                     + (f"{state['differences']} differences, the first: {state['sentence']}." if state["first"] else "no difference."))
+                     + (f"{state['differences']} differences, the first: {state['sentence']}." if state["first"] else "no difference.")
+                     + (f" Not judged, set from memory the game never filled: {', '.join(u['key'] for u in state['unfilled'][:_LIMIT])}."
+                        if state.get("unfilled") else ""))
     sound = report.get("sound")
     if sound:
         lines.append(f"Sound against the console (Check sound, {sound['sounding']} quarter seconds that sound): "

@@ -22,6 +22,7 @@ from decompnet.port import state_log
 from decompnet.port.readiness import readiness
 from tests.test_gba_matched import (  # noqa: F401  (demo and small are fixtures)
     INPUT,
+    build_demo,
     change_c,
     demo,
     needs_tools,
@@ -178,3 +179,36 @@ def test_the_reference_emulators_sound_log_is_the_length_of_the_run(game, tmp_pa
     heard = sc.read_log(Path(tmp_path / "sound"))
     assert heard and {b.hz for b in heard} == {65536} and 115 <= heard[-1].vi <= 119
     assert abs(sum(len(b.pcm) // 2 for b in heard) / 65536 - 120 / accuracy.FRAME_RATE) < 0.05
+
+
+# ---- a game that copies memory it never filled ----
+
+MEMO = "memo g_memo 4 4\nscore g_score 4"
+
+
+@pytest.fixture(scope="module")
+def leftovers(tmp_path_factory):
+    yield from build_demo(tmp_path_factory.mktemp("unfilled"), "UNFILLED", unfilled=True)
+
+
+@needs_tools
+@checks_tools
+def test_what_the_game_never_filled_is_named_and_a_wrong_c_beside_it_still_caught(leftovers, monkeypatch):
+    """The demo's `remember` copies three locals it never filled: they hold what earlier calls left on the stack, which
+    C built for this computer leaves differently. The check used to name `remember`, whose C is right."""
+    monkeypatch.setenv("DECOMP_EMULATOR", "1")
+    net = leftovers[0]
+    monkeypatch.setattr(net, "structs", lambda proj: None)
+
+    got = state_check.check(net, "game", FRAMES, INPUT, MEMO, log=quiet)
+    assert got["differences"] == 0, got["sentence"]
+    unfilled = {u["key"] for u in got["unfilled"]}
+    assert unfilled and unfilled <= {"memo[1].+0x0", "memo[2].+0x0", "memo[3].+0x0"}
+
+    change_c(net, "remember", "v * 3", "v * 5")  # wrong, in the one word of the copy the game does fill
+    try:
+        got = state_check.check(net, "game", FRAMES, INPUT, MEMO, log=quiet)
+    finally:
+        change_c(net, "remember", "v * 5", "v * 3")
+    assert got["first"]["key"] == "memo[0].+0x0" and got["located"]["function"] == "remember"
+    assert {u["key"] for u in got["unfilled"]} == unfilled

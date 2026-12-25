@@ -11,7 +11,13 @@ picture, field or quarter second depends on the machine or its timing, so it is 
 as one the check can't judge. So is whatever is left that doesn't survive a change of timing: both sides are run again
 with a few idle cycles in every frame (STALLS), and a difference must stay through each of them, with the ROM alone
 producing what your C holds in none. (On a real game one function's few dozen cycles at boot changed a structure 860
-frames later.) The first difference left is traced to a function: matched functions are switched back to
+frames later.)
+
+A game may also copy locals it never filled into its own variables. What they hold is what earlier calls left on the
+stack, and C built for your computer leaves other leftovers there, so matched C differs from the ROM in them. Check state
+proves this instead of guessing: the ROM alone is run twice more with the locals each of its functions makes room for
+filled with two patterns (FILLS). Nothing else changes, so a variable that differs between those runs is one the game
+sets from memory it never filled. It isn't judged, and the result names it (`rom_alone` with `fill`). The first difference left is traced to a function: matched functions are switched back to
 the ROM's code, by bisection, until it goes away.
 """
 
@@ -32,6 +38,7 @@ OURS, REFERENCE = "your C", "mGBA"  # what results call the two sides
 WINDOW = 3  # frames either side a moment may match at: the C's own cycles move things by a frame or so
 FRAME_RATE = 16777216 / 280896  # 59.73 frames a second
 STALLS = (8, 64, 512)  # idle cycles a frame: the runs that show what depends on exact timing
+FILLS = (0x55, 0xAA)  # written over new locals in two runs of the ROM alone; between them every bit differs
 PICTURES = 30  # moments compared
 STATES = 20
 ABOUT = {
@@ -333,6 +340,25 @@ def state(net, slug: str, proj, console, out: Path, *, tasks: int, inputs: str, 
     def differing() -> list[tuple[int, str]]:
         return [(n, k) for n, mine in ours.items() for k, value in mine.items() if k not in unstable and value not in allowed[n][k]]
 
+    unfilled: list[dict] = []
+    if found := differing():
+        runs.step("Seeing whether the differences come from memory the game never filled")
+        frames = {m for n in ours for m in around(n)}
+        filled = []
+        for byte in FILLS:
+            runs.rom_alone(max(frames), fill=byte, dumps=_files(work, f"f{byte:02x}-", frames))
+            filled.append({m: values(work / f"f{byte:02x}-{m:06d}") or {} for m in frames})
+        plain = {m: values(work / f"a{m:06d}") or {} for m in frames}
+        for k in sorted({k for _, k in found}):
+            if any(len({run[m][k] for run in (plain, *filled) if k in run[m]}) > 1 for m in frames):
+                n = min(n for n, key in found if key == k)
+                unfilled.append({"key": k, "frame": n, "console": theirs[n].get(k), "port": ours[n][k]})
+        unfilled.sort(key=lambda u: (u["frame"], u["key"]))
+        unjudged = {u["key"] for u in unfilled}
+        unstable |= unjudged
+    else:
+        unjudged = set()
+
     for stall in STALLS:
         if not (found := differing()):
             break
@@ -365,7 +391,8 @@ def state(net, slug: str, proj, console, out: Path, *, tasks: int, inputs: str, 
 
         return runs.locate(persists)
 
-    return {"console": theirs, "port": ours, "moments": len(chosen), "locate": locate, "machine": len(unstable)}
+    return {"console": theirs, "port": ours, "moments": len(chosen), "locate": locate, "machine": len(unstable - unjudged),
+            "unfilled": unfilled}
 
 
 # --- sound -------------------------------------------------------------------------------------------------------------

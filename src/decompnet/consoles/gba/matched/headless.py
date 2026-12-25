@@ -110,10 +110,12 @@ def keys(script: str) -> str:
 
 def run(rom: Path, frames: int, *, library: Path | None = None, inputs: str = "", dumps: dict[int, Path] | None = None,
         pictures: dict[int, Path] | None = None, audio: Path | None = None, save: Path | None = None,
-        record: tuple[int, int] | None = None, original=(), stall: int = 0, timeout: float = 1800, log=print) -> Run:
+        record: tuple[int, int] | None = None, original=(), stall: int = 0, fill: int | None = None, timeout: float = 1800, log=print) -> Run:
     """Run the user's ROM for `frames` frames, with the matched C in `library` or (None) as the ROM alone. `record`:
     (a function's address, bit 0 set for Thumb; how many calls). `original`: functions of the library to leave to the ROM.
-    `stall`: idle cycles added at the start of every frame, so a check can see what depends on exact timing."""
+    `stall`: idle cycles added at the start of every frame, so a check can see what depends on exact timing. `fill`: a
+    byte written over the locals each function of the ROM's own code makes room for, so a check can see what depends on
+    memory the game never filled (a run with no library: the C's functions aren't watched)."""
     argv = [str(program(log)), str(Path(rom).resolve()), "--frames", str(int(frames))]
     with tempfile.TemporaryDirectory(prefix="decomp-gba-headless-") as tmp:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("DECOMP_GBA_", "RECOMP_"))}
@@ -124,6 +126,8 @@ def run(rom: Path, frames: int, *, library: Path | None = None, inputs: str = ""
             argv += ["--input", keys(inputs)]
         if stall:
             argv += ["--stall", str(int(stall))]
+        if fill is not None:
+            argv += ["--fill", f"{fill:02x}"]
         for name, wanted in (("--dump", dumps), ("--picture", pictures)):
             for frame, path in sorted((wanted or {}).items()):
                 argv += [name, f"{int(frame)}:{Path(path).resolve()}"]
