@@ -89,7 +89,7 @@ FLAG_EXTRAS = {"gcc": ("-fno-strength-reduce", "-fno-schedule-insns", "-fno-sche
                             "-fno-cse-follow-jumps -fno-cse-skip-blocks", "-fno-cse-skip-blocks",
                             "-fno-cse-follow-jumps", "-fomit-frame-pointer", "-fno-schedule-insns2"),
                "camelot": ("-fno-schedule-insns", "-fno-schedule-insns2", "-fno-strength-reduce",
-                           "-fno-expensive-optimizations", "-fomit-frame-pointer")}
+                           "-fno-expensive-optimizations", "-fomit-frame-pointer", "-freorder-blocks")}
 SMALL_DATA_SIZES = (0, 8)
 # Each variant costs one compile and judge, in search_flags and in every pass that walks the list (preflight, profile
 # probes, source preparation), so a flag shown only by one symptom belongs in a probe (profile_hypotheses) instead.
