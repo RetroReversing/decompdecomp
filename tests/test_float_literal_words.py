@@ -7,7 +7,7 @@ import struct
 
 import pytest
 
-from decompnet.app import draft_repairs, float_literal_words, library_registry
+from decompnet.app import draft_repairs, float_literal_words, library_registry, repair_asm
 from decomprepair import registry
 from decomprepair.symbols import Symbol, SymbolTable
 
@@ -77,6 +77,17 @@ def test_a_constant_loaded_through_at_and_used_by_one_function_gives_its_word():
     net = _net()
     assert float_literal_words.read(net, PROJ, FN) == {'D_8000930C': 0x43FA0000}
     assert float_literal_words.read(net, PROJ, FN) == {'D_8000930C': 0x43FA0000} and net.reads == 1  # kept
+
+
+def test_a_renamed_constant_has_its_word_under_the_name_the_draft_reads():
+    net = _net()
+    net.rename_tokens = lambda proj, token: {'D_8000930C': 'sLimit'}.get(token, token)
+    words = float_literal_words.read(net, PROJ, FN)
+    assert words == {'D_8000930C': 0x43FA0000, 'sLimit': 0x43FA0000}
+    source = SOURCE.replace('D_8000930C', 'sLimit')
+    asm = repair_asm.current(net, PROJ, ASM, source)
+    children = registry.run('float_literal_global', source=source, name='f', header='', asm=asm, words=words)
+    assert any('temp_fs0 < 500.0f' in child for _, child in children)
 
 
 def test_little_endian_games_are_read_in_their_byte_order():
