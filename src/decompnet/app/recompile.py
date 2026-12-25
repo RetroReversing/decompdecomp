@@ -6,6 +6,7 @@ the ROM, so it goes in the project's build folder, which git ignores.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import threading
 import time
@@ -15,6 +16,7 @@ from pathlib import Path
 from .. import toolchains
 from ..network import IN_BUILD, NetworkError
 from ..writer_gate import WriterGate
+from . import recording
 
 
 @contextmanager
@@ -121,7 +123,7 @@ def about(console) -> dict | None:
 PLAY_SILENCE = 120  # seconds a starting game may say nothing before it's given up
 
 
-def play(net, slug: str, log=print) -> dict:
+def play(net, slug: str, log=print, record: dict | None = None) -> dict:
     """Play the recompiled game in its recompiler's own window (Console.recompiler.RUNTIME), translating it first when
     that wasn't done. Stop, and one game per project, are Play's (port/wasm/play.py)."""
     from ..port.wasm import play as games
@@ -138,20 +140,26 @@ def play(net, slug: str, log=print) -> dict:
     cancel = getattr(log, "cancel_event", None) or threading.Event()
     with ready(net, slug, proj, recompiler, log, cancel.is_set) as folder:
         recompiler.offer_library(rom, folder, log)
+        game, extra, recorder = rom, {}, None
+        if record is not None:
+            game, extra, recorder = recording.start(net, slug, recompiler, rom, record)
         log("Starting the game")
         output = folder / "play.log"
         with open(output, "wb") as sink:
-            proc = subprocess.Popen(recompiler.play_command(toolchains.binary(recompiler.TOOL), rom),
-                                    cwd=folder, stdout=sink, stderr=subprocess.STDOUT)
+            proc = subprocess.Popen(recompiler.play_command(toolchains.binary(recompiler.TOOL), game),
+                                    cwd=folder, stdout=sink, stderr=subprocess.STDOUT, env={**os.environ, **extra})
         try:
             _wait_until_playing(proc, output, log, cancel)
         except BaseException:
             if proc.poll() is None:
                 games.end(proc)
             raise
-        games.adopt(slug, proc)
-    log(f"Playing. The game's save is {rom.with_suffix('.sav')}")
-    return {"native": True, "message": f"The game opened in {recompiler.NAME}'s window. Closing it stops the game."}
+        games.adopt(slug, proc, recorder)
+    log("Playing." + recording.message(recorder) if recorder is not None
+        else f"Playing. The game's save is {rom.with_suffix('.sav')}")
+    return {"native": True, "message": f"The game opened in {recompiler.NAME}'s window. Closing it stops the game."
+            + (recording.message(recorder) if recorder is not None else ""),
+            **(recording.view(recorder) if recorder is not None else {})}
 
 
 def _wait_until_playing(proc, output: Path, log, cancel) -> None:

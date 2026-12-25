@@ -279,6 +279,8 @@ function shiftSections(report) {
 function portSteps(report) {
   const code = report.code, pc = report.pc, link = report.link, assets = report.assets, calls = report.calls;
   const behaviour = report.behaviour, compared = behaviour ? behaviour.same + behaviour.differs : 0, pictures = report.pictures;
+  const unfilled = report.state?.unfilled?.length || 0;
+  const unfilledLabel = `${unfilled.toLocaleString()} ${unfilled === 1 ? "variable" : "variables"}`;
   const state = report.state, sound = report.sound, scan = report.render_scan, shift = report.shiftability, order = report.byte_order;
   const library = code.replaced + code.native + (code.glue || 0);
   const remainingCount = (code.game_asm || 0) + (code.open || 0);
@@ -348,11 +350,13 @@ function portSteps(report) {
     { title: "Game state matches the console", stage: "verify", eta: "~1–3 min", pct: state ? pct(state.frames - state.differing_frames, state.frames) : null,
       detail: !stateChecked ? "not checked on this console yet"
         : !state ? accuracy?.state || "not checked yet: Check state reads the structs you name from the console's memory and the port's at the same frames and names the first that differs"
-        : state.first ? state.sentence + ` (${state.differences.toLocaleString()} differences in ${state.differing_frames} of ${state.frames} frames)`
-        : `the ${state.frames} frames read hold the same state`
-          + (state.machine ? ` (${state.machine.toLocaleString()} fields not judged: they depend on the machine or its timing)` : ""),
+        : (state.first ? state.sentence + ` (${state.differences.toLocaleString()} differences in ${state.differing_frames} of ${state.frames} frames)`
+          : `the ${state.frames} frames read hold the same state`
+            + (state.machine ? ` (${state.machine.toLocaleString()} fields not judged: they depend on the machine or its timing)` : ""))
+          + (unfilled ? `; ${unfilledLabel} not judged, set from memory the game never filled` : ""),
       drawer: state?.list?.length ? {label: `${state.differences.toLocaleString()} differ`,
-        title: "Show every field that differs, first frame first", open: () => openPortState(state)} : null,
+        title: "Show every field that differs, first frame first", open: () => openPortState(state)}
+        : unfilled ? {label: unfilledLabel, title: "Show the variables set from memory the game never filled", open: () => openPortState(state)} : null,
       buttons: stateChecked ? ["portState", "portStateStop", "portStateSettings"] : [],
       logs: ["portStateLog"] },
     { title: "Sound matches the console", stage: "verify", eta: "~1–3 min", pct: sound?.sounding ? pct(sound.same, sound.sounding) : sound ? 100 : null,

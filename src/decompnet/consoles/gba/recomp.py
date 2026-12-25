@@ -32,6 +32,7 @@ from pathlib import Path
 
 from ... import limits
 from . import discover
+from .recording import fresh_rom, read_recording, record_env  # noqa: F401  (a game played here can be recorded)
 
 NAME = "gba-recomp"
 TOOL = "gba-recomp"

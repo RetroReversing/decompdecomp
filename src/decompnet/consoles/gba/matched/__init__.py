@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 from .. import recomp
+from ..recording import fresh_rom, read_recording, record_env  # noqa: F401  (its window is gba-recomp's too)
 from . import abi, export, lower, options
 from .pipeline import STEPS, TOOLS, BuildError, disagreements
 from .pipeline import build as _build

@@ -1206,7 +1206,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Reimport: a new split, matched work kept (Settings) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | — | ✓ (Ghidra again, the newest rules) | ✓ | ✓ functions found again, every match kept | — | — |
 | Rebuildable export (ROM modes also create a verified local Git repository on new import) | ✓ | ✓ | ✓ | — | — | ✓ | ✓ | the project | the project (`ninja rebuild`) | the project (`ninja rebuild` writes your default.xbe back, byte for byte) | — not checked | the project | the project |
 | Set up as a project folder (import checkbox or Export panel; guessed `units.json`; edits to `src/<segment>/<function>.c` judged by the ROM judge on Refresh) | ✓ demo: 14 of 16 files found | ✓ demo: 1 of 18 files found (no padding between objects) | ✓ demo: 1 of 18 files found (functions padded like files) | — | — | — offered; demo not run (no PSP compiler build for Apple Silicon) | — | the project | the project | — | — | the project | the project |
-| The reversing emulator for agents (`watch_in_emulator`: which code writes an address, what a function is called with, on the user's ROM) | ✓ mupenRE (Linux, macOS) | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | ✓ mGBA, and playthrough scripts run in it (Linux, macOS) | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | — no ROM to run |
+| The reversing emulator for agents (`watch_in_emulator`: which code writes an address, what a function is called with, on the user's ROM) | ✓ mupenRE (Linux, macOS) | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | ✓ mGBA, and playthrough scripts run in it (Linux, macOS); they also verify against your matched C, and can be recorded in gba-recomp's window | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | — no ROM to run |
 | Function trace: which functions run in each scene (Porting, Function trace: a "Runs at" column and scene filter in the function list, a line in each brief, `get_function_trace`) | ✓ mupenRE (Linux, macOS) | — needs a PS1 emulator with breakpoints | — needs a PS2 emulator with breakpoints | — | — | — needs a PSP emulator with breakpoints | ✓ mGBA (Linux, macOS) | — needs a GameCube/Wii emulator with breakpoints | — needs a way to run the program with a break on each function | — | — | — | — no ROM to run |
 | Code the game loads, found by running it (import and Reimport, consoles/n64/loaded_code.py) | ✓ when mupenRE is installed | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | — | — no emulator pinned yet | — no emulator pinned yet | — | — | — no emulator pinned yet | — no ROM to run |
 | Static recompile (N64Recomp, docs/N64RECOMP.md phase 0; gba-recomp, docs/PORTING.md) | ✓ N64Recomp (Linux, macOS; bounded native-crash isolation, explicit stubs) | — no recompiler pinned | — no recompiler pinned | — | — | — no recompiler pinned | ✓ gba-recomp (macOS, Windows, x86-64 Linux; run on a Mac only), the start compared with the interpreted game, the functions it reached that the split lacks reviewed and added | — no recompiler pinned | — no recompiler pinned | — | — | — no recompiler pinned | — no ROM to recompile |
@@ -3041,8 +3041,8 @@ and overlays a 20-second run doesn't reach.
 - GBA: the checks that compare a port with the emulator (pictures, state, sound), each switched on in
   `Console.emulator_checks` as shiftability, behaviour and call hints are; candidate behaviour checks
   (`compare_candidate_behaviour`: a disposable build of the matched C with the candidate in it); behaviour calls that
-  wait for an interrupt, which a replay never takes (inconclusive today); recording a playthrough by hand (there is no window
-  port); scenes found by themselves; reading functions the game copies to RAM. Its emulator is built on Linux and
+  wait for an interrupt, which a replay never takes (inconclusive today); replaying or extending a hand
+  recording (gba-recomp's window takes no script); scenes found by themselves; reading functions the game copies to RAM. Its emulator is built on Linux and
   macOS only, and was not run on Linux.
 - A breakpoint run starts in the slower interpreter from boot: a savestate taken at `from_vi` by the fast one would
   bring a late watch from about 40 s to a few.
@@ -3248,9 +3248,13 @@ functions as C. What's left:
   search, the compiler map and the rebuilt export. Not yet: a real ProDG game, telling at import that a game was built
   with it (choose it in the project's Settings), its library code (libsn, newlib) named by its bytes, and a run on
   Windows (its command goes through WSL 2, untried).
-- **ARM functions.** A split finds those that save their return address on the stack, and gives them an
-  `agbcc_arm` range; ARM leaf functions have to be added by an agent (`split_function`), and projects imported
-  before need a reimport to get any. Hand-written routines that save what they use are set aside as assembly. Run on
+- **Finding every function** (done for new imports: `consoles/gba/missed.py`, the split's last step). It follows calls,
+  code addresses, tables and what stands between known functions, so functions with a pool or switch table in their
+  middle, ones after another's pool, ARM leaves and the startup code are listed, ones cut short are completed, and
+  starts inside another function are left out. On eleven real games it added 3-68% more code and changed none of their
+  matched functions. Not yet: adding them to a project that exists without a reimport.
+- **ARM functions.** A split finds those that save their return address, and the leaves that code calls, points at or
+  stands beside, and gives them an `agbcc_arm` range; projects imported before need a reimport to get any. Hand-written routines that save what they use are set aside as assembly. Run on
   one real game (4 MiB): its five ARM functions, all hand-written, were found and set aside, and the export rebuilt
   it byte for byte; no ARM function compiled from C has been seen in a real game yet.
 - **Free matches.** ARM/Thumb look-alikes and twins, and the permuter's GBA weights (`agbcc` now maps to GCC's
@@ -3261,16 +3265,15 @@ functions as C. What's left:
   saved-layout joining work at 2-byte boundaries.
 - **Porting.** gba-recomp recompiles and plays the ROM (docs/PORTING.md, "GBA: gba-recomp"), and the project's matched C
   plays inside its machine, function by function (docs/PORTING.md, "GBA: your matched C"; `consoles/gba/matched`). Not yet for
-  the matched build: Windows and Linux; playthrough scripts through its windowless player (today they run in mGBA);
-  C++ (GCC 2.95's C++ ABI isn't clang's); small structs returned by value
+  the matched build: Windows and Linux; C++ (GCC 2.95's C++ ABI isn't clang's); small structs returned by value
   by a compiler other than agbcc's family; soft-float functions kept as the game's own. The
   functions gba-recomp's analysis or run reaches that the split lacks are offered, as N64Recomp's discoveries are
   (`consoles/gba/discover.py`); not offered yet: ones that never return, ARM ones reached only through a pointer, and
   ones only reached by a tail call or a computed address. Not yet for the ROM alone: an export; and a run on Windows
   and Linux.
 - **Accuracy checks.** Check pictures, state and sound compare the matched C with mGBA (docs/PORTING.md, "GBA: checking
-  your C"). Next: trace more than the first difference; set aside values the game copied from stack memory it never
-  filled (a real game does, and the state check then names a function whose C is right); and try Windows and Linux.
+  your C"). Check state names apart the variables a game sets from stack memory it never filled. Next: trace more than
+  the first difference; the same proof for pictures and sound; and try Windows and Linux.
 - **Native port.** The C compiles for a 64-bit Mac with mGBA's hardware model around it and no emulated processor
   (docs/PORTING.md, "GBA: a native port"; `consoles/gba/native`). Done: the report of what doesn't compile and what's missing,
   and play in a window, on the homemade demo; a game that isn't all C plays as far as it goes (saved C that doesn't match,

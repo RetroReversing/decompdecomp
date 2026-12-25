@@ -141,7 +141,7 @@ def check(net, slug: str, tasks: int, inputs: str, regions_text: str, pointers: 
         raise NetworkError("Stopped: no state was kept for this run.")
     saved = {"at": time.time(), "settings": {"tasks": int(tasks), "input": inputs.strip(), "regions": regions_text,
                                              "pointers": bool(pointers)}, "side": part.OURS, "reference": part.REFERENCE, "located": located,
-             "machine": read.get("machine", 0), "result": result}
+             "machine": read.get("machine", 0), "unfilled": read.get("unfilled", []), "result": result}
     tmp = results_file(root).with_suffix(".tmp")
     tmp.write_text(json.dumps(saved, indent=1), encoding="utf-8")
     os.replace(tmp, results_file(root))
@@ -195,6 +195,6 @@ def summary(root: Path, descriptions: SymbolDescriptions | None = None) -> dict 
     return {"at": saved.get("at"), "settings": saved.get("settings"), "frames": r["frames"],
             "differing_frames": r["differing_frames"], "differences": r["differences"], "first": first,
             "sentence": _sentence(first, saved) if first else None, "list": items, "by_region": by_region,
-            "located": saved.get("located"), "machine": saved.get("machine", 0),
+            "located": saved.get("located"), "machine": saved.get("machine", 0), "unfilled": saved.get("unfilled", []),
             "only": r.get("only", [])}
 

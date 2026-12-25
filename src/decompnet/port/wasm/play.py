@@ -93,6 +93,7 @@ def _finish_recording(slug: str, rec: dict) -> dict | None:
         return playthrough.save_recording(
             rec["net"], slug, rec["file"],
             playthrough_id=rec["playthrough_id"], extend=rec["extend"], start_vi=rec.get("start_vi", 0),
+            parse=rec.get("parse"),
         )
     except Exception:  # noqa: BLE001
         return None
@@ -106,12 +107,22 @@ def _end_session(slug: str) -> None:
         session.close()
 
 
-def adopt(slug: str, proc: subprocess.Popen) -> None:
+def adopt(slug: str, proc: subprocess.Popen, recording: dict | None = None) -> None:
     """Take over a game started elsewhere in its own window, with no live view (app/recompile.py), so Stop, one game
-    per project and quitting the app work for it too."""
+    per project and quitting the app work for it too. `recording` (the console's recorder, app/recording.py): the
+    playthrough its buttons are saved into when it ends, whether Stop ends it or its window is closed."""
     with _lock:
         _running[slug] = (proc, None)
         _native.add(slug)
+        if recording is not None:
+            _recordings[slug] = recording
+    if recording is None:
+        return
+
+    def watch():
+        proc.wait()
+        running_result(slug)  # a game that has ended is put away, its recording saved
+    threading.Thread(target=watch, daemon=True, name=f"record-{slug}").start()
 
 
 def running(slug: str) -> str | None:

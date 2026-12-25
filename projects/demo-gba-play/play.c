@@ -424,6 +424,25 @@ void extras(void) {
 }
 #endif /* MATCHED_CASES */
 
+/* ---- locals it never fills, as real games have: what Check state must not blame the matched C for ---- */
+#ifdef UNFILLED /* build.py --unfilled */
+u32 g_memo[4];
+
+void copy_words(u32 *to, const u32 *from, s32 count) {
+    while (count-- > 0) {
+        *to++ = *from++;
+    }
+}
+
+/* copies four words and fills one: the other three are what an earlier call left on the stack */
+void remember(u32 v) {
+    u32 kept[4];
+
+    kept[0] = v * 3;
+    copy_words(g_memo, kept, 4);
+}
+#endif
+
 void setup_video(void) {
     u32 zero = 0;
     s32 i;
@@ -467,6 +486,9 @@ int main(void) {
         }
         draw_sprites();
         draw_score();
+#ifdef UNFILLED
+        remember(g_scroll);
+#endif
         g_scroll++;
 #ifdef MATCHED_CASES
         extras();

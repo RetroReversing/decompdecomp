@@ -27,6 +27,7 @@ async function playGame(existing = null, beside = false, recordPlaythrough = nul
     if (result.job) { playJob = result.job; result = await followJob(result.job, log, null, () => S.slug === slug); }
     if (result?.native) {
       log.append("\n" + (result.message || "The game opened in the RT64 window."));
+      if (result.recording) { activePlaythroughId = result.recording.playthrough_id; LZ.playthroughSlug = null; }
       playing = true;
     } else if (result && result.url) {
       const link = document.createElement("a");

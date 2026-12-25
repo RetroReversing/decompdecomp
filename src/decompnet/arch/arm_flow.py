@@ -9,8 +9,10 @@ instead. The GBA's listings of joined functions (consoles/gba/split.py) and the 
 
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import capstone
 
@@ -54,6 +56,8 @@ class Flow:
     pool: set[int] = field(default_factory=set)
     tables: dict[int, list[int]] = field(default_factory=dict)  # a switch's table -> its cases
     unresolved: bool = False  # a computed jump whose table wasn't found: what isn't reached may be its cases
+    image: bytes = b""  # the whole program and the address it starts at, for tables kept outside the function
+    base: int = 0
 
     @property
     def end(self) -> int:
@@ -90,7 +94,13 @@ def decode(code: bytes, address: int, at: int, thumb: bool) -> Ins | None:
     off = at - address
     if off < 0 or off + (2 if thumb else 4) > len(code):
         return None
-    raw = next(_READERS[thumb].disasm(code[off:off + 4], at, 1), None)
+    ins = _decoded(bytes(code[off:off + 4]), at, thumb)
+    return copy.copy(ins)  # (a reader changes what it learns about one)
+
+
+@lru_cache(maxsize=1 << 15)  # the GBA import reads the same code several times, and capstone's detail is slow
+def _decoded(word: bytes, at: int, thumb: bool) -> Ins | None:
+    raw = next(_READERS[thumb].disasm(word, at, 1), None)
     if raw is None or thumb and (raw.size != 2 and raw.mnemonic not in ("bl", "blx") or raw.mnemonic.startswith(("cb", "it"))):
         return None
     name, ops = raw.mnemonic, raw.op_str
@@ -121,10 +131,11 @@ def decode(code: bytes, address: int, at: int, thumb: bool) -> Ins | None:
     return ins
 
 
-def read(code: bytes, address: int, thumb: bool, entries=()) -> Flow:
+def read(code: bytes, address: int, thumb: bool, entries=(), image: bytes = b"", base: int = 0) -> Flow:
     """The function at `address`, followed from its start. `entries`: other addresses inside it known to be code (the
-    starts of the pieces it was joined from), read when nothing before them leads there."""
-    flow = Flow(address, bytes(code), thumb)
+    starts of the pieces it was joined from), read when nothing before them leads there. `image` (loaded at `base`):
+    the program, when a switch's table may lie outside the function (GCCs that put it with the read-only data)."""
+    flow = Flow(address, bytes(code), thumb, image=image, base=base)
     _follow(flow, address)
     for entry in sorted(entries):
         # (a piece of nothing but zeros is the alignment after the function)
@@ -150,8 +161,9 @@ def _follow(flow: Flow, start: int) -> None:
                 flow.unresolved = True
                 continue
             at, cases = table
-            flow.tables[at] = cases
-            flow.pool.update(range(at, at + 4 * len(cases), 4))
+            if _inside(flow, at, jump):
+                flow.tables[at] = cases
+                flow.pool.update(range(at, at + 4 * len(cases), 4))
             work += cases
             continue
         at, before = work.pop(), None
@@ -160,6 +172,8 @@ def _follow(flow: Flow, start: int) -> None:
             if ins is None or any(a in flow.pool for a in range(at + 1, at + ins.size)):
                 break
             flow.reached[at] = ins
+            if _far_jump(flow, ins):
+                ins.call, ins.ends = False, True
             # an interworking return: `pop {r0}; bx r0`
             if ins.mnemonic == "bx" and before and before.mnemonic == "pop" and before.operands == f"{{{ins.operands}}}":
                 ins.returns = True
@@ -180,6 +194,27 @@ def _follow(flow: Flow, start: int) -> None:
         for a in range(word - 2, word + 4):
             if a in flow.reached and a + flow.reached[a].size > word:
                 del flow.reached[a]
+    # ... or past a `bl` that is a jump nearer than _far_jump takes for one (GCC guesses the distance from above)
+    for ins in list(flow.reached.values()) if flow.thumb else ():
+        after = ins.address + ins.size
+        pad = after % 4 and flow.code[after - flow.start:after - flow.start + 2] == b"\0\0"
+        if ins.call and after + (2 if pad else 0) in flow.pool and _inner(flow, ins):
+            ins.call, ins.ends = False, True
+            if pad:
+                flow.reached.pop(after, None)
+            _follow(flow, ins.target)
+
+
+def _far_jump(flow: Flow, ins: Ins) -> bool:
+    """Whether this Thumb `bl` is a jump inside the function: `b` reaches 2 KiB, and GCC writes a longer one as `bl`
+    (the return address is saved by then). Nothing comes back to what follows it, often a literal pool."""
+    return flow.thumb and ins.call and _inner(flow, ins) and not -2048 <= ins.target - ins.address - 4 <= 2046
+
+
+def _inner(flow: Flow, ins: Ins) -> bool:
+    """Whether the instruction goes to code inside the function that doesn't open one of its own (`push {.., lr}`)."""
+    return (ins.target is not None and flow.start < ins.target < flow.end
+            and flow.code[ins.target - flow.start + 1:ins.target - flow.start + 2] != b"\xb5")
 
 
 def _cases(flow: Flow, table: int) -> list[int] | None:
@@ -194,13 +229,22 @@ def _cases(flow: Flow, table: int) -> list[int] | None:
     return cases if at == min((c for c in cases if c > table), default=None) else None
 
 
+def _inside(flow: Flow, table: int, jump: Ins) -> bool:
+    """Whether a switch's table is part of the function: right after the jump, pool words between. Read without its
+    real end (up to the next known function), a function's bytes can reach the read-only data and a table there."""
+    return jump.address < table < flow.end and (not flow.image or table - jump.address < 0x400)
+
+
 def _thumb_table(flow: Flow, jump: Ins) -> tuple[int, list[int]] | None:
     """agbcc's switch: `ldr rN, =table; adds; ldr rN, [rN]; mov pc, rN`, the table in the function after the jump."""
     loads = [i for a, i in flow.reached.items() if a < jump.address and i.literal in flow.pool]
     for load in sorted(loads, key=lambda i: -i.address):
         table = flow.word(load.literal)
-        if jump.address < table < flow.end and table % 4 == 0 and table not in flow.tables:
+        if _inside(flow, table, jump) and table % 4 == 0 and table not in flow.tables:
             if cases := _cases(flow, table) or _guarded_cases(flow, table, jump):
+                return table, cases
+        elif flow.image and jump.address - 24 < load.address and table % 4 == 0 and not flow.start <= table < jump.address:
+            if cases := _guarded_cases(flow, table, jump):
                 return table, cases
     return None
 
@@ -213,9 +257,10 @@ def _guarded_cases(flow: Flow, table: int, jump: Ins) -> list[int] | None:
         if ins is None or ins.mnemonic != "cmp" or not (found := _IMMEDIATE.search(ins.operands)):
             continue
         count = int(found[1], 0) + 1
-        if table + 4 * count > flow.end:
+        words, base = (flow.code, flow.start) if flow.start <= table < flow.end else (flow.image, flow.base)
+        if table < base or table + 4 * count > base + len(words):
             return None
-        cases = [flow.word(table + 4 * i) for i in range(count)]
+        cases = [int.from_bytes(words[table - base + 4 * i:table - base + 4 * i + 4], "little") for i in range(count)]
         ok = all(flow.start <= case < flow.end and not case % 2 and not table <= case < table + 4 * count for case in cases)
         return cases if ok else None
     return None
@@ -232,7 +277,7 @@ def _arm_table(flow: Flow, jump: Ins) -> tuple[int, list[int]] | None:
 
 # ------------------------------------------------------------------------------------------------ boundary review
 
-def _entry_note(flow: Flow) -> str | None:
+def entry_note(flow: Flow) -> str | None:
     """What the first straight run of code says against the entry being a function's start, or None: it uses a
     register that belongs to its caller before saving or setting it, or pops a return address nobody pushed.
 
@@ -256,13 +301,13 @@ def _entry_note(flow: Flow) -> str | None:
     return None
 
 
-def boundary_facts(code: bytes, address: int, big_endian: bool, thumb: bool) -> dict:
+def boundary_facts(code: bytes, address: int, big_endian: bool, thumb: bool, image: bytes = b"", base: int = 0) -> dict:
     """What a function's own bytes say about its start and end, for a person or an agent to review: `lines`, one per
     instruction or data word (`arch.mips.boundary_instruction`'s keys, and `size`), and `notes`, [(address, text)],
-    the ones that need a look first. Facts, never a verdict on who owns the bytes."""
+    the ones that need a look first. Facts, never a verdict on who owns the bytes. `image`, `base`: as `read` takes them."""
     if big_endian or not code:
         return {"lines": [], "notes": []}
-    flow = read(code, address, thumb)
+    flow = read(code, address, thumb, image=image, base=base)
     lines, unread = [], []
     for at, size, ins in flow.rows():
         reached = ins is not None
@@ -299,7 +344,7 @@ def boundary_facts(code: bytes, address: int, big_endian: bool, thumb: bool) -> 
             notes.append((ins.address, f"Loads a literal word at 0x{ins.literal:08X}, past the current end: the "
                           "function's literal pool belongs to it."))
             break
-    if (why := _entry_note(flow)) is not None:
+    if (why := entry_note(flow)) is not None:
         notes.append((address, why))
     stray = [a for a in unread if a + step <= flow.end and not nothing(a)]
     if stray and flow.unresolved:

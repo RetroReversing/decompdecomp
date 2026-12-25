@@ -94,7 +94,53 @@ impl Recorder {
     }
 }
 
-fn frame(m: &mut Machine, blocks: &Blocks, recorder: &mut Option<Recorder>, stall: u64) -> Result<(), String> {
+/// The instruction at `pc`, read without the bus (which would count the cycles): a halfword in Thumb state.
+fn peek(m: &Machine, pc: u32, thumb: bool) -> u32 {
+    let (area, at): (&[u8], usize) = match pc >> 24 {
+        0x02 => (&m.bus.ewram, (pc & 0x3_FFFF) as usize),
+        0x03 => (&m.bus.iwram, (pc & 0x7FFF) as usize),
+        0x08..=0x0D => (&m.bus.rom, (pc & 0x01FF_FFFF) as usize),
+        _ => return 0,
+    };
+    let size = if thumb { 2 } else { 4 };
+    area.get(at..at + size).map_or(0, |b| b.iter().rev().fold(0, |v, x| v << 8 | u32::from(*x)))
+}
+
+/// Whether an instruction that moved the stack pointer down did it to make room for locals, writing none of it: `sub sp, #n`
+/// and `add sp, rN` (Thumb), `sub` or `add` with sp as the result (ARM). A push writes what it takes, so it isn't one.
+fn allocates(op: u32, thumb: bool) -> bool {
+    if thumb {
+        op & 0xFF80 == 0xB080 || op & 0xFF87 == 0x4485
+    } else {
+        matches!(op & 0x0DE0_F000, 0x0040_D000 | 0x0080_D000) && op & 0x0E00_0090 != 0x0000_0090
+    }
+}
+
+/// One instruction; with `fill`, the locals it makes room for are filled with that byte. Their contents are whatever an
+/// earlier call left, which no program may depend on: a run that changes with the byte is one that did (--fill).
+fn instruction(m: &mut Machine, fill: Option<u8>) {
+    let Some(byte) = fill else {
+        m.step();
+        return;
+    };
+    let (pc, sp, thumb, mode) = (m.cpu.regs[15], m.cpu.regs[13], m.cpu.thumb(), m.cpu.mode());
+    m.step();
+    let now = m.cpu.regs[13];
+    if now >= sp || sp - now > 0x8000 || m.cpu.mode() != mode || !allocates(peek(m, pc, thumb), thumb) {
+        return;
+    }
+    let (area, mask) = match sp >> 24 {
+        0x02 => (&mut m.bus.ewram, 0x3_FFFF),
+        0x03 => (&mut m.bus.iwram, 0x7FFF),
+        _ => return,
+    };
+    let (from, to) = ((now & mask) as usize, ((now & mask) + (sp - now)) as usize);
+    if let Some(locals) = area.get_mut(from..to) {
+        locals.fill(byte);
+    }
+}
+
+fn frame(m: &mut Machine, blocks: &Blocks, recorder: &mut Option<Recorder>, stall: u64, fill: Option<u8>) -> Result<(), String> {
     let machine = m as *mut Machine as *mut c_void;
     m.bus.frame_ready = false;
     // idle cycles at the start of each frame: the same game, a little later (a check's measure of what depends on timing)
@@ -118,7 +164,7 @@ fn frame(m: &mut Machine, blocks: &Blocks, recorder: &mut Option<Recorder>, stal
         }
         match blocks.get(key) {
             Some(f) => drop(f(&RT_API, machine)),
-            None => drop(m.step()),
+            None => instruction(m, fill),
         }
     }
     Ok(())
@@ -240,12 +286,12 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let path = args.next().ok_or("usage: gba-headless ROM --frames N [--library FILE] [--input FRAME:KEYS,...] \
         [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--save FILE] [--record ADDRESS:COUNT:FILE] \
-        [--stall CYCLES]")?;
+        [--stall CYCLES] [--fill BYTE]")?;
     let rom = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
     let size = rom.len();
     let (mut frames, mut input, mut dumps, mut pictures) = (0u64, Vec::new(), Vec::new(), Vec::new());
     let (mut audio, mut blocks, mut recorder, mut save) = (None, Blocks::default(), None, None);
-    let mut stall = 0u64;
+    let (mut stall, mut fill) = (0u64, None);
     let mut calls = None;
     while let Some(name) = args.next() {
         let value = args.next().ok_or(format!("{name} needs a value"))?;
@@ -260,6 +306,7 @@ fn run() -> Result<(), String> {
                 }
             }
             "--stall" => stall = value.parse().map_err(|e| format!("--stall: {e}"))?,
+            "--fill" => fill = Some(u8::from_str_radix(&value, 16).map_err(|e| format!("--fill: {e}"))?),
             "--dump" => dumps.push(moments(&value)?),
             "--picture" => pictures.push(moments(&value)?),
             "--audio" => audio = Some(std::io::BufWriter::new(std::fs::File::create(&value).map_err(|e| format!("{value}: {e}"))?)),
@@ -289,7 +336,7 @@ fn run() -> Result<(), String> {
         let now = m.bus.frames;
         // the last press at or before this frame holds; the buttons read 0 when pressed
         m.bus.keys = 0x3FF & !input.iter().take_while(|(n, _)| *n <= now).last().map_or(0, |(_, keys)| *keys);
-        frame(&mut m, &blocks, &mut recorder, stall)?;
+        frame(&mut m, &blocks, &mut recorder, stall, fill)?;
         let now = m.bus.frames;
         for (_, file) in dumps.iter().filter(|(n, _)| *n == now) {
             std::fs::write(file, dump(&mut m)).map_err(|e| format!("{file}: {e}"))?;

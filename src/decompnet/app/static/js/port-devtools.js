@@ -287,6 +287,8 @@ if ($("portPanel")) {
   if ($("portSheetStop")) $("portSheetStop").onclick = stopScreenshotSheet;
   if ($("portPlaythroughStart")) $("portPlaythroughStart").onclick = startPlaythroughAgent;
   if ($("portPlaythroughApply")) $("portPlaythroughApply").onclick = applyPlaythroughScript;
+  if ($("portPlaythroughCheck")) $("portPlaythroughCheck").onclick = () => checkPlaythrough();
+  if ($("portPlaythroughCheckStop")) $("portPlaythroughCheckStop").onclick = stopPlaythroughCheck;
   if ($("portPlaythroughReset")) $("portPlaythroughReset").onclick = resetPlaythroughScript;
   if ($("portPlaythroughSelect")) $("portPlaythroughSelect").onchange = (e) => { activePlaythroughId = e.target.value; if (lastPortReport) renderPlaythrough(lastPortReport); };
   if ($("portPlaythroughRenameBtn")) $("portPlaythroughRenameBtn").onclick = () => openPlaythroughNameForm("rename");

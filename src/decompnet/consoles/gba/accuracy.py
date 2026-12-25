@@ -11,7 +11,13 @@ picture, field or quarter second depends on the machine or its timing, so it is 
 as one the check can't judge. So is whatever is left that doesn't survive a change of timing: both sides are run again
 with a few idle cycles in every frame (STALLS), and a difference must stay through each of them, with the ROM alone
 producing what your C holds in none. (On a real game one function's few dozen cycles at boot changed a structure 860
-frames later.) The first difference left is traced to a function: matched functions are switched back to
+frames later.)
+
+A game may also copy locals it never filled into its own variables. What they hold is what earlier calls left on the
+stack, and C built for your computer leaves other leftovers there, so matched C differs from the ROM in them. Check state
+proves this instead of guessing: the ROM alone is run twice more with the locals each of its functions makes room for
+filled with two patterns (FILLS). Nothing else changes, so a variable that differs between those runs is one the game
+sets from memory it never filled. It isn't judged, and the result names it (`rom_alone` with `fill`). The first difference left is traced to a function: matched functions are switched back to
 the ROM's code, by bisection, until it goes away.
 """
 
@@ -32,6 +38,7 @@ OURS, REFERENCE = "your C", "mGBA"  # what results call the two sides
 WINDOW = 3  # frames either side a moment may match at: the C's own cycles move things by a frame or so
 FRAME_RATE = 16777216 / 280896  # 59.73 frames a second
 STALLS = (8, 64, 512)  # idle cycles a frame: the runs that show what depends on exact timing
+FILLS = (0x55, 0xAA)  # written over new locals in two runs of the ROM alone; between them every bit differs
 PICTURES = 30  # moments compared
 STATES = 20
 ABOUT = {
@@ -74,10 +81,19 @@ def around(n: int) -> range:
     return range(max(n - WINDOW, 1), n + WINDOW + 1)
 
 
+def _moved(inputs: str, frames: int) -> str:
+    entries = "".join(inputs.split()).split(",")
+    return ",".join(f"{max(int(f) + frames, 0)}:{keys}" for f, _, keys in (e.partition(":") for e in entries if e) if f.isdigit())
+
+
 def later(inputs: str) -> str:
     """The script for mGBA, whose frame n + 1 is the player's frame n: every press a frame later."""
-    entries = "".join(inputs.split()).split(",")
-    return ",".join(f"{int(f) + 1}:{keys}" for f, _, keys in (e.partition(":") for e in entries if e) if f.isdigit())
+    return _moved(inputs, 1)
+
+
+def earlier(inputs: str) -> str:
+    """A playthrough's script, timed in mGBA's frames, for the checks here, timed in the player's."""
+    return _moved(inputs, -1)
 
 
 def bisect(functions: list[dict], persists) -> dict | None:
@@ -167,6 +183,38 @@ def _files(folder: Path, prefix: str, frames, later_by: int = 0) -> dict[int, Pa
 
 def _read(path: Path) -> bytes | None:
     return path.read_bytes() if path.is_file() else None
+
+
+# --- playthroughs ------------------------------------------------------------------------------------------------------
+
+class Playthrough:
+    """A saved playthrough's two sides for app/playthrough_check.py, by the playthrough's own frames (mGBA's, one later
+    than the player's)."""
+
+    WINDOW, STALLS, FILLS = WINDOW, STALLS, FILLS
+
+    def __init__(self, runs: Runs):
+        self.runs, self.locate, self.count = runs, runs.locate, 0
+
+    def _dumps(self, run, points: list[int], **how) -> dict[int, bytes]:
+        self.count += 1
+        files = {n: self.runs.work / f"p{self.count}-{n:06d}" for n in points}
+        run(max(points) - 1, dumps={n - 1: path for n, path in files.items() if n > 1}, **how)
+        found = {n: path.read_bytes() for n, path in files.items() if path.is_file()}
+        for path in files.values():
+            path.unlink(missing_ok=True)
+        return found
+
+    def matched(self, points: list[int], *, original=(), stall: int = 0) -> dict[int, bytes]:
+        return self._dumps(self.runs.c, points, original=original, stall=stall)
+
+    def rom_alone(self, points: list[int], *, stall: int = 0, fill: int | None = None) -> dict[int, bytes]:
+        return self._dumps(self.runs.rom_alone, points, stall=stall, fill=fill)
+
+
+def playthrough(net, slug: str, proj, console, work: Path, *, inputs: str, frames: int, log, stop: threading.Event,
+                report) -> Playthrough:
+    return Playthrough(Runs(net, slug, proj, console, work, earlier(inputs), log, stop, report))
 
 
 # --- pictures ---------------------------------------------------------------------------------------------------------
@@ -333,6 +381,25 @@ def state(net, slug: str, proj, console, out: Path, *, tasks: int, inputs: str, 
     def differing() -> list[tuple[int, str]]:
         return [(n, k) for n, mine in ours.items() for k, value in mine.items() if k not in unstable and value not in allowed[n][k]]
 
+    unfilled: list[dict] = []
+    if found := differing():
+        runs.step("Seeing whether the differences come from memory the game never filled")
+        frames = {m for n in ours for m in around(n)}
+        filled = []
+        for byte in FILLS:
+            runs.rom_alone(max(frames), fill=byte, dumps=_files(work, f"f{byte:02x}-", frames))
+            filled.append({m: values(work / f"f{byte:02x}-{m:06d}") or {} for m in frames})
+        plain = {m: values(work / f"a{m:06d}") or {} for m in frames}
+        for k in sorted({k for _, k in found}):
+            if any(len({run[m][k] for run in (plain, *filled) if k in run[m]}) > 1 for m in frames):
+                n = min(n for n, key in found if key == k)
+                unfilled.append({"key": k, "frame": n, "console": theirs[n].get(k), "port": ours[n][k]})
+        unfilled.sort(key=lambda u: (u["frame"], u["key"]))
+        unjudged = {u["key"] for u in unfilled}
+        unstable |= unjudged
+    else:
+        unjudged = set()
+
     for stall in STALLS:
         if not (found := differing()):
             break
@@ -365,7 +432,8 @@ def state(net, slug: str, proj, console, out: Path, *, tasks: int, inputs: str, 
 
         return runs.locate(persists)
 
-    return {"console": theirs, "port": ours, "moments": len(chosen), "locate": locate, "machine": len(unstable)}
+    return {"console": theirs, "port": ours, "moments": len(chosen), "locate": locate, "machine": len(unstable - unjudged),
+            "unfilled": unfilled}
 
 
 # --- sound -------------------------------------------------------------------------------------------------------------
