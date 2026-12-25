@@ -145,6 +145,14 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   the word; `"word": "{other}"` asks the same of the text another group captured, as `{"group": "mid", "word": "{p}"}` for
   "the lines between never mention that pointer", and library releases before it refuse a rule that has it) and `asm_matches`. (Library releases before `group_differs`, `never_written_through`, `never_read_after`, `group_compares` or `group_lacks` refuse a rule that
   has them.)
+- `{"float_product": {"group": "n", "of": ["a", "b"]}}` holds when the integer literal `n` captured (`0x400`, `256U`) is the
+  single-precision product of the float literals `a` and `b` captured (`0.5f`, `2048.0f`): a store the compiler folded
+  from `x * 2048.0f` can be written back as the conversion (`rules/folded_scale_conversion_stores.json`). (Library
+  releases before this refuse a rule that has it.)
+- `{same:name}` in the `pattern` and `text` of `prepend_unless_declared` is the text the rule's sites captured in their
+  group `name` (the first edit's, escaped in `pattern`), so a helper's definition can name the table and member the sites
+  rewrote; with `@SAME:name@` in later sites every site agrees with it
+  (`rules/record_member_equals_inline_predicate.json`). No edit is made when no edit captured the name.
 - `{"declared_as": {"group": "v", "type": "f32 \\[3\\]"}}` takes a site only when the name the group captured is declared
   with that type, in the function (its parameters too) or else in the file before it. `type` is a regular expression for
   all of the declaration with the name taken out: the base type, a space, then its stars and dimensions (`s32`, `u8 \\*`,
