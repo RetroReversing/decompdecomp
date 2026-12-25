@@ -179,6 +179,8 @@ class Console:
     # module with NAME and files(manifest, segments, functions, data), as consoles/n64/recomp_mods has; None: mods of
     # this console's games are built into the decomp's own C only (mods/native.py, every console)
     recomp_mods: object = None
+    # (its common mod specs, 60 fps and the like, are files, found as its guides are: consoles/<id>/mod_specs/*.md,
+    # mods/common_specs.py)
     # its build that plays the project's matched C inside the ROM's own code, where that isn't the port kit's (port/wasm):
     # a module as consoles/gba/matched is, which app/matched_play.py calls; None: none
     matched_build: object = None

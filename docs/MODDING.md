@@ -46,6 +46,36 @@ Written as N64Recomp's own `modding.h` takes it, so the same file builds both wa
 what comes from the runtime is imported before it is used, the result readers too:
 `RECOMP_IMPORT("*", s32 recomphook_get_return_s32(void));`. The tab's checks refuse the first two.
 
+## Specs: a mod written from what you ask for
+
+A mod can have a **spec**: what it should do, in your words ("run at 60 frames a second without playing faster;
+done when…"). A helper writes the mod's C from it, and changing the spec is how the mod is changed later.
+
+- **New mod** has "Start from": the common specs for the project's console (60 frames per second, Widescreen, Skip
+  the intro), each a starting point to edit, or your own words. A mod made with a spec gets no example hook; the
+  launcher opens on the helper that writes it.
+- A mod's editor has its spec above its files. **Save spec and start a helper…** opens Start agents on *Write mods
+  from their specs*; the helper works through every mod whose spec is waiting. The mod's row says where its spec
+  stands: waiting, being written, written, or not met.
+- The helper claims a mod, reads the spec and the project's functions, writes the files, and ends in one of two
+  ways, both recorded beside the spec and shown under it: **written**, with a summary of what the mod changes and
+  what the spec asked for that it doesn't do; or **not met**, with what it found and what would unblock it (a
+  function to match first, a spec that fits how the game works). It can't finish a mod whose checks fail, that
+  doesn't compile where this computer can tell, or that changes nothing.
+- Change the spec and it waits again: the next helper gets what changed in the spec, the mod as it is and what the
+  last one said. **Have a helper try again** does the same without a change.
+- The files stay yours: edit the C by hand at any time. A mod with no spec is written by hand and never waits.
+
+A helper can't run the game. A written mod has passed the tab's checks (and, in an N64 ROM project with the build
+tools installed, compiles for N64Recomp); whether it does what the spec asks in play is for you to try, with Play
+with mods or the built `.nrm`.
+
+The common specs are Markdown files: shared ones in `mods/specs/`, and a console's additions in
+`consoles/<id>/mod_specs/` (a file of the same name adds an "On the <console>" section: how a frame is paced or a
+picture is projected there; one with nothing after its `---` says the spec isn't offered there, as widescreen
+isn't on a handheld). They name no game's functions: finding those in the project is the helper's work. The spec
+and its record (`spec.md`, `spec.json` in the mod's folder) travel in the shared zip.
+
 ## Checks
 
 The tab reads each mod's source as text (`mods/api.py`), without compiling it, and lists every use of the API with
@@ -132,6 +162,9 @@ wrote itself, so a computer without `zip` builds too.
 
 - `mods/manifest.py`, `mods/api.py`, `mods/native.py`, `mods/store.py`: console-neutral, text in and text out.
 - `app/mods.py`: a project's functions and C for the checks (`Game`), the exports, and the port's build plan.
+- `mods/common_specs.py`, `mods/specs/`, `consoles/<id>/mod_specs/`: the common specs. `app/mod_agents.py`: the
+  helpers that write a mod from its spec (the `mods` task, its tools `claim_mod`, `get_mod`, `write_mod_file`,
+  `delete_mod_file`, `finish_mod`, `release_mod`, and `guide("mods")`, `app/guide/mods.md`).
 - `Console.recomp_mods`: what a console's recompiler needs for a mod (`consoles/n64/recomp_mods.py`).
 - `app/routes/projects.py` (`/api/mods`, and `mods` on `/api/play`), `app/static/js/modding.js`.
-- Tests: `tests/test_mods.py`, `tests/gui_modding.js`.
+- Tests: `tests/test_mods.py`, `tests/test_mod_specs.py`, `tests/gui_modding.js`.

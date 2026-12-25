@@ -999,6 +999,14 @@
       <header class="panel-head"><h2 id="modEditorTitle">Mod</h2><button class="ghost small-btn" type="button" id="modEditorClose">Close</button></header>
       <div class="pad">
         <p class="muted small" id="modEditorProblem" role="status"></p>
+        <label class="field">Spec: what this mod should do, in your words <textarea id="modSpec" rows="8" spellcheck="true" placeholder="Run the game at 60 frames a second without making it play faster. Done when…"></textarea></label>
+        <div class="row">
+          <button id="modSpecWrite" class="primary" type="button">Save spec and start a helper…</button>
+          <button id="modSpecSave" class="ghost" type="button">Save spec</button>
+          <button id="modSpecAgain" class="ghost" type="button" hidden>Have a helper try again</button>
+        </div>
+        <p id="modSpecStatus" role="status"></p>
+        <div id="modSpecSaid" class="mods-said" hidden></div>
         <div class="row" id="modFiles" role="tablist" aria-label="This mod's files"></div>
         <label class="field">Source <textarea id="modSource" class="mono" rows="22" spellcheck="false" autocomplete="off"></textarea></label>
         <div class="row">
@@ -1021,7 +1029,10 @@
       </div>
     </section>
     <details class="panel settings-disclosure" id="modNewPanel"><summary class="panel-head"><h2>New mod</h2></summary><div class="pad">
-      <p>Start a mod with one source file and an example hook. Its id names its folder and is how other mods refer to it, so it can't change later.</p>
+      <p>Say what the mod should do and a helper writes its C, or start with one source file and an example hook to write yourself. Its id names its folder and is how other mods refer to it, so it can't change later.</p>
+      <label class="field">Start from <select id="modNewFrom" aria-label="Start from a common spec"><option value="">My own words, or no spec</option></select>
+        <span class="muted small" id="modNewFromAbout"></span></label>
+      <label class="field">Spec: what the mod should do (leave empty to write the C yourself) <textarea id="modNewSpec" rows="8" spellcheck="true"></textarea></label>
       <label class="field">Id <input id="modNewId" class="mono" placeholder="my_game_faster_text" maxlength="63" autocomplete="off" spellcheck="false"></label>
       <label class="field">Name <input id="modNewName" maxlength="80" placeholder="Faster text"></label>
       <label class="field">One-line summary <input id="modNewShort" maxlength="200"></label>

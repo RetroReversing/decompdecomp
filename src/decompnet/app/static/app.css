@@ -2514,3 +2514,5 @@ tr[data-gname]:hover, tr[data-gname]:focus-visible { background: var(--bg-alt); 
 [data-pane="modding"] [role="status"][data-state="error"] { color: var(--miss); }
 [data-pane="modding"] button.chip-s { cursor: pointer; background: none; }
 @media (max-width: 700px) { .mods-row { flex-wrap: wrap; } }
+.mods-said { margin: 8px 0 14px; padding: 10px 12px; border-left: 2px solid var(--line); }
+.mods-said p { margin: 4px 0 0; white-space: normal; }

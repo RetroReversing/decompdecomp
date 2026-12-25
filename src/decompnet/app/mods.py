@@ -16,7 +16,7 @@ import json
 import re
 from pathlib import Path
 
-from ..mods import api, native, store
+from ..mods import api, common_specs, native, store
 from ..mods import manifest as manifests
 from ..network import IN_BUILD, NetworkError
 
@@ -168,13 +168,31 @@ def status(net, slug: str) -> dict:
                              # a game function the project knows: the tab links it to its function view
                              "known": use.kind in ("patch", "hook", "hook_return") and target in game.names,
                              "has_c": use.kind in ("patch", "hook", "hook_return") and game.file_of(target) is not None})
+        written = record["written"]
         out.append({"id": mod_id, "display_name": manifest.display_name or mod_id, "version": manifest.version,
+                    # its spec: whether it has one, whether a helper has yet to write the mod from it, and what the
+                    # last one to try said
+                    "spec": {"has": bool(record["spec"].strip()), "waiting": store.spec_waiting(record),
+                             "state": written["state"] if written and not store.spec_waiting(record) else None,
+                             "summary": written["summary"] if written else "", "by": written["by"] if written else "",
+                             "at": written["at"] if written else 0},
                     "short_description": manifest.short_description, "authors": manifest.authors,
                     "enabled": mod_id in on, "problems": problems, "uses": uses,
                     "files": sum(len(v) for v in record["files"].values())})
     return {"mods": out, "folder": str(folder), "notes": checks["on"].notes,
             "functions": len(game.names), "matched": game.matched, "inline_asm": game.inline_asm,
-            **capabilities(net, proj)}
+            **capabilities(net, proj),
+            "writing": sorted(_being_written(net, proj)),
+            "specs": [{"id": s.id, "title": s.title, "summary": s.summary, "text": s.text}
+                      for s in common_specs.for_console(net.console(proj))],
+            "specs_not_offered": [{"title": s.title, "why": s.summary}
+                                  for s in common_specs.not_offered(net.console(proj))]}
+
+
+def _being_written(net, proj) -> set[str]:
+    from . import mod_agents
+
+    return mod_agents.being_written(net, proj)
 
 
 def detail(net, slug: str, mod_id: str) -> dict:
@@ -182,6 +200,7 @@ def detail(net, slug: str, mod_id: str) -> dict:
     record = store.read(root(net, proj), mod_id)
     m = record["manifest"]
     return {"id": mod_id, "problem": record["problem"], "files": record["files"], "enabled": mod_id in enabled(net, proj),
+            "spec": record["spec"], "spec_waiting": store.spec_waiting(record), "written": record["written"],
             "manifest": {"version": m.version, "display_name": m.display_name, "description": m.description,
                          "short_description": m.short_description, "authors": m.authors, "game_id": m.game_id,
                          "minimum_recomp_version": m.minimum_recomp_version, "dependencies": m.dependencies}}
@@ -224,16 +243,28 @@ def _example(net, proj) -> str:
 def create(net, slug: str, data: dict) -> dict:
     proj = _project(net, slug)
     mod_id = str(data.get("id") or "").strip()
-    store.create(root(net, proj), _manifest(mod_id, data, slug.replace("-", "_")), _example(net, proj))
-    return {"id": mod_id}
+    spec = data.get("spec") or ""
+    if not isinstance(spec, str):
+        raise NetworkError("A mod's spec is text: what the mod should do")
+    # (a mod that starts from a spec gets no example hook: a helper writes its C)
+    store.create(root(net, proj), _manifest(mod_id, data, slug.replace("-", "_")),
+                 "" if spec.strip() else _example(net, proj), spec)
+    return {"id": mod_id, "spec_waiting": bool(spec.strip())}
 
 
 def save(net, slug: str, data: dict) -> dict:
-    """Save a mod's details ({"manifest": {...}}) or one of its files ({"folder", "name", "text"})."""
+    """Save a mod's details ({"manifest": {...}}), one of its files ({"folder", "name", "text"}) or its spec
+    ({"spec": text}; {"again": true} has a helper write the mod from the spec once more)."""
     proj = _project(net, slug)
     folder, mod_id = root(net, proj), str(data.get("id") or "")
     if isinstance(data.get("manifest"), dict):
         store.save_manifest(folder, mod_id, _manifest(mod_id, data["manifest"], ""))
+    if "spec" in data:
+        if not isinstance(data["spec"], str):
+            raise NetworkError("A mod's spec is text: what the mod should do")
+        store.write_spec(folder, mod_id, data["spec"])
+    if data.get("again"):  # a spec a helper gave up on (or finished) waits again as it is
+        store.record_spec(folder, mod_id, None)
     if "name" in data:
         if not isinstance(data.get("text"), str):
             raise NetworkError("A file is saved with its text")
@@ -384,6 +415,40 @@ def build(net, slug: str, mod_id: str, log=print) -> dict:
     path = _downloads(Path(name).stem, data, Path(name).suffix)
     log(f"saved {path}")
     return {"path": str(path), "id": mod_id, "recomp": recomp.NAME, "bytes": len(data)}
+
+
+def checks(net, proj, mod_id: str) -> list[str]:
+    """What stops this mod being built into the game beside the mods that are on (the tab's own check)."""
+    folder, on = root(net, proj), [m for m in enabled(net, proj) if m != mod_id]
+    record, mod = _mod(folder, mod_id)
+    if record["problem"]:
+        return [record["problem"]]
+    others = [_mod(folder, m) for m in on]
+    applied = Game(net, proj).apply([m for r, m in others if not r["problem"]] + [mod])
+    return applied.problems.get(mod_id, [])
+
+
+def compiles(net, proj, mod_id: str) -> str | None:
+    """Whether the mod's C compiles, as far as this computer can tell without installing anything: "" when it does,
+    what the compiler or the recompiler's mod tool said when it doesn't, None when nothing here can compile it (no
+    recompiler build for the console, or its tools not installed yet: the tab's Build installs them)."""
+    from .. import toolchains
+
+    recomp = _builder(net, proj)
+    if recomp is None or any(toolchains.installed(tool) is None for tool in recomp.TOOLS):
+        return None
+    record, mod = _mod(root(net, proj), mod_id)
+    if record["problem"] or not mod.sources:
+        return None
+    manifest, symbols = _recomp_files(net, proj, record["manifest"])
+    context = net._context(proj["id"])
+    try:
+        recomp.build(manifest, mod.sources, mod.headers, symbols=symbols, log=lambda line: None,
+                     tools={tool: toolchains.binary(tool) for tool in recomp.TOOLS},
+                     game_header=context["header"] if context and context["header"] else None)
+    except RuntimeError as error:
+        return str(error)
+    return ""
 
 
 def import_zip(net, slug: str, path: str) -> dict:
