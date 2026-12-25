@@ -33,3 +33,21 @@ matrix, then 0 with the inner loop on one line. The same match from m2c's untouc
   scheduled before the second `sll` (60). `j++, k--` in the header exchanges the two temporaries (20).
 - **Both m2c temporaries of the row must go**: with either one left, none of the 12 places tried for the matrix among the
   declarations was exact (14 at best, the frame 8 bytes too large).
+
+## A third twin, a zone test over the same part table (201 instructions)
+
+`terraHitTestSubObjs` stood at 2683 under IDO 7.1 (2402 under 5.3) through several sessions that tuned the saved best's stack slots. Written
+from its matched siblings instead (`sobjHitModelParts`'s matrix part, `findHitInChannel`'s test and early return), it was byte-identical under
+ido-5.3 at the first compile; the same C scores 490 under ido-7.1.
+
+- **Take the frame's words from the sibling too.** With one word local fewer above the matrix the score is 15. The word is the matrix
+  slot kept in a local before the call, `slot = getCurrentMtxSlot(); res = f(x, y, z, slot, part);`, as `hitTestInstance` has it.
+- **From m2c's draft to 0 by the library**: `m2c_block_argument_by_value` 5377, `m2c_passed_matrix_translation_words` 2531,
+  `m2c_temps_written_in_place` 2286, `m2c_float_member_scaled_in_arms_shared_store` 2089,
+  `m2c_goto_counter_last_pass_break_skip_continue_for` 2046, `m2c_or_comma_one_flag_if_else` 267, `byte_local_widened_masked_assign` 147,
+  `m2c_pointer_table_sum_field_index` 48, `guarded_do_while_second_counter_one_line_for` 28; then `m2c_row_offset_temp_in_place` and
+  `m2c_home_copies_of_saved_value_dropped`, `ido_sp_frame_gaps` 2, `ido_spill_home_order` 0.
+- m2c wrote this loop with two labels in its last test (`if (v >= n) { block_22: v = 0; goto block_23; } goto loop_2;`), which the goto rule
+  did not read until decomp-repair #6178.
+- **The row offset's temporary and the second name of the table pointer change nothing alone** (28 with either gone), so a greedy
+  `prove_chain.py` stops at 28 or 15: apply both by themselves, then run the frame families.
