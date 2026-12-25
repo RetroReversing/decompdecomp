@@ -216,16 +216,24 @@ def saved_rows(net, proj, fn, own) -> list:
     if key in _ROWS:
         return _ROWS[key]
     rows = instruction_rows(evidence(net, row['id'], None)) if 'id' in row else []
-    if not rows and row.get('best_source') and hasattr(net, '_judge_with'):
-        try:
-            _, diff, _ = net._judge_with(proj, fn, own['toolchain'], list(_flags(own['flags'])), row['best_source'])
-            rows = instruction_rows(getattr(diff, 'rows', []) or [])
-        except Exception:  # noqa: BLE001 - no rows: the profiles are ordered by the other evidence
-            rows = []
+    rows = rows or profile_rows(net, proj, fn, own)
     if len(_ROWS) > 256:
         _ROWS.clear()
     _ROWS[key] = rows
     return rows
+
+
+def profile_rows(net, proj, fn, profile) -> list:
+    """The diff rows of the function's saved C under `profile`: one judge compile, or none when it can't be judged."""
+    from .repair_ranking import instruction_rows
+    row = _row(fn)
+    if not row.get('best_source') or not hasattr(net, '_judge_with'):
+        return []
+    try:
+        _, diff, _ = net._judge_with(proj, fn, profile['toolchain'], list(_flags(profile['flags'])), row['best_source'])
+        return instruction_rows(getattr(diff, 'rows', []) or [])
+    except Exception:  # noqa: BLE001 - no rows: the profiles are ordered by the other evidence
+        return []
 
 
 def scheduling_variants(net, proj, fn, own) -> list[list[str]]:

@@ -964,9 +964,8 @@ including early ECOFF conversion; the C++ pack also passes a class test. Physica
 x86 Linux and WSL verification remain gaps. macOS
 now has an optional shared local Linux runner, with real GNU compilation, engine
 byte checks, export-style builds and cancellation verified on Apple Silicon.
-`ido-5.3-tables4`, `ido-5.3-cxx`, `ido-6.0` and `ido-6.0-tables4` build natively on macOS with
-ido-static-recomp; IDO 4.1, IDO 5.2 and MIPSpro 7.4.4 have no such build. Native Mac builds of the other
-original toolchains and automatic VM execution of arbitrary
+All SGI packs build natively on macOS, with ido-static-recomp or (IDO 4.1) our own translator. Native Mac builds of
+the original GNU toolchains and automatic VM execution of arbitrary
 imported-project builds remain gaps; see [Linux VM coverage](docs/linux-compiler-vm.md). Experimental SGI/GCC 4.4 profiles are
 explicit selections, excluded from routine installed-compiler comparisons.
 
@@ -1757,7 +1756,7 @@ owner's judge decides, so it only misleads the contributor).
 A ROM project's function can be filed in a folder of the exported source (`src/audio/sfx/<name>.c` instead of
 `src/<segment>/<name>.c`), from the function drawer's Source folder button or by polishing agents with
 `set_source_folder`; saves carry it. Each function still compiles alone. Project-mode games keep their own
-repository's files (—). Projects polished before this get a **File polished functions** helper task (`app/filing_agents.py`: `list_unfiled`, `set_source_folders`) that files them in batches from their descriptions and neighbours. Next: join functions that share a path into one C file, checked against the ROM, since
+repository's files (—). Projects polished before this get a **File polished functions** helper task (`app/filing_agents.py`: `list_unfiled`, `set_source_folders`) that files whole source files at a time, guessed from the linker's padding (`app/source_files.py`), each reserved for one helper; empty callbacks and getters go with their file. Polishing files each function as it's kept: in the folder the helper gives, else with its source file when most of that is in one. Next: join functions that share a path into one C file, checked against the ROM, since
 file-level statics and function order can change the code.
 
 ### Save folders watched instead of read file by file

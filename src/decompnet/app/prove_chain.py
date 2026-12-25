@@ -4,7 +4,8 @@ Hand sessions with the match-function skill answer that with `prove_chain.py`: a
 proposal code (`draft_repairs.variants`, the path drafts and the permuter's beam use) for every child of the current
 source, keeps those of the chosen families, judges them with the exact judge and keeps the best child that beats the
 current score, until 0, no improvement, or the step cap. Each step judges the first few children of every family
-before it takes one (`survey`), and its first round, one child of every family, whatever the cap has left. A whole-path audit matched 11 of 42 stalled functions with
+before it takes one (`survey`), and every child of the small families before it takes a weak one (`weak`); its first
+round, one child of every family, whatever the cap has left. A whole-path audit matched 11 of 42 stalled functions with
 the library alone that way; app helpers could only try one family at a time (try_local_repairs), each try a compile.
 
 This is the same chain inside the app: judged by a small judge_pool (the app's judge, attach-only, recording
@@ -13,10 +14,13 @@ size of a batch. A call the cap stopped says how many children it left unjudged.
 through the ordinary compile path (judged again, recorded, saved), so a chain that finds nothing records nothing and
 spends no move-on count, and one that improves resets it like any better compile.
 
+`in_order` applies the named families in the order given instead, worse steps kept (repair_follow.py).
+
 Project mode (a public decomp's own build, judged by objdiff per unit) has no standalone judge worker yet, so the
 tool says so there (ROADMAP.md)."""
 import re
 import time
+from collections import Counter
 
 from ..network import NetworkError
 from ..project import compiler_for
@@ -34,6 +38,12 @@ SECONDS = 120
 WORKERS = 2
 # Children of each family a step judges before it commits to the best one (`survey`).
 FEW = 3
+# A step whose best child gains less than this share of the score is `weak`: the families of at most SMALL children are
+# judged whole before it is taken, once in a call and by at most LOOK children that the cap does not count, so the steps
+# after it keep what they had.
+WEAK = .15
+SMALL = 24
+LOOK = 400
 
 
 def survey(options, left):
@@ -48,7 +58,9 @@ def survey(options, left):
     for family, _ in options:
         ranks.append(seen.get(family, 0))
         seen[family] = ranks[-1] + 1
-    order = sorted(range(len(options)), key=lambda i: min(ranks[i], FEW))  # stable: rounds, then the given order
+    # stable: rounds, then the rest of the small families in rounds too, then the others in the given order
+    order = sorted(range(len(options)), key=lambda i: ranks[i] if ranks[i] < FEW or seen[options[i][0]] <= SMALL
+                   else SMALL)
     count = sum(rank < FEW for rank in ranks)
     if left != float('inf'):
         count = int(min(count, max(len(seen), left // 2)))
@@ -66,16 +78,31 @@ def first_round(options):
     return len({family for family, _ in options})
 
 
+def second_look(options, first):
+    """How many of `survey`'s options are its first `first` and every child of the small families: what a step judges
+    before it takes a weak improvement (`weak`), as far as its LOOK goes."""
+    counts = Counter(family for family, _ in options)
+    return max([first, *(i + 1 for i, (family, _) in enumerate(options) if counts[family] <= SMALL)])
+
+
+def weak(result, best):
+    """Whether a step's best child gains too little to be taken while small families are half judged. A near-miss at 360
+    took a 330 from the survey and stopped there, while the 7th of the 16 children of store_run_order was 40, one
+    repair from exact."""
+    return result > best * (1 - WEAK)
+
+
 def room(left, offset, first_round_size):
     """How many more children a step may judge: what the cap has left, or the rest of its first round if that is more."""
     return max(left, first_round_size - offset)
 
 
 def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN, check=lambda: None,
-          max_judged=None):
+          max_judged=None, look=LOOK):
     """The greedy chain. `generate(source) -> [(family, child)]`, `score([sources]) -> [int | None]` (None: didn't
     compile). At most `max_judged` children are judged in all (not the start; None: the caller's `check` or `score`
-    bounds it); at the cap an improving child already found is still taken. Returns (final source, final score or None,
+    bounds it); at the cap an improving child already found is still taken. `look`: how many
+    more one weak step may judge (`weak`; a near-miss of 720 lost two later steps when the cap paid for it). Returns (final source, final score or None,
     [(family, score, scored, offered)], notes)."""
     left = float('inf') if max_judged is None else max_judged
     current = source
@@ -101,6 +128,7 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
                 options.append((family, child))
         options, first = survey(options, left)
         round_one = first_round(options)
+        look_end, looked = second_look(options, first), 0
         scores = []
         offset = 0
         out_of_time = False
@@ -110,20 +138,31 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
             # children=40, the 488 others never judged: the cap's order is one child per family, so a family's later
             # children come only after every family's earlier ones). Further batches are judged until one improves,
             # the children run out or the time does.
-            while offset < len(options) and room(left, offset, round_one) > 0:
+            while offset < len(options):
+                found = min((s for s in scores if s is not None), default=best)
+                looking = 0
+                if offset >= first and found < best:
+                    looking = min(look - looked, look_end - offset) if weak(found, best) else 0
+                    if looking <= 0:
+                        break
+                allowed = looking or room(left, offset, round_one)
+                if allowed <= 0:
+                    break
                 check()
-                batch = options[offset:offset + int(min(children, room(left, offset, round_one)))]
-                left -= len(batch)
+                batch = options[offset:offset + int(min(children, allowed))]
+                if looking:
+                    looked += len(batch)
+                else:
+                    left -= len(batch)
                 scores += score([child for _, child in batch])
                 offset += len(batch)
-                if offset >= first and any(s is not None and s < best for s in scores):
-                    break
         except TimeoutError:
             out_of_time = True
             notes.append(f"stopped at step {step}: out of time (judged {offset} of {len(options)} children)")
             if not any(s is not None and s < best for s in scores):
                 break
         improved = any(s is not None and s < best for s in scores)
+        look = 0 if looked else look
         if offset < len(options) and left <= 0 and not out_of_time:
             notes.append(f"step {step}: stopped at the cap of {max_judged} judged variants (max_judged): "
                          f"{len(options) - offset} of {len(options)} children left unjudged")
@@ -210,7 +249,10 @@ def _families(families):
     return {str(f).strip() for f in families if str(f).strip()} or None
 
 
-def run(net, agent, slug, function, revision, families=None, steps=STEPS, children=CHILDREN, max_judged=MAX_JUDGED):
+def run(net, agent, slug, function, revision, families=None, steps=STEPS, children=CHILDREN, max_judged=MAX_JUDGED,
+        in_order=False):
+    from . import repair_follow
+    search = repair_follow.chain(families, function) if in_order else chain
     fn = net._function(function, slug)
     if net.fork_slug(slug):
         raise NetworkError('prove_chain works in ROM projects only for now: this project is judged by its own build. '
@@ -236,24 +278,28 @@ def run(net, agent, slug, function, revision, families=None, steps=STEPS, childr
             with native_agent_judge.BatchScorer(
                 native, slug, fn, own['toolchain'], flags, check, deadline, pool_workers=WORKERS
             ) as scorer:
-                final, best, taken, notes = chain(source, generator(net, proj, fn, flags),
-                                                  scorer.score_many, _families(families), steps, children, check,
-                                                  max_judged)
+                final, best, taken, notes = search(source, generator(net, proj, fn, flags),
+                                                   scorer.score_many, _families(families), steps, children, check,
+                                                   max_judged)
                 if best is None:
                     scorer.ensure_error(source)
                 errors = scorer.errors
         else:
             with judge_pool.JudgePool(slug, fn, own['toolchain'], flags, size=WORKERS, net=net) as pool:
-                final, best, taken, notes = chain(source, generator(net, proj, fn, flags),
-                                                  lambda sources: pool.judge_many(sources, check=check, chunk=WORKERS * 4),
-                                                  _families(families), steps, children, check, max_judged)
+                final, best, taken, notes = search(source, generator(net, proj, fn, flags),
+                                                   lambda sources: pool.judge_many(sources, check=check, chunk=WORKERS * 4),
+                                                   _families(families), steps, children, check, max_judged)
                 errors = list(pool.errors)
     from . import repair_rules
-    return report(net, agent, slug, function, final, best, taken, notes + repair_rules.skipped_notes(), errors)
+    return report(net, agent, slug, function, final, best, taken, notes + repair_rules.skipped_notes(), errors,
+                  heading=repair_follow.HEADING if in_order else HEADING)
 
 
-def report(net, agent, slug, function, final, best, taken, notes, errors):
-    lines = ['Greedy chain of library families, judged with the exact judge (nothing recorded yet):']
+HEADING = 'Greedy chain of library families, judged with the exact judge (nothing recorded yet):'
+
+
+def report(net, agent, slug, function, final, best, taken, notes, errors, heading=HEADING):
+    lines = [heading]
     for number, (family, score, scored, offered) in enumerate(taken, 1):
         lines.append(f'  step {number}  {family}  -> {score}  ({scored} of {offered} children judged)')
     lines += [f'  {note}' for note in notes]

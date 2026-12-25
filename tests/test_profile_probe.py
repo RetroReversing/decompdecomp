@@ -1578,3 +1578,50 @@ def test_a_pass_from_before_the_other_levels_is_made_again_only_where_another_co
     assert not profile_probe._lacks_other_levels({**closer, 'other_levels': True}, SN)
     assert not profile_probe._lacks_other_levels({**closer, 'own_score': 150}, SN)
     assert not profile_probe._lacks_other_levels(closer, KMC)
+
+
+# --- GCC's second CSE pass ------------------------------------------------------------------------------------------------
+
+LOST_COPY = [(' ', 'lwc1 $f0, 0x0($a0)', 'lwc1 $f0, 0x0($a0)'), ('r', 'add.d $f8, $f8, $f0', 'add.d $f14, $f8, $f0'),
+             ('o', 'mtc1 $a3, $f10', ''), ('o', 'mov.d $f14, $f8', 'mtc1 $a3, $f10'),
+             ('r', 'c.lt.d $f0, $f8', 'c.lt.d $f0, $f14')]
+SN_32 = {'toolchain': SN['toolchain'], 'flags': [f if f != '-mfp64' else '-mfp32' for f in SN['flags']]}
+
+
+def test_a_lost_register_copy_points_to_no_second_cse():
+    got = profile_probe.second_cse(SN_32, LOST_COPY)
+    assert keys(got) == [(SN['toolchain'], ' '.join([*SN_32['flags'], '-fno-rerun-cse-after-loop']), 'second_cse')]
+    assert any(p['family'] == 'second_cse' for p in profile_probe.plan(N64, facts(own=SN_32, rows=LOST_COPY)))
+    for copy in ('move $s5, $s3', 'addu $s5, $s3, $zero', 'mov.s $f2, $f4'):
+        assert profile_probe.second_cse(SN_32, [('<', copy, '')])
+    # another instruction differs too, the copy is only elsewhere, ours has one more, or it cannot apply
+    assert not profile_probe.second_cse(SN_32, [*LOST_COPY, ('<', 'lw $a0, 0x4($a1)', '')])
+    assert not profile_probe.second_cse(SN_32, [('o', 'move $s5, $s3', ''), ('o', '', 'move $s5, $s4')])
+    assert not profile_probe.second_cse(SN_32, [('>', '', 'move $s5, $s3')])
+    assert not profile_probe.second_cse({**SN_32, 'flags': [*SN_32['flags'], '-fno-rerun-cse-after-loop']}, LOST_COPY)
+    assert not profile_probe.second_cse({'toolchain': 'ido-7.1', 'flags': ['-O2']}, LOST_COPY)
+    assert not profile_probe.second_cse({'toolchain': SN['toolchain'], 'flags': ['-O1']}, LOST_COPY)
+
+
+def test_the_copy_is_looked_for_under_the_other_float_file_when_that_is_closer(monkeypatch):
+    from decompnet.app import profile_detection
+    monkeypatch.setattr(profile_detection, 'profile_rows', lambda net, proj, fn, profile: LOST_COPY)
+    flip = {**SN_32, 'family': 'fp', 'why': 'w', 'score': 255}
+    got = profile_probe.second_cse_after_fp(None, PROJ, FN, [flip], [flip], 3119)
+    assert keys(got) == [(SN['toolchain'], ' '.join([*SN_32['flags'], '-fno-rerun-cse-after-loop']), 'second_cse')]
+    assert profile_probe.second_cse_after_fp(None, PROJ, FN, [flip], [{**flip, 'score': 4000}], 3119) == []
+    assert profile_probe.second_cse_after_fp(None, PROJ, FN, [flip], [{**flip, 'draft': True}], 3119) == []
+
+
+def test_the_projects_own_compiler_is_searched_under_when_it_is_closer_at_all():
+    default = {**SN, 'family': 'project_default', 'why': 'w', 'score': 825}
+    level_keys = {profile_probe.key(SN)}
+    assert profile_probe.closer_level([default], level_keys, 875, None) == [default]
+    assert profile_probe.closer_level([{**default, 'score': 875}], level_keys, 875, None) == []
+    assert profile_probe.closer_level([{**default, 'draft': True}], level_keys, 875, None) == []
+    assert profile_probe.closer_level([{**default, 'family': 'project'}], level_keys, 875, None) == []
+    # passes finished before this are made again where it applies, once
+    old = {'own_score': 875, 'probes': [default], 'other_levels': True, 'lead': False}
+    assert profile_probe._lacks_newer_leads(old) and not profile_probe._lacks_newer_leads({**old, 'second_cse': True})
+    assert not profile_probe._lacks_newer_leads({**old, 'lead': True})
+    assert profile_probe._lacks_newer_leads({**old, 'lead': True, 'probes': [{**default, 'family': 'fp'}]})

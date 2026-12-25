@@ -64,8 +64,8 @@ ordinary engine byte-match comparisons, calls/data relocation checks, floating
 point, branches, export-style relative-path builds, timeouts and cancellation
 on Apple Silicon. The GNU integration tests use only homemade code.
 
-IDO 4.1/5.2 and MIPSpro 7.4.4 are connected to the same runner (as IDO 6.0 and
-IDO 5.3 C++ were before their native builds, below),
+The SGI packs (IDO 4.1/5.2/6.0, IDO 5.3 C++ and MIPSpro 7.4.4) were connected to the same runner
+before their native builds (below), and a Linux or WSL computer still runs them the same way,
 including guest Python for their adapters and pinned GLib/PCRE2 host libraries.
 After explicit license acceptance, all five have passed real C compilation and
 linked byte checks on Apple Silicon: integer arithmetic, calls/data relocations,
@@ -74,10 +74,11 @@ Its adapter uses the C driver for the shared C-first path and the legacy C++
 wrapper with its supported `.C` suffix for C++ fallback. The IDO 4.1 converter
 preserves big-endian code, ELF metadata and relocations.
 
-`ido-5.3-tables4`, `ido-6.0`, `ido-6.0-tables4` and `ido-5.3-cxx` need none of
-this on a Mac: their IRIX programs are recompiled natively at install with
+No SGI pack needs any of this on a Mac: their IRIX programs are recompiled natively at install, with
 ido-static-recomp ([5.3](learnings/finding/ido53-tables4-native-on-macos.md),
-[6.0 and C++](learnings/finding/ido60-and-ido53-cxx-native-on-macos.md)). An
+[6.0 and C++](learnings/finding/ido60-and-ido53-cxx-native-on-macos.md),
+[5.2 and MIPSpro 7.4.4](learnings/finding/ido41-ido52-and-mipspro744-native-on-macos.md)) or, for IDO 4.1, whose programs aren't ELF, with a
+[translator of our own](learnings/finding/ido41-ido52-and-mipspro744-native-on-macos.md). An
 earlier install in the VM is not used; install them again in **Compilers &
 tools**. The native `ido-5.3-cxx` has no `-use_cfront`.
 

@@ -31,9 +31,9 @@ def test_the_chain_takes_the_best_child_of_the_named_families_until_it_matches()
 
 def test_the_chain_is_bounded():
     many = [('x', f's{i}') for i in range(10)]
-    scores = {'a': 30} | {f's{i}': 30 - i for i in range(10)}
+    scores = {'a': 30} | {f's{i}': 20 - i for i in range(10)}
     _, best, taken, notes = prove_chain.chain('a', lambda s: many if s == 'a' else [], _scores(scores), children=3)
-    assert best == 28 and 'left out' in notes[0]
+    assert best == 18 and 'left out' in notes[0]
     _, best, taken, _ = prove_chain.chain('a', lambda s: [('x', s + '+')], lambda ss: [100 - len(s) for s in ss], steps=2)
     assert len(taken) == 2
 
@@ -189,6 +189,33 @@ def test_the_survey_puts_each_familys_first_few_first_and_never_cuts_its_first_r
     assert prove_chain.survey(options, 4)[1] == 3  # never under one per family
     assert prove_chain.survey(options, 2)[1] == 3  # not even past the cap: the first round is what the cap never cuts
     assert prove_chain.survey(options, 0)[1] == 3
+
+
+def test_a_weak_improvement_waits_for_the_rest_of_the_small_families():
+    # a near-miss at 360: 330 from the survey was taken, and the 7th of 16 children of another family (40) was never judged
+    small = [('orders', f'o{i}') for i in range(16)]
+    large = [('ladder', f'l{i}') for i in range(prove_chain.SMALL + 10)]
+    options = [*large, *small, ('carrier', 'c')]
+    ordered, first = prove_chain.survey(options, float('inf'))
+    assert [c for _, c in ordered[first:prove_chain.second_look(ordered, first)]] == [f'o{i}' for i in range(3, 16)]
+    scores = {'a': 360, 'c': 330, 'o6': 40}
+    judged = []
+
+    def score(sources):
+        judged.extend(sources)
+        return [scores.get(s, 360) for s in sources]
+    generate = lambda s: options if s == 'a' else []  # noqa: E731
+    assert prove_chain.chain('a', generate, score, children=4)[:2] == ('o6', 40)
+    assert 'l5' not in judged  # (the large family's rest is still left out)
+    # the cap does not pay for it, and one weak step a call gets it
+    assert prove_chain.chain('a', generate, score, children=4, max_judged=7)[:2] == ('o6', 40)
+    slow = {'a': options, 'c': [('carrier', 'd'), *((f, c + '-') for f, c in small)]}
+    scores |= {'o6': 360, 'd': 325, 'o6-': 40}
+    assert prove_chain.chain('a', lambda s: slow.get(s, []), score, children=4)[:2] == ('d', 325)
+    assert prove_chain.chain('a', generate, score, children=4, look=0)[:2] == ('c', 330)
+    scores['c'] = 200  # (a strong one is taken after the survey, as before)
+    judged.clear()
+    assert prove_chain.chain('a', generate, score, children=4)[:2] == ('c', 200) and 'o6' not in judged
 
 
 def test_a_step_after_one_that_spent_the_cap_still_judges_one_child_of_every_family():

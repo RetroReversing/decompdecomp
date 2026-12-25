@@ -187,7 +187,7 @@ functions, then stop:
 4. Prefer polish_function(function, renames='{{"arg0":"value"}}', description="What it does and why") for local
    names and the function's description. Always give a description: one to three plain-English sentences on the
    function's purpose (what it does, what it returns, where it fits in the game); it becomes a block comment above
-   the function and its recorded description.
+   the function and its recorded description. In a ROM project give folder too: the part of the game it belongs to.
    renames/types are JSON objects. Existing header type aliases can be substituted with types. The app applies the
    plan without shifting physical lines, judges it, and learns verified patterns for identical helpers. reuse=true
    tests a suggested pattern. Shared names still use rename_symbol. For complex scopes or restructuring use
@@ -853,8 +853,9 @@ HANDLERS: dict[str, Callable[..., str]] = {
         compiler_passes.run(net, agent, slug, function, revision, passes),
     "score_permutations": lambda net, agent, slug, function, revision, statements=None, patches=None, max=64, marked='':
         score_permutations.run(net, agent, slug, function, revision, statements, patches, max, marked),
-    "prove_chain": lambda net, agent, slug, function, revision, families=None, steps=4, children=40, max_judged=400:
-        prove_chain.run(net, agent, slug, function, revision, families, steps, children, max_judged),
+    "prove_chain": lambda net, agent, slug, function, revision, families=None, steps=4, children=40, max_judged=400,
+        in_order=False:
+        prove_chain.run(net, agent, slug, function, revision, families, steps, children, max_judged, in_order),
     "compiler_source": lambda net, agent, slug, compiler, function_name: compiler_source.run(net, agent, slug, compiler,
                                                                                              function_name),
     "get_compiler_trial": compiler_experiments.retrieve,
@@ -952,8 +953,9 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "search_flags": lambda net, agent, slug, function, compiler="", source="", flags="":
         net.search_flags(agent, slug, function, compiler, source, flags),
     "claim_readable": lambda net, agent, slug: net.readability.claim(agent, slug),
-    "polish_function": lambda net, agent, slug, function, renames="{}", comment="", types="{}", reuse=False, description="": polish_automation.structured(net.readability, agent, slug, function, renames, comment, types, reuse, description),
-    "list_unfiled": lambda net, agent, slug, limit=40: _filing_agents().list_unfiled(net, slug, limit),
+    "polish_function": lambda net, agent, slug, function, renames="{}", comment="", types="{}", reuse=False, description="", folder="": _source_folders().polished_into(
+        net, slug, function, folder, lambda: polish_automation.structured(net.readability, agent, slug, function, renames, comment, types, reuse, description)),
+    "list_unfiled": lambda net, agent, slug, limit=40: _filing_agents().list_unfiled(net, agent, slug, limit),
     "claim_mod": lambda net, agent, slug, mod="": _mod_agents().claim(net, agent, slug, mod),
     "get_mod": lambda net, agent, slug, mod, name="": _mod_agents().get(net, slug, mod, name),
     "write_mod_file": lambda net, agent, slug, mod, name, source, folder="":
@@ -965,7 +967,8 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "set_source_folders": lambda net, agent, slug, folders: _filing_agents().set_many(net, agent, slug, folders),
     "set_source_folder": lambda net, agent, slug, function, folder: _source_folders().set_folder(net, slug, function, folder),
     "tidy_file": lambda net, agent, slug, path: polish_automation.tidy(net.readability, agent, slug, path),
-    "make_readable": lambda net, agent, slug, function, source: net.readability.submit(agent, slug, function, source),
+    "make_readable": lambda net, agent, slug, function, source, folder="": _source_folders().polished_into(
+        net, slug, function, folder, lambda: net.readability.submit(agent, slug, function, source)),
     "tidy_done": lambda net, agent, slug, unit, summary: net.readability.tidy_done(agent, slug, unit, summary),
     "suggest": _suggest,
     "try_compiler": lambda net, agent, slug, function, compiler, flags="", source="":
@@ -1763,14 +1766,16 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
 
     @tool
     async def prove_chain(ctx: Context, function: str, revision: str, families: list[str] | None = None,
-                          steps: int = 4, children: int = 40, max_judged: int = 400) -> str:
+                          steps: int = 4, children: int = 40, max_judged: int = 400, in_order: bool = False) -> str:
         """Would the repair library reach the match from here? Applies the best child of the named families (default
         all) step by step, judged with the exact judge (at most 8 steps and 2 minutes). max_judged caps the variants
         judged in the whole call (default 400, at most 2000); the output says when it stopped there and how many
-        children were left. children is only a step's batch size (at most 80). Only a final source beating the saved
+        children were left. children is only a step's batch size (at most 80). in_order=true applies the named families
+        in the order given and keeps going when a step scores worse, for edits that only pay off together (at most 24
+        families, 18 compiles each; name one twice to apply it twice). Only a final source beating the saved
         best is recorded; otherwise nothing, and no move-on count. ROM projects."""
         return await run(ctx, 'prove_chain', function=function, revision=revision, families=families, steps=steps,
-                         children=children, max_judged=max_judged)
+                         children=children, max_judged=max_judged, in_order=in_order)
 
     @tool
     async def compiler_source(ctx: Context, compiler: str, function_name: str) -> str:
@@ -2382,20 +2387,21 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
 
     @tool
     async def polish_function(ctx: Context, function: str, renames: str = "{}", comment: str = "", types: str = "{}",
-                              reuse: bool = False, description: str = "") -> str:
+                              reuse: bool = False, description: str = "", folder: str = "") -> str:
         """Apply a small polish plan, judged byte for byte. renames and types are JSON objects mapping old to new
         identifiers. Renames cover simple parameters/locals only; types must already exist in the header.
         description: one to three plain-English sentences on the function's purpose (what it does, for whom, what it
         returns), written as a block comment above the function and recorded as its description; give it every
-        time. comment is an older one-line alternative. reuse=true tests the unique verified identical-helper plan.
+        time. folder: ROM projects, the source folder it belongs in ("audio/sfx"), normally its source file's.
+        comment is an older one-line alternative. reuse=true tests the unique verified identical-helper plan.
         Use rename_symbol for shared names, make_readable for complex scopes or larger edits."""
         return await run(ctx, "polish_function", function=function, renames=renames, comment=comment, types=types,
-                         reuse=reuse, description=description)
+                         reuse=reuse, description=description, folder=folder)
 
     @tool
     async def list_unfiled(ctx: Context, limit: int = 40) -> str:
-        """ROM projects: a batch of polished functions with no source folder, in address order, each with its
-        description and the folders its ROM neighbours went in, plus the folders already in use."""
+        """ROM projects: polished functions with no source folder, grouped by the source file they probably came from,
+        with the rest of that file and the folders in use. They're reserved for you while you file them."""
         return await run(ctx, "list_unfiled", limit=limit)
 
     @tool
@@ -2418,10 +2424,10 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
         return await run(ctx, "tidy_file", path=path)
 
     @tool
-    async def make_readable(ctx: Context, function: str, source: str) -> str:
+    async def make_readable(ctx: Context, function: str, source: str, folder: str = "") -> str:
         """A readable rewrite of a matched function (names, types, a comment). Kept only if it still matches byte
-        for byte; otherwise the matching C stays."""
-        return await run(ctx, "make_readable", function=function, source=source)
+        for byte; otherwise the matching C stays. folder: ROM projects, the source folder it belongs in ("audio/sfx")."""
+        return await run(ctx, "make_readable", function=function, source=source, folder=folder)
 
     @tool
     async def tidy_done(ctx: Context, unit: str, summary: str) -> str:

@@ -29,6 +29,8 @@ by score alone (the older search; docs/learnings/finding/row-coverage-combinatio
     prove_chain.py --slug SLUG --function FUNC [SOURCE.c] [--families a,b,c | all] [--steps 8] [--children 80]
                    [--max-judged 400] [--combine 10] [--out BEST.c] [--list] [--flags '...' | --fp-flip]
 
+`--in-order` applies the named families in the order given instead, worse steps kept (families that build on each other).
+
 `--flags` / `--fp-flip` judge and propose under another profile (the function's flags with the other `-mfp32`/`-mfp64`):
 the families' children are built and scored under it, as the Deep Permuter's profile climb does.
 
@@ -50,7 +52,7 @@ import fast_judge  # noqa: E402
 
 from decompnet.app import row_coverage  # noqa: E402
 from decompnet.app.prove_chain import current_name as _current_name  # noqa: E402
-from decompnet.app.prove_chain import first_round, room, survey  # noqa: E402
+from decompnet.app.prove_chain import LOOK, first_round, room, second_look, survey, weak  # noqa: E402
 from decomprepair import compose  # noqa: E402
 
 DEFAULT_STEPS = 8
@@ -158,7 +160,7 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
         raise SystemExit("the starting source doesn't compile with the judge: fix that first (is its name the function's?)")
     best_bad = _bad_count(rows(current)[1]) if rows and combine else None
     chain, visited = [], {current}
-    budget = Budget(max_judged)
+    budget, look = Budget(max_judged), LOOK  # (one weak step's second look, which the cap does not count)
     log(f"start  score {best}" + (f", {best_bad} differing rows" if best_bad is not None else ""))
     for step in range(1, steps + 1):
         if best == 0:
@@ -176,14 +178,27 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
         parent_rows = rows(current)[1] if rows and combine else None
         parent_bad = row_coverage.bad(parent_rows) if parent_rows else None
         options, first = survey(options, budget.left())
+        look_end, looked = second_look(options, first), 0  # a weak improvement waits for the rest of the small families
         round_one = first_round(options)  # one child of every family: judged whatever the cap has left
         offset = 0
         # --children is the size of a batch: a batch with no improving child is not a stall while children are left
         # out (func_8005502C: 528 children, the improving one number 131, stalled at 215 under --children 40 because the
         # cap's order is one child per family, so a family's later children come after every family's earlier ones).
-        while offset < len(options) and room(budget.left(), offset, round_one):
-            batch = options[offset:offset + min(children, room(budget.left(), offset, round_one))]
-            budget.judged += len(batch)
+        while offset < len(options):
+            closest = min((row[0] for row in scored), default=best)
+            looking = 0
+            if offset >= first and closest < best:
+                looking = min(look - looked, look_end - offset) if weak(closest, best) else 0
+                if looking <= 0:
+                    break
+            allowed = looking or room(budget.left(), offset, round_one)
+            if allowed <= 0:
+                break
+            batch = options[offset:offset + min(children, allowed)]
+            if looking:
+                looked += len(batch)
+            else:
+                budget.judged += len(batch)
             for family, child in batch:
                 if rows and combine:
                     result, child_rows = rows(child)
@@ -197,12 +212,11 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
                     scored.append((result, family, child))
             offset += len(batch)
             found = bool(scored) and min(row[0] for row in scored) < best
-            if found and offset >= first:
-                break
             if not found and offset >= first and offset < len(options) and budget.left():
                 log(f"step {step}  note: no child of the first {offset} improves on {best}; judging the other "
                     f"{len(options) - offset} of {len(options)}")
         improved = bool(scored) and min(row[0] for row in scored) < best
+        look = 0 if looked else look
         if offset < len(options):
             if not improved:  # only the cap ends a step's batches without an improving child
                 budget.stopped(step, f"{len(options) - offset} of {len(options)} children", log)
@@ -440,12 +454,29 @@ def generator(judge, name, families=None):
     return generate
 
 
+def follow(source, generate, score, order, name, max_judged=DEFAULT_MAX_JUDGED, log=print):
+    """--in-order: the final source of the named families applied in turn, worse steps kept (repair_follow)."""
+    from decompnet.app import repair_follow
+    final, best, taken, notes = repair_follow.follow(
+        source, repair_follow.generator(generate, name), lambda sources: [score(text) for text in sources],
+        repair_follow.names(order), max_judged=max_judged or None)
+    for note in notes:
+        log(note)
+    if best is None:
+        raise SystemExit("the starting source doesn't compile with the judge: fix that first")
+    log(("matched: score 0" if best == 0 else f"final score {best}") + (f" by {' > '.join(step[0] for step in taken)}" if taken else ""))
+    return final
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source", nargs="?", help="C file to start from (default: the app's saved best)")
     ap.add_argument("--slug", required=True)
     ap.add_argument("--function", required=True)
     ap.add_argument("--families", default="all", help="comma separated family names, or all")
+    ap.add_argument("--in-order", action="store_true",
+                    help="apply the named families in the order given and keep going when a step scores worse (a beam: "
+                         "decompnet.app.repair_follow), instead of the greedy chain; name one twice to apply it twice")
     ap.add_argument("--steps", type=int, default=DEFAULT_STEPS)
     ap.add_argument("--children", type=int, default=DEFAULT_CHILDREN,
                     help="children judged per batch of a step; not a cap (--max-judged)")
@@ -504,6 +535,13 @@ def main(argv=None):
                 counts[family] = counts.get(family, 0) + 1
             for family, n in sorted(counts.items(), key=lambda row: (-row[1], row[0])):
                 print(f"{n:5}  {family}")
+            return
+        if a.in_order:
+            order = [f.strip() for f in a.families.split(",") if f.strip()]
+            final = follow(source, generate, tolerant(judge.score, None), order, a.function, a.max_judged)
+            if a.out:
+                Path(a.out).write_text(final)
+                print(f"final source -> {a.out}")
             return
         # a refused start is still the end (prove says so, after the note naming the judge's error)
         final, _, _ = prove(source, generate, tolerant(judge.score, None), families,
