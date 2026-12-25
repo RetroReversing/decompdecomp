@@ -578,8 +578,13 @@ def code_stamp() -> str | None:
     return _code_stamp or None
 
 
+_SHM_LOCK = threading.Lock()  # opening and closing any Store's -shm descriptor (moments; never held for a read)
+
+
 class Store:
     project_slug = None  # set on a project's own database, for diagnostics (db_diagnostics)
+    _shm_fd = None  # the -shm file, open for _wal_stamp from its first call until close()
+    _shm_closed = False  # close() was called: _wal_stamp opens nothing again
 
     def __init__(self, path: str | Path, *, repair_archive=None, project_namespace=None, stable_ids=False, require_existing=False):
         self.path = str(path)
@@ -602,6 +607,7 @@ class Store:
                     self._initialize()
                     self._mark_current()
         except BaseException as error:
+            self._close_shm()
             if hasattr(self,'conn'):self.conn.close()
             if isinstance(error, sqlite3.DatabaseError) and corrupt_database(error):
                 raise CorruptDatabaseError(self.path) from error
@@ -1011,17 +1017,60 @@ class Store:
             # Windows has no pread. The -shm file was opened and then dropped on every call there, until a long
             # restore ran out of files ("[Errno 24] Too many open files").
             return None
-        fd = getattr(self, '_shm_fd', None)
+        fd = self._shm_fd
         try:
             if fd is None:
-                fd = self._shm_fd = os.open(self.path + '-shm', os.O_RDONLY)
+                fd = self._open_shm()
             header = os.pread(fd, 48, 0)
         except OSError:
-            if fd is not None:
-                os.close(fd)
-            self._shm_fd = None
+            self._close_shm(fd)
             return None
         return header if len(header) == 48 else None
+
+    def _open_shm(self) -> int:
+        """The -shm file's descriptor, opened once (two threads asking first at once each opened one, and one was
+        lost). OSError when there is no file, or after close()."""
+        with _SHM_LOCK:
+            if self._shm_fd is None:
+                if self._shm_closed:
+                    raise OSError('the store is closed')
+                self._shm_fd = os.open(self.path + '-shm', os.O_RDONLY)
+            return self._shm_fd
+
+    def _close_shm(self, only: int | None = None) -> None:
+        """Close the -shm descriptor (`only`: if it is still this one). Taken out under the lock, so it is closed
+        once: two threads whose reads failed both closed it, the second a number another file may have had by then."""
+        with _SHM_LOCK:
+            fd = self._shm_fd
+            if fd is None or (only is not None and fd != only):
+                return
+            self._shm_fd = None
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+    def close(self) -> None:
+        """Release everything this Store holds open: its idle readers, the -shm descriptor and the writer's
+        connection. Closing only `conn` left the descriptor open for good: nothing else closed it, so every project
+        database opened and closed again (hundreds on a large home, over and over) cost one, up to "[Errno 24] Too
+        many open files"."""
+        self._shm_closed = True
+        try:
+            self.close_readers()
+        finally:
+            self._close_shm()
+            if hasattr(self, 'conn'):
+                self.conn.close()
+
+    def __del__(self):
+        # For a Store dropped by a path that only closed its connection (tests, older callers). Never waits.
+        fd, self._shm_fd = self._shm_fd, None
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
     def _snapshot_version(self, key):
         """read_revisions from one whole-table read, kept until any commit changes the WAL index or this process
