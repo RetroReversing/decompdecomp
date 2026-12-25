@@ -237,7 +237,8 @@ doesn't even wait for the pin for those: every half hour it takes the newest rel
 pinned engine reads (`app/rule_updates.py`; `DECOMP_RULE_UPDATES=0` turns it off). So a rule that needs an engine change
 must use something the older engine refuses (a new key or guard), or say in its PR why running it there is harmless. Matching agents compile no Rust; a
 repair that needs it goes on the machine's list (`repair_queue.py`) for a builder, and builds queue under a limit of their
-own (`warm_repair.sh`), so matching needs none.
+own (`warm_repair.sh`), so matching needs none. A builder compiles a module alone over a prebuilt library (`quick_repair.py`, about a
+second, no slot), and one full build per batch of the pull requests labelled `quick` checks them together and merges them.
 
 **Never run decomprepair's whole test suite** (`cargo test --release` with no `--test NAME` or `--lib -- <module>`),
 in a warm slot or any clone on a shared machine: it takes minutes of every core, several agents doing it stall the
