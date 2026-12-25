@@ -25,7 +25,7 @@ By hand, `fast_judge.py` under `ido-7.1-ncc`, from typed records and a real virt
 - both differences set before the first test (`dx = x - m[12]; dy = y - m[13]; if (ABS(dx) < 75.0f)`), and
   `push = 75.0f - ABS(dx);` in a local before the sign: 67. The target computes the second difference only in the arm
   that uses it, which is IDO's doing;
-- the heading declared in the block that sets it, so that it lies below the function's own locals, and eleven of those
+- the heading declared in the block that sets it, so that it lies below the function's own locals, and ten of those
   (the position, the blend and its inverse, both differences, the distance, the push, the sign): 0.
 
 From m2c's untouched draft the library gets there with no step by hand, 12665 -> 0 (`prove_chain.py` in four stages; the
