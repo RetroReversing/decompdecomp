@@ -558,6 +558,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
 - **SN GCC 2.8.1, display-list packets in switch arms (`addu $v0, $t0, $zero; addiu $t0, $t0, 8` a packet, one shared last packet), stuck in the thousands:** one
   function-level `Gfx *gfx`, loaded and stored in every arm, `{ Gfx *_g = gfx++; _g->w0 = A; _g->w1 = B; }` with record members (not `u32 *`) and no local for
   a table element (a cursor per arm 320, one local 0; decomp-repair #5620's rules, docs/learnings/function/sn281-light-packets-global-cursor-shared-tail-switch.md).
+- **SN GCC 2.8.1, m2c's `goto` loop with an `if (v != A) { if (v < A + 1) ..` tree and pointers `p = off + &D` set above it, stuck in the
+  thousands:** write a `while` with a `switch` and subscripts, `T[i]`, at every read (the loop hoists the addresses itself; either half
+  alone is worse), the case the dispatch falls into first (5520 -> 0 at the first compile; from the draft decomp-repair #5619's rules,
+  docs/learnings/function/sn281-random-ladder-switch-from-m2c-draft.md).
 - **SN GCC 2.7.2, register rows in the prologue only, and the target copies one argument register into two saved ones**
   (`addu $s1,$a2,$zero` in the prologue, `addu $s4,$a2,$zero` in the entry guard's delay slot): the parameter is narrow and
   so is the local copied from it (`s16 startX` with `s16 x = startX;`); the parameter alone 600, the local alone 45, both
