@@ -34,13 +34,31 @@ def _word(rom: bytes, off: int) -> int:
     return int.from_bytes(rom[off:off + 4], "little")
 
 
+def _veneer(flow: arm_flow.Flow, jump: arm_flow.Ins) -> bool:
+    """`ldr r4, =function; bx r4`: a far jump the linker or a library writes, which leaves for good."""
+    load = flow.reached.get(jump.address - 2)
+    return load is not None and load.literal in flow.pool and jump.operands in load.writes
+
+
+def _end(flow: arm_flow.Flow) -> int:
+    """Where the function's bytes end: behind its last instruction, and the pool words there. A word of a pool further
+    on, with other code in between, is one it shares with that code."""
+    at = max((ins.address + ins.size for ins in flow.reached.values()), default=flow.start)
+    for word in sorted(word for word in flow.pool if word >= at):
+        if any(flow.code[at - flow.start:word - flow.start]) and flow.code[at - flow.start:word - flow.start] != b"\xc0\x46":
+            break
+        at = word + 4
+    return at
+
+
 def extent(rom: bytes, address: int, thumb: bool, limit: int, called: bool = False,
-           known=lambda _: False) -> int | None:
+           known=lambda _: False, shared: bool = False) -> int | None:
     """How many bytes the function at `address` takes, its literal pool included, ending at or before `limit` (an
     address); None when the code there doesn't prove it is one. `called`: known code calls it, so it is code: it may
     never return (a game's main loop), take its arguments in any register (hand-written ARM) or hold dead code, but
     still has to read as whole. ARM code is hand-written more often than not: a routine shares its constants with its
-    neighbours, and may end in a jump into one of them (`known`: whether an address is in a known function)."""
+    neighbours, and may end in a jump into one of them (`known`: whether an address is in a known function).
+    `shared`: Thumb code may do that too, and load a word of a pool behind another function (hand-written libraries)."""
     off = address - BASE
     code = rom[off:min(limit - BASE, off + MAX_BYTES)]
     flow = arm_flow.read(code, address, thumb, image=rom, base=BASE)
@@ -51,15 +69,16 @@ def extent(rom: bytes, address: int, thumb: bool, limit: int, called: bool = Fal
         if not ins.ends and ins.address + ins.size not in flow.reached:
             return None  # runs on into data, the next function, or a call that may never return
         if ins.target is not None and not ins.call and ins.target not in flow.reached:
-            if thumb or not known(ins.target):
+            if thumb and not shared or not known(ins.target):
                 return None  # leaves for code that isn't part of this: a tail call reads like a cut function
             leaves = True
-    if not called and not leaves and not any(ins.returns for ins in flow.reached.values()):
+    if not called and not leaves and not any(ins.returns or ins.mnemonic == "bx" and (not thumb or _veneer(flow, ins))
+                                             for ins in flow.reached.values()):
         return None
-    end = max([ins.address + ins.size for ins in flow.reached.values()] + [word + 4 for word in flow.pool])
+    end = _end(flow)
     if min(flow.pool, default=address) < address or end > address + len(code):
         return None
-    if thumb and any(ins.literal is not None and address + len(code) - 4 < ins.literal for ins in flow.reached.values()):
+    if thumb and not shared and any(ins.literal is not None and address + len(code) - 4 < ins.literal for ins in flow.reached.values()):
         return None
     size = end - address
     if called:

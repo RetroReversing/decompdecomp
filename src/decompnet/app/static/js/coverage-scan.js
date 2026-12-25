@@ -32,7 +32,8 @@ function renderCodeCoverage(ov) {
   const entries=c.incomplete_entries || [], candidates=c.unresolved_candidates || 0;
   $("boundaryReviewBtn").hidden=!c.supported;
   $("coverageReviewContext").textContent=states[c.audit_state] || "Coverage not established";
-  const guidance=!c.supported ? "You can inspect incomplete functions below. Raw-region scanning is not supported for this project format yet."
+  const guidance=!c.supported && ov.missed_functions ? "Add missed functions follows the game's calls and code addresses, and adds the functions this project lacks."
+    : !c.supported ? "You can inspect incomplete functions below. Raw-region scanning is not supported for this project format yet."
     : c.raw_bytes==null ? "Run a scan to find possible code outside the detected functions."
     : entries.length || candidates ? "Review incomplete functions below, or inspect raw-region candidates and record what you find."
     : "No unresolved findings in this bounded scan. This is not a whole-game coverage guarantee.";
@@ -44,7 +45,7 @@ function renderCodeCoverage(ov) {
   const review=$("coverageReviewBtn"); review.hidden=!c.supported || !candidates;
   review.textContent=`Review ${candidates} candidate${candidates===1 ? "" : "s"}`;
   review.onclick=()=>{ $("codeAuditPanel").open=true; $("codeAuditPanel").scrollIntoView({behavior:"smooth",block:"start"}); };
-  const missed=$("missedFunctionsBtn");missed.hidden=!ov.missed_functions;$("missedFunctionsCalledField").hidden=!ov.missed_functions;
+  const missed=$("missedFunctionsBtn");missed.hidden=!ov.missed_functions;$("missedFunctionsCalledField").hidden=!ov.missed_functions_called;
   missed.onclick=()=>addMissedFunctions();
   $("donorCodeBtn").hidden=!ov.donor_layout;
   $("donorCodeBtn").onclick=openDonorCode;
@@ -277,6 +278,38 @@ async function addMissedFunctions() {
   const session={job:null,following:false};missedFunctionSessions.set(slug,session);
   await followMissedFunctions(slug,session);
 }
+// What the search says about functions the project already has: listed only, as their boundaries are the user's.
+function openBoundaryDoubts(rows) {
+  openPortTable(`${rows.length.toLocaleString()} function boundaries that may be wrong`,
+    "Nothing was changed here. Open a function to see its code before you change it. A matched function is never changed.", rows, [
+      {label:"Function", get:(r)=>r.function},
+      {label:"Address", get:(r)=>hex8(r.at)},
+      {label:"What the code says", get:(r)=>r.what},
+      {label:"", action:(r)=>boundaryFix(S.slug,r)}]);
+}
+// Move a function's end where its code says it is, or split it there. The answer replaces the button.
+function boundaryFix(slug,row) {
+  if (!row.fix) return null;
+  if (row.cell) return row.cell;  // (sorting draws the table again: keep the running work and its answer)
+  const cell=row.cell=document.createElement('div'),button=document.createElement('button'),log=document.createElement('pre');
+  button.type='button';button.className='ghost small-btn';button.textContent=row.fix==='end' ? 'Move the end' : 'Split here';
+  log.className='joblog';log.hidden=true;cell.append(button,log);
+  button.onclick=async()=>{
+    log.hidden=false;showJobError(log,'');
+    const finish=beginWork(log,row.fix==='end' ? 'Moving the end' : 'Splitting',[button]);
+    let said='';
+    try {
+      if (row.fix==='end') {
+        const {job}=await api('/api/recover-code',{method:'POST',body:{slug,changes:[{function:row.function,end:row.at,reason:row.what}]}});
+        await followJob(job,log);said='Moved.';
+      } else said=(await api('/api/split-rom',{method:'POST',body:{slug,name:row.function,at:hex8(row.at)}})).message || 'Split.';
+      if (S.slug===slug) {const ov=await api('/api/project?slug='+encodeURIComponent(slug));if (S.slug===slug) {S.ov=ov;renderStats(ov);renderNext(ov);}}
+    } catch(error) {showJobError(log,error.message);}
+    finish();
+    if (said) cell.replaceChildren(said);
+  };
+  return cell;
+}
 async function followMissedFunctions(slug,session) {
   if (session.following || S.slug!==slug) return;
   session.following=true;
@@ -293,6 +326,12 @@ async function followMissedFunctions(slug,session) {
     if (S.slug!==slug || !result) return;
     missedFunctionSessions.delete(slug);
     status.textContent=result.message;
+    if (result.review?.length) {
+      const review=document.createElement('button');review.type='button';review.className='ghost small-btn';
+      review.textContent=`Review ${result.review.length} boundar${result.review.length===1 ? 'y' : 'ies'}`;
+      review.onclick=()=>openBoundaryDoubts(result.review);
+      status.append(' ',review);
+    }
     if (result.added?.length) {
       const ov=await api("/api/project?slug="+encodeURIComponent(slug));
       if (S.slug!==slug) return;
@@ -326,7 +365,7 @@ function reviewCodeExtension(name,start,size) {
     const text=body.querySelector("[data-reviewed-end]").value.trim(), reason=body.querySelector("[data-reviewed-reason]").value.trim();
     if (!/^(?:0x)?[0-9a-f]+$/i.test(text) || !reason) {showJobError(log,"Supply an exclusive hex end and the boundary evidence.");return;}
     const end=parseInt(text.replace(/^0x/i,""),16);
-    if (end<=start+size || end%4 || end>start+0x10000) {showJobError(log,"Use an aligned extension of at most 64 KiB.");return;}
+    if (end<=start+size || end%2 || end>start+0x10000) {showJobError(log,"Use an aligned extension of at most 64 KiB.");return;}
     const finish=beginWork(log,"Recovering reviewed original extent",[button]);
     try {
       const {job}=await api("/api/recover-code",{method:"POST",body:{slug,changes:[{function:name,end,reason}]}});

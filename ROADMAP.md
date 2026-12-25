@@ -271,7 +271,10 @@
   final boundary checks; a conflicting or failed re-split leaves the previous import split intact.
   Concurrent status and source updates are retained; changed original bytes, symbols or mappings
   still cause the staged search to stop without overwriting the newer work.
-  Planned: the same for the other MIPS consoles' splits (PS1, PS2), runtime entries that
+  On the GBA the button and Check again's report come from the same step the import ends with
+  (`app/unlisted_functions.py`, the console's `unlisted_functions`).
+  Planned: the same for the other MIPS consoles' splits (PS1, PS2, PSP) and the PS3 (its split already takes code
+  behind a return, but a project from an older version isn't told), runtime entries that
   fall inside a listed function as split evidence (`automatic_boundaries`), the browser
   build's entries, and a body that tail-jumps into the next function in its gap.
 
@@ -3276,13 +3279,18 @@ functions as C. What's left:
   search, the compiler map and the rebuilt export. Not yet: a real ProDG game, telling at import that a game was built
   with it (choose it in the project's Settings), its library code (libsn, newlib) named by its bytes, and a run on
   Windows (its command goes through WSL 2, untried).
-- **Finding every function** (done for new imports: `consoles/gba/missed.py`, the split's last step). It follows calls,
-  code addresses, tables and what stands between known functions, so functions with a pool or switch table in their
-  middle, ones after another's pool, ARM leaves and the startup code are listed, ones cut short are completed, and
-  starts inside another function are left out. On eleven real games it added 3-68% more code and changed none of their
-  matched functions. Not yet: adding them to a project that exists without a reimport.
+- **Finding every function** (done: `consoles/gba/missed.py`, the split's last step). It follows calls, code addresses,
+  tables and what stands between known functions, so functions with a pool or switch table in their middle, ones after
+  another's pool, ARM leaves and the startup code are listed. Ones cut short are completed, a listing that runs over
+  other functions is split up, and starts inside another function, in a table or in text are left out. A project from
+  before gets the functions with Add missed functions, which changes nothing it has and lists the boundaries that may
+  be wrong. Each can be corrected there by one click: a split where another function starts (Thumb or ARM), or the end
+  moved to where the code proves it (`app/reviewed_code.py`, never a matched function). Not yet: code reached only
+  through an address the game computes with nothing beside it, and functions copied to RAM from compressed data.
 - **ARM functions.** A split finds those that save their return address, and the leaves that code calls, points at or
-  stands beside, and gives them an `agbcc_arm` range; projects imported before need a reimport to get any. Hand-written routines that save what they use are set aside as assembly. Run on
+  stands beside, and gives them an `agbcc_arm` range; `split_function` reads them at an address outside every function
+  and at the end of a Thumb one. Routines that take what their caller left in any register are set aside as assembly;
+  one that only saves what it uses can still be listed as open C. Run on
   one real game (4 MiB): its five ARM functions, all hand-written, were found and set aside, and the export rebuilt
   it byte for byte; no ARM function compiled from C has been seen in a real game yet.
 - **Free matches.** ARM/Thumb look-alikes and twins, and the permuter's GBA weights (`agbcc` now maps to GCC's

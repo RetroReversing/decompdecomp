@@ -396,6 +396,14 @@ class Console:
         (N64: consoles/n64/code.py). None when the console has no such search yet (ROADMAP.md)."""
         return None
 
+    def unlisted_functions(self, image: bytes, listed: list[dict], check=lambda: None) -> dict:
+        """ROM mode, a console with no splat configuration: what an import would find today that `listed` (the project's
+        function rows) lacks. {"found": [{name, vram, size, rom, why, and what discovered_function reads}],
+        "ends": {start: the end its code proves}, "inside": {starts that are inside another function}, "data": {starts
+        in data}}
+        (app/unlisted_functions.py)."""
+        raise NotImplementedError
+
     def observe_indirect_calls(self, image_path, image, functions, log=print):
         """Collect console-specific runtime evidence when the console supports it."""
         return {'observations': [], 'complete': None}
@@ -556,6 +564,17 @@ class Console:
         from ..rom import split
 
         return split.split_function(self.function_from_row(fn), at, new_name)
+
+    def split_tail(self, rom: bytes, fn: dict, at: int, limit: int, new_name: str):
+        """ROM mode: the second function when `fn` is cut at `at`, where its own bytes say more than a cut of `fn` can
+        (GBA: ARM code behind Thumb code, or one that goes on past `fn`'s listed end), never past `limit`, the next
+        function. None: cut what `fn` has (split_function)."""
+        return None
+
+    def extended_function(self, rom: bytes, fn: dict, end: int):
+        """ROM mode, a console that isn't split by splat: stored function `fn` read again up to `end` (an address past
+        its listed one), or None when its own code doesn't end there (app/reviewed_code.py)."""
+        return None
 
     def function_at(self, rom: bytes, addr: int, limit: int, name: str, *, rom_offset: int | None = None,
                     segment: str = ""):

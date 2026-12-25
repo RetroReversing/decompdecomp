@@ -9,12 +9,12 @@ import re
 import threading
 import time
 
-from ... import arch
+from ... import arch, consoles
 from ...network import CLAIM_ORDERS, Agent, NetworkError
 from ...project import compiler_for
 from ...rom import split
 from ...rom.symbols import IDENT, Symbol, SymbolTable
-from .. import profile_attempts, source_scope
+from .. import profile_attempts, source_scope, unlisted_functions
 from .common import _ADDRESS
 
 
@@ -184,6 +184,9 @@ class EditMixin:
     def find_missed_functions(self, slug: str, log=print, *, accept_called=False) -> dict:
         """Keep searching as newly recovered callers make more code discoverable. `accept_called` also offers the
         gap audit's candidates a detected function calls, with closed flow (code_audit_reviews.called_candidates)."""
+        self._rom_only(slug, "find_missed_functions")
+        if unlisted_functions.supported(self.console(self._project(slug))):
+            return unlisted_functions.add(self, slug, log)
         added = []
         check_cancel = getattr(log, 'check_cancel', lambda: None)
         while True:
@@ -480,10 +483,22 @@ class EditMixin:
         where each `*_padding` flag says whether that side trimmed down to pure alignment padding and was retired
         ('asm') rather than left open."""
         console = self.console(proj)
+        own_tail = None
+        if not tail_meta and type(console).split_tail is not consoles.Console.split_tail:
+            rom, _ = self._rom(proj)
+            following = self.project_store(proj["id"]).one(
+                "SELECT MIN(vram) AS at FROM functions WHERE project_id=? AND vram>?", proj["id"], addr)["at"]
+            limit = following or fn["vram"] - fn["rom_offset"] + len(rom)
+            own_tail = console.split_tail(rom, fn, addr, limit, new_name)
         try:
             head, tail = console.split_function(fn, addr, new_name)
         except ValueError as e:
             raise NetworkError(str(e)) from None
+        if own_tail is not None:
+            tail = own_tail
+            if ranges := console.initial_compiler_ranges([tail], compiler_for(self.cfg(proj), tail.vram)):
+                self._update_cfg(proj["slug"], lambda cfg: cfg.__setitem__("compiler_ranges", sorted(
+                    [*cfg.get("compiler_ranges", []), *ranges], key=lambda r: r["start"])))
         syms.add(Symbol(new_name, addr, tail.size, "func"))
         old = syms.by_name.get(fn["name"])
         if old is not None:

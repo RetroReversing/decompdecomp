@@ -2,10 +2,12 @@
 import hashlib
 import json
 import tempfile
+import time
 from pathlib import Path
 
 import yaml
 
+from .. import consoles
 from ..network import IN_BUILD, NetworkError
 from ..rom import split
 from ..rom.export import _symbol_lines
@@ -13,14 +15,14 @@ from ..rom.reviewed import extend_config
 from ..rom.symbols import Symbol, SymbolTable
 
 
-def _plans(net,proj,changes,image):
+def _plans(net,proj,changes,image,align=4):
     if not isinstance(changes,list) or not 1<=len(changes)<=32:raise NetworkError('Review between one and 32 function extensions.')
     out=[];seen=set()
     for change in changes:
         name=change.get('function');end=change.get('end');reason=change.get('reason','')
         if name in seen or not isinstance(reason,str) or not reason.strip():raise NetworkError('Each function needs one extent and its review evidence.')
         seen.add(name);fn=net._function(name,proj['slug'])
-        if type(end) is not int or fn['vram'] is None or not fn['vram']+fn['size']<end<=fn['vram']+0x10000 or end%4:
+        if type(end) is not int or fn['vram'] is None or not fn['vram']+fn['size']<end<=fn['vram']+0x10000 or end%align:
             raise NetworkError('The reviewed end must be an aligned extension of at most 64 KiB.')
         if fn['status']=='matched':raise NetworkError('A matched function cannot be extended.')
         if net.project_store(proj['id']).one('SELECT 1 FROM claims WHERE function_id=?',fn['id']):raise NetworkError('Release the function claim before changing its extent.')
@@ -66,8 +68,45 @@ def _stage(net,proj,plans,image,config,log):
         return names
 
 
+def _without_splat(net,proj,console,changes,image,log):
+    """The same move of a function's end on a console that reads its own code (Console.extended_function): there is no
+    split configuration to stage, and the extent is the one its code proves, or no change is made. #9257's audit and
+    a GBA game's own list had functions cut in the middle of a `bl`, which no split or join could mend."""
+    slug=proj['slug'];sha1=hashlib.sha1(image).hexdigest();expected=net.cfg(proj)['rom'].get('sha1')
+    if expected and sha1!=expected:raise NetworkError('The analysis image does not match its recorded hash.')
+    with net.progress.rebuilding(slug),net.project_store(proj['id']).tx() as db:
+        plans=_plans(net,proj,changes,image,align=console.code_alignment);symbols=net.symbols(proj['id'])
+        for p in plans:
+            fn=console.extended_function(image,p['row'],p['vram']+p['size'])
+            if fn is None:raise NetworkError(f"The code of {p['name']} doesn't end at 0x{p['vram']+p['size']:08X}: nothing was changed.")
+            target=net._make_target(proj,fn,symbols)
+            if target.code!=image[p['rom']:p['rom']+p['size']]:raise NetworkError(f"{p['name']} did not retain its original bytes.")
+            meta=json.loads(p['row']['meta'] or '{}')
+            meta.setdefault('reviewed_extents',[]).append({'old_size':p['row']['size'],'size':p['size'],'reason':p['reason'],
+                'prefix_sha256':hashlib.sha256(p['row']['target']).hexdigest(),'image_sha1':sha1})
+            for key in ('asm_code','not_c','boundary_review','verified_assembly','asm_twin','set_aside'):meta.pop(key,None)
+            meta['reopened']=True
+            source=p['row']['best_source']  # (C from a restored save has no attempt that keeps it)
+            if source and not db.execute('SELECT 1 FROM attempts WHERE function_id=? AND source=? LIMIT 1',(p['row']['id'],source)).fetchone():
+                db.execute('INSERT INTO notes(project_id,function_id,text,created_at) VALUES(?,?,?,?)',
+                           (proj['id'],p['row']['id'],f"[{p['name']} before its end moved: saved C]\n{source}",time.time()))
+            db.execute("UPDATE functions SET size=?,n_insns=?,target=?,relocs=?,asm=?,status=?,meta=?,best_source=NULL,best_score=NULL,seed=NULL,seed_key=NULL WHERE id=?",
+                       (p['size'],console.function_insns(fn),target.code,json.dumps(target.to_json()),console.function_asm(fn),
+                        console.function_status(fn),json.dumps(meta),p['row']['id']))
+            db.execute('UPDATE symbols SET size=? WHERE project_id=? AND name=?',(p['size'],proj['id'],p['name']))
+        net._event(db,proj['id'],None,'boundary','Moved the ends of: '+', '.join(p['name'] for p in plans))
+        for cache in (net._syms,net._xrefs,net._asm_names,net._ops,net._warmed):cache.pop(proj['id'],None)
+        net.bump_generation(proj['id'])
+    net.twins.forget(proj)
+    log('Moved '+', '.join(f"{p['name']} to 0x{p['vram']+p['size']:08X}" for p in plans)+'. Not matched until judged again.')
+    return {'recovered':[{'function':p['name'],'old_size':p['row']['size'],'size':p['size']} for p in plans]}
+
+
 def run(net,slug,changes,log=print):
     proj=net.project_row(slug)
+    if net.is_rom(proj) and type(console:=net.console(proj)).extended_function is not consoles.Console.extended_function:
+        if slug in net.links or slug in net.rooms:raise NetworkError('Leave the shared room before changing code boundaries.')
+        return _without_splat(net,proj,console,changes,net._rom(proj)[0],log)
     if not net.is_rom(proj) or proj['arch']!='mips' or net.fork_slug(slug):raise NetworkError('Reviewed raw-tail recovery currently requires a local MIPS ROM project.')
     if slug in net.links or slug in net.rooms:raise NetworkError('Leave the shared room before changing code boundaries.')
     image,_=net._rom(proj);cfg=net.cfg(proj)
