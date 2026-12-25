@@ -18,6 +18,14 @@ writes and 7.1 does not) and members past 0x7FFF, whose base is added again at e
 The experiment: the same C through 7.1-ncc's `edgcpfe`, then IDO 5.3's `uopt`, `ugen` and `as1`, run by hand. Every
 instruction equals the target's, for `aero-fighters-assaul/func_802C9108` and its sibling `func_802C8FA0`.
 
+Two more functions of the game, by the same hand run, with other signs:
+
+- `func_802F1444` (269 instructions): `switch`es as `beq` chains in source order, which 5.3's `cfe` writes as jump tables
+  (19120), beside `$at` block copies, which 7.1-ncc does not write (130, only copy registers). Mixed: every instruction equal.
+- `func_802B7B80` (738 instructions): a parameter reloaded in a block of its own at a guarded arm's end. Mixed: every
+  instruction equal. Plain 5.3 needs an empty statement there and is then exact, so this one is matched
+  (`ido53-status-display-draft-to-zero`).
+
 What is not proven: relocations were not linked, so this is not a judged match. The app has no such profile; repair
 request 1798164270-6e62 asks for one. It says which front and back end fit, not that the game shipped this exact mix.
 
