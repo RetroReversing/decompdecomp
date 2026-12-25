@@ -29,7 +29,7 @@ By hand, `fast_judge.py` under `ido-7.1-ncc`, from typed records and a real virt
   (the position, the blend and its inverse, both differences, the distance, the push, the sign): 0.
 
 From m2c's untouched draft the library gets there with no step by hand, 12665 -> 0 (`prove_chain.py` in four stages; the
-C++ wrap and the virtual call, which change no score, applied first).
+C++ wrap and the virtual call applied first; decomp-repair #5871).
 
 Failed experiments that would otherwise be repeated:
 
