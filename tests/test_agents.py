@@ -326,6 +326,7 @@ def test_prompts_go_in_on_stdin_never_the_command_line(tmp_path, monkeypatch):
         assert not any("line one" in a for a in cmd), (kind, cmd)
         assert "line one" in stdin and "some-model" in cmd
         assert env[agents.HELPER_ENV] == str(tmp_path)  # what it starts can be found and ended when the app quits
+        assert env[agents.HELPER_HOME_ENV] == agents.home_identity.of(tmp_path)
     # Antigravity: one stream-json user message, the server in the workspace's own MCP config
     m = _manager(tmp_path, monkeypatch, "antigravity")
     s = agents.Session("antigravity-2", "antigravity", "a", "demo", "antigravity-2", {})

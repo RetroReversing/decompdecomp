@@ -108,6 +108,15 @@ Testing a change must not touch it:
   saved C of eight functions it reopened, and the user's app reopened those matches. The app now refuses a copy that
   names another home's folders (`app/folder_owner.py`), but only once that home has recorded them. Read the live
   database only with `?mode=ro`.
+  - Before the copy's first start, stop its helpers, or it carries on the ones the user's app has working, as
+    agents of its own (they cost money): `UPDATE helpers SET state='stopped', stopped_by='you'` in the copy.
+  - Their recorded pids need no clearing. A home ends only processes it started itself, told by its folder's device
+    and inode (`home_identity.py`): starting a copy used to end the agents of the user's running app. Code that ends a
+    process from a stored record asks `home_identity.owns` first. An app from before that check (an old checkout)
+    still ends them: there, also `SET pid=NULL, pid_start=NULL`.
+  - Don't copy the rest of `.decomp/` (`server.json`, `compiler-processes/`): the copy doesn't need it.
+  - Give the copy a wine prefix of its own (`DECOMPNET_WINE_PREFIX=<scratch>`): apps run from checkouts share one, and
+    quitting the copy ends that prefix's wine server, with the compiles another app has running in it.
 - Don't restart, update or quit the user's app, and don't change its projects, without asking.
 
 Compilers and tools (objdiff, dtk, wibo, Ghidra, m2c, decomp-permuter, period compilers) are pinned with checksums

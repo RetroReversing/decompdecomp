@@ -45,7 +45,7 @@ from pathlib import Path
 
 from decompnet.hostenv import NO_WINDOW
 
-from .. import agents, consoles, network, thread_status
+from .. import agents, consoles, home_identity, network, thread_status
 from ..network import NetworkError
 from ..read_cache import ReadPending
 from . import agent_startup, tools
@@ -156,6 +156,9 @@ STOP_GRACE = 5  # seconds between asking a helper's processes to end (SIGTERM) a
 # its parent as a child of PID 1), and a start after a crash ends what the crashed app left. The home tells a
 # development copy's helpers from the release's.
 HELPER_ENV = "DECOMP_HELPER_OF"
+# The same home by its folder's identity (home_identity.py), which decides where it is set: the path alone would take
+# a copy put in the original's place for the original, and lose a renamed home's helpers.
+HELPER_HOME_ENV = "DECOMP_HELPER_HOME"
 # /proc/<pid>/stat after the command's closing parenthesis: field 22 (starttime) is the 20th, counted from 0 at 19
 STAT_STARTTIME_INDEX = 19
 PROCFS = Path("/proc")
@@ -170,7 +173,7 @@ SCHEMA = (
       why TEXT NOT NULL DEFAULT '', todo TEXT NOT NULL DEFAULT '', until REAL, stopped_by TEXT NOT NULL DEFAULT '',
       last_message TEXT NOT NULL DEFAULT '', started_at REAL, restarts INTEGER NOT NULL DEFAULT 0,
       sessions INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0,
-      pid INTEGER, pid_start INTEGER, UNIQUE(project, name))""",
+      pid INTEGER, pid_start INTEGER, pid_home TEXT, UNIQUE(project, name))""",
     """CREATE TABLE IF NOT EXISTS helper_sessions(
       id INTEGER PRIMARY KEY, helper_id INTEGER NOT NULL, project TEXT NOT NULL, kind TEXT NOT NULL,
       model TEXT NOT NULL, agent TEXT NOT NULL, started_at REAL NOT NULL, ended_at REAL,
@@ -672,6 +675,8 @@ class Manager:
         with net.store.tx() as db:
             for statement in SCHEMA:
                 db.execute(statement)
+            if "pid_home" not in {r[1] for r in db.execute("PRAGMA table_info(helpers)")}:
+                db.execute("ALTER TABLE helpers ADD COLUMN pid_home TEXT")  # the home that started pid (home_identity)
             if "usage_coverage" not in {r[1] for r in db.execute("PRAGMA table_info(helper_sessions)")}:
                 db.execute("ALTER TABLE helper_sessions ADD COLUMN usage_coverage TEXT NOT NULL DEFAULT 'unknown'")
             if "task" not in {r[1] for r in db.execute("PRAGMA table_info(helper_sessions)")}:
@@ -731,7 +736,9 @@ class Manager:
     def _restore(self) -> None:
         """The helpers from before the app started, as they were. One that was working when the app closed (it quit,
         or crashed) is stopped, with what it left running ended, and carries on in resume(). Every helper's claim is
-        released now: its process is gone, and the function waited for the claim to expire meanwhile."""
+        released now: its process is gone, and the function waited for the claim to expire meanwhile.
+
+        Only a process this home started is ended: a copied database names the original app's running agents."""
         crashed: set[int] = set()
         for r in self.net.store.all("SELECT * FROM helpers ORDER BY id"):
             options = json.loads(r["options"] or "{}")
@@ -744,7 +751,8 @@ class Manager:
             if s.state in LIVE:
                 from .session_recovery import checkpoint
                 checkpoint(self.net, s)
-                if r["pid"] and r["pid_start"] is not None and _proc_start(r["pid"]) == r["pid_start"]:
+                if (r["pid"] and r["pid_start"] is not None and home_identity.owns(self.home, r["pid_home"])
+                        and _proc_start(r["pid"]) == r["pid_start"]):
                     crashed.add(r["pid"])
                 s.state, s.stopped_by, s.until = "stopped", BY_QUIT, None
                 s.why = "decompdecomp closed while it worked"
@@ -760,9 +768,11 @@ class Manager:
         pid = s.proc.pid if s.proc is not None and s.proc.poll() is None else None
         def write(db):
             db.execute("UPDATE helpers SET label=?, state=?, why=?, todo=?, until=?, stopped_by=?, last_message=?, "
-                       "started_at=?, restarts=?, sessions=?, usd=?, tokens=?, pid=?, pid_start=?, options=? WHERE id=?",
+                       "started_at=?, restarts=?, sessions=?, usd=?, tokens=?, pid=?, pid_start=?, pid_home=?, "
+                       "options=? WHERE id=?",
                        (s.label, s.state, s.why, s.todo, s.until, s.stopped_by, s.last_message, s.started_at,
                         s.restarts, s.runs, s.usd, s.tokens, pid, s.pid_start if pid else None,
+                        home_identity.of(self.home) if pid else None,
                         json.dumps({k:v for k,v in s.options.items() if k != "api_key"}), s.id))
         if db is not None:write(db)
         else:
@@ -1375,7 +1385,9 @@ class Manager:
             self._shutdown_finished = True
 
     def _strays(self) -> set[int]:
-        """Process groups of processes this app's helpers started, found by HELPER_ENV in their environment."""
+        """Process groups of processes this app's helpers started, found by HELPER_HOME_ENV in their environment, or
+        by HELPER_ENV in one started before homes had an identity."""
+        mine = home_identity.of(self.home)
         if sys.platform == "darwin":
             try:
                 processes = subprocess.run(["ps", "eww", "-axo", "pid=,pgid=,command="], capture_output=True,
@@ -1385,11 +1397,17 @@ class Manager:
             if processes.returncode:
                 return set()
             mark = f"{HELPER_ENV}={self.home}"
+            identity = re.compile(rf" {HELPER_HOME_ENV}=(\S+)")
             groups = set()
             for line in processes.stdout.splitlines():
                 parts = line.split(None, 2)
                 if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit() and int(parts[0]) != os.getpid():
-                    if mark + " " in parts[2] or parts[2].endswith(mark):
+                    started_by = identity.findall(parts[2])  # (the environment follows the arguments: the last one)
+                    if started_by:
+                        ours = started_by[-1] == mine
+                    else:
+                        ours = mark + " " in parts[2] or parts[2].endswith(mark)
+                    if ours:
                         groups.add(int(parts[1]))
             return groups
         # Linux exposes child environments through /proc. On Windows there is no equivalent filesystem, so there
@@ -1397,12 +1415,15 @@ class Manager:
         if not PROCFS.is_dir():
             return set()
         mark = f"{HELPER_ENV}={self.home}".encode()
+        named = f"{HELPER_HOME_ENV}=".encode()
         out = set()
         for d in PROCFS.iterdir():
             if not d.name.isdigit() or int(d.name) == os.getpid():
                 continue
             try:
-                if mark in (d / "environ").read_bytes().split(b"\0"):
+                environment = (d / "environ").read_bytes().split(b"\0")
+                started_by = [e[len(named):] for e in environment if e.startswith(named) and e != named]
+                if (started_by[-1] == (mine or "").encode()) if started_by else (mark in environment):
                     out.add(os.getpgid(int(d.name)))
             except (OSError, ProcessLookupError):
                 continue
@@ -2465,7 +2486,8 @@ class Manager:
         cmd = k.launch_command(agents.cli_argv(cmd))
         # PWD too: opencode 2 works in $PWD, not the folder it starts in, and the app's PWD was the user's home, so
         # Mario Kart 64's helpers worked there without their folder's settings: no tools, and a free shell
-        env = dict(os.environ, PWD=str(workdir), **{HELPER_ENV: str(self.home)}, **more)
+        env = dict(os.environ, PWD=str(workdir), **{HELPER_ENV: str(self.home),
+                                                    HELPER_HOME_ENV: home_identity.of(self.home) or ""}, **more)
         try:
             env = k.session_environment(s.options, env)
         except ValueError as e:

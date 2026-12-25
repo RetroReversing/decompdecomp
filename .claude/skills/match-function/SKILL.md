@@ -75,7 +75,8 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
 
 - **The draft has an extra or missing call argument.** Drop arguments the target never sets up. Add one the callee's
   matched C reads: a register still holding a value at the call is an argument; a float in an integer register is a
-  missing argument; a `bnel` where you wrote `bnez` hints an argument already in `$a0`. (`signatures.py`.)
+  missing argument; a `bnel` where you wrote `bnez` hints an argument already in `$a0`, and so does a compare temporary
+  the target keeps in `$a0` before a call with no arguments (`signatures.py` reads the unmatched callee's code for it).
 - **A discarded call statement (`f(x);`) just before a call whose arguments are calls, one call too many:** it was one
   of those arguments; the target's `jal` order and the saved registers the results wait in give the order. Write it in
   place of the guessed argument (`h(a, f(x), f(x), s, g())`, 250 -> 0, IDO -O1; decomp-repair
@@ -1385,7 +1386,10 @@ says the fix and the library families it names; try those families with `prove_c
 - **Call signatures: `signatures.py --slug S --function F [CAND.c]`** (`setup.py` prints it for the saved best). Each
   call is checked against the callee's matched C, the header's prototype and (MIPS) the target's call site: an
   argument the callee never takes (kept, and said so, when the target loads its register for the call), a missing one, a narrow return type the header gets wrong, a result the target
-  reads that the C ignores (or the reverse), and the function's own parameters against its matched callers. Make
+  reads that the C ignores (or the reverse), and the function's own parameters against its matched callers. A callee
+  with no matched C is read in its own target code: `[callee-reads-argument]` "callee reads $a0: missing argument 1"
+  means it reads the register before writing it, and the line names what this caller's target left there (often with
+  no set-up at the `jal`: a compare's temporary already sat in `$a0`, 615 -> 0 by passing that local). Make
   those edits first: a stray m2c argument moved a display-list builder's cursor sums (55 -> 0 by dropping it) after
   twelve spellings of the code around it compiled identically.
 - **Edits that are each worse alone: `prove_chain.py ... --combine 8`.** A stalled step then ranks the non-improving

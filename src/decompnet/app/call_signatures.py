@@ -10,13 +10,19 @@ spelling of the code around such a call; the fix was the call. This compares, fo
   with the shared header's prototype, and the two of those with each other (return type too);
 - with the target's call site (MIPS): the argument registers and outgoing stack words (`0x10($sp)` on) it sets before
   the `jal` (a lower bound of the arguments) and whether it reads `$v0` after it (the result used or not);
-- the function's own parameters with what its matched callers pass and what its target reads before writing.
+- the function's own parameters with what its matched callers pass and what its target reads before writing;
+- a callee with no matched C with its own target code (`Arch.entry_arguments`): an argument register it reads before
+  writing it is a parameter, so a call that passes fewer is missing one, even when this caller's target sets nothing
+  at the `jal` (the value was already in the register: `Arch.call_argument_holders` names what left it there).
 
-Each finding names the concrete edit. Pure: the worker (hosted_judge `signatures`) gathers the sources. A lead, not
+Each finding names the concrete edit. Pure but for `unmatched_listings`: the worker (hosted_judge `signatures`)
+gathers the sources. A lead, not
 a verdict: make the edit and judge it. MIPS target reading only (`jal`, `$a0`-`$a3`, `$v0`); other processors get
-the C-only checks (prototype against matched definition and callers)."""
+the C-only checks (prototype against matched definition and callers), and no verdict on a callee's own code until
+their `arch/` module has the two readers."""
 from __future__ import annotations
 
+import json
 import re
 
 KEYWORDS = {'if', 'while', 'for', 'switch', 'return', 'sizeof', 'do', 'else', 'case', 'goto', 'defined'}
@@ -274,8 +280,93 @@ def _arg_list(args):
     return ', '.join(args) or 'void'
 
 
-def check(name, source, header='', callee_sources=None, caller_sources=None, asm='', aliases=None, mips=True):
-    """The findings: [{'kind', 'callee', 'line', 'text'}] with the edit each suggests."""
+def unmatched_listings(store, proj, names, matched):
+    """{callee: its target assembly} for the called names that have no matched C here (`matched`: the names that
+    do), read from the project's functions. A call by the address name a function had before a rename
+    (`func_80012345`) finds it by address, as the matched lookup does."""
+    names = [n for n in names if n not in matched]
+    if not names:
+        return {}
+    stale = {int(m[1], 16): m[0] for m in (re.fullmatch(r'func_([0-9A-Fa-f]{8})', n) for n in names) if m}
+    rows = store.all(
+        "SELECT name, vram, asm FROM functions WHERE project_id=? AND asm IS NOT NULL AND gone_mark IS NULL AND (name IN (SELECT value "
+        "FROM json_each(?)) OR vram IN (SELECT value FROM json_each(?)))", proj['id'], json.dumps(names),
+        json.dumps(sorted(stale)))
+    out, twice = {}, set()
+    for row in rows:
+        key = row['name'] if row['name'] in names else stale.get(row['vram'])
+        if key in out:
+            twice.add(key)  # two functions answer to the name: neither listing is known to be the callee's
+        elif key and row['asm']:
+            out[key] = row['asm']
+    return {key: asm for key, asm in out.items() if key not in twice}
+
+
+def unpassed_arguments(name, source, header='', callee_sources=None, asm='', aliases=None, callee_asm=None,
+                       processor=None):
+    """The calls that pass fewer arguments than their callee's own code reads, for callees without matched C:
+    [{'callee', 'line', 'index' (which of the function's calls of that callee), 'passed', 'reads' (the count the
+    callee's entry proves), 'registers' (the ones read past what is passed), 'evidence' (the callee's reading
+    instruction per register), 'held' ({register: {'instruction', 'ctype'}}: what this caller's target left there
+    before the paired `jal`)}]. `callee_asm` is {callee: its target assembly}; `processor` is the project's Arch,
+    and one without `entry_arguments` gives nothing (no verdict, not agreement)."""
+    reader = getattr(processor, 'entry_arguments', None)
+    own = body(source, name)
+    if not reader or not own or not callee_asm:
+        return []
+    matched = {callee for callee, text in (callee_sources or {}).items()
+               if (prototypes(text).get(callee) or {}).get('defined')}
+    declarations = (prototypes(source), prototypes(header))
+
+    def says(callee, key):
+        return any(found.get(callee, {}).get(key) for found in declarations)
+    holder = getattr(processor, 'call_argument_holders', None)
+    sites = [dict(site, callee=(aliases or {}).get(site['callee'], site['callee']))
+             for site in (holder(asm) if holder and asm else [])]
+    out = []
+    listed = [c for c in calls(own) if c['callee'] in callee_asm and c['callee'] not in matched
+              and c['callee'] != name and not says(c['callee'], 'varargs') and not says(c['callee'], 'defined')]
+    for callee in dict.fromkeys(c['callee'] for c in listed):
+        entry = reader(callee_asm[callee]) or {}
+        mine = [c for c in listed if c['callee'] == callee]
+        theirs = [s for s in sites if s['callee'] == callee]
+        for index, call in enumerate(mine):
+            passed = len(call['args'])
+            if entry.get('count', 0) <= passed:
+                continue
+            # the float pair shares positions with $a0/$a1, so a register is missing when its position is
+            position = {'$a0': 0, '$a1': 1, '$a2': 2, '$a3': 3, '$f12': 0, '$f14': 1}
+            registers = [r for r in entry['registers'] if position.get(r, -1) >= passed]
+            held = theirs[index]['held'] if len(mine) == len(theirs) else {}
+            out.append({'callee': callee, 'line': call['line'], 'index': index, 'passed': passed,
+                        'args': call['args'], 'reads': entry['count'], 'registers': registers,
+                        'evidence': {r: entry['evidence'][r] for r in registers},
+                        'held': {r: held[r] for r in registers if r in held}})
+    return out
+
+
+def _unpassed_text(found):
+    position = {'$a0': 0, '$a1': 1, '$a2': 2, '$a3': 3, '$f12': 0, '$f14': 1}
+    callee = found['callee']
+    parts = [f"line {found['line']}: {callee}({_arg_list(found['args'])}) passes {found['passed']}, and {callee} has "
+             f"no matched C, but its own target code decides it:"]
+    parts.append('; '.join(f"callee reads {r}: missing argument {position[r] + 1} (`{found['evidence'][r]}` before "
+                           f"anything writes {r})" for r in found['registers']) + '.')
+    for register, value in found['held'].items():
+        kind = f" (a `{value['ctype']}` value)" if value.get('ctype') else ''
+        parts.append(f"This caller's target leaves {register} = `{value['instruction']}`{kind} on the straight "
+                     f"line into the call: pass the C value computed there (when nothing sets {register} at the "
+                     f"`jal` itself, the compiler had already given that value the argument's register).")
+    if not found['held']:
+        parts.append("Add the argument to the call and the prototype (the value the target holds in that register "
+                     "at the call).")
+    return ' '.join(parts)
+
+
+def check(name, source, header='', callee_sources=None, caller_sources=None, asm='', aliases=None, mips=True,
+          callee_asm=None, processor=None):
+    """The findings: [{'kind', 'callee', 'line', 'text'}] with the edit each suggests. `callee_asm` ({callee: target
+    assembly} of the callees without matched C) and `processor` (the project's Arch) add the callee-reads check."""
     own = body(source, name)
     if not own:
         return [{'kind': 'none', 'callee': name, 'line': 0, 'text': f'{name} is not defined in this source.'}]
@@ -294,6 +385,11 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
         found.append({'kind': kind, 'callee': callee, 'line': line, 'text': text})
     c_calls = calls(own, known)
     sites = call_sites(asm, aliases) if mips and asm else []
+    unpassed = unpassed_arguments(name, source, header, callee_sources, asm, aliases, callee_asm, processor)
+    for entry in unpassed:
+        found.append({'kind': 'callee-reads-argument', 'callee': entry['callee'], 'line': entry['line'],
+                      'text': _unpassed_text(entry), 'registers': entry['registers'], 'held': entry['held']})
+    told = {(entry['callee'], entry['line']) for entry in unpassed}  # the weaker call-site hint adds nothing there
     loaded = {}  # id(call) -> the argument positions the target sets for it
     target_results = {}  # id(call) -> result evidence from a paired machine call
     for callee in {c['callee'] for c in c_calls}:
@@ -373,7 +469,7 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
                 definition = matched.get(callee)
                 if float_result:
                     site = dict(site, result=None)
-                if site['arg_regs'] > n and not definition and n < 4:
+                if site['arg_regs'] > n and not definition and n < 4 and (callee, call['line']) not in told:
                     add('target-argument', callee, call['line'],
                         f"{where} passes {n}; the target sets {ARG_REGS[site['arg_regs'] - 1]} just before the call: "
                         f"it may take {site['arg_regs']} (add the value the target puts there).")

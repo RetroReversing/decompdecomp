@@ -315,7 +315,9 @@ class _Search:
 
     def grow(self) -> dict[int, int]:
         """The listed functions that stop before code they branch to, with their whole size: an epilogue after a literal
-        pool, left out when the function was read straight ahead."""
+        pool, left out when the function was read straight ahead. Or halfway through a `bl`: a halfword elsewhere that
+        reads as a literal load made the straight reading skip half an instruction of a function that is only calls,
+        and it ended out of step, before the function's last call and its return."""
         out = {}
         for address in self.starts:
             end, thumb = self.spans[address]
@@ -328,7 +330,8 @@ class _Search:
                 if not flow.unresolved and not any(
                         ins.target is not None and not ins.call and end <= ins.target < limit
                         or ins.literal is not None and end - 4 < ins.literal < limit
-                        or not ins.ends and ins.address + ins.size in (end, end - 2) for ins in flow.reached.values()):
+                        or not ins.ends and (at := ins.address + ins.size) not in flow.reached and end - 2 * thumb <= at <= end
+                        for ins in flow.reached.values()):
                     continue
                 size = extent(self.rom, address, thumb, limit, called=True, known=self.owned, shared=True)
             if size and end < address + size <= limit:

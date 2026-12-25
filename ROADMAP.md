@@ -1483,6 +1483,10 @@ Signed expression reconstruction, implicit pointer/array strides, variable shift
 remain planned; object mode still needs per-file source adaptation.
 Candidate-local MIPS signatures can now repair ordinary register-argument shifts: missing incoming parameters
 and forwarded leading arguments in small single-call wrappers. Both byte orders use the same reader/judge.
+A callee with no matched C is read in its own code: an argument register it reads before writing is a parameter, so
+the call-signature check (`signatures.py`) reports a call that passes fewer and the Deep Permuter adds the argument
+from the caller's integer locals (`callee_reads_unpassed_argument`; `Arch.entry_arguments`, MIPS ROM projects; x86,
+PowerPC and ARM readers, float and pointer candidates and project mode are planned).
 Floating/aggregate/variadic arguments, stack arguments, nonempty wrapper signatures, complex calls and other
 processors' calling conventions remain planned. Imported object projects still need per-file prototype support.
 Tiny MIPS templates and explicitly imported SDK C go through the same judge. Verified regional pairs can teach
