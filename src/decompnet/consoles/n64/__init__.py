@@ -104,6 +104,8 @@ class Nintendo64(Console):
         # The same IDO 7.1 install's C++ driver (toolchains.py: ido-7.1-ncc): edgcpfe keeps a float multiply's source
         # operand order where cfe puts an indirect load first, so a C++ game's `K - K * *p` matches only built as C++
         Compiler("ido-7.1-ncc", "IDO 7.1 NCC (C++)", "N64 games written in C++ with IDO 7.1", automatic=False, released=1996),
+        # MIPSpro 7.2.1's C++ front end over IDO 7.1's back end (toolchains.py: mipspro-7.2.1-ncc): jump tables from four cases
+        Compiler("mipspro-7.2.1-ncc", "MIPSpro 7.2.1 front end + IDO 7.1 (C++)", "C++ N64 code whose switches table from four cases; per-function; Apple Silicon with the native companion", automatic=False, released=1998),
         # NCC and edgcpfe over IDO 5.3's uopt, ugen and as1 (toolchains.py: ido-5.3-ncc, put together from the two
         # installs): C++ code whose block copies go through $at, which IDO 7.1's back end never writes
         Compiler("ido-5.3-ncc", "IDO 5.3 back end under NCC (C++)", "C++ N64 code with IDO 5.3's block copies through $at; per-function", automatic=False, released=1996),

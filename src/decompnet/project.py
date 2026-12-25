@@ -176,6 +176,8 @@ def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
         optional = {} if (vm or linux) else {tid: str(toolchains.path(tid)) for tid in tc.optional
                                               if toolchains.installed(tid) is not None}
         ro_paths += list(optional.values())
+        local = [str(path) for path in toolchains.companions(tc.id)]
+        ro_paths += local
         if "runtime-i386" in tc.requires and not linux and not vm:  # in WSL its programs bring the runtime themselves
             runtime32 = str(toolchains.require("runtime-i386"))
         flags = c.get("flags", tc.flags)
@@ -192,6 +194,7 @@ def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
             expanded=[x for a in template for x in (flags if a=="{flags}" else [a])]
             result=[a.replace("{tc}",tc_dir).replace("{python}",python) for a in expanded]
             if driver:result=[a.replace("{driver}",where_tools[-1]+"/"+driver.name) for a in result]
+            if local:result=[a.replace("{companion}",local[0]) for a in result]
             for dep,where in zip(tc.requires,where_tools[1:]):
                 result=[a.replace(f"{{tc:{dep}}}",where) for a in result]
             for dep in tc.optional:
