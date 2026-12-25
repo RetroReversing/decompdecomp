@@ -153,8 +153,12 @@ class BriefMixin:
         callees, types = self._callee_prototypes(proj, fn, ctx)
         used = self._header_index(proj["id"], ctx).used(roots | types)
         context = "\n".join([d.text for d in used if not d.text.startswith("#")] + callees)
-        from ..return_contract_evidence import m2c_context
-        context = m2c_context(self,proj,fn,context,ctx['header'])
+        from ..callee_prototypes import own_prototype
+        if own_line := own_prototype(self, proj, fn, self._asm_text(fn, proj), ctx["header"]):
+            context += "\n" + own_line
+        else:
+            from ..return_contract_evidence import m2c_context
+            context = m2c_context(self,proj,fn,context,ctx['header'])
         bindings = [(name,self.symbols(proj['id']).resolve(name)) for name in sorted(roots)]
         from ..draft_reports import generation
         inputs = [DRAFT_REVISION, self.cfg(proj).get("draft_generation", 0), hashlib.sha256((fn["asm"] or "").encode()).hexdigest(), fn["name"], target, own["toolchain"], own.get("flags", []), sorted(roots), bindings, context]

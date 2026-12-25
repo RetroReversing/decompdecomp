@@ -9,17 +9,33 @@ The prototype is a hypothesis for the draft only (like return_contract_evidence)
 seeds.generate_from_asm keeps it, written into the draft's own source (m2c declares nothing it was given), never into
 the shared header. A definition whose types the draft can't name is left out.
 
+Two more things the matched C cannot say for itself:
+- A matched pass-through stub, `void f32Sqrt(void) { sqrtf(); }`, is exact bytes but not the interface: the argument and
+  the result pass through in $f12 and $f0. Declared from it, m2c reads `f32Sqrt();`, drops the argument as dead code and
+  tests an unset $f0 (a 188-instruction sphere test lost 9 instructions of C). The libm function it forwards to gives the
+  prototype; any other forwarded function gives none, so m2c reads the callers' registers.
+- The function's own parameters, from its matched callers: a target using $f12 as a scratch register makes m2c invent a
+  float first parameter and type the object pointer `f32` (a 202-instruction state machine, 2766 against a draft of 255).
+  A caller passing a pointer or integer first means no parameter is in $f12 (O32), so m2c gets the callers' types, and
+  a further $a register spilled at entry is `float` when its home is read with `lwc1`.
+
 ROM projects only: a project-mode draft has its source file's own headers (ROADMAP.md).
 """
 import re
 
 from ..forks.csource import _blank, find
 from ..seeds import CALLEE_MARK
+from . import call_signatures, xref_evidence
 
 LIMIT = 24
 _BUILTIN = {'void', 'char', 'short', 'int', 'long', 'float', 'double', 'signed', 'unsigned'}
 _QUALIFIERS = {'const', 'volatile', 'register'}
 _JAL = re.compile(r'\bjal\s+([A-Za-z_]\w*)')
+# the libm functions a stub forwards to, as C spells them
+_LIBM = {**dict.fromkeys(('sqrtf', 'sinf', 'cosf', 'tanf', 'fabsf', 'floorf', 'ceilf'), ('float', ['float'])),
+         **dict.fromkeys(('atan2f', 'fmodf', 'powf'), ('float', ['float', 'float'])),
+         **dict.fromkeys(('sqrt', 'sin', 'cos', 'tan', 'fabs'), ('double', ['double']))}
+_CALLERS = 8
 _EMPTY = re.compile(r'[\s;]*(?:return\s*;[\s;]*)?')
 
 
@@ -72,6 +88,86 @@ def prototype(source, name, header):
     return f'{returns} {name}({", ".join(types)});', named
 
 
+def forwarded(source, name):
+    """The function a `void name(void) { g(); }` (or `return g();`) stub passes its registers on to, or None."""
+    span = find(source, name) if source else None
+    if not span:
+        return None
+    stub = re.fullmatch(rf'\s*(?:void|[A-Za-z_]\w*)\s+{re.escape(name)}\s*\(\s*(?:void)?\s*\)\s*'
+                        rf'\{{\s*(?:return\s+)?([A-Za-z_]\w*)\s*\(\s*\)\s*;\s*\}}\s*',
+                        _blank(source[span[0]:span[1]]))
+    return stub[1] if stub and stub[1] != name else None
+
+
+def _kinds(text):
+    """{name: 'void *' | 'float' | 'int'} of the parameters and locals a function's text declares."""
+    out = {}
+    for hit in re.finditer(r'(?<![\w.>])([A-Za-z_]\w*)\s*(\**)\s*(?<![\w.>])([A-Za-z_]\w*)\s*(\[[^\]]*\])?(?=\s*[,;)=])',
+                           text):
+        kind, stars, name, array = hit.groups()
+        if kind in ('return', 'goto', 'case', 'else', 'sizeof'):
+            continue
+        out[name] = 'void *' if stars or array else 'float' if kind in ('f32', 'float') else 'int'
+    return out
+
+
+def _argument(text, kinds):
+    if text.startswith('&'):
+        return 'void *'
+    if re.fullmatch(r'-?(?:\d+\.\d*|\.\d+)[fF]', text):
+        return 'float'
+    return kinds.get(text)
+
+
+def _spilled(asm):
+    """{argument position: type} of the $a1..$a3 the target stores to the stack before its first call or branch."""
+    homes = {}
+    for line in asm.splitlines():
+        code = re.sub(r'/\*.*?\*/', ' ', line).strip()
+        if re.match(r'(?:j|b)\w*\b', code):
+            break
+        if hit := re.match(r'sw\s+\$a([1-3])\s*,\s*(0x[0-9A-Fa-f]+|\d+)\(\$sp\)', code):
+            homes.setdefault(int(hit[1]), hit[2])
+    out = {}
+    for position, home in homes.items():
+        read = re.findall(rf'\b(lw|lwc1)\s+\$\w+\s*,\s*{home}\(\$sp\)', asm)
+        out[position] = 'float' if 'lwc1' in read else 'int'  # (lw reads only pass it on)
+    return out
+
+
+def own_prototype(net, proj, fn, asm, header):
+    """A prototype of `fn` itself for its draft (module docstring), or '' when nothing says more than m2c's guess."""
+    name = fn['name']
+    if (not hasattr(net, 'xrefs') or not re.search(r'\$(?:fa0|f12)\b', asm or '')
+            or re.search(rf'\b{re.escape(name)}\b', _blank(header))):
+        return ''
+    refs = net.xrefs(proj, fn)
+    calls = []
+    for address in sorted(refs.get('called_by', {}).get(fn['vram'], ()))[:_CALLERS]:
+        row = xref_evidence.row(net, proj, refs, address)
+        if not row or row['status'] != 'matched' or not row['matched_source']:
+            continue
+        text = call_signatures.body(row['matched_source'], row['name'])
+        kinds = _kinds(text)
+        calls += [([_argument(a, kinds) for a in c['args']], c['used'])
+                  for c in call_signatures.calls(text, {name})]
+    if not calls or len({len(args) for args, _ in calls}) != 1:
+        return ''
+    types = []
+    for position in zip(*(args for args, _ in calls)):
+        known = {kind for kind in position if kind}
+        if len(known) != 1:
+            return ''
+        types.append(known.pop())
+    if not types or types[0] == 'float':
+        return ''  # a float first: the next may be in $f14, which this does not read
+    spilled = _spilled(asm)
+    while len(types) in spilled:
+        types.append(spilled[len(types)])
+    returns = 'int' if any(used for _, used in calls) else 'void'
+    return f'{returns} {name}({", ".join(types)});'
+
+
 def of_callees(net, proj, fn, asm, header):
     """([prototype lines], {typedef names}) of the matched functions `fn` calls that the header doesn't declare."""
     blank = _blank(header)
@@ -85,6 +181,11 @@ def of_callees(net, proj, fn, asm, header):
         'ORDER BY name', proj['id'], *names)
     lines, needed = [], set()
     for row in rows:
+        if target := forwarded(row['matched_source'], row['name']):
+            if target in _LIBM:
+                returns, parameters = _LIBM[target]
+                lines.append(f"{returns} {row['name']}({', '.join(parameters)}); {CALLEE_MARK}")
+            continue
         if found := prototype(row['matched_source'], row['name'], blank):
             lines.append(f'{found[0]} {CALLEE_MARK}')
             needed |= found[1]
