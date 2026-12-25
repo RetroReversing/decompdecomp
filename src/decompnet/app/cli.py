@@ -978,6 +978,94 @@ def reimport_cmd(args) -> int:
         return 1
 
 
+def _compiler_choices(running: dict, overview: dict) -> list[tuple[str, str, str]]:
+    """The compilers the Settings page offers for this project, as (id, name, state): "installed", "not installed"
+    or "not for this computer". A pack's versions (the DS's CodeWarriors) aren't toolchains of their own, so they
+    are listed as installed, with the pack."""
+    state = _ask(running, "/api/state")
+    tools = {t["id"]: t for t in state.get("toolchains") or []}
+    console = next((c for c in state.get("consoles") or [] if c["id"] == overview.get("platform")), {})
+    names = {c["id"]: c["name"] for c in console.get("compilers") or []}
+    choices = []
+    for tc in overview.get("compilers") or []:
+        tool = tools.get(tc)
+        if tool is None:
+            how = "installed"
+        else:
+            how = ("not for this computer" if not tool.get("supported", True) else
+                   "installed" if tool.get("installed") else "not installed")
+        choices.append((tc, names.get(tc) or (tool or {}).get("name") or tc, how))
+    return choices
+
+
+def compiler_cmd(args) -> int:
+    """Show or change a project's default compiler (`decomp compiler`), as the project settings' Compiler panel does:
+    the running app is asked as the window asks (server.json's secret), sets it and rechecks the matches it affects
+    in a job followed to the end. With no flags, the same compiler keeps its flags and another one gets its console's
+    defaults, as the panel's flags box does."""
+    import urllib.parse
+    running = _running_app()
+    if running is None:
+        print(f"{edition.NAME} isn't running for {home_dir()}: start it (`decomp`) first", file=sys.stderr)
+        return 1
+    try:
+        query = urllib.parse.urlencode({"slug": args.project})
+        overview = _ask(running, f"/api/project?{query}&quick=1", timeout=120)
+        if overview.get("kind") == "fork":  # (the quick overview leaves a fork's compilers out)
+            overview = _ask(running, f"/api/project?{query}", timeout=300)
+        if overview.get("missing"):
+            raise SystemExit(f"{args.project} can't be opened: {overview['missing']}")
+        current, fork = overview["compiler"], overview.get("kind") == "fork"
+        if fork and not overview.get("compilers"):
+            raise SystemExit(f"{args.project}'s own build sets its compilers: there's no default to change")
+        choices = _compiler_choices(running, overview)
+        flags = [part for flag in args.flags for part in flag.split()]
+        if not args.toolchain:
+            if args.default_flags:
+                raise SystemExit("--default-flags needs the compiler to set")
+            print(f"{args.project}: {current['name']} ({current['toolchain']})")
+            if not fork:
+                print(f"flags: {' '.join(current['flags']) or '(none)'}")
+            if parts := overview.get("compiler_ranges"):
+                print(f"{len(parts)} part(s) of the game are built with another compiler or other flags")
+            print("installed compilers for this game:")
+            for tc, name, how in choices:
+                if how == "installed":
+                    print(f"  {tc}  {name}")
+            if missing := [tc for tc, _, how in choices if how == "not installed"]:
+                print(f"not installed (Compilers & tools): {', '.join(missing)}")
+            return 0
+        if args.toolchain not in [tc for tc, _, _ in choices]:
+            raise SystemExit(f"{args.toolchain!r} isn't one of this game's compilers: "
+                             + ", ".join(tc for tc, _, _ in choices))
+        if fork:
+            if flags or args.default_flags:
+                raise SystemExit(f"{args.project} has a compiler per source file, with the flags its build gives: "
+                                 "give only the compiler")
+        elif not flags and not args.default_flags and args.toolchain == current["toolchain"]:
+            flags = current["flags"]
+        answer = _ask(running, "/api/compiler", {"slug": args.project, "toolchain": args.toolchain,
+                                                 "flags": flags or None, "ranges": ""}, timeout=600)
+        result = answer
+        if answer.get("job"):
+            job = _follow(running, answer["job"])
+            if job.get("state") != "done":
+                raise SystemExit(f"Changing the compiler failed: {job.get('error') or job.get('state')}")
+            result = job.get("result") or {}
+        if "switched" in result:
+            stayed = result.get("stayed") or []
+            print(f"{result['switched']} source file(s) built with {args.toolchain} now"
+                  + (f"; {len(stayed)} kept theirs (their matches need it)" if stayed else ""))
+            for why in stayed:
+                print(f"  {why}")
+        else:
+            print(result.get("said") or "Compiler settings saved.")
+        return 0
+    except SystemExit as stop:
+        print(stop, file=sys.stderr)
+        return 1
+
+
 def auto_commit_cmd(args) -> int:
     """Turn a project's automatic match commits on (bound to a checkout) or off, as its checkbox does."""
     running = _running_app()
@@ -1390,6 +1478,18 @@ def _name_process(cmd: str | None) -> None:
         process_names.rename_self(kind, os.environ.get("DECOMP_JUDGE_SLUG") if cmd == "judge-worker" else None)
 
 
+def _before_compiler_flags(given: list[str]) -> list[str]:
+    """The arguments argparse reads: for `compiler`, those up to the toolchain. What follows are the compiler's flags,
+    which start with "-" and would be refused as options of ours ("-O2", "-G0", "-help" read as -h)."""
+    if "compiler" not in given:
+        return given
+    at = given.index("compiler")
+    if any(not a.startswith("-") and given[i - 1] != "--port" for i, a in enumerate(given[:at])):
+        return given  # (another command whose argument is the word "compiler")
+    names = [i for i in range(at + 1, len(given)) if not given[i].startswith("-")]
+    return given[:names[1] + 1] if len(names) > 1 else given
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="decomp", description="decompdecomp: AI agents decompile the games you own, byte for byte")
     ap.add_argument("--port", type=int, default=edition.FIRST_PORT, help=argparse.SUPPRESS)
@@ -1437,6 +1537,14 @@ def main(argv: list[str] | None = None) -> int:
     ri = sub.add_parser("reimport", help="split a project's game again and keep its matches (the running app does it)")
     ri.add_argument("project", help="the project's slug")
     ri.add_argument("--game", default="", help="the game file to reimport (default: the original saved in the project's folder)")
+    cm = sub.add_parser("compiler", help="show or change a project's default compiler (the running app does it)",
+                        usage="decomp compiler [-h] [--default-flags] project [toolchain [flags ...]]",
+                        description="Without a compiler: show the project's, and the installed ones that fit. Every "
+                                    "argument after the compiler is one of its flags (-O2 -G0); with none, the same "
+                                    "compiler keeps its flags and another one gets its defaults.")
+    cm.add_argument("project", help="the project's slug")
+    cm.add_argument("toolchain", nargs="?", default="", help="the compiler to set, by the id shown without one")
+    cm.add_argument("--default-flags", action="store_true", help="the compiler's default flags, as the panel's Reset")
     ac = sub.add_parser("auto-commit", help="turn a project's automatic match commits on or off (the running app does it)")
     ac.add_argument("project", help="the project's slug")
     ac.add_argument("--folder", default="", help="the Git checkout to commit matches into")
@@ -1528,7 +1636,15 @@ def main(argv: list[str] | None = None) -> int:
     if given[:1] == ["offload-worker"]:  # its own options, and its own --help
         from ..offload_worker import main as worker
         return worker(given[1:])
-    args = ap.parse_args(argv)
+    args = ap.parse_args(_before_compiler_flags(given))
+    if args.cmd == "compiler":
+        rest = given[len(_before_compiler_flags(given)):]
+        if rest[:1] == ["--"]:
+            rest = rest[1:]
+        args.default_flags = args.default_flags or "--default-flags" in rest
+        args.flags = [a for a in rest if a != "--default-flags"]
+        if args.default_flags and args.flags:
+            ap.error("give flags or --default-flags, not both")
     # only for a real command line: a caller of main() (a test) must not be replaced by an exec
     if argv is None and Path(sys.argv[0]).name in ("decomp", "cli.py"):
         _name_process(args.cmd)
@@ -1539,6 +1655,7 @@ def main(argv: list[str] | None = None) -> int:
     return {"setup": setup, "stop": stop, "diagnostics": diagnostics_cmd, "shortcut": shortcut, "update": update_cmd, "import": import_cmd,
             "agents": agents_cmd, "commit": repository_cmd, "push": repository_cmd,
             "pull": pull_cmd, "sync": sync_cmd, "reimport": reimport_cmd, "auto-commit": auto_commit_cmd, "room": room_cmd,
+            "compiler": compiler_cmd,
             "set-aside": set_aside_cmd, "boundary": boundary_cmd, "deep-pass": deep_pass_cmd, "work": work_cmd,
             "install-info": install_info, "hosted-export": hosted_export,
             "judge-worker": judge_worker, "hosted-link": hosted_link,
