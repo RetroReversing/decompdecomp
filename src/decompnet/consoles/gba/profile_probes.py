@@ -11,7 +11,8 @@ the autopilot's saved-source pass and the Deep Permuter).
   branches back (into the epilogue, or a loop's step to its test) is what only that switch writes, so it is judged at -O2 and -O1 whatever its diff says (-O2
   moves a short arm above the compare, -O1 keeps both), and at -O1 with -O2's passes named one by one: GCC 2.96's
   BRANCH_COST is 1 at -O2 and 0 at -O1, so ifcvt.c moves no arm while the rest is still -O2's code (2315 -> 0). A function already built with 2.96 is
-  judged that way whatever follows its epilogue, and always without strict aliasing as well.
+  judged that way whatever follows its epilogue, and always without strict aliasing as well. One whose prologue
+  sets a high register to a constant after lowering sp is judged with -mno-sched-prolog (60 -> 0 with a repair).
 - GCC 2.96 for ARM code set to agbcc_arm, in a game that builds with 2.96 elsewhere (its project's compiler, or that of
   functions already moved to it) or when only registers and order differ: 2.96 makes both kinds of code, by `-mthumb`.
   A game's run of ARM functions stayed at 1145 and 1545 under agbcc_arm, and was 80 and 25 with no C change under 2.96.
@@ -55,6 +56,14 @@ def reordered(flags, level: str) -> list[str]:
     """`flags` at `level`, with blocks reordered."""
     out = [level if f.startswith('-O') else f for f in flags]
     return out if REORDER in out else [*out, REORDER]
+
+
+def zero_after_stack(code: bytes) -> bool:
+    """Whether a Thumb prologue lowers sp and only then sets a high register to a constant (`sub sp, #K; movs r3, #0;
+    mov rHigh, r3`). GCC 2.96's scheduler puts that `movs` first unless -mno-sched-prolog blocks it at the `sub`."""
+    words = [int.from_bytes(code[at:at + 2], 'little') for at in range(0, min(len(code) - 1, 2 * PROLOGUE), 2)]
+    return any(sub & 0xFF80 == 0xB080 and load & 0xF800 == 0x2000 and move & 0xFF80 == 0x4680
+               and (move >> 3) & 0xF == (load >> 8) & 7 for sub, load, move in zip(words, words[1:], words[2:]))
 
 
 def unsaved_registers(code: bytes) -> list[str]:
@@ -136,6 +145,11 @@ def probes(facts) -> list[dict]:
         if REORDER not in flags:
             out.append({'toolchain': GCC_296, 'flags': [*flags, REORDER], 'family': 'gcc_296_reorder',
                         'why': 'GCC 2.96 lays basic blocks out another way with it, and -O2 leaves it off'})
+        if zero_after_stack(facts.code) and '-mno-sched-prolog' not in flags:
+            out.append({'toolchain': GCC_296, 'flags': [*(flags or GCC_296_REORDER), '-mno-sched-prolog'],
+                        'family': 'gcc_296_prolog', 'lead': True, 'children': CHILDREN,
+                        'why': 'the target lowers sp before it sets a high register to a constant, which the scheduler '
+                               'turns round unless the prologue is left unscheduled'})
         return out
     if fixed := [f for f in unsaved_registers(facts.code) if f not in flags]:
         for reserved in [fixed[:1], fixed] if len(fixed) > 1 else [fixed]:
