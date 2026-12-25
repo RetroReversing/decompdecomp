@@ -36,7 +36,7 @@ SET_ASIDE = {'set_aside': False, 'set_aside_sdk': True}  # action: Network.set_a
 # `addiu $sp,$sp,-0x28` one word before its entry, the saved C exact once included; agents could only reach it from
 # the `decomp boundary` command).
 BOUNDARY = ('delay_slot', 'join_previous', 'adjust', 'padding', 'data', 'keep', 'trim_start', 'split_end', 'split_gap',
-            'extend_start')
+            'extend_start', 'restore')
 REOPEN = 'reopen'  # the reverse: a set-aside function that C makes after all (given back to the agents)
 ACTIONS = (*SET_ASIDE, REOPEN, *BOUNDARY)
 WITH_END = ('adjust', 'trim_start', 'split_end', 'split_gap')
@@ -46,7 +46,8 @@ LABELS = {'set_aside': 'Set aside: hand-written assembly', 'set_aside_sdk': 'Set
           'adjust': 'Move the end', 'padding': 'Archive as padding', 'data': 'Archive as data',
           'keep': 'Keep as a separate entry', 'trim_start': 'Start later: archive the words before the entry',
           'split_end': 'Split off the next function', 'split_gap': 'End here, keep stray words out, start the next function',
-          'extend_start': 'Start earlier: include the words before the entry'}
+          'extend_start': 'Start earlier: include the words before the entry',
+          'restore': 'Bring back an archived entry: it is a function'}
 EVIDENCE_MIN, EVIDENCE_MAX = 20, 4000
 KEEP_DECIDED = 50  # decided proposals listed, newest first
 
@@ -132,7 +133,7 @@ def propose(net, agent, slug, function, action, evidence, end='', entry='', appl
         raise NetworkError("In a team room the host's project decides this: tell the host in a note (add_note).")
     fn = net._function(function, slug)
     proj = net._project(slug)
-    if fn['gone_mark'] is not None:
+    if fn['gone_mark'] is not None and action != 'restore':
         raise NetworkError(f'{fn["name"]} is archived; there is nothing to change.')
     end_at, entry_at = _address(end, 'end'), _address(entry, 'entry')
     if action in SET_ASIDE:
@@ -248,7 +249,7 @@ def _stale(net, slug, item) -> str:
         if fn is None or fn['id'] != saved['id']:
             return f'{saved["name"]} no longer exists as it was (renamed or removed). Dismiss this proposal.'
         now = _row_print(fn)
-        if now['gone']:
+        if now['gone'] and item['action'] != 'restore':
             return f'{saved["name"]} was archived since the agent proposed this. Dismiss this proposal.'
         if now['status'] != saved['status']:
             return (f'{saved["name"]} is {now["status"]} now (it was {saved["status"]} when the agent proposed this). '

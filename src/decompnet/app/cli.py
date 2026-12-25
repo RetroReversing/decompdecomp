@@ -1652,8 +1652,8 @@ def main(argv: list[str] | None = None) -> int:
     bd = sub.add_parser("boundary", help="preview and apply a guarded function boundary repair on the running app")
     bd.add_argument("project", help="the project's slug")
     bd.add_argument("function", help="the function's name")
-    bd.add_argument("repair", choices=("extend_start", "adjust", "delay_slot", "join_previous", "trim_start", "split_end", "split_gap", "padding", "data", "keep"),
-                    help="boundary repair action")
+    bd.add_argument("repair", choices=("extend_start", "adjust", "delay_slot", "join_previous", "trim_start", "split_end", "split_gap", "padding", "data", "keep", "restore"),
+                    help="boundary repair action (restore: bring back an entry archived as padding or data)")
     bd.add_argument("--start", default="", help="new hex start address (for extend_start)")
     bd.add_argument("--end", default="", help="new exclusive hex end address (for adjust, trim_start, split_end, split_gap)")
     bd.add_argument("--entry", default="", help="next function hex entry address (for split_gap, or alias for --start)")

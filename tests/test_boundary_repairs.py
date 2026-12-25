@@ -991,3 +991,46 @@ def test_a_function_the_split_missed_can_follow_a_matched_one_but_a_matched_one_
     assert net._function('first','game')['size']==16
     assert net.split_function(agent,'game','first',f'0x{BASE+28:08X}').startswith('✅')
     assert net._function(f'func_{BASE+28:08X}','game')['size']==16 and net._function('first','game')['status']=='matched'
+
+
+def archived_match(net):
+    """`normal` trimmed down to its first word, which was matched, and the rest matched as its own function: the
+    N64 game whose `for (;;);` between two SDK routines was archived as stray words."""
+    result=decide(net,'normal','trim_start',end=0x80001014)
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET status='matched',matched_source='for C',best_score=0 WHERE name='normal' OR vram=?",(0x80001014,))
+    return result
+
+
+def test_restore_brings_back_an_archived_match_that_undo_cannot(game,monkeypatch):
+    net,_=game
+    trimmed=archived_match(net);after=dict(net.store.one('SELECT * FROM functions WHERE vram=?',0x80001014))
+    with pytest.raises(NetworkError,match='matched'):repair.undo(net,'game',trimmed['key'])
+    asked=[]
+    monkeypatch.setattr(net,'regression_test',lambda *args,only=None,**kwargs:asked.append([f['name'] for f in only]) or [])
+    result=decide(net,'normal','restore')
+    fn=net._function('normal','game')
+    assert asked==[['normal']]  # its own match is judged again before it counts
+    assert fn['gone_mark'] is None and fn['status']=='matched' and fn['size']==4 and fn['matched_source']=='for C'
+    assert dict(net.store.one('SELECT * FROM functions WHERE id=?',after['id']))==after
+    assert json.loads(fn['meta'])['boundary_override'] and 'boundary_classification' not in json.loads(fn['meta'])
+    repair.undo(net,'game',result['key'])
+    assert net._function('normal','game')['gone_mark'] is not None
+
+
+def test_restore_refuses_a_match_that_no_longer_builds(game,monkeypatch):
+    net,_=game;archived_match(net)
+    monkeypatch.setattr(net,'regression_test',lambda *args,**kwargs:[('normal','no longer matches')])
+    with pytest.raises(NetworkError,match='reverified'):decide(net,'normal','restore')
+    assert net._function('normal','game')['gone_mark'] is not None
+
+
+def test_restore_needs_an_archived_entry_no_function_covers(game):
+    net,_=game
+    with pytest.raises(NetworkError,match='not archived'):repair.preview(net,'game','normal','restore')
+    decide(net,'head','delay_slot')  # `tail` is part of `head` now
+    with pytest.raises(NetworkError,match='Undo that repair'):repair.preview(net,'game','tail','restore')
+    decide(net,'padding','padding')
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET size=12,target=target||x'00000000' WHERE name='normal'")
+    with pytest.raises(NetworkError,match='normal covers these bytes'):repair.preview(net,'game','padding','restore')

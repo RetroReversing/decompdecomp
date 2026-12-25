@@ -201,9 +201,17 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
     # still goes through a fresh public preview and the transaction-time guards.
     name=fn['name']
     if rows is None:rows=_layout_rows(net,proj)
-    if fn['status']=='matched':raise NetworkError('A matched function cannot be reclassified or resized.')
     meta=json.loads(fn['meta'] or '{}')
-    if meta.get('gone'):raise NetworkError('This entry is archived. Undo its repair before editing it.')
+    if action=='restore':
+        # An entry archived as padding or data that is a function after all. Undo can't bring it back once the entry a
+        # trim_start created was matched: an N64 game's `for (;;);` between two SDK routines was trimmed off the second
+        # as stray words, and the match that followed locked it out.
+        if not meta.get('gone'):raise NetworkError('This entry is not archived; there is nothing to restore.')
+        if meta.get('boundary_absorbed_by') or meta.get('boundary_classification') not in ('padding','data'):
+            raise NetworkError('Another function holds this entry now. Undo that repair instead.')
+    else:
+        if fn['status']=='matched':raise NetworkError('A matched function cannot be reclassified or resized.')
+        if meta.get('gone'):raise NetworkError('This entry is archived. Restore it, or undo its repair, before editing it.')
     image,segments=mapped if mapped is not None else _image(net,proj)
     start=fn['rom_offset'];address=fn['vram']
     if start is None or address is None or image[start:start+fn['size']]!=fn['target']:
@@ -241,7 +249,7 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
         delta=address-entry
         if delta>65536:raise NetworkError('Choose an aligned extent of at most 64 KiB.')
         start-=delta;address=entry
-    elif action not in ('padding','data','keep'):
+    elif action not in ('padding','data','keep','restore'):
         raise NetworkError('Choose a boundary repair action.')
     if newend%4 or not address<newend<=address+65536:raise NetworkError('Choose an aligned extent of at most 64 KiB.')
     finish=start+newend-address
@@ -265,7 +273,12 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
             if any(net.project_store(proj['id']).one('SELECT 1 FROM functions WHERE project_id=? AND vram=? AND gone_mark IS NULL',proj['id'],at)
                    for at in (newend,*([entry] if action=='split_gap' else []))):
                 raise NetworkError('A function already starts at the proposed tail. Review a join instead.')
-    if any(p['status']=='matched' for p in pieces):raise NetworkError('The repair would change an existing matched function.')
+    if action=='restore':
+        for row in rows:
+            if row['id']==fn['id'] or row['rom_offset'] is None or json.loads(row['meta'] or '{}').get('gone'):continue
+            if row['rom_offset']<finish and start<row['rom_offset']+row['size']:
+                raise NetworkError(f'{row["name"]} covers these bytes now. An archived entry comes back only where no function does.')
+    elif any(p['status']=='matched' for p in pieces):raise NetworkError('The repair would change an existing matched function.')
     if any(image[p['rom_offset']:p['rom_offset']+p['size']]!=p['target'] for p in pieces):
         raise NetworkError('A proposed piece differs from the original image. Review/reimport before joining.')
     ids=[p['id'] for p in pieces]
@@ -505,6 +518,8 @@ def apply(net, slug, name, action, revision, image_hash, end=None, note='', log=
             if {k:v for k,v in public(plan).items() if k!='revision'}!={k:v for k,v in first.items() if k!='revision'} or plan['image']!=image_hash:
                 raise NetworkError('The project or original image changed. Preview again.')
         matched=_referring(net,proj,_spans(plan))
+        # A match kept on an archived entry counts again once restored, so it is judged again first.
+        if action=='restore':matched=[*(m for m in matched if m['id']!=plan['pieces'][0]['id']),*(p for p in plan['pieces'] if p['status']=='matched')]
         log(f'Reverifying {len(matched)} existing match{"" if len(matched)==1 else "es"} that refer into the changed extent…')
         broken=_verify_matches(net,proj,log,only=matched)
         if broken:raise NetworkError('Existing matches could not be reverified: '+', '.join(n for n,_ in broken[:5]))
@@ -537,7 +552,9 @@ def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic
         if action in ('padding','data'):
             meta['gone']=True;meta['boundary_classification']=action
             db.execute('UPDATE functions SET meta=? WHERE id=?',(json.dumps(meta),head['id']))
-        elif action=='keep':
+        elif action in ('keep','restore'):
+            # (restored: also marked as decided, so the automatic fixes don't archive it again)
+            meta.pop('gone',None);meta.pop('boundary_classification',None)
             meta['boundary_override']=True
             db.execute('UPDATE functions SET meta=? WHERE id=?',(json.dumps(meta),head['id']))
         else:
@@ -1008,7 +1025,7 @@ def undo(net,slug,key,log=print):
         if _revision(net,proj,ids)!=revision or _digest(_image(net,proj)[0])!=history['image']:raise NetworkError('Project or original image changed during undo verification. Try again.')
         for fid in ids:
             current=db.execute('SELECT * FROM functions WHERE id=? AND project_id=?',(fid,proj['id'])).fetchone()
-            if not current or current['status']=='matched' or db.execute('SELECT 1 FROM claims WHERE function_id=?',(fid,)).fetchone():
+            if not current or (current['status']=='matched' and history['action']!='restore') or db.execute('SELECT 1 FROM claims WHERE function_id=?',(fid,)).fetchone():
                 raise NetworkError('An affected function is matched, changed or claimed. Review its newer work before undoing.')
             ours=history.get('carried_attempts') or []
             if db.execute('SELECT 1 FROM attempts WHERE function_id=? AND id>? AND id NOT IN (%s)'%','.join('?'*len(ours)),(fid,history['attempt_id'],*ours)).fetchone():

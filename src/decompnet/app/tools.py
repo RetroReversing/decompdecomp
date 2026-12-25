@@ -1969,7 +1969,8 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
         exclusive end), padding, data, keep, trim_start (end = the real entry; the words before it are padding),
         split_end (end = where the next function starts), split_gap (end = where this function's last instruction
         ends, entry = where the next function starts; the stray words between stay out of any function),
-        extend_start (entry = the real start before the current one: a prologue word left outside every function).
+        extend_start (entry = the real start before the current one: a prologue word left outside every function),
+        restore (an entry archived as padding or data that is a function after all; its match, if any, is judged again).
         evidence: the instructions and addresses that show it, and what you could not rule out.
         apply: true applies it now through the same guarded code as the user's approval (undoable from the list);
         use it only when the evidence is conclusive."""

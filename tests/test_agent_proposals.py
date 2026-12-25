@@ -335,6 +335,21 @@ def test_an_agent_extends_a_start_to_a_prologue_word_left_in_no_function(tmp_pat
     assert net._function('late', 'game')['vram'] == BASE + 4
 
 
+def test_an_agent_restores_an_entry_archived_by_mistake(game, monkeypatch):
+    net, agent = game
+    monkeypatch.setattr(net, 'regression_test', lambda *args, **kwargs: [])
+    row = net._function('merged', 'game')
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET meta=? WHERE id=?",
+                   (json.dumps({'gone': True, 'boundary_classification': 'padding'}), row['id']))
+    said = tools.call(net, agent, 'game', 'propose_change',
+                      {'function': 'merged', 'action': 'restore', 'apply': True, 'evidence': EVIDENCE})
+    assert said.startswith('Applied'), said
+    assert net._function('merged', 'game')['gone_mark'] is None
+    proposals.undo(net, 'game', _only(net)['id'])
+    assert net._function('merged', 'game')['gone_mark'] is not None
+
+
 EVIDENCE = ('0x80001000 saves no register, the loads are $a0-relative and the exit is the plain return: nothing '
             'the compiler would not write, and its unit compiles to the same bytes')
 
