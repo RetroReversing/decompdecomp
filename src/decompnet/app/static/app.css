@@ -2406,6 +2406,15 @@ img.rom-preview-media { image-rendering:pixelated; background:var(--bg-alt); bor
 .local-search-options legend { font-size:13px; font-weight:600; padding:0 0 16px; }
 .local-search-options h3 { font-size:13px; margin:4px 0 0; }
 .local-search-option-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+#offloadPanel .local-search-option-pair .field { align-content:start; }
+.offload-where { display:grid; gap:8px; margin:0; padding:0; border:0; min-width:0; }
+.offload-where legend { padding:0 0 8px; font-size:12.5px; color:var(--muted); }
+.offload-where .check:has(input:checked) { border-color:var(--hl); }
+.offload-where .check:has(input:disabled) { cursor:not-allowed; }
+.offload-own { display:grid; gap:12px; }
+.offload-own .small-btn { justify-self:start; }
+.offload-worker { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding-bottom:16px; border-bottom:1px solid var(--line-soft); }
+.offload-worker p { flex:1 1 280px; margin:0; }
 .local-search-options small { display:block; font-size:11px; line-height:1.6; color:var(--muted); }
 .local-search-options .deep-sweep-repeat { margin:0; }
 .local-search-options:disabled { opacity:.65; }

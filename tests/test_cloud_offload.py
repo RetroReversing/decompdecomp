@@ -659,3 +659,76 @@ def test_an_arm_image_gets_only_the_compilers_with_linux_arm_builds(monkeypatch,
     assert manifest["platform"] == "linux-aarch64"
     assert {"gcc-2.7.2-kmc", "ido-7.1", "ido-5.3", "binutils-mips", "m2c"} <= set(manifest["packs"])
     assert not any(tid.startswith("sn-n64") or tid.endswith("-psx") for tid in manifest["packs"])
+
+
+def test_my_own_worker_replaces_the_one_click_one_and_never_gets_its_token(tmp_path):
+    """With a spot VM set up, an address of the user's own was saved but every run still went to the VM."""
+    from decompnet.app import cloud_setup
+    net = _Net(tmp_path)
+    assert cloud_offload.kind(net) is None
+    cloud_offload.save_settings(net, "https://one-click.example", TOKEN, 8)
+    cloud_setup._write_state(net, target="spot", url="https://one-click.example")
+    assert cloud_offload.kind(net) == "spot"
+    with pytest.raises(NetworkError, match="token"):
+        cloud_offload.save_own_worker(net, "https://mine.example", None, 8)
+    assert cloud_offload.kind(net) == "spot" and cloud_offload.settings(net)["url"] == "https://one-click.example"
+    cloud_offload.save_own_worker(net, "https://mine.example", "m" * 32, 8)
+    assert cloud_offload.kind(net) == "own" and cloud_setup.target(net) is None
+    cloud_offload.save_own_worker(net, "https://mine.example/", None, 16)  # the same address keeps its token
+    assert cloud_offload.settings(net) == {"url": "https://mine.example", "token": "m" * 32, "parallel": 16}
+
+
+def test_the_worker_cannot_be_changed_during_a_run_nor_a_run_sent_during_setup(tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
+    from decompnet.app import cloud_setup, window
+    from decompnet.app.server import build
+    net = _scored(tmp_path, "https://worker.example")
+    home = tmp_path / ".decomp"
+    mcp, _, security, _ = build(net, home, 6503, "offload-secret")
+    url = "http://127.0.0.1:6503"
+    client = TestClient(mcp.streamable_http_app(transport_security=security, host="127.0.0.1"), base_url=url,
+                        headers={"User-Agent": window.TOKEN_AGENT + "offload-secret", "X-Decomp": "1"})
+    gate = threading.Event()
+    monkeypatch.setattr(cloud_offload, "run", lambda *a, **k: gate.wait(20) and {})
+    monkeypatch.setattr(cloud_setup, "run", lambda *a, **k: gate.wait(20) and {})
+
+    def post(**body):
+        return client.post("/api/permuter/offload", json={"slug": "game", **body})
+
+    def state():
+        return client.get("/api/permuter/offload?slug=game").json()
+
+    def settle(key):
+        for _ in range(200):
+            if not state()[key]:
+                return
+            time.sleep(0.02)
+        raise AssertionError(f"{key} never ended")
+
+    start = {"action": "start", "percent": 100, "minutes": 5, "variants": 30}
+    assert state()["kind"] == "own" and state()["running"] == []
+    assert post(**start).status_code == 200
+    assert state()["running"] == ["game"]
+    for body in ({"action": "setup", "target": "run"}, {"action": "settings", "url": "https://x.example", "token": TOKEN}):
+        refused = post(**body)
+        assert refused.status_code >= 400 and "cloud run is going on" in refused.text
+    gate.set()
+    settle("job")
+    gate.clear()
+    assert post(action="setup", target="spot").status_code == 200
+    refused = post(**start)
+    assert refused.status_code >= 400 and "being set up" in refused.text
+    gate.set()
+    settle("setup_job")
+
+
+def test_cloud_card_controls():
+    import subprocess
+    from pathlib import Path
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Needs node for the cloud card")
+    root = Path(__file__).parents[1]
+    done = subprocess.run([node, str(root / "tests/gui_cloud_offload.js")], cwd=root, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
