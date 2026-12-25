@@ -175,6 +175,10 @@ class Console:
     # for the Porting tab, and RUNTIME: the id its own player is asked for by, with MODE, play_command and
     # offer_library (consoles/gba/recomp), or None when the port plays its C; None: no recompiler yet
     recompiler: object = None
+    # what a mod made in the Modding tab needs to build for the recompiler's own mod loader (mods/, docs/MODDING.md): a
+    # module with NAME and files(manifest, segments, functions, data), as consoles/n64/recomp_mods has; None: mods of
+    # this console's games are built into the decomp's own C only (mods/native.py, every console)
+    recomp_mods: object = None
     # its build that plays the project's matched C inside the ROM's own code, where that isn't the port kit's (port/wasm):
     # a module as consoles/gba/matched is, which app/matched_play.py calls; None: none
     matched_build: object = None

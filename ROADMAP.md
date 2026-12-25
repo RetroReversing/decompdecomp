@@ -1218,6 +1218,10 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Make calls agree (Porting: rewrite a function its callers disagree with, judged) | ✓ (from the browser build's list) | — no build that lists calls | — no build that lists calls | — | — | — no build that lists calls | ✓ (from your matched C's build) | — project mode: no list yet | — project mode: no list yet | — | — | — project mode: no list yet | — |
 | Pictures checked against the console (Check pictures, Porting tab: both sides drawn from RAM by the port's renderer) | ✓ (mupenRE writes the console's RAM at each graphics task; the port starts from the console's save and replays its pacing) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | ✓ (your matched C against mGBA, with the ROM alone as control) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
 | Survives size changes (Porting tab, Check shiftability: sections padded in the export, each shifted ROM run beside the original) | ✓ ROM | — no emulator | — no emulator | — | — | — no emulator | ✓ code, read-only data, RAM variables; screen and RAM compared in mGBA (the export writes proven addresses as names; homemade games pass but for one checksum; a real game runs on, with a wrong screen when code or data move) | — no emulator | — no emulator | — | — | — no emulator | — |
+| Mods (Modding tab, docs/MODDING.md): made and edited in N64Recomp's mod format, each API use checked against the project's functions, shared as a zip, imported | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project |
+| Mods built into the decomp's own C: modded source exported for the project's build (patches, hooks, return hooks, events) | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ from the checkout's unit source files |
+| Play with mods (the enabled mods built into the port, in a build of their own) | ✓ gathered and compiled with the port's compiler; not yet played on a real game | — no port that plays its C | — no port that plays its C | — | — | — | — its matched build plays the ROM's code | — | — | — | — | — | — |
+| Mods exported for the recompiler's own mod loader | ✓ N64Recomp: source and the game's reference symbols; building the .nrm is the user's step | — no recompiler | — no recompiler | — | — | — | — its recompiler has no mod loader | — | — | — | — | — | — |
 | Dev boot: the port starts in gameplay, skipping menus (Porting tab, Dev boot: an agent records a recipe judged by a run)  | ✓ (recipe in port/dev-boot.json, read by the host; accepted only when a run reaches gameplay and one without it does not) | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet |
 | State checked against the console (Check state, Porting tab: the first frame, struct and field that differ, `port/state_log.py`) | ✓ (the structs you name read from the console's and the port's RAM at the same frames, fields from the recovered layouts) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | ✓ (the structs you name, from your C's memory and mGBA's) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
 | Sound checked against the console (Check sound, Porting tab: the first quarter second where loudness, silence, spectrum, clipping, sample rate or start differs, with both clips to hear, `port/sound_compare.py`) | ✓ (mupenRE's audio plugin and the port host's `PORT_AUDIO_LOG` log each buffer with its retrace) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | ✓ (your C's sound against mGBA's sound log) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
@@ -1605,6 +1609,13 @@ Windows build of the standalone gateway. On a KMC game 4 of 11 known matches sco
 owner's judge decides, so it only misleads the contributor).
 
 ## Recently done
+
+- **Mods: the Modding tab.** A project makes mods of its game in N64Recomp's mod format (`mod.toml`, C using
+  `RECOMP_PATCH`, `RECOMP_HOOK`, `RECOMP_HOOK_RETURN`, exports, imports and events), checks each against the
+  project's functions without compiling, and shares them as a zip another copy imports. One source runs two ways:
+  exported with the game's reference symbols for N64Recomp's mod loader (`Console.recomp_mods`), or built into the
+  decomp's own C (`mods/native.py`: the original renamed, hooks written around it), which every console and both
+  modes have as modded source, and the N64's port as Play with mods. docs/MODDING.md.
 
 - **Pull requests card.** A project whose checkout has a GitHub origin lists its open pull requests in Settings
   (title, author, mergeable state, checks; sortable), merges a clean one, and resolves a contributor's conflicting
@@ -3471,6 +3482,21 @@ pointer often isn't at offset 0) with a PowerPC reader, and DS with an ARM one, 
 processor's `Arch.field_accesses` (`arch/ppc.py`, `arch/arm.py`), which `classes.from_facts` and `structs.py` use as
 x86's do (`arch/x86_fields.py`). GBA gains the ARM reader too. Until then their agents aren't offered `get_class` or
 `guess_struct`.
+
+### Mods: what comes next
+
+The Modding tab (docs/MODDING.md) makes, checks, shares and natively applies mods. Left:
+- **Build a recompiler mod in the app.** Pin a MIPS clang, `ld.lld` and N64Recomp's `RecompModTool` in
+  `toolchains.toml`, build the `.nrm` from the tab and check it loads; until then the export is the mod's source with
+  the game's reference symbols, and that path hasn't been run through `RecompModTool`.
+- **Play with mods on a real game, and in the exports.** The port's build takes the mods and compiles them; play one
+  through on a game the user owns, then let the app, browser and handheld exports carry the enabled mods.
+- **The recompiler's runtime, natively.** `recomp_printf`, `recomp_alloc` and the runtime's own events
+  (`recomp_on_init`) for a native build, and a mod's config options.
+- **Other consoles' builds.** The GBA's matched build and project mode's own builds apply the mods themselves
+  (today: modded source to copy over a checkout); a console's recompiler with a mod loader fills `Console.recomp_mods`.
+- **Mods in a project's save**, so a restored project has them, and a hook on a function with no C yet through the
+  recompiled function.
 
 ### A modding-ready check for the export
 

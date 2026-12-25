@@ -108,7 +108,7 @@ def register(app: App) -> None:
                         # Finding metadata is independent of saved code and its compiler.
                         with net.progress.view():
                             return fn(slug, request, data)
-                    if request.url.path in ('/api/priority', '/api/variants') or (
+                    if request.url.path in ('/api/priority', '/api/variants', '/api/mods') or (
                             request.url.path == '/api/inline-asm' and request.method == 'POST'):
                         return fn(slug, request, data)  # Metadata is published by autosave, without another recheck here.
                     if request.method == "POST" and request.url.path in (
@@ -544,14 +544,27 @@ def register(app: App) -> None:
         compare = bool(data.get("compare"))  # beside the console: port/wasm/side_by_side.py
         rec_req = data.get("record_playthrough")
         rep_req = data.get("replay_playthrough")
+        with_mods = bool(data.get("mods"))  # the project's mods built in (the Modding tab: app/mods.py)
         if (view := play.running_result(slug)):
             if (bool(adapter) == view.get("native", False) and compare == view.get("compare", False)
+                    and with_mods == view.get("mods", False)
                     and bool(rec_req) == bool(view.get("recording")) and bool(rep_req) == bool(view.get("replaying"))):
                 return view
-            raise NetworkError("Stop the running game before switching runtimes, playing beside the console, or recording/replaying a playthrough.")
+            raise NetworkError("Stop the running game before switching runtimes, playing with or without mods, playing beside the console, or recording/replaying a playthrough.")
         if (building := jobs.active(("play",), project=slug)):  # a second click, or another window: the same build
+            from .. import mods
+            if (mods.building.get(slug) == building["id"]) != with_mods:
+                # (following the other build would show a game with mods as one without, or the reverse)
+                raise NetworkError("This game is already being built " + ("without" if with_mods else "with") + " its mods: "
+                                   "wait for that build, or stop it first.")
             return {"job": building["id"]}
         boot = bool(data.get("dev_boot"))  # start in the recorded dev boot's state (port/dev_boot.py)
+        mod_plan = None
+        if with_mods:  # checked now, so the click is answered with what stops it, not a job that fails a moment later
+            from .. import mods
+            if adapter or compare or rec_req or rep_req:
+                raise NetworkError("Playing with mods uses the standard browser/window port (not RT64, Play beside, or a playthrough).")
+            mod_plan = mods.build_plan(net, slug)
         record_cfg = None
         replay_cfg = None
         if isinstance(rep_req, dict):
@@ -611,13 +624,19 @@ def register(app: App) -> None:
                 raise NetworkError("record_playthrough.mode must be 'extend' or 'create'.")
 
         def launch(log):
+            if mod_plan is not None:
+                return play.play(net, slug, log, dev_boot=boot, mods=partial(mod_plan, log=log))
             if adapter:
                 return play.play(net, slug, log, adapter=adapter, dev_boot=boot)
             if compare:
                 return play.play(net, slug, log, compare=True, dev_boot=boot)
             return play.play(net, slug, log, dev_boot=boot, record_playthrough=record_cfg, replay_playthrough=replay_cfg)
 
-        return {"job": jobs.start("play", launch, project=slug)}
+        started = jobs.start("play", launch, project=slug)
+        if with_mods:
+            from .. import mods
+            mods.building[slug] = started  # which Play build is the one with mods (the Modding tab follows only its own)
+        return {"job": started}
 
     def exporter(slug):
         """(project, the targets' module): the port's (port/wasm/export.py), or the console's matched build's."""
@@ -2248,6 +2267,34 @@ def register(app: App) -> None:
                 net.knowledge.decide(slug, int(data.get("id") or 0), bool(data.get("accept")))
         return window_reads.knowledge(net, slug, request.query_params)  # (the reader's too: window_reads.py)
 
+    def p_mods(slug, request, data):
+        """The Modding tab (app/mods.py). GET: every mod and what it does to the game, or one mod's files (`id`).
+        POST {action}: create, save, delete, enable, export (a zip in Downloads) or import (a shared zip's path)."""
+        from .. import mods
+        if request.method == "GET":
+            if mod_id := request.query_params.get("id"):
+                return mods.detail(net, slug, mod_id)
+            from ...port.wasm import play
+            # a build or a game already going, so the tab shows it again after the user comes back to it
+            building = jobs.active(("play",), project=slug)
+            ours = building is not None and mods.building.get(slug) == building["id"]
+            return mods.status(net, slug) | {"job": building["id"] if ours else None,
+                                             "playing": play.running_result(slug)}
+        action = data.get("action")
+        if action == "create":
+            return mods.create(net, slug, data)
+        if action == "save":
+            return mods.save(net, slug, data)
+        if action == "delete":
+            return mods.remove(net, slug, data)
+        if action == "enable":
+            return mods.enable(net, slug, str(data.get("id") or ""), bool(data.get("on")))
+        if action == "export":
+            return mods.export(net, slug, str(data.get("id") or ""), str(data.get("kind") or "recomp"))
+        if action == "import":
+            return mods.import_zip(net, slug, str(data.get("path") or ""))
+        raise NetworkError("Unknown mods action: create, save, delete, enable, export or import")
+
     def p_split_rom(slug, request, data):
         return {"message": net.split_rom_by_you(slug, str(data.get("name", "")), str(data.get("at", "")),
                                                 str(data.get("new_name", "")))}
@@ -2276,6 +2323,7 @@ def register(app: App) -> None:
         '/api/repair-generation-metrics': (g_generation_metrics, ['GET']),
         "/api/project": (p_overview, ["GET"]),
         "/api/split-rom": (p_split_rom, ["POST"]),
+        "/api/mods": (p_mods, ["GET", "POST"]),
         "/api/join-rom": (p_join_rom, ["POST"]),
         "/api/knowledge/profile": (p_knowledge_profile, ["GET", "POST"]),
         "/api/knowledge/merge": (p_knowledge_merge, ["POST"]),

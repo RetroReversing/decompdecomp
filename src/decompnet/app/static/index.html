@@ -253,6 +253,7 @@
       <a data-ptab="globals">Globals <span class="count" id="gTabCount"></span></a>
       <a data-ptab="rom">ROM Explorer</a>
       <a data-ptab="porting">Porting</a>
+      <a data-ptab="modding">Modding</a>
       <a data-ptab="matching">Local Matching</a>
       <a data-ptab="agents">Agents <span class="count" id="agTabCount"></span></a>
       <a data-ptab="variants">Variants</a>
@@ -978,6 +979,68 @@
     </div>
   </section>
 
+  <!-- modding: mods in N64Recomp's mod format, built for a recompiled port or into the decomp's own C (js/modding.js) -->
+  <section class="ptab" data-pane="modding" hidden>
+    <section class="panel"><header class="panel-head"><h2>Mods <span class="disclosure-context" id="modsContext"></span></h2></header><div class="pad">
+      <p>Change the game with small C files that replace its functions or run code around them. Mods use N64Recomp's mod API, so one source builds for a recompiled port and into this decomp's own code.</p>
+      <p class="muted small" id="modsCapabilities" role="status"></p>
+      <div id="modsList"></div>
+      <div class="row">
+        <button id="modsPlay" class="primary" type="button" hidden>Play with mods</button>
+        <button id="modsStop" class="ghost" type="button" hidden>Stop</button>
+        <button id="modsImport" class="ghost" type="button">Import a shared mod…</button>
+      </div>
+      <p id="modsOutcome" role="status"></p>
+      <pre id="modsLog" class="joblog" hidden></pre>
+    </div></section>
+    <section class="panel" id="modEditor" hidden>
+      <header class="panel-head"><h2 id="modEditorTitle">Mod</h2><button class="ghost small-btn" type="button" id="modEditorClose">Close</button></header>
+      <div class="pad">
+        <p class="muted small" id="modEditorProblem" role="status"></p>
+        <div class="row" id="modFiles" role="tablist" aria-label="This mod's files"></div>
+        <label class="field">Source <textarea id="modSource" class="mono" rows="22" spellcheck="false" autocomplete="off"></textarea></label>
+        <div class="row">
+          <button id="modSave" class="primary" type="button">Save and check</button>
+          <button id="modNewFile" class="ghost" type="button">Add a file…</button>
+          <button id="modDeleteFile" class="ghost" type="button">Delete this file</button>
+        </div>
+        <p id="modEditorStatus" role="status"></p>
+        <div id="modUses"></div>
+        <details class="mods-details"><summary>Details shown to players</summary>
+          <label class="field">Name <input id="modName" maxlength="80"></label>
+          <label class="field">Version <input id="modVersion" class="mono" maxlength="40" placeholder="1.0.0"></label>
+          <label class="field">One-line summary <input id="modShort" maxlength="200"></label>
+          <label class="field">Description <textarea id="modDescription" rows="4"></textarea></label>
+          <label class="field">Authors (comma separated) <input id="modAuthors" maxlength="400"></label>
+          <label class="field">Game id (the recompiled port's name for this game) <input id="modGameId" class="mono" maxlength="80"></label>
+          <label class="field">Needs these mods (ids, comma separated) <input id="modDependencies" class="mono" maxlength="400"></label>
+          <button id="modSaveDetails" class="ghost" type="button">Save details</button>
+        </details>
+      </div>
+    </section>
+    <details class="panel settings-disclosure" id="modNewPanel"><summary class="panel-head"><h2>New mod</h2></summary><div class="pad">
+      <p>Start a mod with one source file and an example hook. Its id names its folder and is how other mods refer to it, so it can't change later.</p>
+      <label class="field">Id <input id="modNewId" class="mono" placeholder="my_game_faster_text" maxlength="63" autocomplete="off" spellcheck="false"></label>
+      <label class="field">Name <input id="modNewName" maxlength="80" placeholder="Faster text"></label>
+      <label class="field">One-line summary <input id="modNewShort" maxlength="200"></label>
+      <label class="field">Authors (comma separated) <input id="modNewAuthors" maxlength="400"></label>
+      <button id="modCreate" class="primary" type="button">Create mod</button>
+      <p id="modNewStatus" role="status"></p>
+    </div></details>
+    <details class="panel settings-disclosure"><summary class="panel-head"><h2>The mod API</h2></summary><div class="pad">
+      <p>Include <code>modding.h</code> and the game's own header for its types, then mark functions with these. The names and meanings are N64Recomp's.</p>
+      <div class="compiler-table"><table><thead><tr><th scope="col">Write</th><th scope="col">What it does</th></tr></thead><tbody>
+        <tr><td class="mono">RECOMP_PATCH ret name(args) { … }</td><td>Replaces the game's function <code>name</code>. Every caller reaches yours.</td></tr>
+        <tr><td class="mono">RECOMP_HOOK("name") void f(args) { … }</td><td>Runs each time <code>name</code> starts, with its arguments (or with none).</td></tr>
+        <tr><td class="mono">RECOMP_HOOK_RETURN("name") void f(void) { … }</td><td>Runs as <code>name</code> returns. Read its result with <code>recomphook_get_return_s32()</code> and its siblings.</td></tr>
+        <tr><td class="mono">RECOMP_EXPORT ret f(args) { … }</td><td>Offers a function to other mods.</td></tr>
+        <tr><td class="mono">RECOMP_IMPORT("mod_id", ret f(args));</td><td>Uses a function another mod exports. <code>"*"</code> names the recompiler's runtime (<code>recomp_printf</code>…), which a native build has no copy of.</td></tr>
+        <tr><td class="mono">RECOMP_DECLARE_EVENT(void on_x(args));</td><td>Declares an event. Calling <code>on_x(…)</code> calls every callback registered for it.</td></tr>
+        <tr><td class="mono">RECOMP_CALLBACK("mod_id", on_x) void f(args) { … }</td><td>Registers a callback for another mod's event (or your own).</td></tr>
+      </tbody></table></div>
+      <p class="muted small">Built into the decomp, a hook is written around the function's C, so the function needs matched C in this project; a patch only needs the function to exist. A function another one was inlined into still has its own copy there.</p>
+    </div></details>
+  </section>
   <section class="ptab local-matching" data-pane="matching" hidden>
     <p class="small muted local-matching-note">Runs locally · no AI tokens</p>
     <details class="panel settings-disclosure local-search-card" id="deepSweepPanel">
@@ -1859,6 +1922,7 @@
 <script defer src="/assets/js/agent-proposals.js"></script>
 <script defer src="/assets/js/inline-asm.js"></script>
 <script defer src="/assets/js/variants.js"></script>
+<script defer src="/assets/js/modding.js"></script>
 <script defer src="/assets/js/globals.js"></script>
 <script defer src="/assets/js/map-kinds.js"></script>
 <script defer src="/assets/js/background-work.js"></script>
