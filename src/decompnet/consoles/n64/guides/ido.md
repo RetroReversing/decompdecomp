@@ -127,6 +127,8 @@ is a C++ sign too: a vector record whose inline `operator[]` returns `f32 &`, in
 whose `switch` of four dense cases is a jump table (use an `int` or `s32` selector: a 32-bit unsigned one never
 tables), or that keeps a base register of its own for each member array of one global. Per-function, Apple Silicon
 only, and only where the front end's native companion is already built.
+`mipspro-7.2.1-ido5.3-ncc` is that front end over IDO 5.3's back end: when the block copies beside such a table go
+through `$at`, or `ido-5.3-ncc` gives everything but the table.
 
 ## Additional SGI comparison profiles
 
