@@ -64,8 +64,7 @@ FILES = {
                   'crate-type = ["rlib", "cdylib"]\n\n[workspace]\nmembers = ["engine"]\ndefault-members = [".", "engine"]\n\n'
                   '[dependencies]\ndecomprepair-engine = { path = "engine" }\n',
     "engine/Cargo.toml": '[package]\nname = "decomprepair-engine"\nversion = "0.0.0"\nedition = "2021"\n\n[lib]\nname = "decomprepair_engine"\n'
-                         'path = "lib.rs"\n\n[[bin]]\nname = "decomprepair-rules"\npath = "main.rs"\n\n[[test]]\nname = "rule_files"\n'
-                         'path = "../tests/rule_files.rs"\n',
+                         'path = "lib.rs"\n\n[[bin]]\nname = "decomprepair-rules"\npath = "main.rs"\n',
     "engine/build.rs": ENGINE_BUILD_RS,
     "engine/lib.rs": '#[path = "../src/rule_files.rs"]\npub mod rule_files;\npub mod modules;\n',
     "engine/modules.rs": '#[path = "../src/modules/fmt.rs"]\npub mod fmt;\n#[path = "../src/modules/rules.rs"]\npub mod rules;\n'
@@ -92,7 +91,7 @@ fn main() {
     println!("{}", ask(&name));
 }
 ''',
-    **{f"tests/{name}.rs": "#[test]\nfn passes() {}\n" for name in quick.BATCH_TESTS},
+    **{f"{'engine/' if name == 'rule_files' else ''}tests/{name}.rs": "#[test]\nfn passes() {}\n" for name in quick.BATCH_TESTS},
 }
 FAKE_GH = '''#!/usr/bin/env python3
 import json, os, sys
@@ -235,3 +234,7 @@ def test_a_batch_waits_for_company_but_not_forever():
     assert not quick.ready([one], at + 60)
     assert quick.ready([one] * quick.BATCH_SIZE, at + 60)
     assert quick.ready([one], at + quick.BATCH_WAIT)
+
+
+def test_a_worktree_from_before_the_engine_crate_has_no_engine_files(tmp_path):
+    assert quick.engine_files(tmp_path) == set()

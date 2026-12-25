@@ -4,7 +4,8 @@
 The library is a crate of 3,400 modules (36 MB of Rust), so every build of it costs 10 to 20 CPU-minutes and 8 to 11 GB,
 and four slots of builders did little but wait for those. Nearly every module is a leaf no other module uses, so a changed
 one is compiled here as a small crate of its own against a library built once (the base), which looks a repair up in that
-crate first. The rule engine is a small crate already (engine/), and a change to it is compiled and tested alone. Neither takes a slot or a place in the queue. What it can't show is that the changes work together: `batch`
+crate first. The rule engine is a small crate already (engine/), and a change to it is compiled and tested alone.
+Neither takes a slot or a place in the queue. What it can't show is that the changes work together: `batch`
 does that once for all the waiting pull requests, in a slot, and merges them when it passes.
 
     quick_repair.py new BRANCH        a worktree on the new BRANCH, at the commit the base was built from; prints its path
@@ -106,9 +107,11 @@ def with_users(changed, folder):
 
 
 def engine_files(tree):
-    """The files the rule engine's crate is made of: its own folder's, and those of src/ it lists."""
+    """The files the rule engine's crate is made of: its own folder's, and those of src/ it lists. None before the crate."""
+    if not (tree / "engine").is_dir():
+        return set()
     listed = {path for name in ("lib.rs", "modules.rs") for path in re.findall(r'"\.\./(src/[^"]+)"', (tree / "engine" / name).read_text())}
-    return listed | {str(path.relative_to(tree)) for path in (tree / "engine").iterdir()}
+    return listed | {str(path.relative_to(tree)) for path in (tree / "engine").rglob("*")}
 
 
 def changed_files(tree, base):
