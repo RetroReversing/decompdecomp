@@ -34,6 +34,7 @@ TAIL = 0x1000
 SHARED_TAIL = 32  # the shortest listed start inside a function that is kept because other code calls it
 MAX_COMPUTED = 0x800  # the longest routine whose jumps can't be read
 MAX_OWN_DATA = 0x40  # the most words behind an ARM routine that it takes the address of
+PASSES = 8  # how often an import repeats the search, at most (most games settle in two)
 PADDING = 16  # a longer run of zeros than alignment needs ends "right after"
 _BX_PC = b"\x78\x47"
 _LDR_IP_BX_IP = bytes.fromhex("00c09fe51cff2fe1")
@@ -595,11 +596,12 @@ def unlisted(rom: bytes, listed: list[tuple[int, int, bool]], check=lambda: None
 
 
 def complete(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: None,
-             keep: frozenset[int] = frozenset(), gone: frozenset[int] = frozenset()) -> tuple[set[int], dict[int, int], list[tuple[int, int, bool, str]]]:
+             keep: frozenset[int] = frozenset(), gone: frozenset[int] = frozenset(),
+             flows: dict | None = None) -> tuple[set[int], dict[int, int], list[tuple[int, int, bool, str]]]:
     """What to change in the split's `functions`, (address, size, thumb): the starts that are none, {address: new size}
     of the ones that were cut short or run on over others, and [(address, size, thumb, why)] of the ones it missed.
-    `keep`, `gone`: listed starts an earlier round proved to be ones, or none."""
-    flows: dict = {}
+    `keep`, `gone`: listed starts an earlier round proved to be ones, or none. `flows`: the code read so far."""
+    flows = {} if flows is None else flows
     listed = functions
     data = {address for address, size, thumb in functions if thumb and _no_code(rom, address, size)}
     functions = [f for f in functions if f[0] not in gone]
@@ -627,9 +629,9 @@ def complete(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: N
     sizes = {address: size for address, size, _ in listed}
     if entries := search.entered({a for a in false if sizes.get(a, 0) >= SHARED_TAIL}) - keep:
         # code found since calls them: a second way into the function before (hand-written code falls into the next)
-        return complete(rom, listed, check, keep | entries, gone)
+        return complete(rom, listed, check, keep | entries, gone, flows)
     if blocking := search.blocking() - keep:
-        return complete(rom, listed, check, keep, gone | blocking)
+        return complete(rom, listed, check, keep, gone | blocking, flows)
     for address in search.starts:  # an ARM routine's own words, or an epilogue nothing reaches, once what follows is known
         end, thumb = search.spans[address]
         limit = search.limit(address)
@@ -641,3 +643,30 @@ def complete(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: N
                 grown[address] = whole - address
     # (a piece split_up listed may be among the false ones: only the listed ones are to be left out)
     return false & sizes.keys() | data | gone, grown, [(a, search.spans[a][0] - a, search.spans[a][1], search.why[a]) for a in sorted(search.why)]
+
+
+def settled(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: None,
+            log=lambda _: None) -> tuple[set[int], dict[int, int], list[tuple[int, int, bool, str]]]:
+    """`complete`, repeated on its own result until it changes nothing: a function found last can show that a start
+    listed before it is none, or where another one ends. (A search of three games right after their import still
+    corrected some.) At most PASSES times, so that two readings of the same bytes can't take turns for ever."""
+    now = {address: (size, thumb) for address, size, thumb in functions}
+    why: dict[int, str] = {}  # the ones a pass added
+    flows: dict = {}
+    for _ in range(PASSES):
+        before = dict(now)
+        false, grown, added = complete(rom, [(a, *now[a]) for a in sorted(now)], check, flows=flows)
+        for address in false:
+            del now[address]
+            why.pop(address, None)
+        for address, size in grown.items():
+            now[address] = size, now[address][1]
+        for address, size, thumb, reason in added:
+            now[address], why[address] = (size, thumb), reason
+        if now == before:
+            break
+    else:
+        log(f"the search for missed functions still changed some after {PASSES} passes and stopped there")
+    return ({a for a, *_ in functions if a not in now or a in why},
+            {a: now[a][0] for a, size, _ in functions if a in now and a not in why and now[a][0] != size},
+            [(a, *now[a], why[a]) for a in sorted(why)])

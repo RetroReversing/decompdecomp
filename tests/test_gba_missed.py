@@ -379,3 +379,44 @@ def test_a_listed_start_in_the_pool_of_a_function_only_a_table_names_is_none():
     # one that known code calls is a function
     image = rom({0x200: caller(0x200, 0x218), 0x210: first, 0x21C: second, 0x3000: names})
     assert BASE + 0x218 not in missed.complete(image, [(BASE + 0x200, 8, True), (BASE + 0x218, 12, True)])[0]
+
+
+def in_three_pieces():
+    """One function listed as three, its return and a case behind that among them. Read up to the case, it is whole
+    with its return; only then does its branch to the case show that this is part of it too."""
+    first = half(PUSH, 0x2800, 0xD004, 0x2801, 0xD000, 0x2002)  # push; cmp #0; beq case; cmp #1; beq end; movs
+    end, case = half(0x2100, POP), half(0x2101, 0xE7FB)  # movs; pop {pc} and movs; b end
+    parts = {0x200: first, 0x20C: end, 0x210: case, 0x214: half(PUSH, 0x2001, POP, 0)}
+    return rom(parts), [(BASE + at, 6 if at == 0x214 else len(code), True) for at, code in parts.items()]
+
+
+def test_an_import_repeats_the_search_until_it_changes_nothing():
+    image, listed = in_three_pieces()
+    false, grown, added_ = missed.complete(image, listed)
+    once = [(a, grown.get(a, size), thumb) for a, size, thumb in listed if a not in false]
+    assert missed.complete(image, once)[0]  # one pass leaves a start that the next one shows to be none
+    false, grown, added_ = missed.settled(image, listed)
+    done = [(a, grown.get(a, size), thumb) for a, size, thumb in listed if a not in false]
+    assert false == {BASE + 0x20C, BASE + 0x210} and grown == {BASE + 0x200: 0x14} and not added_
+    left = missed.unlisted(image, [(a, a + size, thumb) for a, size, thumb in done])
+    assert not any(left.values())
+    # and the split itself does so
+    fns = [gba_split.GbaFunction(f"f{a:x}", a, a - BASE, image[a - BASE:a - BASE + size], "", 2) for a, size, _ in listed]
+    assert [(f.vram - BASE, f.size) for f in gba_split._completed(image, fns, lambda _: None)] == [(0x200, 0x14), (0x214, 6)]
+
+
+def test_the_repeated_search_stops_when_two_readings_take_turns(monkeypatch):
+    calls, said = [], []
+
+    def turns(rom, functions, check=None, **_):
+        calls.append(functions)
+        here = (BASE + 0x200, 4, True)
+        return ({here[0]}, {}, []) if here in functions else (set(), {}, [(*here, "again")])
+
+    monkeypatch.setattr(missed, "complete", turns)
+    missed.settled(rom({}), [(BASE + 0x100, 4, True)], log=said.append)
+    assert len(calls) == missed.PASSES and len(said) == 1 and f"after {missed.PASSES} passes" in said[0]
+    calls.clear()
+    monkeypatch.setattr(missed, "complete", lambda *_, **__: calls.append(1) or (set(), {}, []))
+    assert missed.settled(rom({}), [(BASE + 0x100, 4, True)], log=said.append) == (set(), {}, [])
+    assert len(calls) == 1 and len(said) == 1
