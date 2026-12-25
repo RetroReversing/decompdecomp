@@ -130,7 +130,8 @@ the run's time limit comes or you stop it.
 
 A run survives a restart of the app: it is recorded in `.decomp/offload-runs.json` until it ends or you press Stop,
 and when the app is back it goes on by itself, keeping its time limit and skipping the functions it already searched.
-Only the searches the restart cut off are sent again.
+Only the searches the restart cut off are sent again. A copy of the data home (or one moved to another drive, which
+looks the same) neither goes on with the run nor deletes its VM: it belongs to the home that started it.
 
 "Stop the whole run after" bounds the run: no search starts after it, and each is given only the time left, so on
 a scale-to-zero host (Cloud Run, Cloudflare) the instances are idle and shut down by then, and the bill stops.

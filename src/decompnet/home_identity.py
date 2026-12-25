@@ -11,6 +11,10 @@ the same drive, and any copy (cp, Finder, a clone, a restored backup) is a new f
 
 A home moved to another drive is a new folder as well, indistinguishable from a copy, so it leaves what it started
 before the move alone: a leftover that runs on costs less than ending another app's work.
+
+Work a home carries on after a restart (its helpers, app/agents.py) is told from a copy's the same way, by a mark that
+also holds the folder's path (`mark`): a drive can get another device number when the computer starts again, which
+matters to no process (they ended with it) but would make a home's own helpers look copied.
 """
 from __future__ import annotations
 
@@ -31,3 +35,22 @@ def owns(home, recorded) -> bool:
     """Whether a record's owner is this home. A record without one (from before owners were kept) is nobody's: it
     may have come with a copy."""
     return bool(recorded) and recorded == of(home)
+
+
+def mark(home) -> str | None:
+    """What a record of work this home may carry on keeps: its identity and its path. None as for `of`."""
+    identity = of(home)
+    return f"{identity} {Path(home).resolve()}" if identity else None
+
+
+def foreign(home, recorded) -> bool:
+    """Whether a `mark` was made by another home than this one: the same folder has the same identity (renamed or
+    not), or the same path and inode under a new device number. False where either isn't known. A record with only
+    an identity (`of`, what helpers kept before marks) has no path to compare: its inode decides."""
+    mine = mark(home)
+    if not mine or not recorded or recorded == mine:
+        return False
+    (identity, _, path), (its_identity, _, its_path) = mine.partition(" "), recorded.partition(" ")
+    if identity == its_identity:
+        return False
+    return bool(its_path) and path != its_path or identity.rpartition("-")[2] != its_identity.rpartition("-")[2]

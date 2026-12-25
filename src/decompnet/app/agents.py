@@ -121,9 +121,12 @@ FEED_TEXT = 4000  # characters of one feed line
 LAST_WORDS = 600  # characters of the agent's last message kept on its record
 
 # The states a helper is in. `stopped_by` says who stopped one: the user, the app quitting (it carries on when the
-# app starts again), or the helper itself (nothing left, the budget spent).
+# app starts again), the helper itself (nothing left, the budget spent), or this home being a copy of the one it worked
+# in (that home carries it on: the copy starting it too spent the user's tokens twice).
 LIVE = ("starting", "working", "waiting")
-BY_YOU, BY_QUIT, BY_ITSELF = "you", "quit", "itself"
+BY_YOU, BY_QUIT, BY_ITSELF, BY_COPY = "you", "quit", "itself", "copy"
+COPIED_WHY = ("it was working in the decompdecomp home this one was copied from, which carries it on. "
+              "Start it again to have it work here too")
 
 # Starting again. After a good session the next one starts at once; after a failure the pause doubles from
 # BACKOFF_FIRST up to BACKOFF_LONGEST. FAST_FAILURES_TO_PAUSE failures in a row, each within FAST_FAILURE of its start,
@@ -173,7 +176,7 @@ SCHEMA = (
       why TEXT NOT NULL DEFAULT '', todo TEXT NOT NULL DEFAULT '', until REAL, stopped_by TEXT NOT NULL DEFAULT '',
       last_message TEXT NOT NULL DEFAULT '', started_at REAL, restarts INTEGER NOT NULL DEFAULT 0,
       sessions INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0,
-      pid INTEGER, pid_start INTEGER, pid_home TEXT, UNIQUE(project, name))""",
+      pid INTEGER, pid_start INTEGER, pid_home TEXT, home TEXT, UNIQUE(project, name))""",
     """CREATE TABLE IF NOT EXISTS helper_sessions(
       id INTEGER PRIMARY KEY, helper_id INTEGER NOT NULL, project TEXT NOT NULL, kind TEXT NOT NULL,
       model TEXT NOT NULL, agent TEXT NOT NULL, started_at REAL NOT NULL, ended_at REAL,
@@ -445,7 +448,7 @@ class Session:
     why: str = ""  # the state in words: waiting for what, stopped why, paused on what error
     todo: str = ""  # paused: what the user can do about it
     until: float | None = None  # waiting: until when
-    stopped_by: str = ""  # BY_YOU | BY_QUIT | BY_ITSELF
+    stopped_by: str = ""  # BY_YOU | BY_QUIT | BY_ITSELF | BY_COPY
     last_message: str = ""  # the agent's own last words
     started_at: float = field(default_factory=time.time)
     restarts: int = 0  # started again by itself, after a failure or a usage limit
@@ -668,6 +671,7 @@ class Manager:
         self._found: list[dict] | None = None  # the agents installed, as last found (detected)
         self._finding: threading.Thread | None = None
         self._down = False
+        self._homeless: set[str] = set()  # helpers whose records are from before they named their home (_restore)
         self.on_stop = lambda: None  # set by the server: close tunnels when the app quits
         # set by the server: a helper's options as they are now (an API helper's key comes from its saved endpoint,
         # never from its record), or None when it can't carry on (its endpoint was removed)
@@ -675,8 +679,12 @@ class Manager:
         with net.store.tx() as db:
             for statement in SCHEMA:
                 db.execute(statement)
-            if "pid_home" not in {r[1] for r in db.execute("PRAGMA table_info(helpers)")}:
-                db.execute("ALTER TABLE helpers ADD COLUMN pid_home TEXT")  # the home that started pid (home_identity)
+            # pid_home: the home that started pid (home_identity.of); home: the one the helper works in, kept when it
+            # has no process (home_identity.mark)
+            columns = {r[1] for r in db.execute("PRAGMA table_info(helpers)")}
+            for column in ("pid_home", "home"):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE helpers ADD COLUMN {column} TEXT")
             if "usage_coverage" not in {r[1] for r in db.execute("PRAGMA table_info(helper_sessions)")}:
                 db.execute("ALTER TABLE helper_sessions ADD COLUMN usage_coverage TEXT NOT NULL DEFAULT 'unknown'")
             if "task" not in {r[1] for r in db.execute("PRAGMA table_info(helper_sessions)")}:
@@ -738,7 +746,8 @@ class Manager:
         or crashed) is stopped, with what it left running ended, and carries on in resume(). Every helper's claim is
         released now: its process is gone, and the function waited for the claim to expire meanwhile.
 
-        Only a process this home started is ended: a copied database names the original app's running agents."""
+        Only a process this home started is ended: a copied database names the original app's running agents. Nor
+        does a copy carry on the original's helpers: they stay stopped here until the user starts them."""
         crashed: set[int] = set()
         for r in self.net.store.all("SELECT * FROM helpers ORDER BY id"):
             options = json.loads(r["options"] or "{}")
@@ -756,12 +765,22 @@ class Manager:
                     crashed.add(r["pid"])
                 s.state, s.stopped_by, s.until = "stopped", BY_QUIT, None
                 s.why = "decompdecomp closed while it worked"
+            if resumable(s) and home_identity.foreign(self.home, r["home"] or r["pid_home"]):
+                self._leave_to_original(s)
+            elif r["state"] in LIVE:
                 self._save(s)
+            if resumable(s) and not r["home"]:
+                self._homeless.add(s.id)
             self.sessions[s.id] = s
         _end_groups(crashed | self._strays())
         # helpers, and the runners from before records (named like helpers): with a note on each function, and a
         # 'stopped' event that ends their run (what they released in it no longer keeps them off it)
         self.net.release_local_claims()
+
+    def _leave_to_original(self, s: Session) -> None:
+        """This home is a copy of the one the helper worked in: it stays stopped here until the user starts it."""
+        s.state, s.stopped_by, s.why, s.until, s.todo = "stopped", BY_COPY, COPIED_WHY, None, ""
+        self._save(s)
 
     def _save(self, s: Session, *, db=None) -> None:
         if self._down and db is None:return  # shutdown owns the single batched recovery write
@@ -769,10 +788,10 @@ class Manager:
         def write(db):
             db.execute("UPDATE helpers SET label=?, state=?, why=?, todo=?, until=?, stopped_by=?, last_message=?, "
                        "started_at=?, restarts=?, sessions=?, usd=?, tokens=?, pid=?, pid_start=?, pid_home=?, "
-                       "options=? WHERE id=?",
+                       "home=?, options=? WHERE id=?",
                        (s.label, s.state, s.why, s.todo, s.until, s.stopped_by, s.last_message, s.started_at,
                         s.restarts, s.runs, s.usd, s.tokens, pid, s.pid_start if pid else None,
-                        home_identity.of(self.home) if pid else None,
+                        home_identity.of(self.home) if pid else None, home_identity.mark(self.home),
                         json.dumps({k:v for k,v in s.options.items() if k != "api_key"}), s.id))
         if db is not None:write(db)
         else:
@@ -799,9 +818,10 @@ class Manager:
             floor = db.execute("SELECT value FROM settings WHERE key='helper-id-floor'").fetchone()
             rid = max(latest, int(floor['value']) if floor else 0) + 1
             db.execute("INSERT OR REPLACE INTO settings VALUES('helper-id-floor',?)", (str(rid),))
-            db.execute("INSERT INTO helpers(id, project, kind, model, name, label, options, state, started_at) "
-                             "VALUES(?,?,?,?,?,?,?,?,?)", (rid, slug, kind, str(options.get("model") or ""), name, label,
-                                                         json.dumps(kept), "starting", time.time()))
+            db.execute("INSERT INTO helpers(id, project, kind, model, name, label, options, state, started_at, home) "
+                             "VALUES(?,?,?,?,?,?,?,?,?,?)", (rid, slug, kind, str(options.get("model") or ""), name, label,
+                                                         json.dumps(kept), "starting", time.time(),
+                                                         home_identity.mark(self.home)))
         s = self.sessions[str(rid)] = Session(str(rid), kind, label, slug, name, dict(options))
         return s
 
@@ -1149,6 +1169,15 @@ class Manager:
             thread_status.set(f"Restarting helper {number} of {len(pending)} ({getattr(s, 'agent_name', '') or s.id}): opening its project",
                               project=s.slug)
             try:
+                if s.id in self._homeless:
+                    # its record doesn't say where it worked; the project's may (asked before the sync below, which
+                    # makes a copy with folders of its own their owner)
+                    from . import folder_owner
+                    if folder_owner.copied(self.net, self.net.project_row(s.slug, sync=False)):
+                        with self._lock:
+                            if resumable(s):
+                                self._leave_to_original(s)
+                        continue
                 self.net.project_row(s.slug)
             except NetworkError:
                 continue

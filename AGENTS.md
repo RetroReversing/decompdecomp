@@ -108,8 +108,10 @@ Testing a change must not touch it:
   saved C of eight functions it reopened, and the user's app reopened those matches. The app now refuses a copy that
   names another home's folders (`app/folder_owner.py`), but only once that home has recorded them. Read the live
   database only with `?mode=ro`.
-  - Before the copy's first start, stop its helpers, or it carries on the ones the user's app has working, as
-    agents of its own (they cost money): `UPDATE helpers SET state='stopped', stopped_by='you'` in the copy.
+  - Its helpers stay stopped ("it was working in the decompdecomp home this one was copied from") until you start
+    them: each record names the home it works in (`home_identity.mark`). A record from before that (the original
+    hasn't started since the update), or a copy opened by an older checkout, still carries them on as agents of its
+    own, which cost money: there, first run `UPDATE helpers SET state='stopped', stopped_by='you'` in the copy.
   - Their recorded pids need no clearing. A home ends only processes it started itself, told by its folder's device
     and inode (`home_identity.py`): starting a copy used to end the agents of the user's running app. Code that ends a
     process from a stored record asks `home_identity.owns` first. An app from before that check (an old checkout)

@@ -4,6 +4,7 @@ The search itself is the app's ordinary deep search, tested elsewhere; here it i
 crosses the wire, who is let in, and that the app judges whatever comes back again before it counts.
 """
 import json
+import shutil
 import threading
 import time
 from http.server import ThreadingHTTPServer
@@ -11,7 +12,7 @@ from http.server import ThreadingHTTPServer
 import httpx
 import pytest
 
-from decompnet import offload_worker, read_cache
+from decompnet import home_identity, offload_worker, read_cache
 from decompnet.app import cloud_offload, deep_permuter
 from decompnet.hosted_pack import digest, export_pack
 from decompnet.network import NetworkError
@@ -556,6 +557,72 @@ def test_resume_starts_each_recorded_run_and_drops_expired_ones(tmp_path, monkey
     assert cloud_offload.resume(net, Jobs()) == ["j1"] and started == ["game"]
     assert deleted == ["old"]  # its spot VM has no run left to end it
     assert set(cloud_offload.runs(net)) == {"game"}
+
+
+class _Net:
+    """All `launch` and `resume` need of the app: its data home."""
+
+    def __init__(self, home):
+        self.workspace = home
+
+
+class _Jobs:
+    def __init__(self):
+        self.started = []
+
+    def start(self, kind, fn, **kw):
+        self.started.append(kw["project"])
+        return "j1"
+
+
+@pytest.fixture
+def finished(monkeypatch):
+    """The projects whose spot VM would have been deleted."""
+    from decompnet.app import cloud_setup
+    slugs = []
+    monkeypatch.setattr(cloud_setup, "finish", lambda net, slug: slugs.append(slug))
+    return slugs
+
+
+def _with_run(home, until):
+    (home / ".decomp").mkdir(parents=True)
+    cloud_offload.launch(_Net(home), _Jobs(), "game", {"percent": 100, "minutes": 5, "variants": 30, "until": until})
+    return _Net(home)
+
+
+@pytest.mark.parametrize("left", [600, -1], ids=["active", "expired"])
+def test_a_copied_home_leaves_the_originals_cloud_run_alone(tmp_path, finished, left):
+    """The copy holds the original's runs and cloud settings, and both name the project's VM alike: resuming there
+    paid for the searches twice, and finishing an expired run deleted the VM the original may be using."""
+    original = _with_run(tmp_path / "home", time.time() + left)
+    before = cloud_offload.runs(original)
+    shutil.copytree(tmp_path / "home", tmp_path / "copy", copy_function=shutil.copy2)
+    copy, jobs, lines = _Net(tmp_path / "copy"), _Jobs(), []
+    assert cloud_offload.resume(copy, jobs, lines.append) == [] and jobs.started == [] and finished == []
+    assert len(lines) == 1 and "copied from" in lines[0]
+    assert cloud_offload.runs(copy) == {} and cloud_offload.runs(original) == before
+
+
+@pytest.mark.parametrize("renamed", [False, True])
+def test_the_same_home_goes_on_with_its_cloud_run_or_finishes_it(tmp_path, finished, renamed):
+    _with_run(tmp_path / "active", time.time() + 600)
+    _with_run(tmp_path / "expired", time.time() - 1)
+    names = ["active", "expired"]
+    if renamed:
+        names = [str((tmp_path / name).rename(tmp_path / f"{name}-renamed").name) for name in names]
+    active, expired = (_Net(tmp_path / name) for name in names)
+    jobs = _Jobs()
+    assert cloud_offload.resume(active, jobs) == ["j1"] and jobs.started == ["game"] and finished == []
+    assert cloud_offload.runs(active)["game"]["home"] == home_identity.mark(active.workspace)
+    assert cloud_offload.resume(expired, jobs) == [] and jobs.started == ["game"] and finished == ["game"]
+    assert cloud_offload.runs(expired) == {}
+
+
+def test_a_cloud_run_recorded_before_marks_goes_on_and_gets_one(tmp_path, finished):
+    net = _with_run(tmp_path / "home", time.time() + 600)
+    cloud_offload._update_run(net, "game", lambda runs_: runs_["game"].pop("home"))
+    assert cloud_offload.resume(net, _Jobs()) == ["j1"]
+    assert cloud_offload.runs(net)["game"]["home"] == home_identity.mark(net.workspace)
 
 
 def test_spot_runs_fill_the_vm():
