@@ -24,5 +24,5 @@ operand order, `orrne r3, r3, r2`). The odd right end the same way, `v = *d & 0x
 with `s16` it stays 10. decomp-repair rule `arm_pixel_run_fill_local_shared_at_ends`.
 
 The general reading: a conditional temporary in an unexpected register that a later variable of the function holds was
-that variable in the source. Failed: 96 spellings of the pointer, the byte read and the last merge (all 705), and a
+that variable in the source. Failed: 96 spellings of the pointer, the byte read and the last merge (none below 705), and a
 second local for the count at each place it could be set (655 at best).
