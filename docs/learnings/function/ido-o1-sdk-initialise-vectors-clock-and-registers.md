@@ -4,7 +4,7 @@ kind: function
 compiler: ido-5.3 -O1 -mips2 -G 0 -non_shared -Xcpluscomm -Wab,-r4300_mul
 evidence: verified
 date: 2026-12-22
-families: [vector_record_copies_literal_target, call_truth_test_compare_drop, ido_int64_global_halves_quotient, ido_register_symbol_volatile_literal]
+families: [vector_record_copies_literal_target, call_truth_test_compare_drop, ido_int64_global_halves_quotient, ido_register_symbol_volatile_literal, symbol_block_copy, m2c_slot_copy_temp_reads, m2c_unread_scalars_drop_all]
 ---
 
 What the function (or case) looked like and the exact compiler and flags:
@@ -47,5 +47,19 @@ Failed experiments that would otherwise be repeated:
 
 What is controlled evidence and what is one function:
 
-- One function, verified in the app. The edits were judged one at a time from one saved best; the reasons are inferred from these
+- One function, verified in the app, then a second (below). The edits were judged one at a time from one saved best; the reasons are inferred from these
   probes, since IDO's source is not public.
+
+A second case, from m2c's untouched draft:
+
+- The same routine of an older libultra revision (no TV-type switch; a 64DD drive test at the end) in another N64 game, 168
+  instructions, recorded by the project under `ido-7.1 -O2` with a best of 6539 and 4353 under `ido-7.1 -O1 -mips2`. The sign was
+  the four copies through `$at` (`lw $at, 0($t0); sw $at, 0($t9)`), which IDO 7.1 doesn't write: it loads `$tN` for them.
+- Written from the SDK's shape it was 0 at the first compile under `ido-5.3 -O1 -mips2`; the same C is 2455 under `ido-7.1` with the
+  same flags. An optimisation level taken from the saved profile is worth as little as its compiler: try `-O1` for SDK code.
+- The library now gets there from the draft: `ido_int64_global_halves_quotient` 7614 (the draft itself doesn't compile: the helpers
+  are declared with 64-bit parameters and called with four words), `symbol_block_copy` 1653, `m2c_slot_copy_temp_reads` 658,
+  `call_truth_test_compare_drop` 115, `ido_register_symbol_volatile_literal` 14, `m2c_unread_scalars_drop_all` 0. The first and the
+  fifth were widened for it (decomp-repair #5692): a named clock global, and `x = REG; if (REG & 3)`, whose test reads the local
+  (a second volatile read loads twice: 1820 against 0 with every other edit in).
+- `if (f(x)) { do { } while (f(x)); }` and `while (f(x)) { }` are the same code here too, and so are `return;` and an `else`.

@@ -15,7 +15,7 @@ checksum; its built ROM isn't committed).
 - missed.py: the split's last step: functions luvdis left out or cut short, found by following calls, pointers and what
   stands between the others (ARM ones that save nothing too), and starts that are inside another function. Add missed
   functions and Check again run it on a project that exists, and a split or a moved end is read by it too.
-- libgcc.py: agbcc's division routines, told by their bytes, so a candidate's `/` and `%` link to the game's copies.
+- libgcc.py: agbcc's division routines and __muldi3, told by their bytes, so a candidate's `/` and `%` link to the game's copies.
 - sdk_library.py: Nintendo's SDK functions and the compiler's runtime, told by their bytes with no SDK on the user's
   computer (sdk_signatures.tsv: hashes and names, made by tools/gba_sdk_signatures.py), or by their place in a whole
   library object; named and set aside on import and by Check again (app/sdk_assembly.py). The published third-party

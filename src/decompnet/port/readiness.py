@@ -33,11 +33,14 @@ def _code(source: str) -> str:
 _UNSHAPED = ("unknown", "repeated bytes", "")  # ROM Explorer's kinds that say nothing of what the bytes are
 
 
-def _rom_data(net, slug: str, cfg: dict, size: int) -> dict:
+def _rom_data(net, slug: str, cfg: dict, size: int, functions: int = 0) -> dict:
     """The image's bytes outside its code segments, which a port takes as assets, and what ROM Explorer's saved
-    scan (when there is one) recognised in them. The scan is read, never started: it's ROM Explorer's job."""
+    scan (when there is one) recognised in them. The scan is read, never started: it's ROM Explorer's job.
+    `functions`: the bytes the listed functions take, for a console whose one segment is the whole cartridge (GBA)."""
     code = sum(max(0, int(s["rom_end"]) - int(s["rom_start"])) for s in cfg.get("segments", [])
                if s.get("rom_end") is not None and s.get("rom_start") is not None)
+    if code >= size:
+        code = functions
     out = {"bytes": max(0, size - code), "scanned": False, "stale": False, "kinds": {}, "unshaped": 0}
     from ..app import rom_explorer
     try:
@@ -50,6 +53,8 @@ def _rom_data(net, slug: str, cfg: dict, size: int) -> dict:
     for region in listing["regions"]:
         if region.get("kind") != "code":
             kinds[region.get("kind") or "unknown"] = kinds.get(region.get("kind") or "unknown", 0) + int(region["size"])
+    if out["bytes"] < (told := sum(kinds.values())):
+        out["bytes"] = told  # data the scan found inside a code segment is outside the code too
     out.update(scanned=True, stale=bool(listing.get("stale")), kinds=dict(sorted(kinds.items(), key=lambda kv: -kv[1])),
                unshaped=sum(v for k, v in kinds.items() if k in _UNSHAPED))
     return out
@@ -419,7 +424,7 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
         "addresses": {"functions": len(literals), "literals": sum(literals.values()),
                       "examples": sorted(literals, key=lambda n: -literals[n])[:_LIMIT],
                       **({"checked": high > low} if not rom_mode else {})},
-        "rom_data": _rom_data(net, slug, cfg, len(image)) if rom_mode else {
+        "rom_data": _rom_data(net, slug, cfg, len(image), sum(r["size"] or 0 for r in rows)) if rom_mode else {
             "bytes": 0, "scanned": False, "stale": False, "kinds": {}, "unshaped": 0, "available": False},
         "pc": _pc(net, proj) if rom_mode else None,
         "link": _link(net, proj) if rom_mode else None,

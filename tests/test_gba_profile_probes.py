@@ -110,4 +110,19 @@ def test_code_after_the_epilogue_is_judged_reordered_at_o2_and_o1():
         f.code = code
         levels = [next(x for x in p['flags'] if x.startswith('-O')) for p in planned(f)
                   if p['family'] == 'gcc_296_epilogue' and '-freorder-blocks' in p['flags']]
-        assert levels == ['-O2', '-O1']
+        assert levels == ['-O2', '-O1', '-O1']
+        # the third is -O2's passes at -O1, whose branch cost leaves a short arm where it is
+        assert [p['family'] for p in planned(f) if '-fschedule-insns2' in p['flags']] == ['gcc_296_epilogue']
+
+
+def test_a_loop_step_after_the_epilogue_is_code_after_it():
+    import struct
+    # push {r4, lr}; LOOP: cmp r4, r5; bge END; cmp r0, r6; ble STEP; END: movs r0, r7; (8 more); pop {r4}; pop {r1};
+    # bx r1; STEP: adds r4, #1; b LOOP. The branch goes far above the epilogue, not into it
+    body = [0xB510, 0x42AC, 0xDA01, 0x42B0, 0xDD0B, 0x1C38, *[0x3001] * 8, 0xBC10, 0xBC02, 0x4708, 0x3401]
+    at = 2 * len(body)
+    step = 0xE000 | (((2 - (at + 4)) // 2) & 0x7FF)
+    code = struct.pack(f'<{len(body) + 1}H', *body, step)
+    assert profile_probes.code_after_epilogue(code)
+    # a branch out of the bytes (a pool word that reads as one) is not the function's
+    assert not profile_probes.code_after_epilogue(struct.pack('<4H', 0xB500, 0xBC02, 0x4708, 0xE700))

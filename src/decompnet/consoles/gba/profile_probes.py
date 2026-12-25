@@ -7,8 +7,9 @@ the autopilot's saved-source pass and the Deep Permuter).
   each exact unchanged under 2.96. The toolchain's default flags carry Camelot's own `-fcall-used-r4`, so the flags
   are given in full. Its `-freorder-blocks` build too, which `-O2` leaves off: two drafts went 270 -> 0 only with it.
   A function already built with 2.96 is judged with that switch added. A target with code after its epilogue that
-  branches back into it is what only that switch writes, so it is judged at -O2 and -O1 whatever its diff says (-O2
-  moves a short arm above the compare, -O1 keeps both).
+  branches back (into the epilogue, or a loop's step to its test) is what only that switch writes, so it is judged at -O2 and -O1 whatever its diff says (-O2
+  moves a short arm above the compare, -O1 keeps both), and at -O1 with -O2's passes named one by one: GCC 2.96's
+  BRANCH_COST is 1 at -O2 and 0 at -O1, so ifcvt.c moves no arm while the rest is still -O2's code (2315 -> 0).
 - The other of agbcc and old_agbcc, for a near miss: a game mixes them, and C fitted to one can be exact under the other.
 """
 from __future__ import annotations
@@ -17,8 +18,11 @@ GCC_296 = 'camelot-gcc'
 GCC_296_FLAGS = ['-O2', '-mthumb', '-mthumb-interwork', '-mcpu=arm7tdmi']
 REORDER = '-freorder-blocks'
 GCC_296_REORDER = ['-O2', '-mthumb', '-mthumb-interwork', REORDER]
+# what toplev.c turns on at -O2, for code that is -O2's but for the arm ifcvt.c moved above its compare
+O2_PASSES = ('-foptimize-sibling-calls -fcse-follow-jumps -fcse-skip-blocks -fgcse -fexpensive-optimizations '
+             '-fstrength-reduce -frerun-cse-after-loop -frerun-loop-opt -fcaller-saves -fforce-mem -fschedule-insns '
+             '-fschedule-insns2 -fregmove -fstrict-aliasing').split()
 OTHER = {'agbcc': 'old_agbcc', 'old_agbcc': 'agbcc'}
-EPILOGUE = 12  # bytes before a return that its `pop`s and stack release take
 NEAR = 100  # a score this low is a few register rows: worth the sibling build
 # repair children of each text judged under GCC 2.96 too: a draft that lacked a call's argument was 75 under agbcc with or
 # without it, 265 under 2.96 without and exact with, so neither the rule nor the compiler helped alone
@@ -26,7 +30,8 @@ CHILDREN = 16
 
 
 def code_after_epilogue(code: bytes) -> bool:
-    """Whether a return is followed by more of the function that ends in a `b` back into that epilogue."""
+    """Whether a return is followed by more of the function that ends in a `b` back: into that epilogue, or before it to
+    the test of a loop whose step was laid out last (`pop {r1}; bx r1; adds r4, #1; b LOOP`, 430 -> 0 by profile)."""
     returns = []
     for at in range(0, len(code) - 1, 2):
         word = int.from_bytes(code[at:at + 2], 'little')
@@ -34,7 +39,7 @@ def code_after_epilogue(code: bytes) -> bool:
             returns.append(at)
         elif word & 0xF800 == 0xE000:
             target = at + 4 + ((word & 0x7FF) - ((word & 0x400) << 1)) * 2
-            if any(end - EPILOGUE <= target <= end < at for end in returns):
+            if 0 <= target and any(target <= end < at for end in returns):
                 return True
     return False
 
@@ -67,6 +72,10 @@ def probes(facts) -> list[dict]:
         out += [{'toolchain': GCC_296, 'flags': reordered(base, level), 'family': 'gcc_296_epilogue', 'lead': True,
                  'why': 'code follows the epilogue and branches back into it, which only reordered blocks write'}
                 for level in ('-O2', '-O1')]
+        o1 = reordered(base, '-O1')
+        if not any(f.replace('-fno-', '-f') in O2_PASSES for f in o1):  # (its own choice of passes stands)
+            out.append({'toolchain': GCC_296, 'flags': [*o1, *O2_PASSES], 'family': 'gcc_296_epilogue', 'lead': True,
+                        'why': "code follows the epilogue: -O2's passes without its move of a short arm above the compare"})
     if toolchain == GCC_296:
         if REORDER not in flags:
             out.append({'toolchain': GCC_296, 'flags': [*flags, REORDER], 'family': 'gcc_296_reorder',
