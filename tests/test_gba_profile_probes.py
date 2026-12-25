@@ -126,3 +126,16 @@ def test_a_loop_step_after_the_epilogue_is_code_after_it():
     assert profile_probes.code_after_epilogue(code)
     # a branch out of the bytes (a pool word that reads as one) is not the function's
     assert not profile_probes.code_after_epilogue(struct.pack('<4H', 0xB500, 0xBC02, 0x4708, 0xE700))
+
+
+def test_a_target_that_saves_r8_and_not_r7_is_judged_with_registers_reserved():
+    import struct
+    # push {r4, r5, r6, lr}; mov r6, r8; push {r6}; adds r4, r0, #0
+    skips = struct.pack('<4H', 0xB570, 0x4646, 0xB440, 0x1C04)
+    saves_r7 = struct.pack('<4H', 0xB5F0, 0x4647, 0xB480, 0x1C04)
+    assert profile_probes.unsaved_registers(skips) == ['-ffixed-r7', '-ffixed-r9', '-ffixed-r10']
+    assert profile_probes.unsaved_registers(saves_r7) == []
+    f = facts([('|', 'a', 'b')], 850, OWN)
+    f.code = skips
+    reserved = [[x for x in p['flags'] if x.startswith('-ffixed')] for p in planned(f) if p['family'] == 'reserved_registers']
+    assert reserved == [['-ffixed-r7'], ['-ffixed-r7', '-ffixed-r9', '-ffixed-r10']]
