@@ -26,7 +26,7 @@ the target's order, 1 with a counter of its own for the first loop, 0 with the o
 | `m2c_member_words_unrolled_for` | 7508 |
 | `m2c_parallel_arrays_unrolled_for` | 1908 |
 | `m2c_word_parameter_float_store` | 1453 |
-| `m2c_field_word_pointer_byte_argument` | 1303 |
+| `m2c_word_pointer_field_byte_argument` | 1303 |
 | `switch_label_shared_literal_store_into_arms` | 744 |
 | `record_pointer_member_store_local` | 468 |
 | `struct_retype_temp_inline` | 140 |
@@ -34,7 +34,8 @@ the target's order, 1 with a counter of its own for the first loop, 0 with the o
 | `repair_locals_table_below_sp_homes` | 1 |
 | `call_result_member_store_local` | 0 |
 
-The new ones are JSON rules of decomp-repair #5671, which also extends `record_pointer_member_store_local`.
+The loop, float parameter, shared store, null default, frame order and call result rules are decomp-repair #5671; the byte
+argument and the store local in this form are #5673.
 
 - **Two loops need two counters.** `for (i = 0; i < 10; i++) { rec->slot->w[i] = 0; }` was not unrolled at all while a later
   loop used the same `i` (`addiu $v0, $v0, 4; slti $at`); with a `j` of its own it is unrolled by four behind two odd
