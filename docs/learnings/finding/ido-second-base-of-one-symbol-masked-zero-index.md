@@ -38,7 +38,8 @@ it never makes a jump table (tried 5 to 300 dense cases), so it scores 1975. MIP
 cases on (3 to 6 cases tried: 3 chains, 4 to 6 table) for `int`, `long`, `char`, `short` and unsigned `char`/`short` selectors,
 and never for a 32-bit unsigned selector, which stays a chain at every count; so the exact C++ above needs an `s32` selector.
 Four is the threshold that `ido-four-case-switch-never-a-jump-table.md` found in no IDO build; this front end was not among
-the ones it lists. It is installed as `mipspro-7.2.1-cxx`, a front end only, so the app cannot yet use it as a function's compiler.
+the ones it lists. It is installed as `mipspro-7.2.1-cxx`, a front end only; the per-function profile `mipspro-7.2.1-ncc` runs it, as its
+local native companion (Apple Silicon), in front of IDO 7.1's back end.
 One function matched this way; that the whole game was built with it is a hypothesis.
 
 Failed experiments that would otherwise be repeated:

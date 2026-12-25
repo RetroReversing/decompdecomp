@@ -75,6 +75,9 @@ class Toolchain:
     # A compiler made of installed ones' files, with nothing of its own to download: {"base": id, "take": {id:
     # [programs]}} is a copy of `base`'s folder with those programs from the others (_assemble_mix, ido-5.3-ncc)
     mix: dict = field(default_factory=dict)
+    # Files the user's machine has to hold under data_dir()/native-companions, which nothing downloads (a locally
+    # built recompile of a proprietary program): read-only in the sandbox, `{companion}` in the command
+    companions: list[str] = field(default_factory=list)
     source_extension: str = "c"
     cplusplus: bool = False  # it compiles C++ too (by the file's extension: .cpp)
     driver: str = ""  # packaged, console-owned compiler adapter, staged read-only with the tools
@@ -164,6 +167,18 @@ def _registry_data() -> dict:
     # copies through $at (5.3's back end) with member offsets only edgcpfe writes (docs/learnings/finding/
     # ido53-back-end-under-ncc-front-end-large-member-offsets.md). The recompiled drivers run the passes beside
     # themselves, so the pairing is a folder of its own, made from the two installs (mix), never downloaded.
+    # MIPSpro 7.2.1's front end (mipspro-7.2.1-cxx, run as the user's native companion) over IDO 7.1's uopt, ugen and
+    # as1: per-function C++ with four-case jump tables and a separate base for each member array
+    specs["mipspro-7.2.1-ncc"] = {
+        **specs["ido-7.1-ncc"], "name": "MIPSpro 7.2.1 front end, IDO 7.1 back end", "runtime_from": "mipspro-7.2.1-cxx",
+        "requires": ["ido-7.1"], "own_copy": False, "companions": ["mipspro-7.2.1/edgcpfe-native"],
+        "driver": "consoles/n64/mipspro721_ncc.py", "source": specs["mipspro-7.2.1-cxx"]["source"],
+        "parts": [{**p, "platforms": ["macos-arm64"]} for p in specs["mipspro-7.2.1-cxx"]["parts"]],
+        "cmd": ["{python}", "{driver}", "--front-end", "{companion}", "--back-end", "{tc:ido-7.1}", "{src}", "{obj}",
+                "{include}", "{flags}"],
+        "description": "SGI's MIPSpro 7.2.1 C++ front end in front of IDO 7.1's optimizer, code generator and "
+                       "assembler: C++ switches table from four cases. Per-function. Apple Silicon, with the front "
+                       "end's native companion already built on this computer."}
     specs["ido-5.3-ncc"] = {**specs["ido-7.1-ncc"], "name": "IDO 5.3 back end under NCC", "runtime_from": "",
                            "requires": ["ido-7.1", "ido-5.3"], "own_copy": False,
                            "mix": {"base": "ido-7.1", "take": {"ido-5.3": ["uopt", "ugen", "as1"]}},
@@ -361,12 +376,19 @@ def path(tid: str, linux: bool | None = None, *, vm: bool | None = None) -> Path
     return root() / "wsl" / tid if linux else root() / tid
 
 
+def companions(tid: str) -> tuple[Path, ...]:
+    """Where the locally built files a profile needs have to be (Toolchain.companions)."""
+    return tuple(data_dir() / "native-companions" / name for name in _registry_data().get(tid, {}).get("companions", ()))
+
+
 def installed(tid: str, linux: bool | None = None, *, vm: bool | None = None) -> dict | None:
     """Return the current installed manifest, including a user-supplied kit compiler."""
     if (mixed := _mix(tid)) is not None:  # there when the compilers it is made of are: require() puts it together
         if (linux or vm) or any(installed(parent) is None for parent in _mix_parents(mixed)):
             return None
         return {"id": tid, "mix": mixed.mix, "fingerprint": _mix_stamp(mixed)}
+    if any(not c.is_file() for c in companions(tid)):
+        return None
     tid = _registry_data().get(tid, {}).get("runtime_from") or tid
     manifest = _manifest(tid, linux, vm=vm)
     if manifest is None and _own(tid) is not None:
@@ -492,6 +514,9 @@ def runtime_error(tid: str) -> str | None:
 def require(tid: str, linux: bool | None = None, *, vm: bool | None = None) -> Path:
     """Directory of an installed toolchain, or a clear error telling the operator how to install it."""
     metadata = installed(tid, linux, vm=vm)
+    if metadata is None and (missing := [c for c in companions(tid) if not c.is_file()]):
+        raise ToolchainError(f"{get(tid).name} needs a locally built file that decompdecomp does not download: "
+                             f"{missing[0]}")
     if metadata is None:
         section = "Compilers & tools → Tools" if get(tid).kind == "tool" else "Compilers & tools"
         raise ToolchainError(f"toolchain {tid!r} is not installed: install it in decompdecomp, under {section}")

@@ -114,6 +114,11 @@ a `beq` chain in source order) also copies blocks through `$at` (`lw $at`/`sw $a
 writes (docs/learnings/finding/ido53-back-end-under-ncc-front-end-large-member-offsets.md). Both take C++ source and
 are per-function profiles, left out of routine searches: name them in `compiler_experiments` or `suggest`.
 
+`mipspro-7.2.1-ncc` is MIPSpro 7.2.1's C++ front end in front of IDO 7.1's back end: try it on C++-looking code
+whose `switch` of four dense cases is a jump table (use an `int` or `s32` selector: a 32-bit unsigned one never
+tables), or that keeps a base register of its own for each member array of one global. Per-function, Apple Silicon
+only, and only where the front end's native companion is already built.
+
 ## Additional SGI comparison profiles
 
 `ido-5.3-cxx` uses the separate old C++ frontend. `ido-4.1`, `ido-5.2`,
