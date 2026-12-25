@@ -23,6 +23,9 @@ sits below the spill slots, not between them (2, the two rows of the first slot)
 `lhu; sll 16; sra 17` where the target has `lh; sra 1`: `(p->w >> 1)` of an `s16` member narrows, and
 `(((s + p->w - 1) - s + 1) >> 1)` keeps the word arithmetic, 900 -> 0.
 
+The library family `halfword_staged_shift_spill_slot` closes the first function too (24 -> 0) with another spelling, so no rule
+was added for this one.
+
 What is controlled evidence and what is one function: the frame words are read from the compiler's own dumps and the frame
 edit was scored on one function, the word arithmetic on another; the matched sibling drawers have the same dead pseudos and the same holes. A matched source that carries
 `s32 unused[2]` in such a drawer probably has this cause.
