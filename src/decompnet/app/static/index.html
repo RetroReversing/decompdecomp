@@ -330,7 +330,7 @@
   <section class="ptab" data-pane="overview">
     <section class="panel map-panel" id="mapPanel" data-kind="function">
       <header class="panel-head">
-        <h2 id="mapTitle"><select id="mapKind" class="map-kind" aria-label="Which map to show"><option value="function">Function Map</option><option value="compiler">Compiler Map</option><option value="global">Global Map</option><option value="rom">ROM Map</option></select></h2>
+        <h2 id="mapTitle"><select id="mapKind" class="map-kind" aria-label="Which map to show"><option value="function">Function Map</option><option value="compiler">Compiler Map</option><option value="folder">Folder Map</option><option value="global">Global Map</option><option value="rom">ROM Map</option></select></h2>
         <div class="map-tools">
           <div class="seg small fn-only" id="mapView" role="radiogroup" aria-label="Colour the map by" hidden><button type="button" role="radio" aria-checked="true" data-view="progress" class="on">Progress</button><button type="button" role="radio" aria-checked="false" data-view="compiler">Compiler</button></div>
           <div class="legend" id="mapLegend"><span><i class="sw open"></i>to do</span><span><i class="sw tried"></i>tried</span><span title="tried, and close to matching: the closer, the greener"><i class="sw close"></i>close</span><span><i class="sw work"></i>working</span><span title="Incomplete extent; inspect adjacent bytes before treating this entry as resolved"><i class="sw boundary"></i>boundary review</span><span><i class="sw match"></i>matched</span><span title="matched, and polished: real names, types and a comment, and it still matches"><i class="sw polished"></i>polished</span><span title="rebuilds byte for byte, but only with a few instructions of inline assembly: not counted as matched in C"><i class="sw inline-asm"></i>inline asm</span><span title="SDK library code, set aside on its SDK proof: a port replaces it, so it needs no C"><i class="sw sdk"></i>SDK</span><span title="no C makes it, by its code's shape (hand-written assembly, a BIOS call, a piece of another function): agents aren't handed it, and it's out of the percentage"><i class="sw asm"></i>set aside</span><span title="Agent assessment, not verified assembly provenance. Its page can give it back to the agents"><i class="sw not-c"></i>agent set-aside</span></div>
@@ -1963,6 +1963,7 @@
 <script defer src="/assets/js/modding.js"></script>
 <script defer src="/assets/js/globals.js"></script>
 <script defer src="/assets/js/docs.js"></script>
+<script defer src="/assets/js/map-folders.js"></script>
 <script defer src="/assets/js/map-kinds.js"></script>
 <script defer src="/assets/js/background-work.js"></script>
 <script defer src="/assets/js/data-directories.js"></script>

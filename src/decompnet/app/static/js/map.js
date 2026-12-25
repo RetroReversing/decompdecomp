@@ -24,12 +24,13 @@ function cssColor(name) {
 }
 function readColors() {
   colors = { open: cssColor("--todo"), tried: cssColor("--tried"), work: cssColor("--hl"), boundary: cssColor("--boundary-review"), match: cssColor("--match"), polished: cssColor("--polished"), hi: cssColor("--match-hi"), ink: cssColor("--ink"),
-             notC: cssColor("--not-c"), sdk: cssColor("--sdk"), inlineAsm: cssColor("--inline-asm"), cc: CC_COLORS.map(cssColor) };
+             notC: cssColor("--not-c"), sdk: cssColor("--sdk"), inlineAsm: cssColor("--inline-asm"), cc: CC_COLORS.map(cssColor), folder: FOLDER_COLORS.map(cssColor) };
 }
 
 /* The compiler map (MIPS ROM projects): each square in the colour of the compiler its code looks like, the game's
    main compiler in grey; a ringed square looks built by another compiler than the one it's built with today. */
 const CC_COLORS = ["--cc-0", "--cc-1", "--cc-2", "--cc-3", "--cc-4", "--cc-5", "--cc-6", "--cc-7"];  // app.css
+const FOLDER_COLORS = Array.from({ length: 24 }, (_, i) => `--folder-${i}`);  // app.css; the Folder Map is map-folders.js
 let ccIndex = new Map();
 const PROGRESS_LEGEND = $("mapLegend").innerHTML;
 function compilerKinds() {
@@ -47,6 +48,7 @@ function renderMapView() {
   const opt = $("mapKind").querySelector('option[value="compiler"]');
   if (opt) opt.hidden = S.ov?.kind === "fork";
   $("mapView").querySelectorAll("button").forEach((b) => { b.classList.toggle("on", b.dataset.view === S.mapView); b.setAttribute("aria-checked", b.dataset.view === S.mapView); });
+  if (S.mapView === "folder") return renderFolderView();
   const note = $("mapCompilerNote");  // (compilerNote is the import screen's)
   if (S.mapView !== "compiler") { $("mapLegend").innerHTML = PROGRESS_LEGEND; note.hidden = true; return; }
   const kinds = compilerKinds();
@@ -160,6 +162,7 @@ function applyAttempts(attempts) {
 }
 
 function cellColor(f) {
+  if (S.mapView === "folder") return folderCell(f);
   if (S.mapView === "compiler" && f.cc) return [colors.cc[ccIndex.get(f.cc) ?? 0], 1];
   if (S.mapView === "compiler") return [colors.open, 0.3];  // no compiler guess for it: never a progress colour
   if (f.status === "matched") return [f.inline_asm ? colors.inlineAsm : f.polished ? colors.polished : colors.match, 1];
@@ -240,7 +243,10 @@ function drawMap() {
   for (const i of moving) {
     const [x, y] = at(i);
     if (!whole) restore(i, 1);
-    ctx.fillStyle = rgb(S.map[i].analysis_state === "boundary_review" ? colors.boundary : colors.work, 0.55 + 0.45 * Math.sin(now / 260 + i));
+    const pulse = 0.55 + 0.45 * Math.sin(now / 260 + i);
+    const [c, a] = S.mapView === "folder" ? folderCell(S.map[i])  // it pulses in its folder's colour
+      : [S.map[i].analysis_state === "boundary_review" ? colors.boundary : colors.work, 1];
+    ctx.fillStyle = rgb(c, a * pulse);
     squareMapCell(ctx, geo, i);
   }
   for (const [name, fl] of S.flash) {
@@ -288,7 +294,7 @@ $("map").addEventListener("mousemove", (ev) => {
   const p = pctOf(f.best, f.insns);
   const status = f.analysis_state === "boundary_review" ? "incomplete extent — boundary review" : f.status === "matched" ? `${f.inline_asm ? "exact with inline asm" : "matched"}${f.matched_by ? " by " + esc(f.matched_by) : ""}` : f.status === "working" ? `${esc(f.agent)} is on it` : f.status === "asm" ? (f.sdk_verified ? "SDK library code, set aside" : f.not_c ? "set aside by agents" : "set aside: assembly") : f.needs_asm ? `needs inline asm · best ${pctText(p)}` : f.best != null ? `best ${pctText(p)}` : noBest(f.attempts || 0);
   const where = S.ov && S.ov.kind === "fork" ? esc(f.unit || "") : f.folder ? `${esc(`src/${f.folder}/`)} · ${hex8(f.vram)}` : hex8(f.vram);
-  const cc = f.cc ? `<br>looks built by ${esc(f.cc)}${f.ccx ? ", not its compiler today" : ""}` : S.mapView === "compiler" ? "<br>no compiler guess" : "";
+  const cc = f.cc ? `<br>looks built by ${esc(f.cc)}${f.ccx ? ", not its compiler today" : ""}` : S.mapView === "compiler" ? "<br>no compiler guess" : S.mapView === "folder" && !topFolder(f) ? "<br>not in a folder" : "";
   tip.innerHTML = `<b>${esc(f.name)}</b><br>${where} · ${f.insns} instructions<br>${status}${cc}`;
   tip.hidden = false;
   const wrap = $("mapWrap").getBoundingClientRect();

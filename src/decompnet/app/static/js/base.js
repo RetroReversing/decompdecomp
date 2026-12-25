@@ -525,7 +525,7 @@ labelThemeButton(savedTheme());
 
 /* ------------------------------------------------------------------ state + routing */
 const S = {
-  mapView: "progress",  // the ROM map's colours: progress, or the compiler map
+  mapView: "progress",  // the function map's colours: progress, compiler or folder
   st: null, slug: null, ov: null, map: [], byName: new Map(), lastEvent: 0, lastAttempt: 0, seq: {}, sessions: [], tab: "overview",
   scores: new Map(), claims: [], flash: new Map(), timer: null, statsTimer: null, lastMapFetch: 0, fn: null, stats: null,
   projects: [], agents: null,
