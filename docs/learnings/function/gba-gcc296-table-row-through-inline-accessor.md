@@ -37,7 +37,7 @@ The source change, and the measured result before and after (scores, the isolate
 Failed experiments that would otherwise be repeated:
 
 - Function 3 at plain `-O2`: nested `if`s, `goto`, a shared `ret`, labels between the arms: none keeps `movs r0, #0` below the
-  compare (2030 at best). `ifcvt.c` moves any one-instruction arm at `-O2`; go to the `-O1` profile first.
+  compare (1260 at best). `ifcvt.c` moves any one-instruction arm at `-O2`; go to the `-O1` profile first.
 - 1169 combinations of its locals' types, loop forms, helper prototypes and inline helpers stayed at 105 without `q++; q--;`, and
   so did about 60 single flags.
 - For function 3 `return` in each arm instead of one `ret` with a `goto` is 205.
