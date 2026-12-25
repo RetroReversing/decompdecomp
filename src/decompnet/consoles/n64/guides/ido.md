@@ -129,6 +129,13 @@ or range remains in comparisons. Check nontrivial functions before suggesting a
 range. Do not infer compiler identity from a trivial arithmetic match.
 
 
+## A matrix table's row passed to a call
+
+`addu $a0, base, index` before a `jal`, where ours has index first and other `$tN` after it: the argument is a row that decays,
+`T[i].m` or `((f32 (*)[16]) T)[i]`. `&T[i]`, `T + i` and `(s32) T + (i << 6)` all add index first (IDO 5.3 -O2, 155 -> 0,
+docs/learnings/function/ido53-entity-model-drawer-matrix-row-and-clamped-length.md). A callee called twice with one argument round a
+comparison with a constant is a MAX or MIN macro: write the ternary with the call twice, not an `if`.
+
 ## Check ABI and context before long permutations
 
 For an existing record returned by value, prefer a real C structure return over a guessed explicit
