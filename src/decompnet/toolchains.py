@@ -72,6 +72,9 @@ class Toolchain:
     prelude: str = ""  # C put before every file it compiles: works around a compiler's own bugs (see toolchains.toml)
     intrinsics: str = ""  # pinned module providing fixed compiler intrinsic templates
     runtime_from: str = ""  # another profile of the same pinned compiler installation
+    # A compiler made of installed ones' files, with nothing of its own to download: {"base": id, "take": {id:
+    # [programs]}} is a copy of `base`'s folder with those programs from the others (_assemble_mix, ido-5.3-ncc)
+    mix: dict = field(default_factory=dict)
     source_extension: str = "c"
     cplusplus: bool = False  # it compiles C++ too (by the file's extension: .cpp)
     driver: str = ""  # packaged, console-owned compiler adapter, staged read-only with the tools
@@ -157,6 +160,16 @@ def _registry_data() -> dict:
     specs = tomllib.loads(resources.files("decompnet").joinpath("toolchains.toml").read_text(encoding="utf-8"))
     specs["ido-7.1-ncc"] = {**specs["ido-7.1"], "name": "IDO 7.1 NCC", "runtime_from": "ido-7.1",
                            "cc": ["{tc}/NCC", "-c"], "source_extension": "cpp"}
+    # IDO 7.1's C++ driver and front end over IDO 5.3's optimizer, code generator and assembler: a C++ game's block
+    # copies through $at (5.3's back end) with member offsets only edgcpfe writes (docs/learnings/finding/
+    # ido53-back-end-under-ncc-front-end-large-member-offsets.md). The recompiled drivers run the passes beside
+    # themselves, so the pairing is a folder of its own, made from the two installs (mix), never downloaded.
+    specs["ido-5.3-ncc"] = {**specs["ido-7.1-ncc"], "name": "IDO 5.3 back end under NCC", "runtime_from": "",
+                           "requires": ["ido-7.1", "ido-5.3"], "own_copy": False,
+                           "mix": {"base": "ido-7.1", "take": {"ido-5.3": ["uopt", "ugen", "as1"]}},
+                           "description": "IDO 7.1's C++ driver and front end (NCC, edgcpfe) with IDO 5.3's uopt, "
+                                          "ugen and as1, put together from the two installed compilers: C++ code "
+                                          "whose block copies go through $at. Per-function."}
     # agbcc's older build (-DOLD_COMPILER), in the same install: early GBA games, and Nintendo's sound and flash code
     agbcc = specs["agbcc"]
     specs["old_agbcc"] = {**agbcc, "name": "old_agbcc", "runtime_from": "agbcc", "cc": ["{tc}/bin/old_agbcc"],
@@ -350,6 +363,10 @@ def path(tid: str, linux: bool | None = None, *, vm: bool | None = None) -> Path
 
 def installed(tid: str, linux: bool | None = None, *, vm: bool | None = None) -> dict | None:
     """Return the current installed manifest, including a user-supplied kit compiler."""
+    if (mixed := _mix(tid)) is not None:  # there when the compilers it is made of are: require() puts it together
+        if (linux or vm) or any(installed(parent) is None for parent in _mix_parents(mixed)):
+            return None
+        return {"id": tid, "mix": mixed.mix, "fingerprint": _mix_stamp(mixed)}
     tid = _registry_data().get(tid, {}).get("runtime_from") or tid
     manifest = _manifest(tid, linux, vm=vm)
     if manifest is None and _own(tid) is not None:
@@ -482,7 +499,85 @@ def require(tid: str, linux: bool | None = None, *, vm: bool | None = None) -> P
         raise ToolchainError(f'Reinstall {tid} in Compilers & tools so its case-sensitive Linux files are preserved.')
     if why := runtime_error(tid):
         raise ToolchainError(why)
+    if (mixed := _mix(tid)) is not None:
+        return _assemble_mix(mixed)
     return path(tid, linux, vm=vm)
+
+
+def _mix(tid: str) -> Toolchain | None:
+    """The entry of a compiler made of other installed ones' files (Toolchain.mix), or None."""
+    return _registered(tid) if _registry_data().get(tid, {}).get("mix") else None
+
+
+def _mix_parents(tc: Toolchain) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((tc.mix["base"], *tc.mix["take"])))
+
+
+def _mix_stamp(tc: Toolchain) -> str:
+    """What a mixed compiler's folder was made from: its recipe and each parent's install (its manifest's bytes, which
+    a reinstall or an update of the parent changes), so the folder is made again when either changes."""
+    parents = {}
+    for parent in _mix_parents(tc):
+        try:
+            parents[parent] = hashlib.sha256((path(parent) / MANIFEST).read_bytes()).hexdigest()
+        except OSError:
+            parents[parent] = None
+    return hashlib.sha256(json.dumps({"mix": tc.mix, "parents": parents}, sort_keys=True).encode()).hexdigest()[:16]
+
+
+_mixing = threading.Lock()
+
+
+def _assemble_mix(tc: Toolchain, log=lambda *_: None) -> Path:
+    """The folder of a mixed compiler, made (or made again, when a parent's install changed) from its installed
+    parents: a copy of the base's folder with the named programs taken from the others. Copies, not links, so the
+    sandbox mounts one folder and Windows needs no right to make links. Built beside its place and moved there in one
+    step; another process that made the same folder meanwhile wins."""
+    dest, stamp = root() / tc.id, _mix_stamp(tc)
+
+    def current() -> bool:
+        try:
+            return json.loads((dest / MANIFEST).read_text(encoding="utf-8")).get("fingerprint") == stamp
+        except (OSError, ValueError):
+            return False
+
+    if current():
+        return dest
+    with _mixing:
+        if current():
+            return dest
+        try:
+            work = Path(tempfile.mkdtemp(prefix=f".{tc.id}-", dir=root()))
+        except OSError as error:
+            raise ToolchainError(f"{tc.name} couldn't be put together in {root()}: {error}") from None
+        try:
+            new = work / "new"
+            shutil.copytree(path(tc.mix["base"]), new, symlinks=True)
+            for parent, programs in tc.mix["take"].items():
+                for program in programs:
+                    found = next((f for f in (path(parent) / program, path(parent) / f"{program}.exe") if f.is_file()), None)
+                    if found is None:
+                        raise ToolchainError(f"{tc.name} needs {program} from {parent}, which its install doesn't "
+                                             f"have: install {parent} again in Compilers & tools")
+                    (new / found.name).unlink(missing_ok=True)
+                    shutil.copy2(found, new / found.name)
+            _write_manifest(new, {
+                "id": tc.id, "name": tc.name, "license": tc.license, "source": tc.source, "mix": tc.mix,
+                "parts": [], "commit": None, "installed_at": time.time(), "wsl": False, "linux_vm": False,
+                "license_accepted": all((_manifest(p) or {}).get("license_accepted", False) for p in _mix_parents(tc)),
+                "fingerprint": stamp})
+            if not current():
+                if dest.exists():
+                    os.replace(dest, work / "old")
+                os.replace(new, dest)
+                log(f"{tc.id}: put together at {dest} from {', '.join(_mix_parents(tc))}")
+        except OSError as error:
+            if not current():
+                raise ToolchainError(f"{tc.name} couldn't be put together from {' and '.join(_mix_parents(tc))}: "
+                                     f"{error}") from None
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    return dest
 
 
 _runtime_copy_lock = threading.Lock()
@@ -738,6 +833,13 @@ def remove_local(tid: str, folder: str | Path) -> None:
 
 def install(tid: str, *, accept_license: bool = False, force: bool = False, log=print, linux: bool | None = None, vm: bool | None = None, folder: str | Path | None = None) -> Path:
     """Install a pinned tool once at a time, or register a user's local compiler copy."""
+    if (mixed := _mix(tid)) is not None:  # nothing of its own to download: its parents, each under its own licence check
+        if linux or vm:
+            raise ToolchainError(f"{mixed.name} is made from this computer's own installs of "
+                                 f"{' and '.join(_mix_parents(mixed))}: it has no WSL or VM build")
+        for parent in _mix_parents(mixed):
+            install(parent, accept_license=accept_license, force=force, log=log)
+        return _assemble_mix(mixed, log)
     tid = _registry_data().get(tid, {}).get("runtime_from") or tid
     tc = get(tid)
     if tc.local:

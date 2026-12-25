@@ -100,6 +100,16 @@ Source line layout (observed; mechanism unconfirmed)
   A per-function match must still pass the complete image/cartridge rebuild. Never change the
   target bytes or judge to accommodate a formatting variant.
 
+## C++ profiles from the IDO 7.1 install
+
+`ido-7.1-ncc` is IDO 7.1's own C++ driver and front end (`NCC`, `edgcpfe`): try it per function on C++-looking code
+whose float operand order or member offsets no C spelling gives. `ido-5.3-ncc` is the same front end over IDO 5.3's
+`uopt`, `ugen` and `as1`, put together from the two installed compilers (both must be installed; nothing is
+downloaded): try it when C++-looking code (virtual calls through `{s16 d; s16 i; fn}` tables, a `switch` written as
+a `beq` chain in source order) also copies blocks through `$at` (`lw $at`/`sw $at`), which IDO 7.1's back end never
+writes (docs/learnings/finding/ido53-back-end-under-ncc-front-end-large-member-offsets.md). Both take C++ source and
+are per-function profiles, left out of routine searches: name them in `compiler_experiments` or `suggest`.
+
 ## Additional SGI comparison profiles
 
 `ido-5.3-cxx` uses the separate old C++ frontend. `ido-4.1`, `ido-5.2`,
