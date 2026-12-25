@@ -105,6 +105,22 @@ def test_nothing_for_a_shared_word_an_implausible_word_or_another_kind_of_projec
     assert float_literal_words.read(_net(), PROJ, dict(FN, asm=gp)) == {'D_8000930C': 0x43FA0000}
 
 
+def test_a_constant_no_segment_lists_is_read_from_the_image_loaded_with_the_code():
+    net = _net()
+    constants, net.memory = net.memory, {}
+    assert float_literal_words.read(net, PROJ, FN) == {}
+    net = _net()
+    net.memory = {}
+    unlisted = net.reader(PROJ, FN)
+    unlisted.own_image = lambda address, size: constants.get(address)
+    net.reader = lambda proj, fn: unlisted
+    assert float_literal_words.read(net, PROJ, FN) == {'D_8000930C': 0x43FA0000}
+    # still nothing when that image doesn't hold it (code loaded at another offset)
+    net.__dict__.pop('_float_literal_words')
+    unlisted.own_image = lambda address, size: None
+    assert float_literal_words.read(net, PROJ, FN) == {}
+
+
 def test_a_reader_that_fails_gives_no_words():
     net = _net()
     net.xrefs = lambda proj: (_ for _ in ()).throw(OSError('no ROM'))

@@ -172,6 +172,9 @@ def _read(net, proj, fn, names):
             continue  # another bank may have the same runtime address
         try:
             data = reader(address, size)
+            if data is None and (own := getattr(reader, 'own_image', None)):
+                # constants between two code segments that no segment lists: the bytes loaded with this code, as the judge reads
+                data = own(address, size)
         except Exception:  # (an address several overlays cover: no guess)
             continue
         if data is None or len(data) != size:
