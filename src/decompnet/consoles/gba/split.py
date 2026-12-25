@@ -537,8 +537,8 @@ def split(rom_path: Path, workdir: Path, log=print) -> list[GbaFunction]:
 
 def _completed(rom: bytes, functions: list[GbaFunction], log) -> list[GbaFunction]:
     """`functions` with the starts that are none left out, the ones cut short whole, and the missed ones (missed.py)."""
-    false, grown, added = missed.complete(rom, [(f.vram, f.size, f.thumb) for f in functions],
-                                          getattr(log, "check_cancel", lambda: None))
+    false, grown, added = missed.settled(rom, [(f.vram, f.size, f.thumb) for f in functions],
+                                         getattr(log, "check_cancel", lambda: None), log)
     out = [f for f in functions if f.vram not in false and f.vram not in grown]
     names = {f.name for f in out}
     again = [(f.vram, grown[f.vram], f.thumb) for f in functions if f.vram in grown]
