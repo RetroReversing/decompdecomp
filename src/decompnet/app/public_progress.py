@@ -4,7 +4,8 @@ The page is a Cloudflare Worker (decompile.wtf, or your own). You sign in to it 
 entered on github.com; no access to your repositories is asked for), and nothing is sent until a project is published.
 An account the page's owner hasn't verified may send a few functions a day; the rest go up on later days. Only matched functions go: name and size (no name for "numbers only"), never
 assembly or unmatched functions. A function links to its file when the project's GitHub repository is public and the
-file is pushed; a project with no repository sends the C; a private one, or one hosted elsewhere, sends neither.
+file is pushed; a project with no repository sends the C; a private one, or one hosted elsewhere, sends neither. The Docs
+pages go with the names (docs_pages).
 
 After the first time only what changed is sent. What the page already has is kept here, a digest per function."""
 
@@ -243,6 +244,7 @@ def collect(net, slug: str, names: bool, repo: dict) -> tuple[dict, dict[str, di
 
 MAP_ROWS = 40_000     # functions, and globals, that the page's maps hold
 PART_CHARS = 400_000  # of their JSON in one request
+DOCS_CHARS = 12 * PART_CHARS  # of the Docs pages: the Worker takes 12 parts
 
 
 def function_rows(net, slug: str, published: set[str], names: bool) -> dict:
@@ -303,6 +305,25 @@ def details(net, slug: str, published: set[str], names: bool, others: list[str] 
     return {kind: json.dumps(data, separators=(",", ":")) for kind, data in
             (("functions", rows), ("globals", global_rows(net, slug, names)), ("rom", rom_rows(net, slug, names)),
              ("work", work_rows(net, slug, names)))}
+
+
+def docs_pages(net, slug: str, names: bool, repo: dict, log) -> list[dict]:
+    """The Docs tab's pages, for the page's own Docs tab; the project's repository is brought up to date with them on
+    the way. None for totals only (they name functions), nor where the repository is private: they describe its C."""
+    from . import docs_markdown, docs_saves
+
+    if not hasattr(net, "project_row"):
+        return []
+    try:
+        docs_saves.bring_up_to_date(net, slug)
+        pages = docs_markdown.published(net, slug) if names and repo["kind"] != "private" else []
+    except (NetworkError, OSError, ValueError) as error:
+        log(f"  The Docs pages weren't read: {error}")
+        return []
+    while pages and len(json.dumps({"pages": pages})) > DOCS_CHARS:
+        log(f"  The Docs page {pages[-1]['title']!r} isn't published: together the pages are too long.")
+        pages.pop()
+    return pages
 
 
 WORK_VERSION = 1
@@ -1021,6 +1042,9 @@ def publish(net, home: Path, slug: str, log, *, post=_post, is_public=_is_public
     log("Checking the project's repository…")
     repo = repository(_folders(net, proj, net.cfg(proj)), is_public)
     game, functions = collect(net, slug, project.get("names", True), repo)
+    pages = docs_pages(net, slug, project.get("names", True), repo, log)
+    if pages:
+        game["about"]["docs"] = len(pages)  # the tab's count, and what shows the tab
     for other in others:
         try:
             other_repo = repository(_folders(net, net._project(other), net.cfg(net._project(other))), is_public)
@@ -1075,16 +1099,26 @@ def publish(net, home: Path, slug: str, log, *, post=_post, is_public=_is_public
                 sent.pop(key, None)
             _write(sent_path, {"url": data["url"], "functions": sent, "details": kept})
         log("Today's limit is reached: the rest go up on later days, until the page's owner verifies your account.")
-    # The maps and the globals: sent whole, in parts, when they changed.
-    for kind, text in details(net, slug, set(sent), project.get("names", True), others).items():
+    # The maps, the globals and the Docs pages: sent whole, in parts, when they changed.
+    whole = details(net, slug, set(sent), project.get("names", True), others)
+    if pages or "docs" in kept:  # (none left: the page's are taken down)
+        whole["docs"] = json.dumps({"pages": pages}, separators=(",", ":"))
+    for kind, text in whole.items():
         digest = hashlib.sha256(text.encode()).hexdigest()[:16]
         if kept.get(kind) == digest:
             continue
         parts = [text[i:i + PART_CHARS] for i in range(0, len(text), PART_CHARS)]
-        for i, part in enumerate(parts):
-            post(data["url"] + "/api/sync", data["session"], {
-                "game": game, "upsert": [], "remove": [], "done": False,
-                "blob": {"kind": kind, "part": i, "parts": len(parts), "data": part}})
+        try:
+            for i, part in enumerate(parts):
+                post(data["url"] + "/api/sync", data["session"], {
+                    "game": game, "upsert": [], "remove": [], "done": False,
+                    "blob": {"kind": kind, "part": i, "parts": len(parts), "data": part}})
+        except NetworkError as error:
+            # A page from before it had Docs, or an account it doesn't take them from yet: the matches still go up.
+            if kind != "docs" or getattr(error.__cause__, "code", None) not in (400, 403):
+                raise
+            log(f"  The page didn't take the Docs pages: {error}")
+            continue
         kept[kind] = digest
         _write(sent_path, {"url": data["url"], "functions": sent, "details": kept})
     if net.is_rom(proj) and project.get("names", True) and repo["kind"] == "none":

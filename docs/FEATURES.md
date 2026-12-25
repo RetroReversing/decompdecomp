@@ -44,8 +44,16 @@ is used. A page that needs something first, such as a ROM Explorer scan, says so
 
 Agents read the pages while they work (`docs`, `search_docs`), and a function's brief names the pages about it. Polishing
 helpers and your own MCP clients can also write pages (`write_doc`), which must link the code they rest on. Matching
-helpers only read them. A ROM project saves its pages as Markdown in `progress/docs/`, so they are on GitHub with the
-rest and open on another computer. Saving first takes in newer pages and hand edits from that folder.
+helpers only read them.
+
+The project's repository gets every page as Markdown in `docs/`, with a list of them in `docs/README.md` and links to the
+C they are about: yours, the agents', and the ones made from the project's records. They are committed with the rest of the
+progress, or by themselves where automatic commits are on. A project made from a public decomp commits them to its own
+branch. A file somebody else put in `docs/` is left alone. Edit a written page on GitHub and decompdecomp takes the change
+in before it saves again.
+
+A project you publish on decompile.wtf shows the same pages in a **Docs** tab there, kept up to date while you work on it.
+They stay off it when you publish totals only or the project's repository is private.
 
 **Facts from agents** lists what matching helpers learned about the game along the way (`propose_doc`). Each fact cites
 its code and says what it rests on: matched C (decompdecomp checks that the functions are matched), seen running,

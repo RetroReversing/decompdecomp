@@ -270,12 +270,17 @@ def snapshot(net, slug, root, log, *, recover=True, allow_unrelated_edits=False,
         if prefix == 'progress/' and rebuildable_repository.full(root) and readme.is_file() and not readme.is_symlink():
             paths.add('README.md')
             scaffold.setdefault('README.md', readme.read_bytes())
+        # A full repository's Docs pages are at its root, beside the progress folder.
+        from . import docs_saves
+        docs, docs_paths = docs_saves.capture(folder, root, head)
+        scaffold.update(docs)
+        paths.update(docs_paths)
         changed = set(filter(None, repository_sync.git(root, 'diff', '--name-only', '--no-renames', '-z', *([head] if head else [])).decode().split('\0')))
         changed.update(filter(None, repository_sync.git(root, 'ls-files', '--others', '--exclude-standard', '-z').decode().split('\0')))
         if changed - paths and not allow_unrelated_edits:
             repository_sync.checkout(root, blocking=changed - paths)  # Show only files that block this checkpoint.
         # Retired paths may be deleted, but never discard a file that survived a rename or layout change.
-        if not allow_unrelated_edits and any(repository_sync.inside(root, name).exists() for name in paths - {prefix+n for n in files}):
+        if not allow_unrelated_edits and any(repository_sync.inside(root, name).exists() for name in paths - {prefix+n for n in files} - scaffold.keys()):
             raise NetworkError('Retired progress files still contain edits. Move them before committing progress.')
         captured = {prefix + name: _capture_bytes(folder / name, text) for name, text in files.items()}
         captured.update(scaffold)
@@ -360,6 +365,9 @@ def run(net, slug, root, log, *, commit_push):
     upstream = repository_git.prepare(root, log) if commit_push else None
     head = repository_git.git(root, 'rev-parse', 'HEAD')
     branch = repository_git.git(root, 'symbolic-ref', '--quiet', 'HEAD') if commit_push else None
+    log('Bringing the Docs pages up to date…')
+    from . import docs_saves
+    docs_saves.bring_up_to_date(net, slug)
     log('Reading the project’s saved progress and checking contributions…')
     files, paths, manifest = snapshot(net, slug, root, log)
     matched = sum('matched_by' in item for item in manifest['functions'].values())
