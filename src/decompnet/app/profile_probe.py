@@ -78,6 +78,7 @@ NEIGHBOUR_SHARE = 2 / 3
 NOTE_AT = 0.9  # a non-exact profile is told to the next agent when it scores at most this share of the saved C's own score
 COMMON_MIN = 5  # functions of the project on one per-function profile before it is worth judging under an unrelated one
 CHILD_PROBES = 32  # compiles the autopilot's pass allows for repair children (judge_children), on top
+CXX_CHILDREN = 8  # repair children of each text judged under a C++ profile (target_signs)
 COMMON_PROBES = 2  # ... at most this many of them, the most used first
 RESERVE = 3  # compiles left in a search's allowance before one more profile: its own, and the two an exact apply rechecks with
 # v2: a v1 pass that ran in the Deep Permuter's batch right after the profile sweep kept no scores for the pairs the sweep
@@ -103,7 +104,8 @@ RESERVE = 3  # compiles left in a search's allowance before one more profile: it
 # v17: a library function of an IDO game is probed under libultra's own flags (profile_probes.py)
 # v18: a function moved to a GCC is searched under its IDO project's -g3 when that is clearly closer (climb_keys)
 # v19: an agbcc_arm function of a game that uses GCC 2.96 is judged under it (consoles/gba/profile_probes.py)
-SIGNATURE = 'profile-probe-v19:'
+# v20: more signs of NCC's C++, whose repair children are judged under it (ido_releases)
+SIGNATURE = 'profile-probe-v20:'
 FP_FLAGS = ('-mfp32', '-mfp64')
 # libultra's own names: osXxx, __osXxx, __rmon*, __sc*, the routines whose compiler was the library's, not the game's
 LIBRARY_NAME = re.compile(r'^_{0,2}(?:os[A-Z]|rmon|sc[A-Z])')
@@ -354,12 +356,18 @@ def target_signs(facts) -> list[dict]:
     """The profiles the target's own code points to (ido_releases): the other IDO release when it shows that release's
     habits, and NCC for C++-looking code. A `lead`: judged before anything that only the neighbours or the project
     suggest, and searched when closer."""
-    from . import ido_releases
+    from . import cpp_adapt, ido_releases
     if facts.arch != 'mips' or facts.own.get('cmd'):
         return []
     cfg = {'compiler': facts.default, 'function_compilers': {str(i): {'toolchain': t} for i, (t, _) in enumerate(facts.common)}}
-    return [{**probe(profile, 'ido_release', why), 'lead': True}
-            for profile, why in ido_releases.candidates(cfg, facts.own, facts.code, facts.big_endian)]
+    found = ido_releases.candidates(cfg, facts.own, facts.code, facts.big_endian)
+    if not any(p['toolchain'] == ido_releases.NCC for p, _ in found):
+        if why := ido_releases.draft_cxx_why(facts.own, facts.code, facts.rows, facts.source, facts.big_endian):
+            found.append(({'toolchain': ido_releases.NCC, 'flags': facts.own['flags']}, why))
+    return [{**probe(profile, 'ido_release', why), 'lead': True,
+             # under the C++ front end the repair children are judged too: the unit's C++ rewrite is one of them
+             **({'children': CXX_CHILDREN} if cpp_adapt.applies(profile['toolchain']) else {})}
+            for profile, why in found]
 
 
 def plan(console, facts) -> list[dict]:
@@ -889,7 +897,7 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
                     if wide is not None and wide < score:
                         scores.append({**item, 'family': item['family'] + '_arrays', 'score': wide})
         else:
-            if judge_children(search, agent, proj, fn, (draft, source), facts, planned):
+            if judge_children(search, agent, proj, fn, (draft, source), facts, planned, scores):
                 matched = True
                 return True
             if draft and levels and search.limit - search.tested >= RESERVE:
@@ -928,21 +936,34 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
     return matched
 
 
-def judge_children(search, agent, proj, fn, texts, facts, planned) -> bool:
+def cpp_first(child, labels) -> tuple:
+    """A C++ profile's children in judging order: the rewrites that make a unit C++ before the rest."""
+    label = labels.get(child, '')
+    return not label.startswith(('ido_unit_as_ncc', 'cpp_', 'ncc_')), 'argument' not in label
+
+
+def judge_children(search, agent, proj, fn, texts, facts, planned, scores=None) -> bool:
     """The repair families' children of each text under each planned profile that asks for them (`children`: how many
     of each), for a source edit and a compiler that only pay off together: judged whatever the text itself scored there,
-    since it can be worse under the right compiler than under the wrong one. True when one was exact."""
-    from . import deep_profiles, draft_repairs, repair_asm
+    since it can be worse under the right compiler than under the wrong one. True when one was exact. Under a C++
+    profile each text is also taken as the front end can read it (cpp_adapt), and the closest child is added to
+    `scores`, so a clearly closer one is searched from."""
+    from . import cpp_adapt, deep_profiles, draft_repairs, repair_asm
     for item in planned:
         profile = {'toolchain': item['toolchain'], 'flags': item['flags']}
-        for text in dict.fromkeys(t for t in texts if t and item.get('children')):
+        best, cxx = None, cpp_adapt.applies(item['toolchain'])
+        wanted = [t for t in texts if t and item.get('children')]
+        if cxx:
+            wanted += [cpp_adapt.adapted(item['toolchain'], t) for t in wanted]
+        for text in dict.fromkeys(wanted):
             search.check()
             try:
                 asm, labels = repair_asm.current(search.net, proj, facts.asm, text), {}
                 children = draft_repairs.variants(text, fn['name'], facts.arch, asm, flags=item['flags'],
                                                   header=facts.header, labels=labels, limit=None)
                 # a call's arguments first: what they are is what another register order shows (one such child was 17th)
-                children = sorted(children, key=lambda child: 'argument' not in labels.get(child, ''))
+                children = sorted(children, key=lambda child: cpp_first(child, labels) if cxx
+                                  else 'argument' not in labels.get(child, ''))
             except Exception:  # noqa: BLE001 - a repair family that fails leaves the text as judged
                 logging.getLogger('decompdecomp').info('profile probe: no repairs of %s', fn['name'], exc_info=True)
                 continue
@@ -950,8 +971,13 @@ def judge_children(search, agent, proj, fn, texts, facts, planned) -> bool:
                 if search.limit - search.tested < RESERVE:
                     return False
                 search.check()
-                if deep_profiles.probe(search, agent, proj, fn, child, profile, scored=True, review_variants=False) == 0:
+                score = deep_profiles.probe(search, agent, proj, fn, child, profile, scored=True, review_variants=False)
+                if score == 0:
                     return True
+                if cxx and score is not None and (best is None or score < best[0]):
+                    best = score, child
+        if best and scores is not None:
+            scores.append({**item, 'score': best[0], 'source': best[1]})
     return False
 
 

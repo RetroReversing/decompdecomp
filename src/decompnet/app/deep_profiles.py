@@ -86,7 +86,7 @@ def probe(search, agent, proj, fn, source, profile, *, scored=False, review_vari
     else None, or with `scored` a miss's score (a cached one's too, when its record kept it): what compiler
     detection compares (profile_detection). `review_variants=False` (the profile probe, profile_probe.py) applies an exact
     floating-point, small-data or scheduling variant like any other profile, by the project's own automatic-change rule."""
-    from . import agent_tokens, ido_compat
+    from . import agent_tokens, cpp_adapt, ido_compat
     search.check()
     search.visited += 1
     # (a draft IDO cannot build, for want of a `char *` cursor, is judged as the text that does build: that text is
@@ -120,7 +120,11 @@ def probe(search, agent, proj, fn, source, profile, *, scored=False, review_vari
     if native is not None:
         exact, score = False, native
     else:
-        exact, diff, _ = search.net._judge_with(proj, fn, profile['toolchain'], profile['flags'], source)
+        # (under IDO's C++ front end, what it refuses of C's conversions is cast and judged again: that text is the
+        # one a match is rechecked and saved as)
+        exact, diff, _, built = cpp_adapt.judge(search.net, proj, fn, profile['toolchain'], profile['flags'], source)
+        if built != source:
+            source, scope = built, agent_tokens.target_scope(search.net, {**dict(fn), 'best_source':built}, '')
         score = (0 if exact else max(1, diff.score)) if diff is not None else None
     outcome = 'exact' if exact else 'miss' if score is not None else 'compile_failed'
     # A miss is advisory (it only saves compiling the same text again), so a search queues it with its batch, and a

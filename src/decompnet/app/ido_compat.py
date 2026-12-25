@@ -10,12 +10,15 @@ adapted text, which is the one that built.
 """
 import re
 
+from . import cpp_adapt
+
 STEPPED = r'(?:\s*[-+]=|\s*(?:\+\+|--)|(?:\+\+|--)\s*)'
 POINTER_LOCAL = re.compile(r'(?m)^([ \t]+)void([ \t]*\*[ \t]*)([A-Za-z_]\w*)[ \t]*;')
 
 
 def adapted(toolchain: str, source: str) -> str:
     """The source as `toolchain` can build it; the same text for any compiler but IDO, and when nothing needs it."""
+    source = cpp_adapt.adapted(toolchain, source)  # (IDO's C++ front end: linkage, NULL and the casts found)
     if not toolchain.startswith('ido') or 'void' not in source:
         return source
 
