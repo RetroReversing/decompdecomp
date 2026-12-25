@@ -195,3 +195,61 @@ def test_no_added_function_takes_the_bytes_of_a_listed_one(game):
     with pytest.raises(NetworkError, match="would overlap last"):
         net._add_function(net.project_row("game"), before["cut"], fn, net.symbols(1), None, "over")
     assert rows(net) == before
+
+
+# push {r4, r5}; ldr r0, [pc, #0]; pop {r4, r5, pc}; .word 0x08000301 | the word's second half is listed as a function
+SPLIT_WORD = bytes.fromhex(PUSH + "0148" + RETURN + "0000") + words(BASE + 0x301)
+
+
+@pytest.fixture
+def halves(game):
+    """`owner` ends in the middle of the constant it loads, `half` is that constant's last two bytes, and the two bytes
+    between them are in no function."""
+    net, image = game
+    root = net.project_row("game", sync=False)["root"]
+    image = image[:0x500] + SPLIT_WORD + bytes.fromhex(PUSH + RETURN) + image[0x510:]
+    open(f"{root}/rom.gba", "wb").write(image)
+    with net.store.tx() as db:
+        cfg = json.loads(db.execute("SELECT config FROM projects").fetchone()[0])
+        cfg["rom"]["sha1"] = hashlib.sha1(image).hexdigest()
+        db.execute("UPDATE projects SET config=?", (json.dumps(cfg),))
+        for name, at, size in (("owner", 0x500, 8), ("half", 0x50A, 2)):
+            fn = split.discovered_function(image, at, size, name, "rom", True)
+            db.execute("INSERT INTO functions(project_id,name,size,n_insns,target,asm,relocs,unit,vram,rom_offset,status,"
+                       "meta,best_source) VALUES(1,?,?,?,?,?,'[]','rom',?,?,'open',?,?)",
+                       (name, size, size // 2, fn.code, fn.asm, BASE + at, at, json.dumps({"thumb": True}),
+                        f"int {name}(void);"))
+    return net, image
+
+
+def test_a_join_takes_in_the_bytes_between_when_the_code_proves_the_whole_function(halves):
+    net, image = halves
+    assert "12 bytes" in net.join_rom_functions("game", ["owner", "half"], "one constant, cut in two")
+    after = rows(net)
+    owner = after["owner"]
+    assert "half" not in after
+    assert owner["target"] == image[0x500:0x50C] and owner["size"] == 12 and owner["n_insns"] == 6
+    assert ".4byte" in owner["asm"] and "08000301" in owner["asm"].upper()
+    assert [r[0] for r in json.loads(owner["relocs"])] == [8]  # the constant, which neither piece had whole
+    assert [p["name"] for p in json.loads(owner["meta"])["joined_from"]] == ["owner", "half"]
+    notes = [n["text"] for n in net.store.all("SELECT text FROM notes")]
+    assert any("int owner(void);" in n for n in notes) and any("int half(void);" in n for n in notes)
+
+
+def test_a_join_across_a_gap_the_code_does_not_prove_changes_nothing(halves):
+    net, _ = halves
+    before = rows(net)
+    with pytest.raises(NetworkError, match="doesn't show that it runs to 0x08000202"):
+        net.join_rom_functions("game", ["cut", "stub"], "a guess")
+    assert rows(net) == before
+
+
+def test_a_join_never_swallows_a_function_between_the_pieces(halves):
+    net, image = halves
+    with net.store.tx() as db:
+        db.execute("INSERT INTO functions(project_id,name,size,n_insns,target,asm,relocs,unit,vram,rom_offset,status,meta)"
+                   " VALUES(1,'between',2,1,?,'','[]','rom',?,?,'matched','{}')", (image[0x508:0x50A], BASE + 0x508, 0x508))
+    before = rows(net)
+    with pytest.raises(NetworkError, match="between lies between the pieces"):
+        net.join_rom_functions("game", ["owner", "half"], "one constant, cut in two")
+    assert rows(net) == before
