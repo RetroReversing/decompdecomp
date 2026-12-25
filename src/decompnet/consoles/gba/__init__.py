@@ -44,7 +44,7 @@ checksum; its built ROM isn't committed).
   byte for byte. The Deep Permuter's misses are scored in the gateway (gateway/src/deep_arm.rs, `rust_deep_judge`).
 
 Compilers: camelot-gcc (the patched GCC 2.96 of Camelot's role-playing games, ARM and Thumb), alchemy-gcc (the Alchemy
-decompilation's GCC 2.96, with alchemy-gcc-arm for its ARM code), gcc-arm-000512 (the Cygnus compiler agbcc is rebuilt
+decompilation's GCC 2.96, with alchemy-gcc-arm for its ARM code), gcc-3.0-gba (GCC 3.0, ARM and Thumb), gcc-arm-000512 (the Cygnus compiler agbcc is rebuilt
 from), agbcp (C++), the variants decompilations patch (agbcc-2003, agbcc_arm_patched, agbcp-patched with old_agbcp
 and agbcp_arm_patched, egcs-gba-cpp; their patches are in patches/gba/), agbcc, old_agbcc for the parts built with the older build (compiler ranges, found by matches and the
 judge's survey), and agbcc_arm for ARM functions (ranges set when they're split). prodg-gba-2.95.2 and
@@ -94,6 +94,7 @@ class GameBoyAdvance(Console):
         Compiler("old_agbcc", "old_agbcc", "some early games, and Nintendo's SDK sound and flash code"),
         Compiler("agbcc_arm", "agbcc_arm", "functions built as ARM code; the others only make Thumb"),
         Compiler("camelot-gcc", "GCC 2.96 (Camelot)", "Camelot's GBA role-playing games (their own patched GCC)"),
+        Compiler("gcc-3.0-gba", "GCC 3.0 (arm-agb)", "some later games built with GCC 3.0, ARM and Thumb"),
         Compiler("agbcc-fe8j", "agbcc (FE8J build)", "one Japanese strategy role-playing game's release"),
         Compiler("prodg-gba-2.95.2", "ProDG GCC 2.95.2", "GBA games built with SN Systems' ProDG, C or C++"),
         Compiler("prodg-gba-2.95.2-arm", "ProDG GCC 2.95.2 (ARM)", "ARM functions of games built with ProDG"),
@@ -183,10 +184,12 @@ class GameBoyAdvance(Console):
             arm, flags = own_arm, self.default_flags(own_arm, 0)
         elif any(c.id == own_arm for c in self.compilers):
             arm, flags = own_arm, compiler.get("flags") or self.default_flags(own_arm, 0)
-        elif toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc", "gcc-arm-000512", "agbcc-2003"):
+        elif toolchain not in ("agbcc", "old_agbcc", "agbcc-fe8j", "camelot-gcc", "gcc-3.0-gba", "gcc-arm-000512",
+                               "agbcc-2003"):
             return []
-        # Camelot's GCC builds both: the project's flags without -mthumb. agbcc's ARM compiler is a program of its own
-        elif toolchain == "camelot-gcc":
+        # Camelot's GCC and GCC 3.0 build both: the project's flags without -mthumb. agbcc's ARM compiler is a
+        # program of its own
+        elif toolchain in ("camelot-gcc", "gcc-3.0-gba"):
             arm, flags = toolchain, [f for f in compiler.get("flags") or self.default_flags(toolchain, 0) if f != "-mthumb"]
         else:
             arm, flags = "agbcc_arm", self.default_flags("agbcc_arm", 0)

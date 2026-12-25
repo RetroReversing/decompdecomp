@@ -573,7 +573,8 @@ def marker_lead(net, proj, fn, own):
         unshown = None
     lead = (lead, 'other isa') if unshown and not own.get('cmd') else lead
     # (the GBA's sibling compilers, consoles/gba/profile_probes.py: passes finished before they were planned look again)
-    lead = (lead, 'gba siblings 2') if own.get('toolchain') in ('agbcc', 'old_agbcc', 'camelot-gcc') else lead
+    lead = ((lead, 'gba siblings 3') if own.get('toolchain') in ('agbcc', 'old_agbcc', 'camelot-gcc', 'gcc-3.0-gba')
+            else lead)
     return (lead, 'kept isa') if switched else lead
 
 

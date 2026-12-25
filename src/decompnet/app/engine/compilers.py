@@ -47,14 +47,14 @@ def machine_draft(store, fn, source: str | None) -> bool:
 ARM_PATCH_FLAGS = ("-mleaf-no-lr-save", "-minterwork-return-lr", "-mno-cond-return", "-mstrict-cross-jump")
 FLAG_FAMILIES = (("agbcc_arm_patched", "agbcc_arm"), ("agbcp_arm_patched", "agbcc_arm"), ("agbcp-patched", "agbcc"),
                  ("old_agbcp", "old_agbcc"), ("egcs-gba-cpp", "agbcc"), ("gcc-arm-000512", "old_agbcc"),  # it takes agbcc's flags, not a later GCC's
-                 ("alchemy-gcc-arm", "agbcc_arm"), ("alchemy-gcc", "camelot"), ("ido", "ido"), ("mwcps2", "mwcps2"), ("mwccpsp", "mwcps2"), ("ee-gcc", "ee"), ("gcc", "gcc"),
+                 ("alchemy-gcc-arm", "agbcc_arm"), ("gcc-3.0-gba", "gcc3-gba"), ("alchemy-gcc", "camelot"), ("ido", "ido"), ("mwcps2", "mwcps2"), ("mwccpsp", "mwcps2"), ("ee-gcc", "ee"), ("gcc", "gcc"),
                  ("psp-gcc", "gcc"), ("pspsnc", "snc"), ("agbcc_arm", "agbcc_arm"), ("agbcc", "agbcc"), ("old_agbcc", "old_agbcc"),
                  ("camelot-gcc", "camelot"), ("prodg-gba-", "agbcc-sn"))
 FLAG_LEVELS = {"gcc": ("-O1", "-O2", "-O3", "-Os"), "ee": ("-O1", "-O2", "-O3", "-Os"),
                "ido": ("-O1", "-O2", "-O3", "-g"), "mwcps2": ("-O1", "-O2", "-O3", "-O4"),
                "agbcc": ("-O1", "-O2", "-O3", "-Os"), "old_agbcc": ("-O1", "-O2", "-O3", "-Os"),
                "agbcc_arm": ("-O1", "-O2", "-O3", "-Os"),
-               "camelot": ("-O1", "-O2", "-O3", "-Os"), "agbcc-sn": ("-O1", "-O2", "-O3", "-Os"),
+               "camelot": ("-O1", "-O2", "-O3", "-Os"), "gcc3-gba": ("-O1", "-O2", "-O3", "-Os"), "agbcc-sn": ("-O1", "-O2", "-O3", "-Os"),
                "snc": ("-O0", "-O1", "-O2", "-O4")}  # SNC: -O3 builds as -O2 and -O5 as -O4; it has no -Os
 # (an entry with a space is one variant of several flags. A library function in an N64 game was built with GCC's
 # scheduling off: -fno-schedule-insns2 took its strcmp from 97.2% to 99.1%, and both passes off matched it once the
@@ -89,7 +89,11 @@ FLAG_EXTRAS = {"gcc": ("-fno-strength-reduce", "-fno-schedule-insns", "-fno-sche
                             "-fno-cse-follow-jumps -fno-cse-skip-blocks", "-fno-cse-skip-blocks",
                             "-fno-cse-follow-jumps", "-fomit-frame-pointer", "-fno-schedule-insns2"),
                "camelot": ("-fno-schedule-insns", "-fno-schedule-insns2", "-fno-strength-reduce",
-                           "-fno-expensive-optimizations", "-fomit-frame-pointer", "-freorder-blocks")}
+                           "-fno-expensive-optimizations", "-fomit-frame-pointer", "-freorder-blocks"),
+               # GCC 3.0 for the GBA: some of a game's functions were exact only without its global CSE pass; -ffixed-r7
+               # and -fcall-used-r4 are how Camelot's decompilers build with it
+               "gcc3-gba": ("-fno-gcse", "-fno-schedule-insns", "-fno-schedule-insns2", "-fno-strength-reduce",
+                            "-fno-expensive-optimizations", "-fomit-frame-pointer", "-ffixed-r7", "-fcall-used-r4")}
 SMALL_DATA_SIZES = (0, 8)
 # Each variant costs one compile and judge, in search_flags and in every pass that walks the list (preflight, profile
 # probes, source preparation), so a flag shown only by one symptom belongs in a probe (profile_hypotheses) instead.
@@ -1184,7 +1188,7 @@ class CompilerMixin:
             for g in SMALL_DATA_SIZES:
                 if base[at] != str(g):
                     out.append(base[:at] + [str(g)] + base[at + 1:])
-        elif family in ("agbcc", "old_agbcc", "agbcc_arm", "agbcc-sn"):  # whether the game's Thumb code can be called from ARM code changes every return
+        elif family in ("agbcc", "old_agbcc", "agbcc_arm", "agbcc-sn", "gcc3-gba"):  # whether the game's Thumb code can be called from ARM code changes every return
             interwork = "-mthumb-interwork"
             out.append([f for f in base if f != interwork] if interwork in base else [interwork, *base])
         # the switches a patched or forked compiler adds, each on or off

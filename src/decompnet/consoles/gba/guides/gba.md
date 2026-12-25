@@ -55,6 +55,10 @@ Matching agbcc
 - Other games were built with a GCC that late too. The sign is r3: a small function loads its first literal into r3
   with r0-r2 free (`ldr r3, [pc, #4]; ldr r3, [r3]; ldr r0, [r3, #0x70]`), where agbcc takes r0. Try `camelot-gcc` with
   `-O2 -mthumb -mthumb-interwork` on the unchanged C in a `compiler_experiments` trial before any respelling.
+- Some later games were built with GCC 3.0 (`gcc-3.0-gba`), newer than Camelot's 2.96. Signs: C that `camelot-gcc`
+  leaves with only register differences, a stack buffer's address ranked low among the registers, or basic blocks laid
+  out as with `-freorder-blocks` without it. Try the unchanged C with `-O2 -mthumb -mthumb-interwork` in a
+  `compiler_experiments` trial, then with `-fno-gcse`; drop `-mthumb` for an ARM function.
 - A few early games were built with the Cygnus GCC 2.9 that agbcc is rebuilt from (`gcc-arm-000512`): try it on a
   near miss that neither `agbcc` nor `old_agbcc` closes. `alchemy-gcc` is Camelot's GCC 2.96 as the Alchemy
   decompilation builds it; `-mtune=gba` suits only one of its two games, and `search_flags` tries it off.

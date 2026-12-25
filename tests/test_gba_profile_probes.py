@@ -72,8 +72,9 @@ def test_an_arm_function_is_judged_under_gcc_296_without_thumb():
     moved = Counter({profile_probe.key(GCC_296): 1})
     for f in (facts(ORDER, 70, arm), replace(wrong, default=GCC_296), replace(wrong, common=moved), replace(wrong, votes=moved)):
         found = profile_probes.probes(f)
+        newer = [('gcc-3.0-gba', flags)] if profile_probes.only_registers_and_order(f.rows) else []
         assert [(p['toolchain'], p['flags']) for p in found] == [
-            ('camelot-gcc', [*flags, '-freorder-blocks']), ('camelot-gcc', flags)]
+            ('camelot-gcc', [*flags, '-freorder-blocks']), ('camelot-gcc', flags), *newer]
         assert profile_probe.key(found[0]) in [profile_probe.key(p) for p in planned(f)]
 
 
@@ -113,9 +114,10 @@ def test_block_reordering_is_tried_from_agbcc_and_from_gcc_296_itself():
     [own] = [p for p in profile_probes.probes(facts([], 270, GCC_296)) if p['family'] == 'gcc_296_reorder']
     assert (own['toolchain'], own['flags']) == ('camelot-gcc', [*GCC_296['flags'], '-freorder-blocks'])
     again = profile_probes.probes(facts([], 270, {'toolchain': 'camelot-gcc', 'flags': reorder}))
-    assert {p['family'] for p in again} == {'gcc_296_passes'}
+    assert {p['family'] for p in again} == {'gcc_296_passes', 'gcc_30', 'gcc_30_gcse'}
     # -O2's passes at -O1, keeping strict aliasing and not
-    assert [[f for f in p['flags'] if 'strict' in f] for p in again] == [['-fstrict-aliasing'], ['-fno-strict-aliasing']]
+    assert [[f for f in p['flags'] if 'strict' in f] for p in again if p['family'] == 'gcc_296_passes'] == [
+        ['-fstrict-aliasing'], ['-fno-strict-aliasing']]
 
 
 def test_code_after_the_epilogue_is_judged_reordered_at_o2_and_o1():
@@ -183,3 +185,25 @@ def test_a_loop_storing_through_base_and_stepped_offset_is_judged_without_streng
         f = facts([('|', 'a', 'b')], 60, GCC_296)
         f.code = code
         assert [p['flags'] for p in planned(f) if p['family'] == 'gcc_296_indexed'] == flags
+
+
+GCC_30 = {'toolchain': 'gcc-3.0-gba', 'flags': ['-O2', '-mthumb', '-mthumb-interwork', '-mcpu=arm7tdmi']}
+
+
+def test_a_function_set_to_gcc_296_is_judged_under_gcc_3_0_whatever_its_diff_says():
+    found = [p for p in planned(facts([('|', 'a', 'b')], 28976, GCC_296)) if p['toolchain'] == 'gcc-3.0-gba']
+    assert [p['flags'] for p in found] == [GCC_30['flags'], [*GCC_30['flags'], '-fno-gcse']]
+
+
+def test_an_agbcc_function_is_judged_under_gcc_3_0_for_its_registers_or_a_game_that_uses_it():
+    assert GCC_30['flags'] in [p['flags'] for p in planned(facts(ORDER, 70)) if p['toolchain'] == 'gcc-3.0-gba']
+    wrong = facts([('|', 'a', 'b')], 850)
+    assert not [p for p in planned(wrong) if p['toolchain'] == 'gcc-3.0-gba']
+    used = replace(wrong, default=GCC_30)
+    assert [p['flags'] for p in planned(used) if p['toolchain'] == 'gcc-3.0-gba'] == [GCC_30['flags']]
+
+
+def test_a_gcc_3_0_function_is_judged_without_global_cse_once():
+    [probe] = profile_probes.probes(facts([], 270, GCC_30))
+    assert probe['flags'] == [*GCC_30['flags'], '-fno-gcse']
+    assert profile_probes.probes(facts([], 270, {**GCC_30, 'flags': probe['flags']})) == []
