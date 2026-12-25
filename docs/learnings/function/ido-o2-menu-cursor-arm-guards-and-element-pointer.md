@@ -31,7 +31,7 @@ the first compile was 6395. Exact in the app. Isolated judge, each on top of the
 
 Failed experiments that would otherwise be repeated:
 
-- For the last 70, about 90 spellings of locals for the count, the count less one and the switched member, their types
+- For the last 70, over 100 spellings of locals for the count, the count less one and the switched member, their types
   and order, `default:` and the place of `case 3:`: 70 or worse. One local for the count less one shared by both players moved the
   switched member to `$a3` but took `$a0` from the count (130).
 - `volatile` on the byte table gives the second `lbu` too, but not the `move` (870). It was not needed.
