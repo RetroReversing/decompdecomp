@@ -295,8 +295,11 @@ class _Search:
             if note and not note.startswith("Uses ") or not named and size < 32:
                 return None
             return size
-        if named and limit - address <= MAX_COMPUTED and (end := computed_end(self.rom, address, limit)) is not None:
-            return end - address
+        if named:  # (where other code names a function, this one ends: two mixers stood behind the first one's jumps)
+            inside = min((a for a, thumb in self.evidence if not thumb and address < a < limit), default=limit)
+            for stop in (inside, limit):
+                if stop - address <= MAX_COMPUTED and (end := computed_end(self.rom, address, stop)) is not None:
+                    return end - address
         return None
 
     def false_starts(self) -> set[int]:
@@ -455,19 +458,22 @@ class _Search:
         """List what stands between the known functions."""
         for start in list(self.starts):
             at, thumb = self.spans[start]
-            limit, after, end = self.limit(start), True, at
+            limit, after, end, front = self.limit(start), True, at, start
             if limit == self.top or limit - at > MAX_GAP:
                 limit = min(limit, at + TAIL)
             while at < limit - 3:
                 off = at - BASE
                 if at % 4:  # (a function after another is aligned, past a zero or a nop; hand-written ones may not be)
                     if after and thumb and at == end and self.rom[off + 1] == 0xB5 and at not in self.inner and (size := self.add(at, True, AFTER)):
-                        at = end = at + size
+                        front, at = at, at + size
+                        end = at
                         continue
                     after = after and self.rom[off:off + 2] in (b"\0\0", b"\xc0\x46")
                     at += 2
                     continue
                 if at in self.pool:  # a word known code loads, wherever that is: the function before goes on up to it
+                    after = after or any(ins.literal == at for ins in self.flow(
+                        front, self.spans[front][0] - front, self.spans[front][1]).reached.values())
                     at += 4
                     end = at if after else end
                     continue
@@ -481,7 +487,7 @@ class _Search:
                 if not size and self.rom[off + 1] == 0xB5:
                     size = self.add(at, True, "a whole function between known ones", framed=True)
                 after = bool(size)
-                thumb = self.spans[at][1] if size else thumb
+                front, thumb = (at, self.spans[at][1]) if size else (front, thumb)
                 at += size or 4
                 end = at if size else end
 

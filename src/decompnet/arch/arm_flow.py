@@ -341,7 +341,8 @@ def entry_note(flow: Flow) -> str | None:
         elif ins.returns and ins.mnemonic.startswith(("pop", "ldm")):
             return None if saved else ("Returns with what it pops without having pushed anything: the entry may be the "
                                        "end of the function before it.")
-        elif not saved and ins.mnemonic.startswith(("pop", "ldm")) and "sp" in ins.reads:
+        elif not saved and (ins.mnemonic.startswith("pop") or ins.mnemonic.startswith("ldm") and "sp!" in ins.operands):
+            # (`ldm sp, {r2, r3}` leaves sp as it is: arguments passed on the stack)
             return "Pops registers nobody pushed: the entry may be the end of the function before it."
         elif used := sorted((ins.reads & kept) - ready):
             return f"Uses {used[0]} before saving or setting it, so code before this entry may have set it up."

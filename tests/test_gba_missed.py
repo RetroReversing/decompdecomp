@@ -303,3 +303,25 @@ def test_code_whose_first_bytes_are_letters_is_no_text():
     code = half(0x4D6D, 0x4445, 0x682C, 0x4A6C, 0x2001, 0x3402, BX_LR)
     assert not missed._no_code(rom({0x200: code}), BASE + 0x200, len(code))
     assert missed._no_code(rom({0x200: b"\0Press start \0"}), BASE + 0x200, 4)
+
+
+def test_what_stands_behind_a_functions_own_far_words_is_found():
+    # ldr r0, [0x218]; bx lr, two words nothing loads, its own word, then a function that keeps r0
+    first = word(0xE59F0010, 0xE12FFF1E, 0xF5D3, 0xE1F1, 0xD0030001, 0, 0x1234)
+    behind = word(0xE92D0001, 0xE3A00001, 0xE8BD0001, 0xE12FFF1E)
+    assert added(rom({0x200: first, 0x220: behind}), (0x200, 8, False)).get(0x220) == (16, False)
+
+
+def test_arm_code_that_reads_its_stacked_arguments_is_a_function():
+    # smull r12, r0, r1, r0; ldm sp, {r2, r3}; smlal r12, r0, r2, r3; bx lr
+    code = word(0xE0C0C091, 0xE89D000C, 0xE0E0C392, 0xE12FFF1E)
+    assert arm_flow.entry_note(arm_flow.read(code, BASE + 0x200, False)) is None
+
+
+def test_arm_code_with_computed_jumps_ends_where_other_code_names_a_function():
+    # add pc, pc, r1; ...; b the first word, twice: a pool names both
+    mixer = word(*[0xE0844001] * 8, 0xE08FF001, *[0xE0844001] * 3, 0xEAFFFFF2)
+    names = half(0x4801, 0x4902, BX_LR, 0) + word(BASE + 0x220, BASE + 0x220 + len(mixer))
+    image = rom({0x200: names, 0x220: mixer * 2, 0x220 + 2 * len(mixer): half(PUSH, 0x2001, POP, 0)})
+    found = added(image, (0x200, 6, True), (0x220 + 2 * len(mixer), 6, True))
+    assert found.get(0x220) == (len(mixer), False) and found.get(0x220 + len(mixer)) == (len(mixer), False)
