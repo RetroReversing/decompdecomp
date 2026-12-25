@@ -3,6 +3,7 @@
 The application still selects the legacy Store. These tests supply a resolver to
 catch accidental catalog reads/writes before automatic migration is enabled.
 """
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -137,8 +138,9 @@ def test_core_symbol_reads_and_config_writes_use_project_store(scoped):
     from decompnet.app.engine.core import Core
 
     net, stores = scoped
-    net._syms, net._sym_override = {}, {}
+    net._syms, net._sym_override, net._judged_symbols = {}, {}, threading.local()
     net.progress = SimpleNamespace(sync=lambda *args, **kwargs: None)
+    net._build_symbols = Core._build_symbols.__get__(net)
     with stores[2].tx() as db:
         db.execute("INSERT INTO symbols(project_id,name,address) VALUES(2,'value',4096)")
     assert Core.symbols(net, 2).resolve('value') == 4096
@@ -148,7 +150,6 @@ def test_core_symbol_reads_and_config_writes_use_project_store(scoped):
 
 
 def test_another_projects_writer_does_not_block_scoped_note(scoped):
-    import threading
 
     net, stores = scoped
     held, release = threading.Event(), threading.Event()
@@ -185,11 +186,13 @@ def test_claim_receipts_and_release_lifecycle_stay_in_their_project(scoped):
     import json
 
     from decompnet.app import claim_state
+    from decompnet.app.engine.core import Core
     from decompnet.release_receipts import current
 
     net, stores = scoped
     catalog_settings = [tuple(r) for r in net.store.all('SELECT * FROM settings ORDER BY key')]
     net.fork_slug = lambda _: None
+    net.cfg = Core.cfg
     agent = Agent(1, 'worker', None)
     for pid in (1, 2):
         with stores[pid].tx() as db:
@@ -271,7 +274,6 @@ def test_pause_retries_and_candidate_stamps_use_operational_store(scoped):
 
 
 def test_quick_claim_serialization_never_waits_for_the_catalog_mutex(scoped):
-    import threading
 
     from decompnet.app.claim_state import quick
 
@@ -331,11 +333,13 @@ def _saved_projects(net, stores, tmp_path):
     from decompnet.app.progress import Progress
 
     net.cfg = Core.cfg
+    net.fork_slug = lambda _: None  # (both are ROM projects)
     net.is_rom = Core.is_rom.__get__(net)
     net.project_row = Core.project_row.__get__(net)
     net.project_missing = Core.project_missing.__get__(net)
     net.symbols = Core.symbols.__get__(net)
-    net._syms, net._sym_override = {}, {}
+    net._build_symbols = Core._build_symbols.__get__(net)
+    net._syms, net._sym_override, net._judged_symbols = {}, {}, threading.local()
     for pid, slug in ((1, 'first'), (2, 'second')):
         folder = tmp_path / slug
         folder.mkdir()
@@ -514,7 +518,6 @@ def test_shutdown_flush_discovers_dirty_state_in_each_project_store(scoped, tmp_
 
 
 def test_shutdown_flush_saves_projects_side_by_side_and_reports_failures(scoped, tmp_path, monkeypatch):
-    import threading
 
     from decompnet.network import NetworkError
 
@@ -566,7 +569,7 @@ def _room_projects(net, stores, tmp_path):
 
     _saved_projects(net, stores, tmp_path)
     net.links, net._remote_ids, net._syms, net._sym_override, net._xrefs = {}, {}, {}, {}, {}
-    for cls, names in ((Core, ('console', 'symbols', '_local_identity_name', 'attribution_agent', '_update_cfg')),
+    for cls, names in ((Core, ('console', 'symbols', '_build_symbols', '_local_identity_name', 'attribution_agent', '_update_cfg')),
                        (RoomMixin, tuple(name for name in vars(RoomMixin) if not name.startswith('__')))):
         for name in names:
             setattr(net, name, getattr(cls, name).__get__(net))
@@ -639,7 +642,6 @@ def test_saved_authors_are_resolved_before_project_write_transactions(scoped, tm
 
 
 def test_concurrent_rooms_share_one_remote_author_identity(scoped, tmp_path, monkeypatch):
-    import threading
 
     net, stores = scoped
     _room_projects(net, stores, tmp_path)

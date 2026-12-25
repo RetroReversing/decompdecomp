@@ -246,8 +246,42 @@ def refusal(args, cwd, env) -> str:
             "run: DECOMP_TEST_ALL=1.")
 
 
+_stale_gateway: list[str] = []
+
+
+def ignore_stale_gateway(gateway: Path | None = None) -> None:
+    """A gateway built before the last change to gateway/ answers unlike this source: the Rust linker declined
+    objects and release_and_continue was left to the app, which read as four broken tests on an untouched main. It
+    happens with DECOMP_BUILD_GATEWAY=0 (an old build, or the release `decomp setup` downloaded, is found instead),
+    so for tests such a build counts as not built."""
+    from decompnet.app import mcp_gateway
+    gateway = gateway or Path(__file__).resolve().parents[1] / "gateway"
+    sources = [p for p in (gateway / "Cargo.toml", gateway / "Cargo.lock", *(gateway / "src").rglob("*.*"))
+               if p.is_file()]
+    changed = max((p.stat().st_mtime_ns for p in sources), default=0)
+    found = mcp_gateway.built
+
+    def current():
+        program = found()
+        if program is None or program.stat().st_mtime_ns >= changed:
+            return program
+        if str(program) not in _stale_gateway:
+            _stale_gateway.append(str(program))
+        return None
+    mcp_gateway.built = current
+
+
+def pytest_terminal_summary(terminalreporter):
+    from decompnet.app import mcp_gateway
+    mcp_gateway.built()  # (under xdist only the workers have asked)
+    for program in _stale_gateway:
+        terminalreporter.write_line(f"Gateway tests were skipped: {program} is older than gateway/'s sources. "
+                                    "Build it with: cargo build --release in gateway/")
+
+
 def pytest_configure(config):
     _config["config"] = config
+    ignore_stale_gateway()
     listing = config.option.collectonly or getattr(config.option, "lf", False)
     if not listing and not hasattr(config, "workerinput"):  # (once, in the run itself, before anything is collected)
         if why := refusal(config.args, config.invocation_params.dir, os.environ):

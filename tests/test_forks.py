@@ -420,9 +420,10 @@ def test_guards(fork):
     res = net.forks.edit_file(agent, slug, "include/game.h", "#define MAX_SCORE 999999", "#define MAX_SCORE 5000", "cap")
     assert res.startswith("❌") and "add_score" in res and (root / "include" / "game.h").read_text() == header
     # one that keeps every match is committed
+    matched = net.overview(slug)["matched"]  # (how many depends on which of this module's tests ran before)
     res = net.forks.edit_file(agent, slug, "include/game.h", "", "#define SAVE_MAGIC 0x5A5A", "save magic")
     assert res.startswith("✅") and "SAVE_MAGIC" in (root / "include" / "game.h").read_text()
-    assert net.overview(slug)["matched"] >= 5
+    assert net.overview(slug)["matched"] == matched
     net.release(agent, "checksum_save", "", slug)
 
 
