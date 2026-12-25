@@ -119,7 +119,11 @@ def hand_written(code: bytes) -> str | None:
 
     Two habits of hand-written routines (a GBA game's blitters, which saved what they read and so passed `piece`):
     reading one of the caller's registers (CALLEE_SAVED) before setting it, on the way in up to the first branch;
-    and ldm/stm of more than four registers anywhere but the stack and frame (GCC's ARM block moves take four)."""
+    and ldm/stm of more than four registers anywhere but the stack and frame (GCC's ARM block moves take four).
+    A cartridge's startup code is told by setting the processor's mode (`msr cpsr`) in its first instructions."""
+    opening = [int.from_bytes(code[i:i + 4], "little") for i in range(0, min(len(code) & ~3, 16), 4)]
+    if opening and all(w >> 28 == 0xE for w in opening[:2]) and any(w & 0xFFF0FFF0 == 0xE120F000 for w in opening):
+        return f"sets the processor's mode: {_HAND}"
     words = [int.from_bytes(code[i:i + 4], "little") for i in range(0, min(len(code), 8), 4)]
     if len(words) < 2 or words[words[0] == 0xE1A0C00D] & 0xFFFF4000 != 0xE92D4000:
         return None
