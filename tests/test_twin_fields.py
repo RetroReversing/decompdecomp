@@ -53,3 +53,18 @@ def test_the_combined_child_moves_the_offset_and_writes_the_constant():
                                  target, symbols(), apply)[0]
     assert 'use(*(s16 *)(D_80001000 + 0x210A), 50.0f);' in first
     assert 'D_80009000' not in first and 'void use(s32, f32);' in first and 'func_80003000' in first
+
+
+def test_a_gba_callee_with_no_symbol_takes_its_counterparts_name():
+    """The split listed no function at 0x0800CCAC, so the donor's C said sub_0800CCAC; the copy kept it and missed."""
+    own = SimpleNamespace(name='sub_0800BAA0', address=0x0800BAA0)
+    veneer = SimpleNamespace(name='_call_via_r3_0808CCAC', address=0x0808CCAC)
+    by_addr = {s.address: s for s in (own, veneer)}
+    syms = SimpleNamespace(by_addr=by_addr, by_name={s.name: s for s in by_addr.values()}, starts=sorted(by_addr))
+    donor = 'void sub_0800CCAC(void);\nvoid sub_0800BAA0(void)\n{\n    sub_0800CCAC();\n}\n'
+    a, b = Print('k', [], 0x40, [0x0800CCAC]), Print('k', [], 0x40, [0x0808CCAC])
+    assert rom_renames(syms, donor, a, b, 'sub_0800BAA0', 'sub_0808BAA0') == {
+        'sub_0800BAA0': 'sub_0808BAA0', 'sub_0800CCAC': '_call_via_r3_0808CCAC'}
+    # neither has a symbol: the copy's own automatic name, of the same kind
+    b = Print('k', [], 0x40, [0x0808DDDC])
+    assert rom_renames(syms, donor, a, b, 'sub_0800BAA0', 'sub_0808BAA0')['sub_0800CCAC'] == 'sub_0808DDDC'

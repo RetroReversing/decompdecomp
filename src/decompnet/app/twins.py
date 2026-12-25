@@ -341,8 +341,10 @@ def rom_renames(syms, source: str, a: Print, b: Print, a_name: str, b_name: str,
             continue
         # A name the C writes for exactly this address that the symbol table doesn't hold (`extern u8 D_801C7469;`)
         # is its base: walking down to the nearest named symbol found the function itself, and a global both
-        # look-alikes share then had to be both functions' names, so no mapping was made at all.
-        auto = next((f"{prefix}{in_a:08X}" for prefix in ("D_", "func_") if f"{prefix}{in_a:08X}" in words), None)
+        # look-alikes share then had to be both functions' names, so no mapping was made at all. `sub_` is the GBA's:
+        # a callee the split lists no function for (a veneer), which the copy then kept and missed by.
+        auto = next((f"{prefix}{in_a:08X}" for prefix in ("D_", "func_", "sub_")
+                     if f"{prefix}{in_a:08X}" in words), None)
         if auto is not None and (syms.by_addr.get(in_a) is None or syms.by_addr[in_a].name not in words):
             to = in_b
             other = (syms_b or syms).by_addr.get(to)
