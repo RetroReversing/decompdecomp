@@ -11,7 +11,7 @@ sprites on the stack, forty sprite set-up calls, five tests of the same table en
 0x2C0-byte copy inside one global, a 256-entry palette with red and blue exchanged, and seven 0x200-byte palette copies
 (`or; andi 3; beqz`, an `lwl`/`lwr` loop and an `lw` loop each). The saved best stood at 27848 after 25 attempts.
 
-Written from the target: 6200 at the first compile, 0 at the sixth. What decided it, with the score of the source without it:
+Written from the target: 6200 at the first compile, 0 in the sixth round of edits. What decided it, with the score of the source without it:
 
 - **Block copies are assignments of byte records**, `*(Palette *) dst[i] = *(Palette *) pic.data;`.
 - **Seven call results kept in consecutive frame words** are a local array (or record). As seven locals GCC gives them

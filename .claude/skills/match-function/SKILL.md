@@ -565,7 +565,7 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   a table element (a cursor per arm 320, one local 0; decomp-repair #5620's rules, docs/learnings/function/sn281-light-packets-global-cursor-shared-tail-switch.md).
 - **SN GCC 2.8.1, a set-up function of sprite calls stuck in the tens of thousands, `lui $s0; addiu %lo(G); addiu $a0, $s0, K; ..; move $a0, $s0`, seven
   call results in consecutive frame words:** a record's inline method (`load(&G, f(..))`), a local array, `T[index(state(&G))]` on a real
-  `extern s32 T[]`, byte-record assignments for the `lwl`/`lw` loop pairs (0 at the sixth compile; from the draft decomp-repair #5675's rules,
+  `extern s32 T[]`, byte-record assignments for the `lwl`/`lw` loop pairs (0 in six rounds of edits; from the draft decomp-repair #5675's rules,
   docs/learnings/function/sn281-screen-loader-sprite-calls-from-m2c-draft.md).
 - **SN GCC 2.8.1, m2c's `goto` loop with an `if (v != A) { if (v < A + 1) ..` tree and pointers `p = off + &D` set above it, stuck in the
   thousands:** write a `while` with a `switch` and subscripts, `T[i]`, at every read (the loop hoists the addresses itself; either half
