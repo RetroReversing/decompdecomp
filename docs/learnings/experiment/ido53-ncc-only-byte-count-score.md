@@ -15,8 +15,13 @@ as unsigned (`bgez`, then 2^32 added), which names the C++ front end. Flags
 The source change, and the measured result before and after (scores, the judge used):
 
 `fast_judge.py`, typed C++, under `ido-7.1-ncc`: 5247 -> 200 with the loss as a function-level local, -> 20 with the
-result in a `u8` local before the return. The same source is 0 under `ido-5.3-ncc`. The app has no `ido-5.3-ncc`, so the
-function stays open.
+result in a `u8` local before the return. The same source is 0 under `ido-5.3-ncc`, and the app
+has recorded it as matched under that profile.
+
+From m2c's untouched draft by library steps, each judged under `ido-5.3-ncc`, where the draft compiles as it is
+(12507): `m2c_unsigned_to_float_ladder_fold` 8362, `m2c_same_definition_float_webs_one_local` 4930,
+`float_converted_addend_before_product_local` 2005 (the converted double added to a product is a local set before it),
+`overridden_default_into_else_arm` 1505, `m2c_masked_byte_parameters_u8` 1365, `m2c_byte_parameter_mask_copy_inline` 0.
 
 Failed experiments that would otherwise be repeated:
 

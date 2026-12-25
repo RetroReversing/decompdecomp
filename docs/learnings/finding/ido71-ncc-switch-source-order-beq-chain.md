@@ -93,6 +93,12 @@ From m2c's untouched draft (two casts from `s32` to a pointer argument put in by
 A six-case one of the game (`func_802F1444`, 4, 2, 1, 8, 0x10, 0x20) with block copies through `$at` scores 130 under
 `ido-7.1-ncc` and **0** under `ido-5.3-ncc`, now judged and linked (the C of its notes, unchanged).
 
+From its untouched draft, under `ido-5.3-ncc`: `m2c_frame_copy_and_header_slots_sized`,
+`m2c_aligned_memcpy_record_copy`, `m2c_sp_scaled_index_word_arrays` and `m2c_unset_slot_reload_empty_arm` 18909, `beq_chain_ladder_source_order_switch` 9607, `m2c_temps_written_in_place` 6485, `double_argument_passed_twice` 5615,
+`beq_chain_return_ladder_source_order_switch` twice 5325 -> 510 (the inner ladder first, then the one whose last two cases end
+the function), `m2c_unknown_symbol_byte_subscript` 181, `frame_array_call_index_named` 0. The last one is a frame word: the
+result of a call that indexes a frame array is a local of its own in the source.
+
 Fourth case: eighteen sorted cases (2026-12-25)
 
 A 229-instruction stage event handler of the same game (`func_802909F4`, cases 1, 2, 4 to 6, 8 to 0x13 and 0x2A, tested in
