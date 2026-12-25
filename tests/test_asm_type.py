@@ -116,6 +116,44 @@ def test_a_register_c_cannot_name():
         arm_forms.forms(arm_forms.SPECIAL_REGISTER, ops, [2])
 
 
+def _code(*halves, pool=0x03001000):
+    """The halves, then (on a word) one pool word."""
+    body = (*halves, *([NOP] if len(halves) % 2 else []))
+    return arm_forms.read(struct.pack(f"<{len(body)}HI", *body, pool), True, {}, "f")
+
+
+def _bx(ops, i=None):
+    """The form of the `bx` at `i` (the first one)."""
+    i = next(n for n, op in enumerate(ops) if op.name == "bx") if i is None else i
+    (_, form), = arm_forms.forms("never_emitted", ops, [i])
+    return form
+
+
+def test_a_jump_to_a_constant_address_is_no_return():
+    # push {lr}; movs r0, #32; ldr r2, =0x3001000; bx r2; pop {r0}; bx r0
+    jump = _code(0xB500, 0x2020, 0x4A01, 0x4710, 0xBC01, 0x4700)
+    assert jump[2].text == "ldr r2, =0x3001000"
+    assert _bx(jump) == arm_forms.JUMP_AWAY
+    assert _bx(jump, 5) == "bx R"
+    plain = arm_forms.occurs(_ops(0x2001, *BL), None)  # every interworking function returns with a bx
+    assert ("never_emitted", "bx R") in plain and ("never_emitted", arm_forms.JUMP_AWAY) not in plain
+    assert ("never_emitted", arm_forms.JUMP_AWAY) in arm_forms.occurs(jump, None)  # C that has the jump disproves it
+
+
+@pytest.mark.parametrize("halves", [
+    (0xB500, 0x6802, 0x4710, 0xBC01, 0x4700, NOP),          # ldr r2, [r0]: an address from memory
+    (0xB500, 0x4A02, 0x6812, 0x4710, 0xBC01, 0x4700),       # ldr r2, =p; ldr r2, [r2]: a pointer kept at a constant address
+    (0xB500, 0x4A02, 0x3201, 0x4710, 0xBC01, 0x4700),       # the constant, then something added to it
+    (0x4A01, 0x467B, 0x469E, 0x4710),                       # mov r3, pc; mov lr, r3: a call
+    (0x467B, 0x469E, 0x4A00, 0x4710),                       # the same, its address loaded last
+    (0x4A02, *BL, 0x4710, 0xBC01, 0x4700),                  # a call between: r2 is what it left
+    (0x4A02, 0x2800, 0xD000, 0x2200, 0x4710, NOP),          # beq over a movs r2, #0: another way in
+    (0x4A00, 0x4770),                                       # bx lr
+])
+def test_any_other_bx_is_an_ordinary_one(halves):
+    assert _bx(_code(*halves)) in ("bx R", "bx lr")
+
+
 def test_the_attempt_is_the_original_beside_the_covered_instructions():
     target = _ops(0x2001, STILL, NOP, NOP, 0x2102)
     same = lambda *halves: asm_evidence.same_beside(target, _ops(*halves), {2, 3, 4})  # noqa: E731

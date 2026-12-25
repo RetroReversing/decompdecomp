@@ -2,7 +2,8 @@
 between them, and the few forms an ARM C compiler doesn't print.
 
 The forms came from a GBA sound library whose C matched but for them: a fixed delay between two DMA writes, a register
-kept on the stack around one call, a call into RAM that makes its own return address.
+kept on the stack around one call, a call into RAM that makes its own return address. A flash writer added the jump into
+RAM that never comes back: its `bx` is written like the one every interworking function returns with.
 """
 
 from __future__ import annotations
@@ -253,7 +254,7 @@ def _saves(ops: list[Op]) -> dict[int, str]:
 
 def occurs(ops: list[Op], registers) -> set[tuple[str, str]]:
     """Every (reason, form) in a function's code: what it proves the compiler does emit, for one matched in plain C."""
-    found = {(NEVER_EMITTED, _shape(op)) for op in ops}
+    found = {(NEVER_EMITTED, _shape_at(ops, i)) for i in range(len(ops))}
     found |= {(NO_EFFECT, how) for op in ops if (how := _still(op))}
     found |= {(SPECIAL_REGISTER, how) for op in ops if (how := _special(op))}
     if any(op.name == "mov" and "lr" in op.writes for op in ops):
@@ -273,6 +274,34 @@ def _shape(op: Op) -> str:
         if not op.name.startswith(("bl", "push", "pop", "ldm", "stm")) else op.name
 
 
+JUMP_AWAY = "bx to a constant address, no return address made"
+
+
+def _shape_at(ops: list[Op], i: int) -> str:
+    """The form of `ops[i]`: its shape, but for a jump to a constant address, which is no return."""
+    return JUMP_AWAY if _jumps_away(ops, i) else _shape(ops[i])
+
+
+def _jumps_away(ops: list[Op], i: int) -> bool:
+    """Whether `ops[i]` is `bx rN` to an address from the literal pool with lr left as it was: neither the return of an
+    interworking function (`pop {r0}; bx r0`) nor a call (`mov lr, pc; bx r3`). Read in the instructions that always run
+    before it; whatever they don't show is an ordinary `bx`, which any function matched in C disproves."""
+    if ops[i].name != "bx" or not re.fullmatch(r"r\d+|sb|sl|fp|ip", ops[i].operands):
+        return False
+    if any("lr" in op.writes and op.name not in ("bl", "blx") for op in ops):  # (a return address, perhaps)
+        return False
+    reached = {g for op in ops for g in op.goes}
+    goal = ops[i].operands
+    while i > 0 and ops[i].at not in reached:
+        i -= 1
+        op = ops[i]
+        if _ends(op) or op.goes or op.name.startswith("b") and op.name not in ("bic", "bics"):
+            break
+        if goal in op.writes:
+            return op.name == "ldr" and "=" in op.text and not op.text.endswith("=table")
+    return False
+
+
 def forms(reason: str, ops: list[Op], covered: list[int]) -> set[tuple[str, str]]:
     """The forms the covered instructions are, for the reason given; ValueError says why they aren't."""
     mine = [ops[i] for i in covered]
@@ -290,7 +319,7 @@ def forms(reason: str, ops: list[Op], covered: list[int]) -> set[tuple[str, str]
     if reason == SAVED_AROUND_CALL:
         _saved_around(ops, covered)
         return {(reason, "a push or pop in the middle of the function")}
-    return {(NEVER_EMITTED, _shape(op)) for op in mine}
+    return {(NEVER_EMITTED, _shape_at(ops, i)) for i in covered}
 
 
 def _pc_call(mine: list[Op]) -> None:
