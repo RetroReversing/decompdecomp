@@ -16,7 +16,10 @@ lh $t6,0x48($v1); lw $t9,0x4C($v1)`). Every candidate is identical except the vt
 
 The source change, and the measured result before and after (scores, the judge used):
 
-No change found. The body is the game's own C++: IDO 7.1's `NCC` (the `edgcpfe` front end in the pinned
+Solved later (15 -> 0): the vtable pointer read through a `static __inline` getter, see
+`finding/ido-inlined-getter-result-makes-v0-busy.md`.
+
+No change found here. The body is the game's own C++: IDO 7.1's `NCC` (the `edgcpfe` front end in the pinned
 toolchain) compiles `struct Obj : A, Base { };` (A 8 bytes with the byte at 4, Base with its vptr after 0xB0 bytes
 of data and `f` as its ninth virtual) and `if (o) { o->b4 = 0; o->f(o); }` to exactly the candidate, so the vtable
 layout and the `this` adjustment are right; the C++ build has the same `$v0` as the C one.
