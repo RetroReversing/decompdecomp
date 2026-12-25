@@ -19,3 +19,7 @@ Quad q1, Pair p1, u8 flag)`, returning `self`. Exact at the first compile (the a
 Each run of consecutive `lw` from the stack followed by consecutive `sw` gives one record's size. The unread `$a3`
 word stays a scalar parameter. This is one function; the block-move reading is how GCC copies any aggregate. No library
 repair regroups integer parameters yet (`flat_double_params_struct_by_value` covers `f64` only).
+
+Correction (2026-12-25): the unread `$a3` is no parameter. The two groups are records of three doubles, `Vec3d`, whose
+8-byte alignment skips `$a3`; the leaf is exact with those types too, and its caller only fits them
+(sn281-double-triple-records-by-value-skip-a3.md).
