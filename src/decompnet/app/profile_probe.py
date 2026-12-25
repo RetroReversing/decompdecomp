@@ -102,7 +102,8 @@ RESERVE = 3  # compiles left in a search's allowance before one more profile: it
 # v16: IDO's -g3 is judged like a level (opt_levels.py), and an IDO function built -g gets its -O levels without the -g
 # v17: a library function of an IDO game is probed under libultra's own flags (profile_probes.py)
 # v18: a function moved to a GCC is searched under its IDO project's -g3 when that is clearly closer (climb_keys)
-SIGNATURE = 'profile-probe-v18:'
+# v19: an agbcc_arm function of a game that uses GCC 2.96 is judged under it (consoles/gba/profile_probes.py)
+SIGNATURE = 'profile-probe-v19:'
 FP_FLAGS = ('-mfp32', '-mfp64')
 # libultra's own names: osXxx, __osXxx, __rmon*, __sc*, the routines whose compiler was the library's, not the game's
 LIBRARY_NAME = re.compile(r'^_{0,2}(?:os[A-Z]|rmon|sc[A-Z])')

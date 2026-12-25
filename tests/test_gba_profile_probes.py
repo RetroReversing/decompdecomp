@@ -1,4 +1,7 @@
 """An agbcc function whose instructions are all right is judged under GCC 2.96 without anyone asking."""
+from collections import Counter
+from dataclasses import replace
+
 import pytest
 
 from decompnet import consoles
@@ -40,7 +43,7 @@ def test_no_rows_no_gcc_296_and_a_near_miss_gets_the_other_agbcc():
 
 
 def test_other_compilers_and_custom_commands_are_left_alone():
-    assert profile_probes.probes(facts(ORDER, own={'toolchain': 'agbcc_arm', 'flags': ['-O2']})) == []
+    assert profile_probes.probes(facts(ORDER, own={'toolchain': 'agbcp', 'flags': ['-O2']})) == []
     assert profile_probes.probes(facts(ORDER, own=dict(OWN, cmd='custom'))) == []
 
 
@@ -59,6 +62,19 @@ def test_an_arm_functions_diff_is_read_for_the_probes(monkeypatch):
     fn = {'id': 1, 'name': 'sub_08000000', 'vram': 0x08000000, 'target': b'', 'unit': 1, 'best_score': 70, 'meta': None}
     found = profile_probe.gather(Net(), {'id': 1, 'arch': 'arm', 'big_endian': 0, 'slug': 's'}, fn, 'int x;')
     assert found.rows == ORDER and found.score == 70
+
+
+def test_an_arm_function_is_judged_under_gcc_296_without_thumb():
+    arm = {'toolchain': 'agbcc_arm', 'flags': ['-mthumb-interwork', '-O2']}
+    wrong = facts([('|', 'mov r0, #1', 'mov r0, #2')], 1145, arm)
+    assert profile_probes.probes(wrong) == []  # nothing points to 2.96
+    flags = ['-O2', '-mthumb-interwork', '-mcpu=arm7tdmi']
+    moved = Counter({profile_probe.key(GCC_296): 1})
+    for f in (facts(ORDER, 70, arm), replace(wrong, default=GCC_296), replace(wrong, common=moved), replace(wrong, votes=moved)):
+        found = profile_probes.probes(f)
+        assert [(p['toolchain'], p['flags']) for p in found] == [
+            ('camelot-gcc', [*flags, '-freorder-blocks']), ('camelot-gcc', flags)]
+        assert profile_probe.key(found[0]) in [profile_probe.key(p) for p in planned(f)]
 
 
 def test_a_texts_repair_children_are_judged_under_gcc_296_too(monkeypatch):

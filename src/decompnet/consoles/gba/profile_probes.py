@@ -11,12 +11,16 @@ the autopilot's saved-source pass and the Deep Permuter).
   branches back (into the epilogue, or a loop's step to its test) is what only that switch writes, so it is judged at -O2 and -O1 whatever its diff says (-O2
   moves a short arm above the compare, -O1 keeps both), and at -O1 with -O2's passes named one by one: GCC 2.96's
   BRANCH_COST is 1 at -O2 and 0 at -O1, so ifcvt.c moves no arm while the rest is still -O2's code (2315 -> 0).
+- GCC 2.96 for ARM code set to agbcc_arm, in a game that builds with 2.96 elsewhere (its project's compiler, or that of
+  functions already moved to it) or when only registers and order differ: 2.96 makes both kinds of code, by `-mthumb`.
+  A game's run of ARM functions stayed at 1145 and 1545 under agbcc_arm, and was 80 and 25 with no C change under 2.96.
 - The other of agbcc and old_agbcc, for a near miss: a game mixes them, and C fitted to one can be exact under the other.
 """
 from __future__ import annotations
 
 GCC_296 = 'camelot-gcc'
 GCC_296_FLAGS = ['-O2', '-mthumb', '-mthumb-interwork', '-mcpu=arm7tdmi']
+GCC_296_ARM_FLAGS = [f for f in GCC_296_FLAGS if f != '-mthumb']
 REORDER = '-freorder-blocks'
 GCC_296_REORDER = ['-O2', '-mthumb', '-mthumb-interwork', REORDER]
 # what toplev.c turns on at -O2, for code that is -O2's but for the arm ifcvt.c moved above its compare
@@ -75,6 +79,25 @@ def only_registers_and_order(rows) -> bool:
     return bool(markers) and markers <= {'r', 'o'}
 
 
+def builds_with_296(facts) -> bool:
+    """Whether the game is known to use GCC 2.96: its own compiler, or functions moved to it."""
+    return ((facts.default or {}).get('toolchain') == GCC_296
+            or any(toolchain == GCC_296 for toolchain, _flags in [*facts.common, *facts.votes]))
+
+
+def arm_probes(facts) -> list[dict]:
+    """An ARM function set to agbcc_arm, under GCC 2.96 without -mthumb."""
+    if builds_with_296(facts):
+        why = 'the game builds with GCC 2.96 elsewhere, which makes ARM code too'
+    elif only_registers_and_order(facts.rows):
+        why = 'every instruction is right and only registers or their order differ, as between agbcc_arm and GCC 2.96'
+    else:
+        return []
+    return [{'toolchain': GCC_296, 'flags': [*GCC_296_ARM_FLAGS, REORDER], 'family': 'gcc_296_arm', 'lead': True,
+             'children': CHILDREN, 'why': why + ', with its blocks reordered'},
+            {'toolchain': GCC_296, 'flags': list(GCC_296_ARM_FLAGS), 'family': 'gcc_296_arm', 'lead': True, 'why': why}]
+
+
 def probes(facts) -> list[dict]:
     """The profiles worth one compile each for this function, the likeliest first."""
     own = facts.own
@@ -83,6 +106,8 @@ def probes(facts) -> list[dict]:
         return []
     flags = own.get('flags') or []
     flags = flags.split() if isinstance(flags, str) else list(flags)
+    if toolchain == 'agbcc_arm':
+        return arm_probes(facts)
     if toolchain != GCC_296 and toolchain not in OTHER:
         return []
     out = []
