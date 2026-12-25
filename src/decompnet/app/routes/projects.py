@@ -2095,16 +2095,22 @@ def register(app: App) -> None:
         return globals_list(net, slug)
 
     def p_docs(slug, request, data):
-        from .. import docs_view, written_docs
+        from .. import doc_facts, docs_view, written_docs
         if request.method == 'POST':
             page, revision = str(data.get('page') or ''), int(data.get('revision') or 0)
+            if data.get('fact'):
+                return doc_facts.decide(net, slug, int(data['fact']), str(data.get('action') or ''))
             if data.get('action') == 'delete':
                 return written_docs.delete(net, slug, page)
+            if data.get('action') == 'checked':
+                return written_docs.checked(net, slug, page)
             if data.get('action') == 'restore':
                 return written_docs.restore(net, slug, page, revision)
             return written_docs.save(net, slug, str(data.get('title') or ''), str(data.get('body') or ''),
                                      str(data.get('topic') or 'other'), page, revision, bool(data.get('open_to_agents')))
         q = request.query_params
+        if q.get('facts'):
+            return {'facts': doc_facts.listing(net, slug)}
         if q.get('doc'):
             return (written_docs.history if q.get('history') else written_docs.read)(net, slug, q['doc'])
         if q.get('function'):

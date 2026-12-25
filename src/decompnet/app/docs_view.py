@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from .. import classes, consoles, structs
 from ..network import IN_BUILD, NetworkError, set_aside
 from ..project import compiler_for
-from . import sdk_functions, third_party, view_cache, written_docs
+from . import doc_facts, sdk_functions, third_party, view_cache, written_docs
 
 MAX_STRUCTS = 400  # the most used layouts are the game's own types; past this they are two-field guesses
 MIN_STRUCT_FIELDS = 2  # one field seen says a pointer is read, not what the struct is
@@ -389,7 +389,7 @@ PAGES = {
 
 
 def listing(net, slug: str) -> dict:
-    return {"written": written_docs.listing(net, slug),
+    return {"written": written_docs.listing(net, slug), "facts_waiting": doc_facts.waiting(net, slug),
             "topics": [{"id": key, "title": title} for key, title in written_docs.TOPICS.items()],
             "pages": [{"id": key, "title": title, "about": about} for key, (title, about, _) in PAGES.items()]}
 
@@ -467,6 +467,8 @@ def documented_in(net, slug: str, function: str) -> dict:
             found.append((page, ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")))
     written = [{"page": "doc:" + p["id"], "title": p["title"], "what": "written about it"}
                for p in written_docs.citing(net, slug, row["id"])]
+    if facts := doc_facts.citing(net, slug, row["id"]):
+        written.append({"page": written_docs.FACTS, "title": "Facts from agents", "what": facts[0]["text"]})
     return {"pages": written + [{"page": page, "title": PAGES[page][0], "what": what} for page, what in found]}
 
 

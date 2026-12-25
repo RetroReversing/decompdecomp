@@ -3,7 +3,8 @@
 They go beside the functions' C in files of their own, like the playthroughs (playthrough_saves.py), so the manifest and
 its two-way sync stay as they are:
 - `docs/<page>.md`: the page as Markdown, readable on GitHub;
-- `docs.json`: each page's title, topic, author and time, and the checksum of the file as it was written.
+- `docs.json`: each page's title, topic, author and time, and the checksum of the file as it was written; and the facts
+  agents proposed (doc_facts.py).
 
 The folder may hold more than the database: a page pulled from a teammate, or a file edited by hand. `publish` takes
 those in first (`take_in`) and only then writes, so saving never drops what someone else wrote. The newer version wins,
@@ -22,7 +23,7 @@ import time
 from pathlib import Path
 
 from ..network import NetworkError
-from . import saves, written_docs
+from . import doc_facts, saves, written_docs
 
 INDEX = "docs.json"
 FOLDER = "docs"
@@ -53,15 +54,19 @@ def render(net, slug: str, proj) -> dict[str, str]:
         if row["deleted"]:  # said, so another computer's copy of the page goes too
             index[row["slug"]] = {"deleted": True, "updated_at": row["updated_at"]}
             continue
-        body, _ = written_docs._current(net.project_store(proj["id"]), row)
+        store = net.project_store(proj["id"])
+        body, _ = written_docs._current(store, row)
         text = f"# {row['title']}\n\n{body}\n"
         files[_file(row["slug"])] = text
         index[row["slug"]] = {"title": row["title"], "topic": row["topic"], "by": row["author"],
                               "updated_at": row["updated_at"], "open_to_agents": bool(row["open_to_agents"]),
-                              "sha256": _digest(text)}
-    if index:
+                              "sha256": _digest(text),
+                              "cites": written_docs.saved_cites(store, proj["id"], written_docs._cites(store, row))}
+    facts = doc_facts.saved_rows(net, slug, proj)
+    if index or facts:
         files[INDEX] = json.dumps({"format": FORMAT, "game": net.cfg(proj).get("rom", {}).get("sha1"),
-                                   "pages": dict(sorted(index.items()))}, indent=1) + "\n"
+                                   "pages": dict(sorted(index.items())),
+                                   **({"facts": facts} if facts else {})}, indent=1) + "\n"
     return files
 
 
@@ -76,6 +81,8 @@ def _index(folder: Path) -> dict:
                                               or not isinstance(entry.get("updated_at"), (int, float))
                                               for name, entry in pages.items()):
             raise ValueError("pages must be an object of pages")
+        if not doc_facts.valid(index.get("facts", {})):
+            raise ValueError("facts must be an object of facts")
         return index
     except (OSError, ValueError, KeyError, TypeError):
         raise NetworkError(f"Fix {INDEX} in the progress folder, or remove it, before saving or opening its Docs pages.") from None
@@ -83,12 +90,12 @@ def _index(folder: Path) -> dict:
 
 def owned(folder: Path) -> set[str]:
     """The files a previous save's index says it wrote."""
-    pages = _index(folder).get("pages")
-    return {INDEX} | {_file(name) for name, entry in pages.items() if not entry.get("deleted")} if pages else set()
+    index = _index(folder)
+    return {INDEX} | {_file(name) for name, entry in index["pages"].items() if not entry.get("deleted")} if index else set()
 
 
 def take_in(net, slug: str, folder: Path) -> int:
-    """Take the folder's pages that are newer than the database's, or were edited by hand. Returns how many."""
+    """Take the folder's pages and facts that are newer than the database's, or were edited by hand. Returns how many."""
     proj = _project(net, slug)
     index = _index(folder) if proj is not None else {}
     if not index:
@@ -124,11 +131,10 @@ def take_in(net, slug: str, folder: Path) -> int:
             now, _ = written_docs._current(net.project_store(proj["id"]), row)
             if (title, body) == (row["title"], now):
                 continue
-        written_docs._prepare(net.project_store(proj["id"]))
         written_docs._put(net, proj, row, name, title, topic, body, "" if by_hand else str(entry.get("by") or ""),
-                          bool(entry.get("open_to_agents")), at=time.time() if by_hand else at)
+                          bool(entry.get("open_to_agents")), at=time.time() if by_hand else at, stamps=None if by_hand else entry.get("cites"))
         taken += 1
-    return taken
+    return taken + doc_facts.take_in(net, slug, proj, index.get("facts", {}))
 
 
 def publish(net, slug: str, folder: Path | None = None) -> bool:
@@ -159,5 +165,5 @@ def saved(net, slug: str) -> None:
 def restore(net, slug: str, folder: Path, log_fn=print) -> int:
     taken = take_in(net, slug, folder)
     if taken:
-        log_fn(f"docs: {taken} written page(s) restored")
+        log_fn(f"docs: {taken} written page(s) and fact(s) restored")
     return taken
