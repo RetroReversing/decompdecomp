@@ -19,7 +19,7 @@ without it.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..forks import csource
 from . import api
@@ -140,10 +140,16 @@ def apply(mods: list[Mod], *, file_of, text_of, has_code=lambda name: True) -> A
     uses: dict[str, list[tuple[str, api.Use]]] = {}
     for mod in mods:
         problems = []
+        uses[mod.id] = []  # (a mod whose last file was deleted has none: the tab still lists it)
         for file, text in sorted(mod.sources.items()):
             found, unread = api.scan(text)
             problems += [f"{file}, {p}" for p in unread]
-            uses[mod.id] = uses.get(mod.id, []) + [(file, use) for use in found]
+            # A mod names itself "." (its own events and exports). Its id there builds here and is refused by
+            # RecompModTool ("not a registered dependency"), so it is refused here too: one source, both ways.
+            problems += [f'{file}, line {use.line}: a mod names itself "." in RECOMP_{use.kind.upper()}, not by its '
+                         f'id: RECOMP_{use.kind.upper()}(".", …)' for use in found if use.mod == mod.id]
+            uses[mod.id] += [(file, replace(use, mod=mod.id) if use.mod == api.SELF else use)
+                                                   for use in found]
         if problems:
             out.problems[mod.id] = problems
     # Which mods can be applied: decided for the whole set before a file is touched, a mod's problems taking it out and

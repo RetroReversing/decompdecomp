@@ -7,7 +7,7 @@
 const modsViews = new Map();  // slug -> the token of its latest load
 const modsOpen = new Map();   // slug -> {id, folder, name}: the mod and file open in the editor
 const modsSort = { key: "kind", descending: false };
-let modsWorking = false, modsPlayJob = null, modsData = null, modsDetail = null;
+let modsWorking = false, modsPlayJob = null, modsBuildJob = null, modsData = null, modsDetail = null;
 
 const modsCurrent = (slug, token) => S.slug === slug && S.tab === "modding" && modsViews.get(slug) === token;
 const modsControls = () => [...document.querySelectorAll('[data-pane="modding"] button, [data-pane="modding"] input, [data-pane="modding"] textarea')];
@@ -17,7 +17,7 @@ const modsControls = () => [...document.querySelectorAll('[data-pane="modding"] 
 async function modsBusy(status, label, work) {
   if (modsWorking) return undefined;
   modsWorking = true;
-  const controls = modsControls().filter((control) => !control.disabled && control.id !== "modsStop");
+  const controls = modsControls().filter((control) => !control.disabled && !["modsStop", "modsBuildStop"].includes(control.id));
   controls.forEach((control) => { control.disabled = true; });
   status.dataset.state = "running"; status.textContent = `${label}…`;
   try {
@@ -35,7 +35,8 @@ async function modsBusy(status, label, work) {
 
 function modsCapabilityText(data) {
   const ways = [];
-  if (data.recomp) ways.push(`Export builds for ${data.recomp}'s mod loader, with this game's reference symbols.`);
+  if (data.build) ways.push(`A mod's ⋮ menu builds it for ${data.recomp}'s mod loader (the file a recompiled port loads), or exports its source with this game's reference symbols.`);
+  else if (data.recomp) ways.push(`Export builds for ${data.recomp}'s mod loader, with this game's reference symbols.`);
   else ways.push(`${data.console} games have no recompiler with a mod loader here yet, so a mod's export is its source alone.`);
   if (data.play) ways.push("Play with mods builds the enabled mods into the port.");
   else ways.push("This project has no port to play yet: export the modded source for the decomp's own build.");
@@ -57,6 +58,7 @@ function modsListHtml(data) {
       ${state}
       <button type="button" class="ghost small-btn" data-mod-edit="${id}">Edit</button>
       <details class="agent-menu"><summary aria-label="More actions for ${esc(mod.display_name)}" title="Export and delete">⋮</summary><div class="agent-menu-items">
+        ${data.build ? `<button type="button" data-mod-build="${id}"${modsBuildJob ? " disabled" : ""}>Build for ${esc(data.recomp)} (.nrm)</button>` : ""}
         <button type="button" data-mod-export="${id}" data-kind="recomp">Export to share (source zip)</button>
         <button type="button" data-mod-export="${id}" data-kind="native">Export modded game source</button>
         <button type="button" data-mod-delete="${id}" class="agent-menu-reset">Delete mod…</button>
@@ -197,6 +199,11 @@ function wireModsList(slug) {
         : `Saved ${result.path}${result.symbols ? ", with this game's reference symbols for the recompiler's mod tool" : ""}. Anyone with this game's project can import it.`;
     }
   });
+  list.querySelectorAll("[data-mod-build]").forEach((button) => button.onclick = () => {
+    done(button);
+    const id = button.dataset.modBuild;
+    followModsBuild(slug, () => api("/api/mods", { method: "POST", body: { slug, action: "build", id } }));
+  });
   list.querySelectorAll("[data-mod-delete]").forEach((button) => button.onclick = async () => {
     done(button);
     const id = button.dataset.modDelete;
@@ -205,6 +212,34 @@ function wireModsList(slug) {
     if (ok !== undefined && modsOpen.get(slug)?.id === id) closeModsEditor();
     if (S.slug === slug) await refreshMods(slug).catch(() => {});
   });
+}
+
+/* Follow the build of one mod for the recompiler's mod loader, from this click or one found running when the tab
+   opened. The first build installs the pinned compiler and mod tool, which is most of a minute. */
+async function followModsBuild(slug, start) {
+  if (modsBuildJob) return;
+  const log = $("modsBuildLog"), stop = $("modsBuildStop"), token = modsViews.get(slug);
+  modsBuildJob = "starting";
+  const buttons = () => document.querySelectorAll("[data-mod-build]");
+  buttons().forEach((button) => { button.disabled = true; });
+  log.hidden = false; log.textContent = "";
+  showJobError(log, "");
+  const finish = beginWork(log, "Building the mod", [], "Built.");
+  stop.hidden = false; stop.disabled = true; stop.textContent = "Stop";
+  try {
+    let result = await start();
+    if (result.job) {
+      modsBuildJob = result.job; stop.disabled = false;
+      result = await followJob(result.job, log, null, () => modsCurrent(slug, token));
+    }
+    if (result && result.path) log.append(`\nSaved ${result.path}: put it in the mods folder of a ${result.recomp} port of this game.`);
+  } catch (error) {
+    if (modsCurrent(slug, token)) showJobError(log, error.message);
+  } finally {
+    finish();
+    modsBuildJob = null;
+    if (modsCurrent(slug, token)) { stop.hidden = true; buttons().forEach((button) => { button.disabled = false; }); }
+  }
 }
 
 /* Follow a build of the game with its mods, from this click or one found running when the tab opened. */
@@ -248,6 +283,7 @@ async function loadMods(slug) {
   outcome.textContent = ""; outcome.dataset.state = "";
   $("modsList").innerHTML = '<p class="muted">Loading mods…</p>';
   $("modsStop").hidden = true; $("modsPlay").hidden = true;
+  if (!modsBuildJob) { $("modsBuildStop").hidden = true; $("modsBuildLog").hidden = true; }
   const open = modsOpen.get(slug);
   if (!open) $("modEditor").hidden = true;
   let data;
@@ -261,6 +297,7 @@ async function loadMods(slug) {
     return;
   }
   // A game already building or running with its mods (another window, or this tab before the user left it).
+  if (data.build_job && !modsBuildJob) followModsBuild(slug, async () => ({ job: data.build_job }));
   if (data.job && !modsPlayJob) followModsPlay(slug, async () => ({ job: data.job }));
   else if (data.playing?.mods && !modsPlayJob) {
     const log = $("modsLog");
@@ -283,6 +320,13 @@ $("modsStop").onclick = async () => {
     if (S.slug === slug) { stop.hidden = true; if (log._workStatus) log._workStatus.textContent = "Stopped."; await refreshMods(slug).catch(() => {}); }
   } catch (error) { showJobError(log, error.message); }
   finally { stop.disabled = false; stop.textContent = "Stop"; }
+};
+$("modsBuildStop").onclick = async () => {
+  const stop = $("modsBuildStop"), log = $("modsBuildLog");
+  if (!modsBuildJob || modsBuildJob === "starting") return;
+  stop.disabled = true; stop.textContent = "Stopping…";
+  try { await api("/api/job/cancel", { method: "POST", body: { id: modsBuildJob } }); }
+  catch (error) { showJobError(log, error.message); stop.disabled = false; stop.textContent = "Stop"; }
 };
 $("modsImport").onclick = async () => {
   const slug = S.slug, outcome = $("modsOutcome");

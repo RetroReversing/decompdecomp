@@ -47,31 +47,33 @@ class RecompError(RuntimeError):
     pass
 
 
-def build(dest: Path, cmake: Path, log=print) -> None:
-    """Build N64Recomp's command line from the pinned sources unpacked in dest/source (toolchains.install)."""
+def build(dest: Path, cmake: Path, log=print, *, target: str = "N64RecompCLI", program: str = "N64Recomp") -> None:
+    """Build N64Recomp's command line from the pinned sources unpacked in dest/source (toolchains.install), or
+    another program of the same source: `target` is its CMake target and `program` the file it makes (the mod
+    builder, RecompModTool, for the Modding tab)."""
     mac = sys.platform == "darwin"
     hint = ("Xcode Command Line Tools (`xcode-select --install`)" if mac else
             "a C++20 compiler and make (on Debian or Ubuntu: `sudo apt install g++ make`)")
     if not shutil.which("make") or not shutil.which("c++"):
-        raise RecompError(f"N64Recomp is built from its source on this computer, which needs {hint}.")
-    log("  building N64Recomp from its pinned source (first install only, under a minute)")
+        raise RecompError(f"{program} is built from its source on this computer, which needs {hint}.")
+    log(f"  building {program} from its pinned source (first install only, under a minute)")
     with tempfile.TemporaryDirectory(prefix="decomp-n64recomp-") as tmp:
         steps = ([cmake, "-S", dest / "source", "-B", Path(tmp), "-G", "Unix Makefiles", "-DCMAKE_BUILD_TYPE=Release"],
                  [cmake, "--build", Path(tmp), "--parallel", str(min(8, os.cpu_count() or 1)), "--target",
-                  "N64RecompCLI"])
+                  target])
         for argv in steps:
             try:
                 done = subprocess.run(limits.capped([str(a) for a in argv]), cwd=tmp, capture_output=True, text=True,
                                       encoding="utf-8", errors="replace", timeout=1800)
             except (OSError, subprocess.TimeoutExpired) as error:
-                raise RecompError(f"Building N64Recomp failed: {error}. It needs {hint}.") from error
+                raise RecompError(f"Building {program} failed: {error}. It needs {hint}.") from error
             if done.returncode:
-                raise RecompError(f"Building N64Recomp failed. It needs {hint}.\n" + (done.stdout + done.stderr)[-3000:])
-        built = Path(tmp) / "N64Recomp"
+                raise RecompError(f"Building {program} failed. It needs {hint}.\n" + (done.stdout + done.stderr)[-3000:])
+        built = Path(tmp) / program
         if not built.is_file():
-            raise RecompError(f"N64Recomp's build finished without its program in {tmp}. It needs {hint}.")
-        shutil.copyfile(built, dest / "N64Recomp")
-        os.chmod(dest / "N64Recomp", 0o755)
+            raise RecompError(f"{program}'s build finished without its program in {tmp}. It needs {hint}.")
+        shutil.copyfile(built, dest / program)
+        os.chmod(dest / program, 0o755)
         (dest / "include").mkdir(exist_ok=True)
         shutil.copyfile(dest / "source" / "include" / "recomp.h", dest / "include" / "recomp.h")
     shutil.rmtree(dest / "source", ignore_errors=True)
