@@ -503,6 +503,15 @@ class ImportMixin:
             cfg["compiler_ranges"] = sorted([*held, *ranges], key=lambda r: r["start"])
         header = BASE_HEADER.format(title=info["title"]) + (GP_NOTE if consoles.small_gp(cfg) else "")
         header += self._debug_types(debug, cfg, workdir, log)
+        rom_bytes, segs = rom, res.segments
+
+        def read(addr, n):
+            for seg in segs:
+                if seg.contains(addr, n):
+                    at = seg.rom_start + addr - seg.vram
+                    return rom_bytes[at:at + n]
+            return None
+
         # Name unique assembly signatures before building symbols. A reimport
         # preserves existing names because saved caller C can reference them.
         assembly_original_names = {}
@@ -525,6 +534,11 @@ class ImportMixin:
                     hint = known_identity(console, cfg, code)
                     if hint:
                         leads.append((fn, hint['name'], 'sdk_exact_digest'))
+            # What only its place proves (libgcc's float comparisons) is named now too, not by the background naming
+            # after the first drafts: a draft reads a call's types from the helper's name.
+            known = {id(fn) for fn, _, _ in leads}
+            placed = console.sdk_placed_names([(fn.vram, _code(fn, byte_order)) for fn in res.functions if fn.size > 0], read)
+            leads += [(fn, placed[fn.vram], 'sdk_placed') for fn in res.functions if fn.vram in placed and id(fn) not in known]
             counts = Counter(name for _, name, _ in leads)
             taken = set(res.named) | {fn.name for fn in res.functions} | {data.name for data in res.data}
             for fn, name, method in leads:
@@ -538,15 +552,6 @@ class ImportMixin:
         for fn in res.functions:
             check_cancel()
             symbols.add(Symbol(fn.name, fn.vram, fn.size, "func"), reindex=False, alias=True)
-        rom_bytes, segs = rom, res.segments
-
-        def read(addr, n):
-            for seg in segs:
-                if seg.contains(addr, n):
-                    at = seg.rom_start + addr - seg.vram
-                    return rom_bytes[at:at + n]
-            return None
-
         data_rows = []
         for d in res.data:
             check_cancel()
@@ -757,8 +762,8 @@ class ImportMixin:
                             meta_data['sdk_display']={'name':proof['name'],'names':proof['names'],'corpora':[proof['corpus']]}
                             meta_data['asm_code'] = (proof['evidence'] if proof.get('from_c') else
                                                      f"Verified handwritten {proof.get('third_party') or 'SDK'} assembly; no C matching required.")
-                    if status == 'asm' and fn.name in assembly_original_names:
-                        original_name, method = assembly_original_names[fn.name]
+                    original_name, method = assembly_original_names.get(fn.name, (None, None))
+                    if original_name and (status == 'asm' or method == 'sdk_placed'):  # (placed: set aside further down)
                         meta_data['naming'] = {'original_name': original_name, 'name': fn.name,
                                                'method': method, 'at': now}
                     # A proven shared entry remains open for an exact C match;
@@ -1000,6 +1005,15 @@ class ImportMixin:
         rejudge = []  # Each project owns its rechecks, including during simultaneous reimports.
         self.import_split(console, picked, reimport_slug=slug, log=log, rejudge_out=rejudge)
         self._judge_kept_matches(slug, rejudge, log)
+        if getattr(console, 'sdk_names_replace', False):  # (a test's stand-in console has no names to give)
+            # A reimport keeps the names saved C uses, and the background naming ran once this session already: what
+            # this split proves to be the SDK's is named here, each rename checked against the matches.
+            from ..sdk_names import name_functions
+            try:
+                if named := name_functions(self, slug):
+                    log(f"Gave {named} library functions their own names.")
+            except Exception as e:  # the reimport itself is done: names are no reason to call it failed
+                log(f"Library functions were not renamed: {e}")
         counts = self.project_store(proj['id']).one(
             "SELECT COUNT(*) AS functions, SUM(status='matched') AS matched FROM functions WHERE project_id=?",
             proj["id"])

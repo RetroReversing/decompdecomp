@@ -229,6 +229,10 @@ class GameBoyAdvance(Console):
     def sdk_placed_identities(self, net, proj) -> dict[int, dict]:
         return sdk_library.placed_in(net, proj)
 
+    def sdk_placed_names(self, functions, read) -> dict[int, str]:
+        found = sdk_library.placed([(address, address, code) for address, code in functions], read)
+        return {address: hit["name"] for address, hit in found.items()}
+
     def scan_sdk(self, net, proj, job=None) -> None:
         sdk_library.record(net, proj)
 
