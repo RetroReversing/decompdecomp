@@ -207,6 +207,12 @@ def test_a_weak_improvement_waits_for_the_rest_of_the_small_families():
     generate = lambda s: options if s == 'a' else []  # noqa: E731
     assert prove_chain.chain('a', generate, score, children=4)[:2] == ('o6', 40)
     assert 'l5' not in judged  # (the large family's rest is still left out)
+    # the cap does not pay for it, and one weak step a call gets it
+    assert prove_chain.chain('a', generate, score, children=4, max_judged=7)[:2] == ('o6', 40)
+    slow = {'a': options, 'c': [('carrier', 'd'), *((f, c + '-') for f, c in small)]}
+    scores |= {'o6': 360, 'd': 325, 'o6-': 40}
+    assert prove_chain.chain('a', lambda s: slow.get(s, []), score, children=4)[:2] == ('d', 325)
+    assert prove_chain.chain('a', generate, score, children=4, look=0)[:2] == ('c', 330)
     scores['c'] = 200  # (a strong one is taken after the survey, as before)
     judged.clear()
     assert prove_chain.chain('a', generate, score, children=4)[:2] == ('c', 200) and 'o6' not in judged
