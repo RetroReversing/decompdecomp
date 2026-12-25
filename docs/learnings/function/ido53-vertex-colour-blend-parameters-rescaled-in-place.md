@@ -49,7 +49,7 @@ The same loop under `ido-7.1` was 6043 at best over the same spellings, and `ido
 From m2c's untouched draft, `prove_chain.py` in stages: 71207 -> 53787 (`m2c_unrolled_pair_odd_pass_for`, widened) -> 51017
 (`m2c_unsigned_to_float_ladder_fold`) -> 47142 (`m2c_float_unsigned_byte_store`); then 29632 (`field_pointer_local_read_again`)
 -> 3099 (`m2c_parameter_last_product_in_place`, new) -> 387 (`ido_arms_shared_field_read_first`, new); then 143, 103, 14
-(`independent_statement_swap`); then 0 (`ido_sp_frame_gaps`). The ladders have to be folded before the pointer's reads are
+(`independent_statement_swap`); then 0 (`ido_sp_frame_gaps`). The new and widened rules are decomp-repair #6038. The ladders have to be folded before the pointer's reads are
 written out: in one greedy run it stops at 39079.
 
 What is controlled evidence and what is one function:
