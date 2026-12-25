@@ -22,8 +22,8 @@ ones) at `-O2`, `-O1` and `-g`:
 - Two game functions matched earlier with the Linux pack under its IRIX emulator (`handleEnemyButtonInput`, 150
   instructions, and `setMusicFadeMode`, 64) score 0 with the native build and the app's judge. A third open one
   (`func_802DF5EC`, 331) went 150 -> 0 once its added empty `case 5:` was deleted.
-- Two more functions of that game wait for this pack, measured under stock `ido-5.3` with an added empty fifth case: both
-  score 150 and differ from the target in one instruction, `sltiu $at, ..., 5` for 4 (`func_80311B70`, `func_80319E80`).
-  Expected to be exact under the pack; not measured, it was not installed there.
+- With the pack installed in the app, all four open functions with a four-entry table are exact and matched: `func_802DF5EC`
+  and `func_80311B70` (154) by deleting the added empty fifth case, `func_80319AA8` (246) and `func_80319E80` (283) with
+  source changes too (`ido-arm-return-before-break-moves-hoist.md`).
 
 Not compared: the two builds' objects file for file.
