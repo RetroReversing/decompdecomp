@@ -19,6 +19,7 @@ from . import (
     arm_call_hints,
     arm_debugger,
     arm_flow,
+    arm_forms,
     mips,
     mips_assets,
     mips_call_hints,
@@ -152,6 +153,7 @@ class Arch:
     # (stores, data addresses) a function's mnemonics and (offset, type, address) relocations show, so a donor that
     # touches memory another way is not tried (app/donor_shape.py); None: no gate for this processor yet
     access_shape: Callable[[list[str], list], tuple[int, int]] | None = None
+    asm_forms: Any = None  # its own reader and forms for the inline assembly evidence (arm_forms.py; else asm_forms.py)
 
 
 _MIPS_REGISTERS = re.compile(r'\$[A-Za-z0-9]+\b')
@@ -176,12 +178,12 @@ ARCHES = [
          register_names=_X86_REGISTERS),
     Arch("arm", "ARM", arm.CAPSTONE, arm.RELOC_MASKS, arm.asm_reason, features=frozenset({BOUNDARIES}), is_padding=arm.arm_is_padding, debugger=arm_debugger,
          call_hints=arm_call_hints.summarize, call_hint_lines=arm_call_hints.lines,
-         boundary_facts=arm_flow.arm_boundary_facts,
+         boundary_facts=arm_flow.arm_boundary_facts, asm_forms=arm_forms,
          register_names=_ARM_REGISTERS),
     Arch("thumb", "Thumb", arm.THUMB_CAPSTONE, arm.THUMB_RELOC_MASKS, arm.asm_reason,
          features=frozenset({BOUNDARIES}), is_padding=arm.thumb_is_padding,
          call_hints=arm_call_hints.summarize, call_hint_lines=arm_call_hints.lines,
-         boundary_facts=arm_flow.thumb_boundary_facts, register_names=_ARM_REGISTERS),
+         boundary_facts=arm_flow.thumb_boundary_facts, asm_forms=arm_forms, register_names=_ARM_REGISTERS),
 ]
 _BY_ID = {a.id: a for a in ARCHES}
 UNKNOWN = Arch("", "an unknown processor", {})

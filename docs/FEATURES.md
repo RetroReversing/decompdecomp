@@ -448,19 +448,31 @@ This fork of [NDelic's decompdecomp](https://github.com/n-delic/decompdecomp) ad
 The original decomp.wtf and decompdecomp credits and licenses are preserved. Report fork issues to
 [RetroReversing/decompdecomp](https://github.com/RetroReversing/decompdecomp/issues).
 
-## A little inline assembly, where you allow it
+## Inline asm functions, the last resort
 
 Submitted C may have no assembly. Some functions are C except for a few instructions no C makes (a delay of `nop`s
-between two DMA writes, a push and pop around one call); allow a little for one of them under **Inline assembly** on its
-page, or for a whole game in its Settings. It is off by default and only you can turn it on: agents have no tool for it.
+between two DMA writes, a push and pop around one call). One that rebuilds byte for byte only with a little inline
+assembly is its own type, **Inline asm**: shown apart from Matched, SDK and assembly in the function list, the map, the
+progress bars and cards, exports and saves, and never counted as matched in C. The app decides it from the source,
+through macros and headers too. C that matches replaces it and makes it an ordinary match; a function matched in C never
+takes assembly.
 
-- Only short statements of plain instructions inside the function: at most 7 in a statement, 12 in a function, and never
+- **Evidence first.** An agent that thinks a function needs assembly must name the exact instructions and, for each
+  group, a reason the app can check: the compiler never prints this form, or (ARM and Thumb) a delay that changes nothing,
+  a special register, a call that sets its own return address, a push and pop around a call. The app refuses it unless
+  a saved C attempt is the original everywhere else, and when a function matched in C here has the same form.
+- **You decide.** Accepted functions wait under **Needs inline asm** and in Settings, **Inline assembly**. Each page shows
+  who said so, the instructions and the C attempt. Allow assembly there (or for the whole game in Settings), or give it
+  back to the agents. It is off by default and agents have no tool to turn it on.
+- **Only those instructions.** An agent's assembly may be nothing but what the evidence covers. The C you submit yourself
+  in the editor needs no evidence, but gets the type.
+
+- Always short statements of plain instructions inside the function: at most 7 in a statement, 12 in a function, and never
   more than half of it. Directives (`.incbin`, `.include`, `.word`), data, labels, top-level assembly, whole assembly
   functions, naked functions and register variables stay refused, also when a macro or the shared header hides them.
-- A match is still byte for byte. It is marked "inline asm" in the function list and on its page, and Settings lists them.
 - The choice stays on this computer. A saved project, a room or another game can bring C with assembly, never the
-  permission: such C is refused, or its function stays open, until you allow it here.
-- An agent working on such a function reads it in its brief, with C first.
+  permission: such C is refused, or its function stays open, until you allow it here. The evidence travels with a save and
+  is checked again.
 
 ## Independently linked code images
 

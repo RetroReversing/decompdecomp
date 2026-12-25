@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from decompnet import asm_allowance, toolchains
+from decompnet import asm_allowance, asm_evidence, toolchains
 from decompnet.app.engine import RomNetwork
 from decompnet.forks import csource
 from decompnet.forks.project import ForkProject
@@ -393,13 +393,16 @@ def test_guards(fork):
         net.attempt(agent, "checksum_save", allowed, slug)
     asm_allowance.set_allowed(net, slug, True, "checksum_save")
     assert "INLINE ASM" in net.claim(agent, slug, "checksum_save")
+    with pytest.raises(NetworkError, match="needs_inline_asm"):  # (an agent needs accepted evidence too)
+        net.attempt(agent, "checksum_save", allowed, slug)
     for bad in ('__asm__(".incbin \\"x\\"");', 'INCLUDE_ASM("asm", other);', '__asm__("glabel x");'):
         with pytest.raises(NetworkError, match="assembly"):
             net.attempt(agent, "checksum_save", allowed.replace('__asm__("");', bad), slug)
     with pytest.raises(NetworkError, match="assembly"):
         net.forks.edit_file(agent, slug, "src/game.c", "", '__asm__("nop");')
     assert net.function_detail(slug, "checksum_save")["inline_asm"]["allowed"] == "function"
-    judged = net.forks.attempt(agent, slug, "checksum_save", allowed.replace("0x1234", "0x1235"), keep=False)
+    with asm_allowance.submitted_by(asm_allowance.YOU):  # (the user's own C)
+        judged = net.forks.attempt(agent, slug, "checksum_save", allowed.replace("0x1234", "0x1235"), keep=False)
     assert judged["score"] and not judged["matched"], judged["text"]  # (compiled and compared; a match would stay in the file)
     asm_allowance.set_allowed(net, slug, False, "checksum_save")
     with pytest.raises(NetworkError, match="go in through edit_file"):
@@ -421,6 +424,30 @@ def test_guards(fork):
     assert res.startswith("✅") and "SAVE_MAGIC" in (root / "include" / "game.h").read_text()
     assert net.overview(slug)["matched"] >= 5
     net.release(agent, "checksum_save", "", slug)
+
+
+@needs_tools
+def test_a_function_that_needs_inline_asm_is_proven_and_typed_as_in_a_rom_game(fork, monkeypatch):
+    net, slug, agent = fork
+    name = "checksum_save"
+    if net._function(name, slug)["status"] != "open":
+        pytest.skip("checksum_save isn't open in this run")
+    monkeypatch.setattr(asm_evidence, "MATCHED_NEEDED", 0)
+    monkeypatch.setattr(asm_evidence, "known_in_c", lambda *_: ({}, 5))  # as if nothing matched had this `addu`
+    good = _ref(name)
+    proj, fn = net.project_row(slug), net._function(name, slug)
+    ops = asm_evidence.target_ops(net, proj, fn)
+    load = next(op for op in ops if op.name == "lbu")  # data[i], and the instruction that adds it
+    adds = next(op for op in ops if op.name == "addu" and op.at > load.at and load.operands.split(",")[0] in op.operands.split(", ")[1:])
+    evidence = [{"at": [f"+{adds.at:#x}"], "reason": "never_emitted", "why": "pretend that this compiler has no such addition"}]
+    net.claim(agent, slug, name)
+    assert not net.attempt(agent, name, good.replace("(sum << 5) + sum + data[i]", "((sum << 5) + sum) ^ data[i]"), slug)["matched"]
+    with pytest.raises(NetworkError, match="no reason the app can check"):
+        net.needs_inline_asm(agent, name, [{**evidence[0], "reason": "tried hard"}], project=slug)
+    assert "Accepted" in net.needs_inline_asm(agent, name, evidence, project=slug)
+    assert asm_evidence.saved(net._function(name, slug))["insns"] == 1 and net.overview(slug)["inline_asm"]["held"] == 1
+    net.reopen(name, slug)
+    assert net.overview(slug)["inline_asm"]["held"] == 0
 
 
 @needs_tools

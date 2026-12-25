@@ -4,15 +4,26 @@ The sidebar reads one row, not every function. Triggers also cover imports, room
 sync and direct SQL edits; a rolled-back write cannot publish a changed revision.
 """
 
+ASM_COLUMNS = ('inline_asm', 'inline_asm_bytes')  # matches whose C holds inline assembly: not in `matched`
+
 
 def install(db):
     scripts = []
     exists = db.execute("SELECT 1 FROM sqlite_master WHERE name='project_totals'").fetchone()
+    # Totals from before a match with inline assembly had a count of its own (asm_type.py): counted again, once.
+    if exists and not any(row[1] == 'inline_asm' for row in db.execute("PRAGMA table_info(project_totals)").fetchall()):
+        scripts += [f"ALTER TABLE project_totals ADD COLUMN {c} INTEGER NOT NULL DEFAULT 0;" for c in ASM_COLUMNS]
+        scripts += [f"DROP TRIGGER IF EXISTS view_{kind}_{action};" for kind in ('totals', 'map')
+                    for action in ('insert', 'delete', 'update')]
+        recount = True
+    else:
+        recount = False
     scripts.append('''CREATE TABLE IF NOT EXISTS project_totals(
         project_id INTEGER PRIMARY KEY, total INTEGER NOT NULL DEFAULT 0,
         matched INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0,
         matched_bytes INTEGER NOT NULL DEFAULT 0, set_aside INTEGER NOT NULL DEFAULT 0,
         set_aside_bytes INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0,
+        inline_asm INTEGER NOT NULL DEFAULT 0, inline_asm_bytes INTEGER NOT NULL DEFAULT 0,
         map_revision TEXT NOT NULL DEFAULT 'initial');
         CREATE TABLE IF NOT EXISTS layout_revision(id INTEGER PRIMARY KEY CHECK(id=1), revision TEXT);
         INSERT OR IGNORE INTO layout_revision VALUES(1,hex(randomblob(16)));
@@ -30,14 +41,21 @@ def install(db):
         f = lambda col: f'{alias}.{col}' if alias else col
         built = f'({f("gone_mark")} IS NULL)'
         aside = f'({f("status")} = \'asm\' OR {f("aside_mark")} IS NOT NULL)'
-        matched = f'({f("status")} = \'matched\' AND NOT {aside})'
+        exact = f'({f("status")} = \'matched\' AND NOT {aside})'
+        matched = f'({exact} AND {f("inline_asm")} <= 0)'
+        with_asm = f'({exact} AND {f("inline_asm")} > 0)'
         size = f'COALESCE({f("size")},0)'
         return [built, f'{built}*{matched}', f'{built}*{size}', f'{built}*{matched}*{size}',
-                f'{built}*{aside}', f'{built}*{aside}*{size}', f'{built}*COALESCE({f("attempts")},0)']
-    columns = ['total','matched','bytes','matched_bytes','set_aside','set_aside_bytes','attempts']
+                f'{built}*{aside}', f'{built}*{aside}*{size}', f'{built}*COALESCE({f("attempts")},0)',
+                f'{built}*{with_asm}', f'{built}*{with_asm}*{size}']
+    columns = ['total','matched','bytes','matched_bytes','set_aside','set_aside_bytes','attempts',*ASM_COLUMNS]
     if not exists:
         scripts.append(f'INSERT INTO project_totals(project_id,{",".join(columns)}) SELECT project_id,'
                    + ','.join(f'SUM({v})' for v in values('')) + ' FROM functions GROUP BY project_id;')
+    if recount:
+        scripts.append('UPDATE project_totals SET ' + ','.join(
+            f'{c}=(SELECT COALESCE(SUM({v}),0) FROM functions f WHERE f.project_id=project_totals.project_id)'
+            for c, v in zip(columns, values('f'))) + ', map_revision=hex(randomblob(16));')
     for action in ('INSERT','DELETE','UPDATE'):
         parts = []
         for alias, sign in ([('NEW','+')] if action == 'INSERT' else [('OLD','-')] if action == 'DELETE'
@@ -45,13 +63,13 @@ def install(db):
             parts += [f'INSERT OR IGNORE INTO project_totals(project_id) VALUES({alias}.project_id);',
                       'UPDATE project_totals SET ' + ','.join(f'{c}={c}{sign}({v})' for c,v in zip(columns,values(alias)))
                       + f' WHERE project_id={alias}.project_id;']
-        update = ' OF project_id,size,status,gone_mark,aside_mark,attempts' if action == 'UPDATE' else ''
+        update = ' OF project_id,size,status,gone_mark,aside_mark,attempts,inline_asm' if action == 'UPDATE' else ''
         when = ' WHEN ' + ' OR '.join(f'OLD.{col} IS NOT NEW.{col}' for col in update.removeprefix(' OF ').split(',')) if update else ''
         scripts.append(f'CREATE TRIGGER IF NOT EXISTS view_totals_{action.lower()} AFTER {action}{update} ON functions{when} '
                          'BEGIN ' + ' '.join(parts) + ' END;')
     for action in ('INSERT','DELETE','UPDATE'):
         aliases = ['NEW'] if action == 'INSERT' else ['OLD'] if action == 'DELETE' else ['OLD','NEW']
-        update = ' OF project_id,name,vram,size,n_insns,unit,status,best_score,meta,readable,matched_at,matched_agent_id,target,gone_mark,aside_mark' if action == 'UPDATE' else ''
+        update = ' OF project_id,name,vram,size,n_insns,unit,status,best_score,meta,readable,matched_at,matched_agent_id,target,gone_mark,aside_mark,inline_asm' if action == 'UPDATE' else ''
         when = ''
         if action == 'UPDATE':
             cols = update.removeprefix(' OF ').split(',')

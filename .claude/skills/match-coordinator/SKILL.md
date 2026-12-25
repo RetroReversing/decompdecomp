@@ -116,6 +116,10 @@ Verify before you relay anything. A report is not proof.
 - An exact compiler trial left queued with `review_only`: have an agent re-apply it with `suggest(function, trial_id)`
   without it.
 - Boundary problems and SDK-versus-assembly classification are the user's calls: collect them in your report.
+- Inline assembly is the last resort. Tell matchers: plain C first, then `needs_inline_asm` with exact addresses and a
+  reason the app checks (match-function, "Triage"). Read each accepted claim before you count it (does matched C nearby
+  already make this?), list the ones waiting for the user in your report, and never turn the switch on for an agent.
+  Count "Inline asm" functions apart from matches; finding plain C for one is work for when nothing open is left.
 - Clean up anything an agent left: game-derived files outside /tmp, scratch folders it named, stray claims.
 
 Tell the user, per agent: function, start → final score, what matched it (the decisive edits, briefly), the new

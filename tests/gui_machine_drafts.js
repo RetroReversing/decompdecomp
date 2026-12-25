@@ -5,7 +5,7 @@ let finished=0,errors=[];
 const releases={};  // job id -> resolve
 const running={};   // slug -> job id the server reports for GET /api/drafts
 const flush=()=>new Promise(setImmediate);
-const ctx={renderReleases:()=>{},renderSavedMatchRecovery:()=>{},plural:()=>'',esc:s=>s,$:get,S:{slug:'overlay-demo'},cFunctions:()=>10,
+const ctx={renderReleases:()=>{},renderSavedMatchRecovery:()=>{},plural:()=>'',esc:s=>s,$:get,S:{slug:'overlay-demo'},cFunctions:()=>10, inlineAsm: (ov) => ov.inline_asm_functions || 0, inlineAsmText: () => "", exactFunctions: (ov) => (ov.matched || 0) + (ov.inline_asm_functions || 0),
  encodeURIComponent,
  beginWork:(log,label,buttons)=>{log._workStatus={textContent:'',dataset:{}};assert.match(label,/Regenerating/);buttons.forEach(b=>b.disabled=true);return ()=>{finished++;buttons.forEach(b=>b.disabled=false);};},
  showJobError:(_,e)=>errors.push(e),

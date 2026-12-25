@@ -29,7 +29,20 @@ from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import agent_notes, arch, asm_allowance, classes, coffobj, consoles, inline_asm, similarity, structs, toolchains
+from .. import (
+    agent_notes,
+    arch,
+    asm_allowance,
+    asm_evidence,
+    classes,
+    coffobj,
+    consoles,
+    inline_asm,
+    similarity,
+    structs,
+    toolchains,
+)
+from ..elfobj import FunctionObj, Reloc, extract_function
 from ..forks import (
     compiler_info,
     convention,
@@ -113,6 +126,49 @@ def without_asm_names(code: str) -> str:
     return _REGVAR.sub(" ", _LINKAGE_DECL.sub(" ", code))
 
 
+_HEADER_SUFFIXES = (".h", ".hh", ".hpp", ".hxx", ".inc")
+_NOT_SOURCES = frozenset(("build", "orig", "extract", "asm", "assets", "tools", "node_modules", "__pycache__"))
+_HEADERS_SECONDS = 60  # how long a project's header files are taken to be unchanged
+_headers: dict[str, tuple[float, tuple, "inline_asm.Header"]] = {}  # {root: (read at, what files it was, what they bring)}
+
+
+def header_assembly(root: str) -> "inline_asm.Header":
+    """Which names of a project's own header files bring assembly to C that uses them (a PS2 game's vector macros, an
+    SDK's inline functions). They are the project's, no agent can add one (edit_file), so a submission may use them;
+    a match that does is an "Inline asm" function all the same (asm_type.py)."""
+    now = time.monotonic()
+    kept = _headers.get(root)
+    if kept is not None and now - kept[0] < _HEADERS_SECONDS:
+        return kept[2]
+    found = []
+    for folder, folders, files in os.walk(root or "."):
+        folders[:] = [f for f in folders if f not in _NOT_SOURCES and not f.startswith(".")]
+        for name in files:
+            if name.lower().endswith(_HEADER_SUFFIXES):
+                path = os.path.join(folder, name)
+                try:
+                    stat = os.stat(path)
+                except OSError:
+                    continue
+                found.append((path, stat.st_mtime_ns, stat.st_size))
+    found.sort()
+    if kept is not None and kept[1] == tuple(found):
+        header = kept[2]
+    else:
+        header = inline_asm.merged(text for path, *_ in found if "asm" in (text := _read_text(path)))
+    if len(_headers) >= 64:
+        _headers.clear()
+    _headers[root] = (now, tuple(found), header)
+    return header
+
+
+def _read_text(path: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def _strip_comments(code: str) -> str:
     return without_asm_names(re.sub(r"//[^\n]*|/\*.*?\*/", " ", code, flags=re.S))
 
@@ -127,7 +183,8 @@ def refused_assembly(source: str, allowed: int = 0) -> str | None:
         except inline_asm.AsmRefused as error:
             return str(error)
     if _CHEAT.search(_strip_comments(text)) or inline_asm.present(text):
-        return "inline assembly, asm functions and asm includes aren't allowed: a match has to come from C/C++"
+        why = getattr(allowed, "why", "") if inline_asm.present(text) else ""
+        return f"inline assembly isn't allowed yet: {why}" if why else "inline assembly, asm functions and asm includes aren't allowed: a match has to come from C/C++"
     return None
 
 
@@ -603,7 +660,9 @@ _INCLUDE_LINE = re.compile(r'^#\s*include\s*"[^"]+"\s*$')
 _ASM_KEYS = ("asm_twin", "asm_code")  # meta saying a function is hand-written assembly (kept by sync)
 # kept by sync too: the agents' verdicts that no C makes it (red in the map), and the user giving it back to them
 # (or the next check would set it aside again)
-_KEPT_KEYS = (*_ASM_KEYS, "not_c", "reopened", "sdk_identity")
+_KEPT_KEYS = (*_ASM_KEYS, "not_c", "reopened", "sdk_identity", asm_evidence.KEY)
+# what an object calls data and labels its source gives no name: compilers and delinkers number them differently
+_ANONYMOUS = re.compile(r"@\d+|\.L\w*|\$\w+|LC\d+|(?:lbl|jumptable|jtbl)_\w+|\.(?:text|data|rdata|rodata|bss|sdata2?|sbss2?)|__real@\w+")
 _ASM_DEF = re.compile(r"\s*(?:(?:static|inline|extern)\s+)*asm\b")
 _MSVC_C = re.compile(r"[_@]([A-Za-z_]\w*?)(?:@\d+)?")  # how MSVC decorates a C function's name (PC, Xbox)
 _OLD_SYMBOL = re.compile(r"@?[A-Za-z_]\w*(?:@\d+)?")  # rename_symbol's old name (a PC report's @f@8 too)
@@ -2048,6 +2107,7 @@ class ForkEngine:
                         db.execute("DELETE FROM functions WHERE id=?", (fid,))
             m = objdiff.game_measures(rep, set(aside))  # % of the game's own code: set-aside code doesn't count
             self.net._event(db, proj["id"], None, "sync", f"{float(m.get('matched_code_percent', 0)):.2f}% of code matches")
+        self._type_of_unread_matches(proj, fp, units)
         log(f"{m.get('matched_functions', 0)}/{m.get('total_functions', 0)} functions match, "
             f"{float(m.get('matched_code_percent', 0)):.2f}% of code")
         from ..forks.linkedimages import populations
@@ -2062,6 +2122,82 @@ class ForkEngine:
         if cfg.get("ready"):
             self.start_indexing(slug)
         return m
+
+    def _type_of_unread_matches(self, proj, fp: ForkProject, units: dict) -> None:
+        """Which matches hold inline assembly that only the project's files show: those that came with it (a public
+        decomp's, their C was never submitted here), and those that use a macro of their own source file. The rest
+        are read from their recorded source (asm_type.settle)."""
+        store = self.net.project_store(proj["id"])
+        by_unit: dict[str, list] = defaultdict(list)
+        for r in store.all("SELECT id,name,unit,meta,inline_asm,matched_source IS NULL AS unread FROM functions "
+                           "WHERE project_id=? AND status='matched'", proj["id"]):
+            by_unit[r["unit"]].append(r)
+        if not by_unit:
+            return
+        headers, changed = header_assembly(str(fp.root)), []
+        for uname, rows in by_unit.items():
+            unit = units.get(uname)
+            text = _read_text(str(fp.root / unit.source)) if unit and unit.source else ""
+            own = inline_asm.merged([text], macros_only=True) if "asm" in text else None
+            context = inline_asm.merged([], beside=(headers, own)) if own is not None and own.macros else headers
+            readable = "asm" in text or context.names or context.bad
+            for r in rows:
+                if not r["unread"] and context is headers:
+                    continue
+                _, span = self._find(text, self._names(self._meta(r), r)) if readable else (None, None)
+                said = inline_asm.amount(without_asm_names(csource.plain(text, span)), context) if span else 0
+                if said != r["inline_asm"]:
+                    changed.append((said, r["id"]))
+        if changed:
+            with store.tx() as db:
+                db.executemany("UPDATE functions SET inline_asm=? WHERE id=? AND status='matched'", changed)
+
+    def evidence_target(self, proj, fn):
+        """The original code of a function as asm_evidence reads it, or None."""
+        fp = self.get(proj["slug"])[1]
+        unit = fp.unit(fn["unit"])
+        obj = self._evidence_code(unit.target, self._meta(fn).get("symbol") or fn["name"]) if unit.target else None
+        if obj is not None:
+            obj.cpu = self.net.console(proj).cpu_variant
+        return obj
+
+    @staticmethod
+    def _evidence_code(where: "Path | bytes", symbol: str):
+        """One function of an object file, the names of what has none in the game's own source all the same."""
+        from elftools.common.exceptions import ELFError
+        try:
+            data = where if isinstance(where, bytes) else where.read_bytes()
+            if coffobj.is_coff(data):
+                name = {0x8664: "x86_64", 0x1F2: "ppc"}.get(int.from_bytes(data[:2], "little"), "x86")
+                found = next(((code, rel) for owner, code, rel in coffobj.sections(data) if owner == symbol), None)
+                if found is None:
+                    return None
+                code = found[0] if name == "ppc" else found[0].rstrip(b"\xcc")
+                obj = FunctionObj(symbol, name, name == "ppc", code,
+                                  [Reloc(off, kind, who, value) for off, kind, who, _, value in found[1] if off < len(code)])
+            else:
+                obj = extract_function(data, symbol)
+                own = arch.get(obj.arch).asm_forms if obj is not None else None
+                if own is not None:  # (Thumb code's symbols are one past where it is)
+                    obj = (own.from_object(data, symbol) or (None,))[0]
+        except (OSError, ELFError, ValueError, KeyError, IndexError, struct.error, TypeError):
+            return None
+        if obj is None or not obj.code:
+            return None
+        obj.relocs = [Reloc(r.offset, r.type, "anonymous" if _ANONYMOUS.fullmatch(r.symbol) else r.symbol, r.addend)
+                      for r in obj.relocs]
+        return obj
+
+    def evidence_candidate(self, proj, fn, source: str):
+        """(the code of a C attempt built now, its score), the source file left as it was; None when it doesn't build."""
+        built: list[bytes] = []
+        res = self._attempt(Agent(0, "evidence", "you", True), proj["slug"], fn["name"], source, keep=False, quiet=0,
+                            diagnostic=True, background=True, built=built)
+        obj = self._evidence_code(built[-1], self._meta(fn).get("symbol") or fn["name"]) if built else None
+        if obj is None:
+            return None
+        obj.cpu = self.net.console(proj).cpu_variant
+        return obj, 0 if res["matched"] else res.get("held_score", res["score"]) or 1
 
     # ------------------------------------------------------------------ linking
     # The end of a decomp is not a matching function but a linked file: configure.py marks it Matching, the game is
@@ -4383,7 +4519,7 @@ class ForkEngine:
         return argv
 
     def _direct_trial_attempt(self, agent, fp, console, unit, fn, symbol, source, names, code, after, path,
-                              protected, quiet, diagnostic):
+                              protected, quiet, diagnostic, built=None):
         """Try a private object under the ordinary source and unit locks, without changing the project files."""
         from ..compiler import _slot
 
@@ -4424,6 +4560,8 @@ class ForkEngine:
                 return None
             if (d.matched and not diagnostic) or any((d.unit_scores.get(n) or 0) < 100 for n in protected if n):
                 return None  # Repeat through the normal judge for commits or protected-function failures.
+            if built is not None:
+                built.append(tmp_obj.read_bytes())
             if quiet is None:
                 d.rows = with_constant_values(d.rows, console, fp)
                 self.net.keep_diff(agent.id, fn["id"], d.rows, objdiff.LEGEND)
@@ -4459,14 +4597,20 @@ class ForkEngine:
 
     def _attempt(self, agent: Agent, slug: str, function: str, source: str, keep: bool = True, prelude: str = "",
                  quiet: int | None = None, comment: bool = False, diagnostic: bool = False, *,
-                 background: bool = False, exact_only: bool = False) -> dict:
+                 background: bool = False, exact_only: bool = False, built: list | None = None) -> dict:
+        """`built`: gets the object file this source made, before it is undone (evidence_candidate)."""
         proj, fp, cfg = self.get(slug)
         fn = self._fn(slug, function)
         meta = self._meta(fn)
         if len(source) > 64 * 1024:
             raise NetworkError("source too large")
-        if why := refused_assembly(source, asm_allowance.limit(self.net, proj, fn)):
+        # (an agent's submission needs evidence, the user's own doesn't: asm_allowance.limit)
+        with asm_allowance.submitted_by(asm_allowance.by_agent(agent)):
+            allowance = asm_allowance.limit(self.net, proj, fn)
+        if why := refused_assembly(source, allowance):
             raise NetworkError(why)
+        if fn["status"] == "matched" and fn["inline_asm"] <= 0 and asm_allowance.amount(self.net, proj, fn, source):
+            raise NetworkError(f"{fn['name']} is matched in plain C: C that brings inline assembly doesn't replace it")
         names = self._names(meta, fn)
         _, span = self._find(source, names)
         console = consoles.get(cfg.get("platform"))
@@ -4529,7 +4673,7 @@ class ForkEngine:
                 return {"text": f"{fn['name']} is already matched.", "matched": False, "score": None}
             if not keep and not linked and not structor and not exact_only:
                 direct = self._direct_trial_attempt(agent, fp, console, unit, fn, symbol, source, names, code, after, path,
-                                                    protected, quiet, diagnostic)
+                                                    protected, quiet, diagnostic, built)
                 if direct is not None:
                     return direct
             # the same file as an earlier compile of this function made, nothing it depends on changed since: that
@@ -4621,6 +4765,8 @@ class ForkEngine:
                                          "other code of the file: fix that with edit_file.)")
                 return {"text": f"❌ BUILD ERROR (your change was undone){why}\n{log[-3000:]}", "score": None,
                         "matched": False}
+            if built is not None and unit.base is not None and unit.base.is_file():
+                built.append(unit.base.read_bytes())
             try:
                 d = self._attempt_diff(fp, unit, symbol)
             except (ObjdiffError, ForkError) as e:
@@ -5748,11 +5894,12 @@ class ForkEngine:
 
     def overview(self, slug: str, *, room_members=True, quick=False, libultra=True) -> dict:
         from . import third_party
+        from .engine.gui import asm_counts
         from .libultra import report as libultra_report
 
         proj = self.net._project(slug)
         agg = self.net.project_store(slug).one("SELECT * FROM project_totals WHERE project_id=?", proj["id"]) or dict.fromkeys(
-            ('total','matched','bytes','matched_bytes','set_aside','set_aside_bytes','attempts'),0)
+            ('total','matched','bytes','matched_bytes','set_aside','set_aside_bytes','attempts','inline_asm','inline_asm_bytes'),0)
         if missing := self.net.project_missing(proj):
             cfg = json.loads(proj["config"])  # (not self.get: a ForkProject would make the folder again)
             # Nothing here reads the tree (it isn't there): what the database knows, and why it can't be opened.
@@ -5771,7 +5918,7 @@ class ForkEngine:
                 "compilers": [],
                 "functions": agg["total"] or 0, "globals": 0, "matched": agg["matched"] or 0, "bytes": agg["bytes"] or 0,
                 "matched_bytes": agg["matched_bytes"] or 0, "set_aside": agg["set_aside"] or 0,
-                "set_aside_bytes": agg["set_aside_bytes"] or 0, "attempts": agg["attempts"] or 0,
+                "set_aside_bytes": agg["set_aside_bytes"] or 0, "attempts": agg["attempts"] or 0, **asm_counts(agg),
                 "context_version": 0, "folder": proj["root"], "room": self.net._room_info(slug, refresh=room_members),
                 "measures": cfg.get("measures") or {}, "uncovered": None, "rebuild": None,
                 "reimports": cfg.get("origin") == "scratch" and consoles.get(cfg.get("platform")).reimports,
@@ -5805,7 +5952,7 @@ class ForkEngine:
             **facts,
             "functions": agg["total"] or 0, "globals": 0, "matched": agg["matched"] or 0, "bytes": agg["bytes"] or 0,
             "matched_bytes": agg["matched_bytes"] or 0, "set_aside": agg["set_aside"] or 0,
-            "set_aside_bytes": agg["set_aside_bytes"] or 0, "attempts": agg["attempts"] or 0,
+            "set_aside_bytes": agg["set_aside_bytes"] or 0, "attempts": agg["attempts"] or 0, **asm_counts(agg),
             "context_version": 0, "folder": proj["root"], "room": self.net._room_info(slug, refresh=room_members),
             "coverage_notes": fp.objdiff_config().get("coverage_notes", []) if cfg.get("ready") and not quick else [],
             "progress_populations": cfg.get("progress_populations", []),

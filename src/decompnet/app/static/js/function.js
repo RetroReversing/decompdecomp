@@ -337,8 +337,10 @@ function fnBadge(d = S.fnDetail) {
   if (d.inline_asm) renderFunctionAsm(d);  // js/inline-asm.js
   const working = S.claims.find((c) => c.name === d.name);
   const st = $("fnStatus");
-  st.className = "badge " + (d.status === "matched" ? "matched" : d.not_c ? "not-c" : working ? "working" : "");
-  st.textContent = d.boundary_override ? "reviewed · intentional entry" : d.boundary_review ? "incomplete · boundary review" : d.status === "matched" ? "matched" : d.status === "asm" ? (d.assembly_verification?.verified ? (d.assembly_verification.kind === "sdk" ? `${d.assembly_verification.third_party || "SDK"} assembly · verified` : "verified source assembly") : "set aside · assessment") : d.can_handover ? "Reserved by you · C editor" : working ? `${working.agent} working` : d.best != null ? `best ${pctText(pctOf(d.best, d.insns))}` : noBest((d.scores || []).length);
+  // (the page's first, quick answer has no inline_asm: the map's row says it)
+  const withAsm = d.status === "matched" && !!(d.inline_asm ? d.inline_asm.used : S.map?.find((f) => f.name === d.name)?.inline_asm);
+  st.className = "badge " + (withAsm ? "inline-asm" : d.status === "matched" ? "matched" : d.not_c ? "not-c" : working ? "working" : "");
+  st.textContent = d.boundary_override ? "reviewed · intentional entry" : d.boundary_review ? "incomplete · boundary review" : withAsm ? "inline asm" : d.status === "matched" ? "matched" : d.status === "asm" ? (d.assembly_verification?.verified ? (d.assembly_verification.kind === "sdk" ? `${d.assembly_verification.third_party || "SDK"} assembly · verified` : "verified source assembly") : "set aside · assessment") : d.can_handover ? "Reserved by you · C editor" : working ? `${working.agent} working` : d.best != null ? `best ${pctText(pctOf(d.best, d.insns))}` : noBest((d.scores || []).length);
 }
 
 function renderFunctionSource(d, replaceEditor = true) {
@@ -782,7 +784,7 @@ async function tryIt() {
   $("tryBtn").disabled = true; $("tryWork").hidden = false;
   msg.hidden = false; msg.className = "try-msg"; msg.textContent = "Preparing candidate…";
   try {
-    const started = await api("/api/try", { method: "POST", body: { slug, name, source, background: true } });
+    const started = await api("/api/try", { method: "POST", body: { slug, name, source, background: true, editor: true } });
     const r = started.job ? await followFunctionAttempt(started.job, slug, name) : started;
     await finishFunctionAttempt(r, slug, name, active, msg, started.job, source);
   } catch (e) {
@@ -1049,14 +1051,17 @@ $("fnNext").onclick = () => stepFn(1);
 /* ------------------------------------------------------------------ function list */
 const FUNCTION_ROWS = 200, MORE_ROWS = 500;  // rows the list shows at first, and "Show more" adds: a big game has tens of thousands
 const L = { q: "", filter: "all", scene: "all", sort: "i", dir: 1, limit: FUNCTION_ROWS, rows: [] };
-const FILTERS = [["all", "All"], ["boundary", "Boundary review"], ["open", "To do"], ["working", "Working"], ["tried", "Tried"], ["matched", "Matched"], ["polished", "Polished"], ["sdk", "SDK"], ["first", "★ First"], ["cross_project", "Cross project"]];
+const FILTERS = [["all", "All"], ["boundary", "Boundary review"], ["open", "To do"], ["working", "Working"], ["tried", "Tried"], ["matched", "Matched"], ["inline_asm", "Inline asm"], ["needs_asm", "Needs inline asm"], ["polished", "Polished"], ["sdk", "SDK"], ["first", "★ First"], ["cross_project", "Cross project"]];
 // polished: matched, and made readable (real names, types, a comment) by polishing helpers; still counted as matched
+// inline_asm: exact, but its C holds some assembly, so it isn't matched in C; needs_asm: open, and an agent's evidence
+// that it can't be done without was accepted. Both show only in a game that has some
+const ASM_FILTERS = new Set(["inline_asm", "needs_asm"]);
 const polished = (f) => f.status === "matched" && !!f.polished;
 // ★: the functions agents take before the others (it was "Next in line", which nobody could place); ROM and fork projects
 const starred = (f) => !!(S.ov && (S.ov.priority || []).includes(f.name));
 const canStar = () => !!(S.ov);  // star/priority works on ROM and fork projects alike (#290)
-const fnState = (f) => (f.analysis_state === "boundary_review" ? "boundary" : f.status === "matched" ? "matched" : f.status === "asm" ? (f.sdk_verified ? "sdk" : "asm") : f.status === "working" ? "working" : f.best != null ? "tried" : "open");
-const STATE_RANK = { boundary: -1, working: 0, tried: 1, open: 2, matched: 3, sdk: 4, asm: 5 };
+const fnState = (f) => (f.analysis_state === "boundary_review" ? "boundary" : f.status === "matched" ? (f.inline_asm ? "inline_asm" : "matched") : f.status === "asm" ? (f.sdk_verified ? "sdk" : "asm") : f.status === "working" ? "working" : f.needs_asm ? "needs_asm" : f.best != null ? "tried" : "open");
+const STATE_RANK = { boundary: -1, working: 0, tried: 1, open: 2, needs_asm: 3, inline_asm: 4, matched: 5, sdk: 6, asm: 7 };
 
 /* The functions a search (lowercase) finds: by name or address. A fork's list shows each function's source file, so
    the file counts there too; a ROM's segment only when no name or address has the text ("ma" found every function of
@@ -1093,13 +1098,13 @@ function functionAge(stamp, now = Date.now() / 1000) {
 function renderList() {
   if (!S.map.length || S.tab !== "functions") return;
   listShownAt = Date.now();
-  const counts = { all: S.map.length, open: 0, working: 0, tried: 0, matched: 0, sdk: 0, asm: 0, boundary: 0, polished: 0, first: 0, cross_project: 0 };
+  const counts = { all: S.map.length, open: 0, working: 0, tried: 0, matched: 0, inline_asm: 0, needs_asm: 0, sdk: 0, asm: 0, boundary: 0, polished: 0, first: 0, cross_project: 0 };
   for (const f of S.map) { counts[fnState(f)]++; if (starred(f)) counts.first++; if (polished(f)) counts.polished++; if (f.cross_project) counts.cross_project++; }
   const star = canStar();
   const trace = traceForList();  // the function trace (function-trace.js): a "Runs at" column and a scene filter
   renderSceneFilter(trace);
   if (!star && L.filter === "first") L.filter = "all";
-  setHtmlIfChanged($("fnFilter"), FILTERS.filter(([k]) => star || k !== "first").map(([k, label]) => `<button type="button" role="radio" aria-checked="${L.filter === k}" class="${L.filter === k ? "on" : ""}" data-filter="${k}"${k === "first" ? ` title="Agents take starred functions before the others"` : k === "cross_project" ? ` title="Identical target bytes in another open project, whether or not either function has matching C"` : ""}>${label}<span>${counts[k].toLocaleString()}</span></button>`).join(""));
+  setHtmlIfChanged($("fnFilter"), FILTERS.filter(([k]) => (star || k !== "first") && (!ASM_FILTERS.has(k) || counts[k] || L.filter === k)).map(([k, label]) => `<button type="button" role="radio" aria-checked="${L.filter === k}" class="${L.filter === k ? "on" : ""}" data-filter="${k}"${k === "first" ? ` title="Agents take starred functions before the others"` : k === "cross_project" ? ` title="Identical target bytes in another open project, whether or not either function has matching C"` : ""}>${label}<span>${counts[k].toLocaleString()}</span></button>`).join(""));
   $("starHint").hidden = $("thStar").hidden = !star;
   const q = L.q.trim().toLowerCase();
   let rows = searchFunctions(S.map.filter((f) => L.filter === "all" || (L.filter === "first" ? starred(f) : L.filter === "polished" ? polished(f) : L.filter === "cross_project" ? !!f.cross_project : fnState(f) === L.filter)),
@@ -1121,13 +1126,13 @@ function renderList() {
   if (!fork) $("thAddr").textContent = S.map.some((f) => f.folder) ? "File · address" : "Address";
   setHtmlIfChanged($("fnRows"), rows.slice(0, L.limit).map((f) => {
     const st = fnState(f), p = pctOf(f.best, f.insns);
-    const best = st === "matched" ? `<span class="ok">100%</span>` : p == null ? `<span class="dim">–</span>` : pctText(p);
-    const status = st === "boundary" ? `<span class="st boundary" title="Incomplete extent; saved classification requires review">incomplete</span>` : st === "matched" ? (polished(f) ? `<span class="st matched polished" title="matched, and polished: real names, types and a comment">polished</span>` : `<span class="st matched" title="${esc(f.matched_by ? "by " + f.matched_by : "")}">matched</span>`) : st === "sdk" ? `<span class="st sdk" title="Library code from the SDK, set aside: a port replaces it. Not matching C">SDK</span>` : st === "asm" ? (f.assembly_verification?.verified ? `<span class="st" title="Exact linked assembly; not matching C">${f.assembly_verification.kind === "sdk" ? "SDK assembly · verified" : "verified assembly"}</span>` : f.not_c ? `<span class="st not-c" title="Agent assessment only, not verified assembly provenance">agent set-aside</span>` : `<span class="st" title="Set aside by classification; this does not establish original assembly provenance">set aside</span>`) : st === "working" ? `<span class="st working">${esc(f.agent || "working")}</span>`
+    const best = f.status === "matched" ? `<span class="ok">100%</span>` : p == null ? `<span class="dim">–</span>` : pctText(p);
+    const status = st === "boundary" ? `<span class="st boundary" title="Incomplete extent; saved classification requires review">incomplete</span>` : st === "matched" ? (polished(f) ? `<span class="st matched polished" title="matched, and polished: real names, types and a comment">polished</span>` : `<span class="st matched" title="${esc(f.matched_by ? "by " + f.matched_by : "")}">matched</span>`) : st === "inline_asm" ? `<span class="st inline-asm" title="${esc(`Rebuilds byte for byte with ${asmCount(f.inline_asm)} of inline assembly: not counted as matched in C. The same bytes from plain C would replace it${f.matched_by ? `. By ${f.matched_by}` : ""}`)}">inline asm</span>` : st === "needs_asm" ? `<span class="st needs-asm" title="${esc(`The app accepted evidence that ${asmCount(f.needs_asm)} of it can't come from C: its page shows it`)}">needs inline asm</span>` : st === "sdk" ? `<span class="st sdk" title="Library code from the SDK, set aside: a port replaces it. Not matching C">SDK</span>` : st === "asm" ? (f.assembly_verification?.verified ? `<span class="st" title="Exact linked assembly; not matching C">${f.assembly_verification.kind === "sdk" ? "SDK assembly · verified" : "verified assembly"}</span>` : f.not_c ? `<span class="st not-c" title="Agent assessment only, not verified assembly provenance">agent set-aside</span>` : `<span class="st" title="Set aside by classification; this does not establish original assembly provenance">set aside</span>`) : st === "working" ? `<span class="st working">${esc(f.agent || "working")}</span>`
       : st === "tried" ? `<span class="st tried">tried</span>` : `<span class="st">to do</span>`;
     const on = starred(f), open = f.status !== "matched" && f.status !== "asm";
     const starCell = !star ? "" : `<td class="star-col">${open || on ? `<button type="button" class="star-btn${on ? " on" : ""}" data-star="${esc(f.name)}" aria-pressed="${on}" aria-label="${on ? "Agents take it first: click to stop" : "Agents take it first"}" title="${on ? "Agents take it first (click to stop)" : "Agents take it first"}">${on ? "★" : "☆"}</button>` : ""}</td>`;
     return `<tr data-fn="${esc(f.name)}" class="${S.fn === f.name ? "sel" : ""}" tabindex="0">${starCell}<td class="mono dim">${fork ? esc(f.unit || "") : romWhere(f)}</td>
-      <td class="mono name">${esc(f.display_name || f.name)}${f.display_name && f.display_name !== f.name ? ` <small class="dim">${esc(f.name)}</small>` : ""}${sdkBadge(f)}${f.inline_asm ? asmMark(f.inline_asm) : ""}${f.boundary_review ? `<span class="badge" title="${esc(f.boundary_review)}">boundary review</span>` : ""}</td><td class="r mono">${f.insns.toLocaleString()}</td><td class="r mono">${best}</td>
+      <td class="mono name">${esc(f.display_name || f.name)}${f.display_name && f.display_name !== f.name ? ` <small class="dim">${esc(f.name)}</small>` : ""}${sdkBadge(f)}${f.boundary_review ? `<span class="badge" title="${esc(f.boundary_review)}">boundary review</span>` : ""}</td><td class="r mono">${f.insns.toLocaleString()}</td><td class="r mono">${best}</td>
       <td class="r mono">${f.attempts || `<span class="dim">0</span>`}</td><td class="fn-age-improved">${functionAge(f.last_improved)}</td><td class="fn-age-checked">${functionAge(f.last_checked)}</td><td>${status}</td>${trace ? `<td class="small">${runsAt(trace, f)}</td>` : ""}</tr>`;
   }).join("") || `<tr class="none"><td colspan="${trace ? 10 : 9}">${L.filter === "first" && !q ? "No function is starred. ☆ one and agents take it before the others." : `No function matches${q ? ` “${esc(L.q)}”` : ""}.`}</td></tr>`);
   $("fnShown").textContent = rows.length > L.limit ? `${L.limit.toLocaleString()} of ${rows.length.toLocaleString()} shown` : plural(rows.length, "function");
@@ -1190,7 +1195,7 @@ document.querySelectorAll(".fn-table th[data-sort]").forEach((th) => {
 /* Matched code over time, from when each function was matched. */
 function renderProgress() {
   const svg = $("progress"), total = S.map.reduce((n, f) => n + (f.size || 0), 0);
-  const done = S.map.filter((f) => f.status === "matched");
+  const done = S.map.filter((f) => f.status === "matched" && !f.inline_asm);  // (matched in C)
   S.today = done.filter((f) => f.matched_at > Date.now() / 1000 - 86400).length;
   const dated = done.filter((f) => f.matched_at).sort((a, b) => a.matched_at - b.matched_at);
   if (!total || dated.length < 2) { svg.innerHTML = ""; return; }

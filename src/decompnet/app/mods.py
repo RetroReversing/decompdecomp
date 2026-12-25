@@ -65,10 +65,12 @@ class Game:
 
         self.net, self.proj, self.rom = net, proj, net.is_rom(proj)
         rows = net.project_store(proj["id"]).all(
-            "SELECT name, unit, status, matched_source IS NOT NULL AS has FROM functions "
+            "SELECT name, unit, status, inline_asm, matched_source IS NOT NULL AS has FROM functions "
             f"WHERE project_id=? AND {IN_BUILD}", proj["id"])
         self.names = {r["name"] for r in rows}
-        self.matched = sum(1 for r in rows if r["status"] == "matched")
+        exact = [r for r in rows if r["status"] == "matched"]
+        self.inline_asm = sum(1 for r in exact if r["inline_asm"] > 0)
+        self.matched = len(exact) - self.inline_asm  # in C (asm_type.py)
         self.files: dict[str, str] = {}  # function -> the file that would define it
         self.functions: dict[str, str] = {}  # (ROM mode) file -> its function
         if self.rom:
@@ -171,7 +173,8 @@ def status(net, slug: str) -> dict:
                     "enabled": mod_id in on, "problems": problems, "uses": uses,
                     "files": sum(len(v) for v in record["files"].values())})
     return {"mods": out, "folder": str(folder), "notes": checks["on"].notes,
-            "functions": len(game.names), "matched": game.matched, **capabilities(net, proj)}
+            "functions": len(game.names), "matched": game.matched, "inline_asm": game.inline_asm,
+            **capabilities(net, proj)}
 
 
 def detail(net, slug: str, mod_id: str) -> dict:

@@ -344,6 +344,7 @@ function noteHtml(g) {
     reopen: () => esc(d),
     regression: () => `Previously exact source failed recheck: ${fn(d)}. Open its last exact verification for changed inputs.`,
     not_c: () => esc(d),
+    needs_asm: () => esc(d),
     knowledge: () => `Agents agree on something every agent should know (${esc(d)})`,
     collab: () => esc(sentence(d)),
     import: () => `Game analysed: ${esc(d)}`,

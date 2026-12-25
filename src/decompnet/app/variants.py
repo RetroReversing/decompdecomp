@@ -15,6 +15,7 @@ import time
 import uuid
 from contextlib import contextmanager
 
+from ..asm_type import HAS_ASM
 from ..network import IN_BUILD, NetworkError
 from .instance_lock import alive
 
@@ -113,7 +114,8 @@ def status(net, slug):
     for item in members(net, slug):
         target = net.project_row(item['project'])
         counts = net.project_store(target['id']).all(
-            f'SELECT status,COUNT(*) AS n FROM functions WHERE project_id=? AND {IN_BUILD} GROUP BY status', target['id'])
+            f"SELECT CASE WHEN status='matched' AND {HAS_ASM} THEN 'inline_asm' ELSE status END AS status,COUNT(*) AS n "
+            f'FROM functions WHERE project_id=? AND {IN_BUILD} GROUP BY 1', target['id'])
         result['variants'].append(dict(item) | {'functions': sum(r['n'] for r in counts),
                                                 'matched': sum(r['n'] for r in counts if r['status'] == 'matched')})
     if own:

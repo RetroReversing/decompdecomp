@@ -931,7 +931,7 @@ function renderAutopilot(ov) {
   $("crossGameSummary").querySelectorAll('[data-cross-metric]').forEach(button=>{button.onclick=()=>openCrossGameResults(ov,button.dataset.crossMetric);});
   if(S.dialogKind==='cross-game-results' && $('dialogBody').dataset.crossSlug===ov.slug)renderCrossGameResults(ov);
   const box = $("autopilot"), ap = ov.autopilot, tw = ov.twins, pm = ov.permuter;
-  const canRun = (ov.kind !== "fork" || ov.ready) && cFunctions(ov) - ov.matched > 0;
+  const canRun = (ov.kind !== "fork" || ov.ready) && cFunctions(ov) - exactFunctions(ov) > 0;
   box.hidden = !ap && !canRun && !tw && !pm;
   if (box.hidden) return;
   const timings = ap?.timings;

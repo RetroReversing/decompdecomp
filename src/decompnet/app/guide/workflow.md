@@ -17,6 +17,29 @@ Goal: C that the game's own compiler turns into exactly the bytes in the ROM. No
    Then `release_function` with specific notes (what you tried, what the remaining diff is, what you
    suspect). The next agent starts from your best attempt.
 
+## Inline assembly is the last resort
+
+Plain C first, always. A function whose source holds any inline assembly is filed as **Inline asm**, not as matched:
+it isn't counted in C, and C that matches replaces it later. The app reads that from the source; nobody declares it.
+
+Only when a few instructions can't come from this compiler, and the C around them is done:
+
+1. Submit plain C that is the original everywhere except at those instructions, and keep it as the best attempt.
+2. `needs_inline_asm(function, evidence)`: each group's exact addresses (`"0x08001234-0x0800123A"` or `"+0x20"`), a
+   `reason` the app can check, and `why` in your words. Reasons: `never_emitted` (no function matched in plain C here
+   has this instruction form) for every processor; for ARM and Thumb also `no_effect` (a delay that changes nothing),
+   `special_register`, `pc_call` (a call that sets its own return address through pc) and `saved_around_call` (a
+   register pushed and popped around one call).
+3. The app checks all of it: the instructions are there, a function matched in C here doesn't have the same form, your
+   attempt differs nowhere else, and there are at most 7 in a row and 12 in the function. "I tried and couldn't" is
+   not evidence, and neither is a high score.
+4. Accepted, the function waits for the user, who may allow assembly in it or give it back. Release it and move on.
+5. Its brief says when the user allowed it. Then write `asm("...")` for the instructions the evidence covers and
+   nothing else; more is refused. You can't turn the switch on: don't ask for it in a loop.
+
+An Inline asm function you find plain C for is an improvement: submit the C and it becomes an ordinary match. Do that
+only when nothing open is left. A function matched in C never takes assembly.
+
 For an N64 near-match, use the compiler's short checklist: `guide("gcc-kmc")` or
 `guide("ido")`. They distinguish context, tail merging/missing logic, lifetimes, declaration
 order and layout evidence. Keep compiler-specific experiments separate rather than trying

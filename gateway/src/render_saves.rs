@@ -29,6 +29,7 @@ const SOURCE_COMPONENT_BYTES: usize = 249;
 const SOURCE_PREFIX_BYTES: usize = 80;
 const PRIVATE_HEADERS: [&str; 2] = ["exact_match_", "local_source_"];
 const SET_ASIDE_META: [&str; 4] = ["asm_code", "not_c", "asm_twin", "verified_assembly"];
+const NEEDS_ASM: &str = "needs_asm"; // asm_evidence.KEY
 const PAYLOAD_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
 const PAYLOAD_CACHE_MAX_ENTRY: usize = 4 * 1024 * 1024;
 
@@ -856,6 +857,7 @@ struct FnMetaRow {
     meta: Option<String>,
     has_matched: bool,
     has_best: bool,
+    inline_asm: i64,
 }
 
 #[derive(Deserialize)]
@@ -938,7 +940,7 @@ fn render_partial(
                 "SELECT r.name, r.unit, r.vram, r.size, r.status, r.matched_agent_id, r.best_score, \
                  r.best_agent_id, r.readable, r.meta, \
                  CASE WHEN r.matched_source IS NOT NULL AND r.matched_source != '' THEN 1 ELSE 0 END AS has_matched, \
-                 CASE WHEN r.best_source IS NOT NULL AND r.best_source != '' THEN 1 ELSE 0 END AS has_best \
+                 CASE WHEN r.best_source IS NOT NULL AND r.best_source != '' THEN 1 ELSE 0 END AS has_best, r.inline_asm \
                  FROM main.functions r WHERE r.project_id=?1 ORDER BY r.vram",
             )
             .map_err(|e| format!("functions query: {e}"))?;
@@ -957,6 +959,7 @@ fn render_partial(
                     meta: r.get(9)?,
                     has_matched: r.get::<_, i64>(10)? != 0,
                     has_best: r.get::<_, i64>(11)? != 0,
+                    inline_asm: r.get::<_, Option<i64>>(12)?.unwrap_or(0),
                 })
             })
             .map_err(|e| format!("functions map: {e}"))?;
@@ -984,6 +987,9 @@ fn render_partial(
                 ("matched_by".into(), PyJson::Str(by)),
                 ("readable".into(), PyJson::Bool(r.readable != 0)),
             ];
+            if r.inline_asm > 0 {
+                fields.push(("inline_asm".into(), PyJson::Int(r.inline_asm)));
+            }
             if let Some(relative) = held.get(&r.name) {
                 fields.push(("build".into(), PyJson::Str(relative.clone())));
             }
@@ -1182,6 +1188,20 @@ fn render_partial(
         }
     }
 
+    // `needs_inline_asm`: the evidence that a function needs inline assembly (asm_evidence.py), checked again on restore.
+    let mut needs_asm: Vec<PyJson> = Vec::new();
+    for r in fn_rows.iter().filter(|r| r.status != "asm") {
+        let Some(raw) = r.meta.as_deref().filter(|m| m.contains(NEEDS_ASM)) else { continue };
+        let Ok(meta) = PyJson::parse(raw) else { continue };
+        if let Some(evidence) = meta.get(NEEDS_ASM).filter(|e| e.is_truthy()) {
+            needs_asm.push(PyJson::Object(vec![
+                ("name".into(), PyJson::Str(r.name.clone())),
+                ("vram".into(), r.vram.map_or(PyJson::Null, PyJson::Int)),
+                ("evidence".into(), evidence.clone()),
+            ]));
+        }
+    }
+
     // `verification` (`match_bundle.portable`).
     let verification = read_verification(store, pid, cache)?;
 
@@ -1264,6 +1284,9 @@ fn render_partial(
         body.push(("global_descriptions".into(), PyJson::Array(global_descriptions)));
     }
     body.push(("set_aside".into(), PyJson::Array(set_aside)));
+    if !needs_asm.is_empty() {
+        body.push(("needs_inline_asm".into(), PyJson::Array(needs_asm)));
+    }
     if !recovered.is_empty() {
         body.push(("recovered".into(), PyJson::Array(recovered)));
     }
@@ -1771,7 +1794,7 @@ pub fn serve(args: &[String]) -> i32 {
         println!(
             "usage: decomp-mcp-gateway render-saves <db_path>\n\
              persistent newline-delimited JSON worker for incremental progress saves:\n\
-             commands: render_partial, shutdown"
+             commands: render_partial, shutdown; writes inline_asm"
         );
         return 0;
     }

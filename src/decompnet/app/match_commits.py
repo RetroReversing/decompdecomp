@@ -9,6 +9,7 @@ import time
 import uuid
 from contextlib import ExitStack, contextmanager
 
+from .. import inline_asm
 from ..network import NetworkError
 from ..project import function_compiler_key
 from . import (
@@ -156,6 +157,8 @@ def enqueue(net, proj, function_id, *, restored=False, polished=False, verdict=N
         credited = net.store.one('SELECT name FROM agents WHERE id=?', row['matched_agent_id']) if polished else agent
         snapshot = {'details': json.loads(row['details']), 'source': row['source'], 'header': row['header'],
                     'name': row['name'], 'info': {'vram': row['vram'], 'matched_by': credited['name'] if credited else '', 'readable': bool(row['readable'])}}
+        if asm := inline_asm.amount(row['source'] or '', row['header'] or ''):
+            snapshot['info']['inline_asm'] = asm
         snapshot['kind'] = 'polished' if polished else 'match'
         snapshot['origin'] = match_commit_notes.origin(net, row['attempt_id'], agent['name'] if agent else '', restored=restored, project_id=proj['id'])
         snapshot['actor_frozen'] = True
