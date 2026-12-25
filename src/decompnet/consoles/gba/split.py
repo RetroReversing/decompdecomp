@@ -726,6 +726,24 @@ def _thumb_listing(code: bytes) -> str | None:
     return "\n".join(out)
 
 
+def _bytes_read(asm: str, code: bytes, addr: int, name: str) -> str:
+    """`asm`, or when it starts with `.byte` rows that are Thumb code after all, its listing as instructions.
+    `_thumb_listing` writes only short functions, without calls or a pool: a screen drawer cut off behind the function
+    before it kept 13 rows of bytes, which no repair rule that reads the target's assembly (`asm_matches`) and no draft
+    can use."""
+    from ...arch import arm_flow
+
+    body = [line.strip() for line in asm.splitlines() if "_func_start" not in line and line.strip() != f"{name}:"]
+    if not body or not body[0].startswith(".byte"):
+        return asm
+    flow = arm_flow.read(code, addr, True)
+    if not any(ins.returns for ins in flow.reached.values()):
+        return asm
+    if any(not ins.ends and at + ins.size not in flow.reached for at, ins in flow.reached.items()):
+        return asm  # (it runs into what is no instruction: data that happens to start like code)
+    return thumb_asm(code, addr, name)
+
+
 def split_function(row, at: int, new_name: str) -> tuple[GbaFunction, GbaFunction]:
     """Cut a stored GBA function at `at`: a 2-byte Thumb boundary or a 4-byte ARM one."""
     row = dict(row)
@@ -739,6 +757,9 @@ def split_function(row, at: int, new_name: str) -> tuple[GbaFunction, GbaFunctio
     if "@ split from" in tail_asm:  # luvdis's listing has no line that starts at the cut: both are read again
         write = thumb_asm if fn.thumb else arm_asm
         head_asm, tail_asm = write(code[:off], fn.vram, fn.name), write(code[off:], at, new_name)
+    elif fn.thumb:
+        head_asm = _bytes_read(head_asm, code[:off], fn.vram, fn.name)
+        tail_asm = _bytes_read(tail_asm, code[off:], at, new_name)
     head_refs = [r for r in refs if r[0] < off]
     tail_refs = [(r[0] - off, r[1], r[2]) for r in refs if r[0] >= off]
     head = GbaFunction(fn.name, fn.vram, fn.rom, code[:off], head_asm, max(1, off // step), fn.thumb,
