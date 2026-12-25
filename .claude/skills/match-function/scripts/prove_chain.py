@@ -406,6 +406,9 @@ def generator(judge, name, families=None):
                                        entry_scope=getattr(judge, "entry_scope", None),
                                        words=getattr(judge, "words", None))
         found = draft_repairs.pairs(texts, labels)  # every family of a source: --families may name any of them
+        if getattr(judge, "addresses", None):
+            from decompnet.app import symbol_neighbours
+            found = symbol_neighbours.variants(source, name, asm, judge.addresses, judge.header, judge.arch) + found
         from decompnet.app import library_registry
         for helper in library_registry.helpers(source, name):  # the static helpers the target inlines, whole-file children
             labels = draft_repairs.Labels()

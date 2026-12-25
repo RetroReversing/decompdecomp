@@ -109,6 +109,7 @@ class Judge:
             self.tables = [(low, list(targets)) for low, targets in info.get("tables") or []]
             self.callees, self.entry_scope = info.get("callees") or "", info.get("entry_scope") or None
             self.words = {str(k): int(v) for k, v in (info.get("words") or {}).items()}  # float constants' words
+            self.addresses = info.get("addresses") or {}  # its data symbols' (symbol_neighbours)
         # the flags added to the function's own (--flags, else $DD_EXTRA_FLAGS): the diagnostics (passes.py,
         # explain_regs.py, dumps.py, alloc_roles.py) send them too, so a probe's dumps are of the compile it scored
         # a string is a flag line, not a list of its characters
