@@ -551,6 +551,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   stored and read back at the loop's head:** inlined C++. The app compiles a candidate as C++ when it is not valid C: write the list class with a
   value iterator that has a copy constructor, everything else in `extern "C"` (4812 -> 0; the same class gave a second function 0 at the first
   compile; docs/learnings/finding/sn281-inlined-list-code-is-cplusplus-write-the-class.md). In C the slot records stall in the hundreds.
+- **SN GCC 2.8.1, a search's found arm lying before the loop (at the start of the switch), m2c's `loop: if (i < n) { ..; if (f == 0) { i++; goto
+  loop; } FOUND }`:** `while (1) { if (i >= n) break; ..; if (f) { FOUND break; } i++; }`; a flag zeroed, set by `xor; sltiu` and tested is an
+  inlined predicate, not `&&`; a table address formed again on each pass in C is formed once in C++ (9656 -> 0; decomp-repair #5613's rules,
+  docs/learnings/function/sn281-roster-setup-search-loops-cplusplus.md).
 - **SN GCC 2.7.2, register rows in the prologue only, and the target copies one argument register into two saved ones**
   (`addu $s1,$a2,$zero` in the prologue, `addu $s4,$a2,$zero` in the entry guard's delay slot): the parameter is narrow and
   so is the local copied from it (`s16 startX` with `s16 x = startX;`); the parameter alone 600, the local alone 45, both
