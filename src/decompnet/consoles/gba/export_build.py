@@ -645,6 +645,21 @@ def own_config(fn: dict, configs: dict):
     return configs.get(key) or configs.setdefault(key, compiler_config(ROOT, {"compiler": compiler}))
 
 
+def listed_name(obj: str, fn: dict) -> None:
+    """Give the function an object defines its listed name, where its C still has an older one. objdiff pairs functions
+    by name, and one it can't pair counts as matched because objdiff.json says it is done, whatever its code is."""
+    from elftools.elf.elffile import ELFFile
+
+    from decompnet.elfobj import _function_symbols
+
+    with open(ROOT / obj, "rb") as f:
+        names = list(_function_symbols(ELFFile(f)))
+    if len(names) == 1 and names[0] != fn["name"]:
+        run([arm("objcopy"), "--redefine-sym", f"{names[0]}={fn['name']}", obj])
+        if names[0] not in {f["name"] for f in B["functions"]}:
+            B["symbols"].setdefault(names[0], fn["addr"])  # (other C may still call it that)
+
+
 def build_objects() -> tuple[list[dict], dict[str, str]]:
     """Assemble every piece and compile every C function: (pieces, function name -> its C object)."""
     pieces = json.loads((ROOT / "asm" / "pieces.json").read_text(encoding="utf-8"))
@@ -676,6 +691,7 @@ def build_objects() -> tuple[list[dict], dict[str, str]]:
         if res.returncode != 0 or not (ROOT / obj).exists():
             fail(f"compiling {src} failed:\n{(res.stdout + res.stderr)[-3000:]}")
         trim(ROOT / obj)
+        listed_name(obj, fn)
         call_own_thunks(obj, fn)
         keep_copied_pointers(obj, fn)
         c_objs[fn["name"]] = obj

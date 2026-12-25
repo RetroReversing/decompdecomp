@@ -3,6 +3,7 @@ its progress report compares (consoles/gba/export_build.py), on homemade games."
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -97,6 +98,7 @@ def homemade(tmp_path, original: str, c: dict[str, str], listed: dict[str, int],
         objs[name] = f"build/src/{name}.o"
         assemble(text, objs[name])
     (tmp_path / "asm" / "pieces.json").write_text("[]")
+    module.assembled_pieces, module.own_config = module.build_objects, lambda fn, configs: None
     module.build_objects = lambda: ([], dict(objs))
     return module
 
@@ -283,17 +285,31 @@ def test_a_function_the_disassembly_cut_short_is_compared_by_its_bytes(tmp_path,
 
 @needs_arm
 @needs_objdiff
-def test_c_that_refers_to_something_else_is_not_reported_as_matched(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("defined", ["f", "sub_08000000"])
+def test_c_that_refers_to_something_else_is_not_reported_as_matched(tmp_path, monkeypatch, capsys, defined):
     """objdiff's report doesn't compare what a word refers to. The game has a Thumb function's plain address here, and
-    the C, which names it, links to another word: it said matched, in a build that said "differs"."""
+    the C, which names it, links to another word: it said matched, in a build that said "differs". The C may still
+    define the function under the name it had before: objdiff compared nothing then, and said matched."""
     original = "    .thumb_func\nf:\n    ldr r0, 1f\n    bx lr\n1:  .4byte 0x08000008\n    .thumb_func\nhelper:\n    bx lr\n    .align 2, 0\n"
     c = "    .global f\n    .thumb_func\n    .type f, %function\nf:\n    ldr r0, 1f\n    bx lr\n1:  .4byte helper\n    .size f, . - f\n"
-    game = homemade(tmp_path, original, {"f": c}, {"f": 8, "helper": 2})
+    older = re.sub(r"\bf\b", defined, c)
+    game = homemade(tmp_path, original, {"f": older}, {"f": 8, "helper": 2})
     (tmp_path / "asm" / "macros.inc").write_text("")
     monkeypatch.setattr(game, "function_slices", lambda: {"f": ("asm/f.s", c.replace("    .size f, . - f\n", ""), BASE)})
+    game.listed_name("build/src/f.o", game.B["functions"][0])  # (as build_objects does)
     assert not game.build()
     assert _report(tmp_path, game)["f"] < 100.0
     assert "note: f isn't the original's code: the word at 0x08000004 is 0x08000008, and helper gives 0x08000009" in capsys.readouterr().out
+
+
+@needs_arm
+def test_c_that_calls_a_renamed_function_by_its_older_name_still_links(tmp_path):
+    original = GAME.replace("idle\n2:", "last\n2:")
+    last = "    .global older\n    .thumb_func\n    .type older, %function\nolder:\n    movs r0, #2\n    bx lr\n    .size older, . - older\n"
+    game = homemade(tmp_path, original, {"caller": CALLER.replace("idle", "older"), "last": last}, {"caller": 20, "last": 4})
+    game.listed_name("build/src/last.o", game.B["functions"][1])
+    assert game._globals("build/src/last.o") == {"last"}
+    assert game.build()
 
 
 def test_inline_assembly_has_a_category_of_its_own():
