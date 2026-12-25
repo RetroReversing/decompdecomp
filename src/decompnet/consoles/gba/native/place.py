@@ -2,37 +2,36 @@
 
 `Placement` reads what every compiled file has and needs (lower.Module.facts), the project's names and the ROM, and says:
 
-- **data**: which stays at its console address (it holds no pointer, so this computer lays it out the same), which becomes a
-  variable of the port, filled at start from where the console has it with each pointer made this computer's (runtime.c), and
-  which can't be placed, with why;
-- **functions**: the C of each, the BIOS calls and compiler helpers the port supplies itself, and those nothing supplies;
+- **data**: at its console address, in the console's memory or the ROM, unless only the C has it (or C written for the port has it another
+  way): then it is a variable of the program;
+- **functions**: the C of each, the assembly translated (translate.py), the BIOS calls and compiler helpers the port supplies itself,
+  and those nothing supplies;
 - **what the game needs**: what `main` can reach by name, so a function without C that only unused code calls doesn't
   stop the link.
 """
 from __future__ import annotations
 
-import bisect
 from collections import defaultdict
 
 from ....arch.arm import arm_b_dest, thumb_bl_dest
 from ..labels import address as named
 from ..sdk_library import identify
 from .standins import STAND_INS
+from .translate import Translator
 
 ROM, ROM_END = 0x08000000, 0x0E000000
-RAM = ((0x02000000, 0x02040000), (0x03000000, 0x03008000))
+TABLE = 0x4000  # bytes of a table in the ROM that are searched for functions' addresses
+WORDS = {"params": ["i64"] * 8, "extends": [""] * 8, "returns": "i64", "returned": "i64"}  # how C calls translated assembly
 SYNTHETIC = 0x0F000000  # function addresses for C the console never had: no console memory is there
 # what the compiler's own library does, which the port has in C (runtime.c, port_rt_*), by its proven name or, for a function with no
 # C whose bytes the app doesn't know, never
 RUNTIME = ("__divsi3", "__udivsi3", "__modsi3", "__umodsi3", "memcpy", "memmove", "memset", "memcmp", "strcpy", "strcmp", "strlen", "strcat")
 NOTHING = ("__gccmain", "__main")  # what agbcc calls at main's start; nothing does here
 GROUPS = {
-    "asm": "functions still in assembly: the game stops at one until it has C (in the project's port/native folder, or behind #ifdef PORT)",
+    "asm": "assembly the port couldn't translate: the game stops at one until it has C (in the project's port/native folder)",
     "library": "library functions with no C and no stand-in: the game stops at one until it has C (in the project's port/native folder)",
     "refused": "functions whose C doesn't compile or place for this computer yet",
     "open": "functions not matched, with no saved C that will do",
-    "union": "data whose union hides where its pointers are: it needs its C",
-    "conflict": "data declared one way with pointers and another way without: the declarations need to agree",
     "address": "names the project has no address for",
 }
 
@@ -62,11 +61,11 @@ def bios_call(code: bytes, thumb: bool) -> list[tuple] | None:
 class Placement:
     """`files`: {file: facts}; `functions`: every function of the project, each {name, vram, size, thumb, code, status, why?};
     `address(name)`, `next_after(address)` and `image` are the project's. `guesses`: the files whose C is a saved attempt
-    rather than matched: where they disagree with the matched C about a datum, or name something the project doesn't have,
-    they are left out (`rejected`: {file: why})."""
+    rather than matched: one that names something the project doesn't have is left out (`rejected`: {file: why}). `written`: the files
+    of C written for the port, whose data is theirs."""
 
-    def __init__(self, files: dict[str, dict], functions: list[dict], address, next_after, image: bytes, guesses=frozenset()):
-        self.files, self.address, self.next_after, self.image = files, address, next_after, image
+    def __init__(self, files: dict[str, dict], functions: list[dict], address, next_after, image: bytes, guesses=frozenset(), written=frozenset()):
+        self.files, self.address, self.next_after, self.image, self.written = files, address, next_after, image, written
         self.guesses, self.rejected = set(guesses), {}
         self.at = {}
         for f in functions:
@@ -78,12 +77,16 @@ class Placement:
             for name in facts["defines"]:
                 self.signatures[name], self.home[name] = facts["signatures"][name], file
         self.synthetic = {n: SYNTHETIC + 16 * i for i, n in enumerate(sorted(n for n in self.home if n not in self.byname and address(n) is None))}
-        self.supplied: dict[str, tuple] = {}  # function -> ("bios", steps) | ("runtime", name) | ("nothing",)
+        self.supplied: dict[str, tuple] = {}  # function -> ("bios", steps) | ("runtime", name) | ("assembly",) | ("standin", name) | ("nothing",)
+        assembly = {f["name"] for f in functions if (f["status"] == "asm" or "why" in f) and f["code"] and f["name"] not in self.home
+                    and self.at[f["vram"]] is f and ROM <= f["vram"] < ROM + len(image)}
         for f in functions:
-            if f["name"] not in self.home and (how := self._supply(f)):
+            if f["name"] not in self.home and (how := self._supply(f, f["name"] in assembly)):
                 self.supplied[f["name"]] = how
+        self.translation = Translator(functions, image, {n for n, how in self.supplied.items() if how[0] == "assembly"})
+        for name in self.translation.refused:
+            del self.supplied[name]
         self.missing: dict[str, dict] = {}  # name -> {"kind", "why", "users"}
-        self.moved: dict[str, dict] = {}  # datum -> {"at", "count", "size", "size32", "fields", "defined"}
         self.values: dict[str, str] = {}
         self._place_data()
         self._check_guesses()
@@ -92,16 +95,22 @@ class Placement:
     def _defined(files) -> set[str]:
         return {n for facts in files.values() for n in facts["defines"]}
 
-    def _supply(self, f: dict):
+    def _supply(self, f: dict, assembly: bool = False):
         if steps := bios_call(f["code"], f["thumb"]):
             return "bios", steps
         known = identify(f["code"]) if f["code"] else None
         name = known["name"] if known else f["name"] if f["name"] in NOTHING else ""
         if name in RUNTIME:
             return "runtime", name
-        if name in STAND_INS:
-            return "standin", name
-        return ("nothing",) if name in NOTHING or name.startswith("_call_via_") else None
+        if name in NOTHING:
+            return ("nothing",)
+        if assembly:  # its own code does what it did, which no stand-in for a sound library does
+            return ("assembly",)
+        return ("standin", name) if name in STAND_INS else None
+
+    def in_words(self, name: str) -> bool:
+        """Whether a function takes its registers' words, not what C declares: it is translated assembly."""
+        return self.supplied.get(self.canonical(name), ("",))[0] == "assembly"
 
     # ---- functions ----
 
@@ -116,7 +125,7 @@ class Placement:
 
     def link(self, name: str) -> tuple[str, dict | None]:
         name = self.canonical(name)
-        return f"@game__{name}", self.signatures.get(name)
+        return f"@game__{name}", WORDS if self.in_words(name) else self.signatures.get(name)
 
     def token(self, name: str) -> int | None:
         """A function's address as the game sees it."""
@@ -129,12 +138,12 @@ class Placement:
 
     def function(self, name: str) -> str:
         at = self.token(name)
-        return f"inttoptr (i64 {at} to ptr)" if at is not None else "null"
+        return f"inttoptr (i32 {at} to ptr)" if at is not None else "null"
 
     def private(self, name: str) -> str:
         from .lower import Refused
         if (at := self.address(name)) is not None:
-            return f"inttoptr (i64 {at} to ptr)"
+            return f"inttoptr (i32 {at} to ptr)"
         raise Refused(f"it takes the address of {name}, which is only in its own C")
 
     def have(self, name: str) -> bool:
@@ -150,7 +159,7 @@ class Placement:
         if known := identify(f["code"]) if f["code"] else None:
             return "library", f"{known['name']}, library code with no C"
         if f["status"] == "asm":
-            return "asm", "it is in assembly"
+            return "asm", "it is in assembly" + (f" that couldn't be translated: {w}" if (w := self.translation.refused.get(f["name"])) else "")
         return "open", "it isn't matched yet" + (f", and {f['guess_why']}" if f.get("guess_why") else "")
 
     # ---- data ----
@@ -160,71 +169,31 @@ class Placement:
 
     def defines(self, name: str) -> bool:
         """Whether the C's own definition of this datum is the one the port uses."""
-        return self.moved.get(name, {}).get("defined", False) or name in self.free
+        return name in self.free
 
     def _place_data(self) -> None:
         seen: dict[str, list[tuple[str, dict]]] = defaultdict(list)
         for file, facts in self.files.items():
             for name, d in facts["data"].items():
                 seen[name].append((file, d))
-        self.free: set[str] = set()  # data of the C's own that the console's layout has no place for
-        low: dict[str, int] = {}
+        self.free: dict[str, int] = {}  # data that is a variable of the program, and its size
         for name, uses in sorted(seen.items()):
-            uses = [(f, d) for f, d in uses if f not in self.guesses] or uses  # matched C says what a datum is
-            users, at = [u for u, _ in uses], self.address(name)
-            mine = [d for _, d in uses if d["how"] == "defines"]
-            shaped = [d for _, d in uses if not d["same"]]
-            if at is None:
-                if any(d["how"] != "needs" for _, d in uses):
-                    self.free.add(name)
-                    self.values[name] = f"@game__{name}"
-                else:
-                    self._miss(name, "address", "the project has no address for it", users)
-                continue
-            if any(d["fields"] is None for d in shaped):
-                self._miss(name, "union", "a union in it hides where its pointers are", users)
-            elif not shaped:
-                if mine and ROM <= at < ROM_END:  # its bytes are in the C: nothing of the ROM is needed
-                    self.moved[name] = {**self._extent(at, mine[0]), "defined": True}
-                else:
-                    low[name] = at
+            at = self.address(name)
+            theirs = any(d["how"] == "defines" and f in self.written for f, d in uses)
+            if at is not None and not theirs:
+                self.values[name] = f"inttoptr (i32 {at} to ptr)"
+            elif theirs or any(d["how"] != "needs" for _, d in uses):
+                self.free[name] = max(d["size"] for _, d in uses)
+                self.values[name] = f"@game__{name}"
             else:
-                best = max(mine or shaped, key=lambda d: (len(d["fields"] or ()), d["size"]))
-                plain = [d for _, d in uses if d["same"] and not d["open"] and d["size"] > 4]
-                if plain and not mine:
-                    self._miss(name, "conflict", "some C declares it with pointers and some without", users)
-                    continue
-                self.moved[name] = {**self._extent(at, best), "defined": bool(mine)}
-        self.starts = sorted((m["at"], name) for name, m in self.moved.items())
-        for name in self.moved:
-            self.values[name] = f"@game__{name}"
-        for name, at in low.items():
-            inside = self._inside(at)
-            self.values[name] = inside or f"inttoptr (i64 {at} to ptr)"
-        # two names for one place, or a name for a part of another: the bigger one holds both
-        for name in list(self.moved):
-            if (owner := self._owner(self.moved[name]["at"], name)) and not self.moved[name]["defined"]:
-                if inside := self._inside(self.moved[name]["at"], name):
-                    self.values[name] = inside
-                    self.moved[name]["within"] = owner
-        self.moved = {n: m for n, m in self.moved.items() if "within" not in m}
-        self.starts = sorted((m["at"], name) for name, m in self.moved.items())
+                self._miss(name, "address", "the project has no address for it", [u for u, _ in uses])
 
     def _check_guesses(self) -> None:
-        solid: dict[str, dict] = {}
-        for file, facts in self.files.items():
-            if file not in self.guesses:
-                for name, d in facts["data"].items():
-                    if name not in solid or not d["same"]:
-                        solid[name] = d
+        solid = {name for file, facts in self.files.items() if file not in self.guesses for name in facts["data"]}
         for file in sorted(self.guesses & set(self.files)):
             facts = self.files[file]
             for name, d in facts["data"].items():
-                if name in solid:
-                    theirs = solid[name]
-                    if d["same"] != theirs["same"] or not d["same"] and d["fields"] != theirs["fields"]:
-                        self.rejected[file] = f"its saved C declares {name} otherwise than the matched C does"
-                elif self.address(name) is None and d["how"] == "needs":
+                if name not in solid and self.address(name) is None and d["how"] == "needs":
                     self.rejected[file] = f"its saved C names {name}, which the project has no address for"
             for name in facts["calls"]:
                 if self.have(name) or self.canonical(name) in self.byname:
@@ -234,57 +203,20 @@ class Placement:
                 elif self.address(name) is None:
                     self.rejected[file] = f"its saved C calls {name}, which the project doesn't have"
 
-    def _extent(self, at: int, d: dict) -> dict:
-        """How many elements a datum has: what its C says, or as many as fit before the next name."""
-        count = 1
-        if d["open"] and d["size32"]:
-            end = self.next_after(at)
-            limit = ROM + len(self.image) if at >= ROM else next((hi for lo, hi in RAM if lo <= at < hi), at + d["size32"])
-            count = max(1, (min(end or limit, limit) - at) // d["size32"])
-        return {"at": at, "count": count, "size": d["size"], "size32": d["size32"], "fields": d["fields"] or [(0, 0, d["size"], False)]}
-
-    def _owner(self, at: int, but: str = "") -> str | None:
-        """The moved datum whose bytes on the console include `at`."""
-        i = bisect.bisect_right(self.starts, (at, "\x7f")) - 1
-        while i >= 0:
-            start, name = self.starts[i]
-            m = self.moved[name]
-            if name != but and start <= at < start + m["count"] * m["size32"] and (start < at or not but or name < but
-                                                                                 or m["count"] * m["size32"] > self.moved[but]["count"] * self.moved[but]["size32"]):
-                return name
-            if at - start > 0x40000:
-                break
-            i -= 1
-        return None
-
-    def _inside(self, at: int, but: str = "") -> str | None:
-        """An address inside a moved datum, as the place its field has here."""
-        if (name := self._owner(at, but)) is None:
-            return None
-        m = self.moved[name]
-        index, rest = divmod(at - m["at"], m["size32"])
-        for off32, off, size, _ in m["fields"]:
-            if off32 <= rest < off32 + max(size, 1):
-                return f"getelementptr (i8, ptr @game__{name}, i64 {index * m['size'] + off + rest - off32})"
-        return None
-
     def _miss(self, name: str, kind: str, why: str, users: list[str]) -> None:
         entry = self.missing.setdefault(name, {"kind": kind, "why": why, "users": set()})
         entry["users"] |= set(users)
 
     # ---- what the game needs ----
 
-    def pointers_in(self, name: str) -> list[int]:
-        """What the console's copy of a moved datum in the ROM points at."""
-        m, out = self.moved[name], []
-        if m["defined"] or not ROM <= m["at"] < ROM_END:
-            return out
-        for i in range(m["count"]):
-            for off, _, _, pointer in m["fields"]:
-                if pointer:
-                    at = m["at"] - ROM + i * m["size32"] + off
-                    out.append(int.from_bytes(self.image[at:at + 4], "little"))
-        return out
+    def functions_in(self, name: str) -> list[str]:
+        """The functions whose addresses a datum of the ROM holds, up to the next name."""
+        at = self.address(name)
+        if name in self.free or at is None or not ROM <= at < ROM + len(self.image):
+            return []
+        end = min(self.next_after(at) or ROM_END, at + TABLE, ROM + len(self.image) - 3)
+        words = {int.from_bytes(self.image[a - ROM:a - ROM + 4], "little") for a in range(at + -at % 4, end, 4)}
+        return sorted(f["name"] for w in words if (f := self.at.get(w & ~1)) and w & 1 == int(f["thumb"]))
 
     def reached_from(self, f: dict) -> list[str]:
         """The functions a function with no C calls, or holds the address of, by its instructions."""
@@ -306,11 +238,13 @@ class Placement:
         while todo:
             name, user = todo.pop()
             if name not in self.home:
-                if not self.have(name):
+                have = self.have(name)
+                if not have:
                     self._miss(name, *self.why_missing(name), [user])
-                    if name in self.byname and name not in seen:  # what its C will need, as far as its code says
-                        seen.add(name)
-                        todo += [(n, name) for n in self.reached_from(self.byname[name])]
+                if name in self.byname and name not in seen and (not have or self.in_words(name)):
+                    # what its C will need, or its translation does, as far as its code says
+                    seen.add(name)
+                    todo += [(n, name) for n in self.reached_from(self.byname[name])]
                 continue
             if name in seen:
                 continue
@@ -321,9 +255,7 @@ class Placement:
             files.add(file)
             facts = self.files[file]
             todo += [(self.canonical(n), name) for n in facts["calls"]]
-            for datum in facts["data"]:
-                if datum in self.moved:
-                    todo += [(f["name"], datum) for at in set(self.pointers_in(datum)) if (f := self.at.get(at & ~1)) and at & 1 == int(f["thumb"])]
+            todo += [(n, name) for datum in facts["data"] for n in self.functions_in(datum)]
         for entry in self.missing.values():  # data's users were every file; only the ones the game reaches count
-            entry["needed"] = bool(entry["users"] & (files | seen | set(self.moved) | {"the game's start"}))
+            entry["needed"] = bool(entry["users"] & (files | seen | {"the game's start"}))
         return files

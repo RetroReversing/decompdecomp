@@ -1,5 +1,6 @@
 /* The hardware layer of a native GBA port (consoles/gba/native): the game's C, compiled for this computer, runs as ordinary code, and
-   this stands in for the console around it. No processor is emulated and none of the ROM's code runs: the ROM is read for its data.
+   this stands in for the console around it. No processor is emulated: the game's assembly was translated to C when the port was built
+   (translate.py), and the ROM is read for its data.
 
    The hardware itself (picture, sound, DMA, timers, interrupt flags, saves, cartridge) is mGBA's (MPL-2.0, the pinned release the
    reference emulator is built from). Its processor never runs: only its clock (cpu->cycles) and its memory functions are used.
@@ -7,7 +8,7 @@
    - Reads and writes of console addresses come here from the game's C (port_load, port_store).
    - The C says how many cycles each of its blocks takes (port_left counts down). When the hardware's next event is due, port_run
      lets it happen and calls the game's interrupt handler, as a function, if one is due.
-   - Pointers: the game's own data and stack are in one block (the window). The low half of an address in it is enough to find it
+   - Pointers: the game's stack and the data only its C has are in one block (the window). The low half of an address in it is enough to find it
      again, so 32-bit fields and registers can hold pointers. mGBA's DMA and BIOS see them as BUS addresses, which its own memory
      functions, wrapped here, turn back.
 
@@ -169,92 +170,6 @@ static uint8_t *plain(u32 a, u64 size) {
     }
 }
 
-/* ------------------------------------------------------------------ data that lives in the port, not at its console address */
-
-static uint32_t moved_words[(0x40000 + 0x8000) / 4 / 32 + 1];
-
-static int ram_word(u32 a) { return a >> 24 == 2 ? (a & 0x3FFFF) >> 2 : a >> 24 == 3 ? (0x40000 + (a & 0x7FFF)) >> 2 : -1; }
-
-static const struct port_moved *moved_at(u32 a) {
-    for (u32 i = 0; i < port_moved_count; i++)
-        if (a - port_moved[i].address < port_moved[i].count * port_moved[i].console_size) return &port_moved[i];
-    return NULL;
-}
-
-static void check_moved(u32 a, void *from, const char *what) {
-    int w = ram_word(a);
-    if (w < 0 || !(moved_words[w >> 5] >> (w & 31) & 1)) return;
-    const struct port_moved *m = moved_at(a);
-    if (m && first_time(m, (u32)(uintptr_t)from))
-        printf("finding %s %s %s by its console address %08X: the port keeps it elsewhere, with this computer's pointers\n", caller(from), what, m->name, a);
-}
-
-/* A console address in a moved datum, as the place its field has here. */
-static u32 relocated(u32 a) {
-    const struct port_moved *m = moved_at(a);
-    if (!m) return a;
-    u32 index = (a - m->address) / m->console_size, rest = (a - m->address) % m->console_size;
-    for (u32 i = 0; i < m->fields; i++)
-        if (rest - m->field[i].console < m->field[i].size)
-            return port_low + (u32)((uintptr_t)(m->here + (u64)index * m->size + m->field[i].here + (rest - m->field[i].console)) - port_base);
-    return a;
-}
-
-static void fill_moved(void) {
-    for (u32 i = 0; i < port_moved_count; i++) {
-        const struct port_moved *m = &port_moved[i];
-        for (u32 b = 0; m->address < 0x08000000 && b < m->count * m->console_size; b += 4) {
-            int w = ram_word(m->address + b);
-            if (w >= 0) moved_words[w >> 5] |= 1u << (w & 31);
-        }
-        if (m->defined) continue; /* its C has its values */
-        for (u32 n = 0; n < m->count; n++)
-            for (u32 f = 0; f < m->fields; f++) {
-                const struct port_field *d = &m->field[f];
-                uint8_t *from = plain(m->address + n * m->console_size + d->console, d->size), *to = m->here + (u64)n * m->size + d->here;
-                if (!from) continue;
-                if (d->pointer) {
-                    u32 v; memcpy(&v, from, 4);
-                    u32 whole = relocated(v);
-                    u64 p = own(whole) ? (u64)(uintptr_t)native(whole) : whole;
-                    memcpy(to, &p, 8);
-                } else memcpy(to, from, d->size);
-            }
-    }
-}
-
-/* The console address of a byte of the port's own data, where it has one: what fill_moved did, undone. */
-static u32 console_address(u32 v) {
-    for (u32 i = 0; i < port_moved_count; i++) {
-        const struct port_moved *m = &port_moved[i];
-        u32 at = v - (port_low + (u32)((uintptr_t)m->here - port_base));
-        if (at >= m->count * m->size) continue;
-        for (u32 f = 0; f < m->fields; f++)
-            if (at % m->size - m->field[f].here < (m->field[f].pointer ? 8 : m->field[f].size))
-                return m->address + at / m->size * m->console_size + m->field[f].console + (at % m->size - m->field[f].here);
-    }
-    return v;
-}
-
-/* EWRAM and IWRAM as the console would have them, moved data included, for a dump to compare. */
-static void console_memory(uint8_t *ewram, uint8_t *iwram) {
-    memcpy(ewram, gba->memory.wram, 0x40000);
-    memcpy(iwram, gba->memory.iwram, 0x8000);
-    for (u32 i = 0; i < port_moved_count; i++) {
-        const struct port_moved *m = &port_moved[i];
-        uint8_t *region = m->address >> 24 == 2 ? ewram + (m->address & 0x3FFFF) : m->address >> 24 == 3 ? iwram + (m->address & 0x7FFF) : NULL;
-        if (!region || !plain(m->address, (u64)m->count * m->console_size)) continue;
-        for (u32 n = 0; n < m->count; n++)
-            for (u32 f = 0; f < m->fields; f++) {
-                const struct port_field *d = &m->field[f];
-                u32 v;
-                memcpy(&v, m->here + (u64)n * m->size + d->here, 4);
-                v = own(v) ? console_address(v) : v;
-                memcpy(region + n * m->console_size + d->console, d->pointer ? (void *)&v : m->here + (u64)n * m->size + d->here, d->size);
-            }
-    }
-}
-
 /* ------------------------------------------------------------------ functions by address */
 
 static const struct port_function *function_at(u32 a) {
@@ -266,7 +181,8 @@ static const struct port_function *function_at(u32 a) {
     return low < port_function_count && port_functions[low].address == a ? &port_functions[low] : NULL;
 }
 
-/* Code the game copied to RAM is known by its bytes, however it was copied. */
+/* Code the game copied to RAM is known by its bytes, however it was copied. A game may copy only the part of a function it uses: then
+   it is the one with the most of its beginning there, half of it and eight instructions at least. */
 static const struct port_function *function_in_ram(u32 a) {
     static struct { u32 address, word; const struct port_function *is; } known[64];
     uint8_t *here = plain(a, 4), *rom = (uint8_t *)gba->memory.rom;
@@ -275,24 +191,56 @@ static const struct port_function *function_in_ram(u32 a) {
     memcpy(&word, here, 4);
     u32 slot = (a >> 2) % 64;
     if (known[slot].address == a && known[slot].word == word) return known[slot].is;
-    const struct port_function *best = NULL; /* the longest: a short function can be another's start */
+    const struct port_function *partly = NULL, *best = NULL; /* the longest: a short function can be another's start */
     for (u32 i = 0; i < port_function_count; i++) {
         const struct port_function *f = &port_functions[i];
         if (f->size < 4 || (best && f->size <= best->size) || f->rom + f->size > gba->memory.romSize || memcmp(rom + f->rom, here, 4) || !plain(a, f->size)
             || memcmp(rom + f->rom, here, f->size)) continue;
         best = f;
     }
+    u32 most = 31;
+    for (u32 i = 0; !best && i < port_function_count; i++) {
+        const struct port_function *f = &port_functions[i];
+        u32 same = 0;
+        if (f->size < 32 || f->rom + f->size > gba->memory.romSize || memcmp(rom + f->rom, here, 4) || !plain(a, f->size)) continue;
+        while (same < f->size && rom[f->rom + same] == here[same]) same++;
+        if (same > most && same >= f->size / 2) most = same, partly = f;
+    }
+    if (!best) best = partly;
     if (best) known[slot].address = a, known[slot].word = word, known[slot].is = best;
     return best;
 }
 
-void *port_code(u32 v) {
+static const struct port_function *function_of(u32 v) {
     u32 a = v & ~1u;
     const struct port_function *f = a >> 24 == 2 || a >> 24 == 3 ? function_in_ram(a) : function_at(a);
-    if (f && f->code) return f->code;
-    printf("error the game called %08X, where the project has no function (from %s, frame %u)\n", v, caller(__builtin_return_address(0)), frames);
+    return f && f->code ? f : NULL;
+}
+
+void port_lost(u32 to, const char *name) {
+    printf("error the game called %08X, where the project has no function (from %s, frame %u)\n", to, name, frames);
     finish(3);
-    return NULL;
+}
+
+void *port_code(u32 v) {
+    const struct port_function *f = function_of(v);
+    if (!f) port_lost(v, caller(__builtin_return_address(0)));
+    return f->code;
+}
+
+/* Translated assembly goes to an address it has worked out: 0 when no function starts there. r[15] tells one that is assembly that it was
+   jumped to, not called; C leaves it as it is. */
+int port_jump(u32 to, struct port_regs *g) {
+    const struct port_function *f = function_of(to);
+    if (!f) return 0;
+    g->r[15] = 1;
+    if (f->raw) f->raw(g); else ((void (*)(void))f->code)();
+    return 1;
+}
+
+void port_unlike(const char *name) {
+    printf("error the game's assembly called %s, which takes or returns a struct: the port doesn't carry one there (frame %u)\n", name, frames);
+    finish(3);
 }
 
 /* ------------------------------------------------------------------ time and interrupts */
@@ -354,7 +302,6 @@ u64 port_load(u32 a, u32 size) {
     u64 v = 0;
     if (own(a)) { memcpy(&v, native(a), size); return v; }
     if ((p = plain(a, size)) && !(a & (size > 4 ? 3 : size - 1))) {
-        if (a >> 24 < 4) check_moved(a, __builtin_return_address(0), "reads");
         memcpy(&v, p, size);
         return v;
     }
@@ -395,7 +342,6 @@ void port_store(u32 a, u64 v, u32 size) {
     uint8_t *p;
     if (own(a)) { memcpy(native(a), &v, size); return; }
     if (a >> 24 < 4 && (p = plain(a, size)) && !(a & (size > 4 ? 3 : size - 1))) {
-        check_moved(a, __builtin_return_address(0), "writes");
         memcpy(p, &v, size);
         return;
     }
@@ -412,11 +358,6 @@ void port_store(u32 a, u64 v, u32 size) {
     }
     in();
     if (due()) port_left = 0;
-}
-
-void port_store_pointer(u32 a, u64 v) {
-    if (own(a)) memcpy(native(a), &v, 8);
-    else port_store(a, (u32)v, 4);
 }
 
 /* Anything the C sees as an address, whole or its low half, as memory without side effects; NULL when it isn't. */
@@ -499,10 +440,6 @@ void port_swi(int number, u64 *r) {
     if (number >= 0x06 && number <= 0x0A) cpu->cycles += gba->biosStall;
     cpu->cpsr.i = 1;
     for (int i = 0; i < 4; i++) r[i] = on_bus((u32)cpu->gprs[i]) && number > 0x0A ? r[i] : (u32)cpu->gprs[i];
-    if (number == 0x01) /* the variables the port moved are RAM too */
-        for (u32 i = 0; i < port_moved_count; i++)
-            if ((port_moved[i].address >> 24 == 2 && (u32)r[0] & 1) || (port_moved[i].address >> 24 == 3 && (u32)r[0] & 2))
-                memset(port_moved[i].here, 0, (size_t)port_moved[i].count * port_moved[i].size);
     events();
     in();
 }
@@ -561,7 +498,7 @@ void port_dispatch(void) {
         port_store(0x04000202, handled, 2);
         if (port_irqs.note[s]) port_store(FLAGS, port_load(FLAGS, 2) | handled, 2);
         if (port_irqs.slot[s]) {
-            u32 to = (u32)port_load(relocated(port_irqs.slot[s]), 4);
+            u32 to = (u32)port_load(port_irqs.slot[s], 4);
             if (to) ((void (*)(void))port_code(to))();
         }
         return;
@@ -630,10 +567,8 @@ static void write_wanted(const char *path, int picture) {
             fwrite(&v, 2, 1, f);
         }
     } else {
-        static uint8_t ewram[0x40000], iwram[0x8000];
-        console_memory(ewram, iwram);
-        fwrite(ewram, 1, sizeof ewram, f);
-        fwrite(iwram, 1, sizeof iwram, f);
+        fwrite(gba->memory.wram, 1, 0x40000, f);
+        fwrite(gba->memory.iwram, 1, 0x8000, f);
         words_of(f, 0x04000000, 0x400);
         fwrite(gba->video.palette, 1, 0x400, f);
         fwrite(gba->video.vram, 1, 0x18000, f);
@@ -791,7 +726,6 @@ int main(int argc, char **argv) {
     struct mCoreCallbacks callbacks = {.videoFrameEnded = frame_ended};
     core->addCoreCallbacks(core, &callbacks);
     if (start_memory(argv[0])) return 1;
-    fill_moved();
 
     pthread_t game;
     pthread_attr_t how;
