@@ -517,9 +517,11 @@ def test_splits_and_adds_fix_the_merged_and_missed_demo_functions(gba_project):
     net, slug = gba_project
     proj = net.project_row(slug)
     agent, _ = net.local_agent("gba-editor")
-    # exit's row runs on into clamp_s32: cut the real clamp_s32 out as a function of its own.
-    said = net.split_function(agent, slug, "exit", "0x80004E0", "clamp_s32")
-    assert said.startswith("✅ split:"), said
+    # luvdis lists exit's row on into clamp_s32: the import splits it up (missed.py, split_up). Cutting a row by hand is
+    # tested in test_gba_unlisted.py and test_gba_split_tail.py.
+    rows = {r["name"]: (r["vram"], r["size"]) for r in net.store.all(
+        "SELECT name, vram, size FROM functions WHERE project_id=? AND name IN ('exit', 'clamp_s32')", proj["id"])}
+    assert rows == {"exit": (0x80004DC, 4), "clamp_s32": (0x80004E0, 20)}
     # The rest are functions luvdis never started: the import finds the ones that are called or stand after another
     # (missed.py); add each of the others after its neighbour (or before the first row).
     # An address outside any function is added against any open function; _call_via_r1 is asm (never matched).
