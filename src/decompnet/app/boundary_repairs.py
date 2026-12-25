@@ -69,8 +69,9 @@ def _digest(value):
 # Project settings that record work rather than layout or compiler inputs. Saved progress bumps progress_revision about
 # every 45 s while agents work, so hashing it made a 150 s match check almost never commit on an N64 game with 2,000
 # matches ("Project inputs changed while checking matches", six times in a row). candidate_recovery, partial_reuse
-# and exact_match_inputs ignore the same counters.
-VOLATILE = ('claim_order', 'repository_sync_folder')
+# and exact_match_inputs ignore the same counters. auto_push and auto_repository_sync hold their workers' timers and
+# last results: auto_push's next_check moves every few seconds, and an N64 game's repair was refused six times in a row.
+VOLATILE = ('claim_order', 'repository_sync_folder', 'auto_push', 'auto_repository_sync')
 
 
 def _config_inputs(config):
