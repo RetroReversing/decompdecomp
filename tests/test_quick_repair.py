@@ -47,7 +47,7 @@ fn shipped_rules(folder: &std::path::Path) -> String { format!("pub const RULES:
 def module(name, answer, body=""):
     return (f'use super::RustRepairMeta;\n{body}\npub const REPAIR_META: RustRepairMeta = RustRepairMeta {{ module: "{name}" }};\n'
             f"pub fn dispatch(_name: &str, _args: &[&str]) -> Option<String> {{ Some({answer}.to_string()) }}\n"
-            f'#[cfg(test)]\nmod tests {{\n    #[test]\n    fn {name}_answers() {{ assert!(super::dispatch("", &[]).is_some()); }}\n}}\n')
+            f'#[cfg(test)]\nmod tests {{\n    #[test]\n    fn {name}_answers() {{ assert!(super::dispatch(super::super::fmt::wire(), &[]).is_some()); }}\n}}\n')
 
 
 FILES = {
@@ -59,7 +59,7 @@ FILES = {
     "src/lib.rs": 'pub mod modules;\nmod engine;\npub fn ask(name: &str) -> String { modules::dispatch(name, &[]).unwrap_or("none".into()) }\n',
     "src/engine.rs": "pub fn run() -> u32 { crate::modules::core_text::size() }\n",
     "src/modules/mod.rs": 'mod helpers;\npub mod fmt;\npub use helpers::RustRepairMeta;\ninclude!(concat!(env!("OUT_DIR"), "/modules_generated.rs"));\n',
-    "src/modules/fmt.rs": "",
+    "src/modules/fmt.rs": "#[cfg(test)]\npub fn wire() -> &'static str { \"wire\" }\n",
     "src/modules/helpers.rs": "pub struct RustRepairMeta { pub module: &'static str }\n",
     "src/modules/core_text.rs": "pub fn size() -> u32 { 1 }\n",
     "src/modules/shared.rs": 'pub(super) fn word() -> &\'static str { "old word" }\n',

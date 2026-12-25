@@ -37,7 +37,7 @@ NOT_YET = 75
 BATCH_SIZE = 5
 BATCH_WAIT = 2 * 3600
 BASE_AGE = 12 * 3600  # a batch renews the base only when it is older than this and main's shared code moved
-MOST_MODULES = 80  # changed modules and those that use them; more than this and a slot's incremental build is the better one
+MOST_MODULES = 400  # changed modules and those that use them; more than this and a slot's incremental build is the better one
 LABEL = "quick"
 FIXED = {"mod", "fmt", "helpers"}
 BATCH_TESTS = ("golden", "registry", "registry_extra", "rule_files", "service")
@@ -179,6 +179,8 @@ def patch(tree, rules):
     for path in (tree / "src").rglob("*.rs"):  # a module compiled outside the crate still reaches what its siblings share
         text = path.read_text()
         opened = re.sub(r"\bpub\((?:crate|super)\)", "pub", text)
+        # and what its tests share: `fmt::wire` is there only when the crate itself is built for tests
+        opened = re.sub(r"(?m)^#\[cfg\(test\)\]\n(?=pub fn )", "", opened)
         if path == table or path.parent == tree / "src" and path.name == "lib.rs":
             opened = re.sub(r"(?m)^mod (\w+);", r"pub mod \1;", opened)
         if opened != text:
