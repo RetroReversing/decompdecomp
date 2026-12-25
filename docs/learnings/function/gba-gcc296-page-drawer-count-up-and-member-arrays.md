@@ -24,11 +24,11 @@ Isolated judge; the app records this function, and its copy at another address, 
 
 From a 64-instruction sibling's own m2c draft (1055): unused callees `void`, the work-RAM callee as an `extern s32` long call and the
 pointer global as a symbol 420, the two reads as member arrays (`((struct { u8 pad[K]; s32 items[1]; } *) p)->items[p->cur]`) 20, counted up 0.
-The same steps on an m2c-style draft of the 88-instruction one: 1780, 80, 0.
+The same steps on the 88-instruction one's draft, rebuilt in m2c's style because the original was no longer saved: 1780, 80, 0.
 
-decomp-repair rules: `thumb_shared_index_member_arrays`, `thumb_countdown_mid_step_count_up` (new), `thumb_work_ram_thunk_call_long_call`
-(a load hoisted above the loop when the call is spelled `_call_via_rN`), `thumb_pointer_global_literal_as_symbol` (a read of the same address
-as an `s32`).
+decomp-repair rules, in this order: `discarded_result_void`, `thumb_work_ram_thunk_call_long_call`, `thumb_pointer_global_literal_as_symbol`,
+`thumb_scaled_halfword_index_member_arrays`, `thumb_countdown_step_above_calls_count_up`, `thumb_long_call_callee_returns_word` (#5698, which also
+extends the second and third).
 
 Failed experiments that would otherwise be repeated:
 
