@@ -140,3 +140,40 @@ def test_the_export_names_a_thumb_functions_second_name_as_thumb_code(tmp_path):
     script, thumb = build.linker_script([], {})
     assert ".thumb_set __divsi3, 0x08000040" in thumb and "__divsi3 =" not in script
     assert "D_table = 0x08000080;" in script
+
+
+@pytest.mark.skipif(toolchains.installed("arm-gnu") is None, reason="needs arm-gnu")
+def test_a_call_through_a_pointer_links_to_the_programs_own_copy_of_the_thunk(tmp_path):
+    """A ROM that holds its program twice has two `_call_via_r3`: the compiler only writes the plain name, so no C
+    could match the second program's calls through a pointer."""
+    (tmp_path / "f.s").write_text(".syntax unified\n.text\n.thumb\n.thumb_func\n.global f\n.type f, %function\nf:\n"
+                                  "    push {lr}\n    bl _call_via_r3\n    pop {r0}\n    bx r0\n.size f, .-f\n")
+    gnu = toolchains.require("arm-gnu") / "bin"
+    subprocess.run([str(gnu / "arm-none-eabi-as"), "-mcpu=arm7tdmi", "-o", "f.o", "f.s"], cwd=tmp_path, check=True)
+    first, second, other = BASE + 0x100, BASE + 0x200, BASE + 0x300
+    copy = f"_call_via_r3_{second:08X}"
+    names = {"_call_via_r3": first, copy: second, f"_call_via_r4_{other:08X}": other}
+
+    def code(dest):
+        return bytes.fromhex("00b5") + _bl(BASE + 2, dest) + bytes.fromhex("01bc0047")
+
+    table = SymbolTable([Symbol(name, at, 4, "func") for name, at in names.items()])
+    for dest, matches in ((first, True), (second, True), (other, False), (second + 4, False)):
+        result = arm.link((tmp_path / "f.o").read_bytes(), "f", arm.ArmTarget("f", BASE, code(dest)), table,
+                          lambda *_: None)
+        assert result.exact == matches, (hex(dest), result.problems)
+
+    # the export's linker takes the object's name as it is: the object must ask for the copy
+    functions = [{"name": n, "addr": at, "size": 4, "thumb": True} for n, at in names.items()]
+    me = {"name": "f", "addr": BASE, "size": 10, "thumb": True}
+    (tmp_path / "build.json").write_text(json.dumps({"image": "baserom.gba", "base": BASE, "symbols": {},
+                                                     "functions": [me, *functions]}))
+    shutil.copyfile(Path(gba_export.__file__).with_name("export_build.py"), tmp_path / "build.py")
+    spec = importlib.util.spec_from_file_location("gba_thunk_build_under_test", tmp_path / "build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    for dest, wanted in ((first, "_call_via_r3"), (second, copy)):
+        (tmp_path / "baserom.gba").write_bytes(code(dest))
+        shutil.copyfile(tmp_path / "f.o", tmp_path / "g.o")
+        build.call_own_thunks("g.o", me)
+        assert build._undefined("g.o") == {wanted}

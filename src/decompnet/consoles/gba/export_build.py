@@ -397,6 +397,33 @@ def trim(path: Path) -> None:
     path.write_bytes(bytes(data))
 
 
+def call_own_thunks(obj: str, fn: dict) -> None:
+    """Point a C object's `_call_via_rN` calls at the copy of the thunk its original calls, when the game has several
+    (arm.second_thunk): the compiler writes the first copy's name, and the linker would call that one."""
+    from elftools.elf.elffile import ELFFile
+
+    from decompnet.arch import arm as processor
+
+    thunks = {f["name"]: f["addr"] for f in B["functions"] if f["name"].startswith("_call_via_")}
+    with open(ROOT / obj, "rb") as f:
+        elf = ELFFile(f)
+        rels, symtab = elf.get_section_by_name(".rel.text"), elf.get_section_by_name(".symtab")
+        calls = [(r["r_offset"], symtab.get_symbol(r["r_info_sym"]).name) for r in (rels.iter_relocations() if rels else ())
+                 if r["r_info_type"] == processor.R_ARM_THM_CALL]
+    calls = [(at, name) for at, name in calls if name.startswith("_call_via_")]
+    if not calls:
+        return
+    start = fn["addr"] - B["base"]
+    code = (ROOT / B["image"]).read_bytes()[start:start + fn["size"]]
+    renamed = {}
+    for at, name in calls:
+        dest = processor.thumb_bl_dest(code, at, fn["addr"] + at) if at + 4 <= len(code) else None
+        if dest is not None and thunks.get(copy := f"{name}_{dest:08X}") == dest:
+            renamed[name] = copy
+    if renamed:
+        run([arm("objcopy"), *(f"--redefine-sym={old}={new}" for old, new in sorted(renamed.items())), obj])
+
+
 def own_config(fn: dict, configs: dict):
     """The compiler a function was matched with: its verified profile, its range's, or the game's (B's)."""
     compiler = compiler_for(B, fn["addr"], {"name": fn["name"], "vram": fn["addr"]})
@@ -435,6 +462,7 @@ def build_objects() -> tuple[list[dict], dict[str, str]]:
         if res.returncode != 0 or not (ROOT / obj).exists():
             fail(f"compiling {src} failed:\n{(res.stdout + res.stderr)[-3000:]}")
         trim(ROOT / obj)
+        call_own_thunks(obj, fn)
         c_objs[fn["name"]] = obj
     return pieces, c_objs
 
