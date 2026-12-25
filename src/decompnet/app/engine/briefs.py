@@ -572,12 +572,15 @@ class BriefMixin:
                 ido_isa_hint,
                 ido_release_hint,
                 neighbour_profile_hint,
+                refuted_hint,
                 unoptimised_hint,
                 unscheduled_hint,
             )
             own = compiler_for(self.cfg(proj), fn['vram'], fn)
             if release_hint := ido_release_hint(proj['arch'], own, fn['target'] or b'', bool(proj['big_endian'])):
                 review += '\n\n' + release_hint
+            if wrong_compiler := refuted_hint(self.console(proj), proj['arch'], own, fn['target'] or b'', bool(proj['big_endian'])):
+                review += '\n\n' + wrong_compiler
             if float_hint := float_profile_hint(proj['arch'], own, fn['target'] or b'', bool(proj['big_endian'])):
                 review += '\n\n' + float_hint
             if o0_hint := unoptimised_hint(proj['arch'], own, fn['target'] or b'', bool(proj['big_endian'])):

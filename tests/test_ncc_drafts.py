@@ -106,6 +106,26 @@ def test_a_virtual_call_with_its_delta_in_a_temporary():
     assert ido_releases.virtual_call([0x86080060, 0x8E190064, 0x0320F809, 0x01122021])
 
 
+VIRTUAL_CALL = [0x86080060, 0x8E190064, 0x0320F809, 0x01122021]
+FOUR_CASES = [0x2F010004, 0x10200010, 0x0018C080, 0x3C018001, 0x00380821, 0x8C380010, 0x03000008, 0]  # sltiu $at, $t8, 4 .. jr $t8
+
+
+def test_a_virtual_call_beside_a_four_entry_table_is_mipspros_cpp():
+    both = _code(FOUR_CASES + VIRTUAL_CALL)
+    found = ido_releases.candidates({}, OWN, both)
+    assert [p['toolchain'] for p, _ in found][:2] == ['mipspro-7.2.1-ido5.3-ncc', 'mipspro-7.2.1-ncc']
+    assert all(p['flags'] == OWN['flags'] for p, _ in found[:2])
+    assert ido_releases.tabled_cxx({**OWN, 'toolchain': NCC}, both)  # IDO's own C++ front end tables from five cases too
+    # neither sign alone, not five cases, not another compiler's function
+    five = [0x2F010005, *FOUR_CASES[1:]]
+    for words in (FOUR_CASES, VIRTUAL_CALL, five + VIRTUAL_CALL):
+        assert ido_releases.tabled_cxx(OWN, _code(words)) == []
+    assert ido_releases.tabled_cxx({'toolchain': 'gcc-2.7.2-kmc', 'flags': []}, both) == []
+    assert ido_releases.tabled_cxx({'toolchain': 'mipspro-7.2.1-ncc', 'flags': []}, both) == []
+    hint = profile_probe.ido_release_hint('mips', OWN, both)
+    assert 'C++' in hint and 'mipspro-7.2.1-ido5.3-ncc' in hint
+
+
 def test_signs_that_need_the_draft_probe_the_cpp_profile_and_its_children():
     two = [0x3C014000, 0x4481C000, 0x4618A502]  # lui $at, 0x4000; mtc1 $at, $f24; mul.s $f20, $f20, $f24
     spilled = [0x24840080, 0xAFA4006C]  # addiu $a0, $a0, 0x80; sw $a0, 0x6C($sp)
