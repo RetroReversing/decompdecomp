@@ -78,9 +78,10 @@ def public(name):
         rest = path.relative_to('progress')
         # data.json and data/: the game's data in C (app/data_saves.py)
         # playthroughs.json and playthrough/: controller scripts (app/playthrough_saves.py)
-        return (str(rest) in (*saves.TOP_FILES, 'README.md', 'decompdecomp-progress.svg', 'decompdecomp-function-map.svg', 'data.json', 'playthroughs.json') or
-                len(rest.parts) == 2 and rest.parts[0] in ('src', 'best', 'include', 'data', 'playthrough')
-                and rest.suffix == ('.h' if rest.parts[0] == 'include' else '.json' if rest.parts[0] == 'playthrough' else '.c'))
+        # docs.json and docs/: the written Docs pages (app/docs_saves.py)
+        return (str(rest) in (*saves.TOP_FILES, 'README.md', 'decompdecomp-progress.svg', 'decompdecomp-function-map.svg', 'data.json', 'playthroughs.json', 'docs.json') or
+                len(rest.parts) == 2 and rest.parts[0] in ('src', 'best', 'include', 'data', 'playthrough', 'docs')
+                and rest.suffix == ('.h' if rest.parts[0] == 'include' else '.json' if rest.parts[0] == 'playthrough' else '.md' if rest.parts[0] == 'docs' else '.c'))
     return False
 
 
@@ -96,7 +97,8 @@ def ignore():
             '!/progress/best/\n/progress/best/*\n!/progress/best/*.c\n!/progress/include/\n'
             '/progress/include/*\n!/progress/include/*.h\n!/progress/data.json\n!/progress/data/\n'
             '/progress/data/*\n!/progress/data/*.c\n!/progress/playthroughs.json\n!/progress/playthrough/\n'
-            '/progress/playthrough/*\n!/progress/playthrough/*.json\n')
+            '/progress/playthrough/*\n!/progress/playthrough/*.json\n'
+            '!/progress/docs.json\n!/progress/docs/\n/progress/docs/*\n!/progress/docs/*.md\n')
 
 
 def pending(root):

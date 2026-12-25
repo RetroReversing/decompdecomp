@@ -1048,6 +1048,16 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
         "try_compiler": ("Compile a function's C with another compiler and flags, recording no attempt (the closest is kept for the next worker): test before suggesting.",
                          s(function=st("function", True), compiler=st("toolchain id", True), flags=st("flags"),
                            source=st("the C (default: the best attempt)"))),
+        "docs": ("How this game works: its Docs pages. No page: the list. query filters the rows of a page made from the "
+                 "project's records.", s(page=st("page name"), query=st("words to filter by"))),
+        "search_docs": ("Search the game's Docs pages.", s(query=st("a few words", True))),
+        "write_doc": ("Write a Docs page on how a part of the game works (a mechanic, a file format, a system), from the "
+                      "code you read; mark a guess as one. Not for one function or matching tips.",
+                      s(title=st("what the page explains", True),
+                        text=st("the whole page in Markdown; link what it rests on as [[function_or_global]] (at least "
+                                "one), other pages as [[page:name]]", True),
+                        topic=st("mechanics | formats | build | other"), page=st("existing page to replace"),
+                        revision=it("that page's revision, from docs(page=...)"))),
         "search_notes": ("Search notes.", s(query=st("text", True))),
         "find_similar": ("Functions that look like this one, matched ones first, with the best one's source.",
                          s(function=st("function", True), limit=it("how many"))),

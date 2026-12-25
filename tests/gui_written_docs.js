@@ -1,0 +1,57 @@
+// The Docs tab's written pages (js/docs.js): links made buttons and everything else escaped, one save per click with the
+// text kept when it fails, a draft that survives other pages, and a deleted page put back.
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const js=n=>fs.readFileSync(path.join(__dirname,'../src/decompnet/app/static/js/',n),'utf8');
+const markdown=js('transcripts.js').match(/^function transcriptMarkdown[\s\S]*?^}/m)[0];
+const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const tick=async()=>{for(let i=0;i<40;i++)await Promise.resolve();};
+function element(){return {hidden:false,textContent:'',innerHTML:'',value:'',dataset:{},on:{},addEventListener(n,f){this.on[n]=f;},querySelectorAll(){return [];},querySelector(){return null;}};}
+function setup(answer){
+  const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);},posts=[],toasts=[];
+  const ctx={$,esc,S:{slug:'game',tab:'docs',map:[],byName:new Map()},location:{hash:''},hex8:n=>'0x'+n.toString(16),plural:(n,w)=>`${n} ${w}s`,
+    closeAll(){},closeDialog(){},openFn(n){ctx.opened=n;},setTimeout:f=>f(),dialog(){return element();},toast:t=>toasts.push(t),
+    api(url,o={}){if(o.method==='POST'){posts.push(o.body);return answer.post(o.body);}return Promise.resolve(url.includes('&doc=')?answer.doc():
+      url.includes('page=')?{id:'code',sections:[],unavailable:'',tab:''}:{pages:[{id:'code',title:'Code',about:'A'}],topics:[{id:'mechanics',title:'Game mechanics'}],written:answer.written});}};
+  vm.createContext(ctx);vm.runInContext(markdown+js('docs.js')+';globalThis.D=D;',ctx);
+  const field=()=>({value:'',checked:false,disabled:false});
+  const form={elements:Object.assign([field(),field(),field(),field()],{}),notice:element(),button:{textContent:'Save page'},isConnected:true,querySelector:q=>q==='.notice'?form.notice:form.button};
+  ['title','topic','body','open'].forEach((n,i)=>{form.elements[n]=form.elements[i];});
+  $('docsBody').querySelector=()=>$('docsBody').innerHTML.includes('docs-editor')?form:null;
+  return {ctx,$,posts,toasts,form};
+}
+const press=(t,box,dataset)=>{const b={dataset,textContent:'x',disabled:false};t.$(box).on.click({target:{closest:q=>q==='button'||dataset[q.slice(6,-1).replace(/-(.)/g,(_,c)=>c.toUpperCase())]!==undefined?b:null}});return b;};
+const page={id:'laps',title:'Laps',topic:'mechanics',author:'opus',revision:3,updated_at:1,open_to_agents:true,
+  body:'# <img>\n[[func_a]] and [[gone]], [[page:tyres]], [[page:code]]',cites:{func_a:{kind:'function'},'page:tyres':{kind:'page',title:'Ty<res'}}};
+async function main(){
+  let result=()=>Promise.reject(new Error('disk <full>'));
+  const answer={written:[{id:'laps',title:'Laps',topic:'mechanics'}],doc:()=>page,post:b=>result(b)};
+  const t=setup(answer);t.ctx.D.page='doc:laps';await t.ctx.loadDocs('game');
+  let html=t.$('docsBody').innerHTML;
+  assert(html.includes('data-fn="func_a"')&&html.includes('data-doc-page="doc:tyres">Ty&lt;res')&&html.includes('data-doc-page="code"'));
+  assert(!html.includes('<img>')&&!html.includes('data-fn="gone"')&&html.includes('Not in this project now'));
+  assert(t.$('docsNav').innerHTML.includes('Game mechanics')&&!t.$('docsTools').hidden);
+
+  press(t,'docsTools',{docAct:'edit'});
+  assert(t.$('docsBody').innerHTML.includes('docs-editor')&&t.$('docsTools').hidden);
+  Object.assign(t.form.elements.title,{value:'Laps'});t.form.elements.topic.value='mechanics';t.form.elements.body.value='longer';t.form.oninput();
+  t.form.onsubmit({preventDefault(){}});t.form.onsubmit({preventDefault(){}});
+  assert.equal(t.posts.length,1,'one save however often it is pressed');assert(t.form.elements.body.disabled);
+  assert.equal(t.posts[0].revision,3);assert.equal(t.posts[0].body,'longer');
+  await tick();
+  assert(!t.form.notice.hidden&&t.form.notice.textContent.includes('disk <full>')&&!t.form.elements.body.disabled,'the text stays, the error is said');
+
+  press(t,'docsNav',{docPage:'code'});await tick();
+  assert(t.$('docsNav').innerHTML.includes('Unsaved: Laps')&&!t.$('docsBody').innerHTML.includes('docs-editor'));
+  press(t,'docsNav',{docNew:''});assert.equal(t.ctx.D.drafts.game.body,'longer','the draft is still there');
+  result=async()=>page;t.form._draft=null;t.ctx.renderDocs();t.form.onsubmit({preventDefault(){}});await tick();
+  assert.equal(t.ctx.D.drafts.game,undefined);assert.equal(t.ctx.D.page,'doc:laps');
+
+  result=async b=>b.action==='delete'?{deleted:'laps',title:'Laps'}:page;
+  const b=press(t,'docsTools',{docAct:'delete'});assert(b.disabled&&b.textContent==='Deleting…');await tick();
+  assert(t.$('docsBody').innerHTML.includes('Put it back'));
+  press(t,'docsBody',{docAct:'undelete'});await tick();
+  assert.deepEqual({...t.posts.at(-1)},{action:'restore',page:'laps',revision:0});assert(t.$('docsBody').innerHTML.includes('docs-written'));
+
+  answer.written=[];await t.ctx.loadDocs('game');assert.equal(t.ctx.D.page,'code','a page that went away gives way to one that is there');
+}
+main().catch(e=>{console.error(e);process.exit(1);});

@@ -1,7 +1,10 @@
-/* The Docs tab: pages the app writes from what the project already recorded about its game (app/docs_view.py). Every
-   page is sections of typed columns, drawn by the one table here; a count of functions opens them in the side drawer.
-   D keeps the page, the search and each table's order while the tab is redrawn. */
-const D = { slug: null, page: "code", pages: [], doc: null, q: "", sorts: {}, limits: {}, request: 0 };
+/* The Docs tab, two kinds of page. Pages made from what the project already recorded (app/docs_view.py) are sections of
+   typed columns, drawn by the one table here; a count of functions opens them in the side drawer. Written pages
+   ("doc:<name>", app/written_docs.py) are the user's and the agents' own Markdown, edited here.
+   D keeps the page, the search and each table's order while the tab is redrawn; `drafts` the text being written in each
+   project, which must survive a visit to another page, tab or project. */
+const D = { slug: null, page: "code", pages: [], written: [], topics: [], doc: null, gone: null, writing: false, drafts: {}, q: "", sorts: {}, limits: {}, request: 0 };
+const WRITTEN = "doc:";
 const DOC_ROWS = 100;
 const DOC_RETRY_MS = 1500;  // a page still being built answers 503 (ReadPending): ask again
 const docNumeric = new Set(["num", "bytes", "addr", "fns"]);
@@ -11,35 +14,52 @@ const docsUrl = (slug, more) => `/api/docs?slug=${encodeURIComponent(slug)}${mor
 
 async function loadDocs(slug) {
   if (!slug) return;
-  if (D.slug !== slug) Object.assign(D, { slug, doc: null, q: "", sorts: {}, limits: {} });
+  if (D.slug !== slug) Object.assign(D, { slug, doc: null, gone: null, writing: false, written: [], q: "", sorts: {}, limits: {} });
   $("docsSearch").value = D.q;
-  if (!D.pages.length) {
-    try { D.pages = (await api(docsUrl(slug, ""))).pages; }
-    catch (error) { if (S.slug === slug && S.tab === "docs") docsError(error); return; }
-    if (S.slug !== slug || S.tab !== "docs") return;
-  }
+  if (!await loadDocsList(slug)) return;
+  if (D.writing) return renderDocs();
+  // a page deleted since, or another project's
+  if (D.page.startsWith(WRITTEN) && !D.written.some((p) => WRITTEN + p.id === D.page)) D.page = "code";
   return openDocsPage(D.page);
+}
+
+async function loadDocsList(slug) {
+  try {
+    const list = await api(docsUrl(slug, ""));
+    if (S.slug !== slug || S.tab !== "docs") return false;
+    Object.assign(D, { pages: list.pages, written: list.written, topics: list.topics });
+    return true;
+  } catch (error) {
+    if (S.slug === slug && S.tab === "docs") docsError(error);
+    return false;
+  }
 }
 
 /* The last built page at once, then a fresh one in its place: reading a large game's types takes seconds. */
 async function openDocsPage(id) {
   const slug = S.slug, request = ++D.request;
-  if (D.page !== id || D.doc?.slug !== slug) D.doc = null;
-  D.page = id;
+  if (D.doc?.page !== id || D.doc.slug !== slug) D.doc = null;  // (the drawer sets D.page before it comes here)
+  Object.assign(D, { page: id, gone: null, writing: false });
   $("docsError").hidden = true;
   $("docsWork").hidden = false;
   renderDocs();
   try {
+    if (id.startsWith(WRITTEN)) {
+      const doc = await api(docsUrl(slug, `&doc=${encodeURIComponent(id.slice(WRITTEN.length))}`));
+      if (!docsHere(slug, request)) return;
+      D.doc = { ...doc, slug, page: id };
+      return renderDocs();
+    }
     if (!D.doc) {
       const saved = await api(docsUrl(slug, `&page=${id}&cached=1`)).catch(() => ({ cache_miss: true }));
       if (!docsHere(slug, request)) return;
-      if (!saved.cache_miss) { D.doc = { ...saved, slug }; renderDocs(); }
+      if (!saved.cache_miss) { D.doc = { ...saved, slug, page: id }; renderDocs(); }
     }
     for (;;) {
       try {
         const fresh = await api(docsUrl(slug, `&page=${id}`));
         if (!docsHere(slug, request)) return;
-        D.doc = { ...fresh, slug };
+        D.doc = { ...fresh, slug, page: id };
         break;
       } catch (error) {
         if (!docsHere(slug, request)) return;
@@ -63,7 +83,7 @@ function docsError(error) {
 
 /* Another part of the app (the function drawer) opening a page. */
 function showDocsPage(id) {
-  D.page = id; D.q = "";
+  Object.assign(D, { page: id, q: "", writing: false });
   closeAll();
   if (S.tab === "docs") loadDocs(S.slug); else location.hash = `#/p/${S.slug}/docs`;
 }
@@ -114,9 +134,135 @@ function docSection(section, at) {
     ${foot ? `<div class="list-foot"><span class="muted small">${esc(foot)}</span>${rows.length > limit ? `<button class="ghost small-btn" type="button" data-doc-more="${at}">Show more</button>` : ""}</div>` : ""}</section>`;
 }
 
+/* The pages by subject, the written ones first: they are what somebody chose to explain. */
+function renderDocsNav() {
+  const button = (id, title) => { const on = !D.writing && id === D.page; return `<button type="button" data-doc-page="${esc(id)}" class="${on ? "on" : ""}"${on ? ` aria-current="page"` : ""}>${esc(title)}</button>`; };
+  const draft = D.drafts[S.slug];
+  const topics = D.topics.map((topic) => [topic, D.written.filter((p) => p.topic === topic.id)]).filter(([, pages]) => pages.length);
+  $("docsNav").innerHTML = `<button type="button" class="docs-new${D.writing ? " on" : ""}" data-doc-new>${draft ? `Unsaved: ${esc(draft.title || "new page")}` : "+ New page"}</button>`
+    + topics.map(([topic, pages]) => `<h3>${esc(topic.title)}</h3>${pages.map((p) => button(WRITTEN + p.id, p.title)).join("")}`).join("")
+    + `<h3>From the project's records</h3>${D.pages.map((p) => button(p.id, p.title)).join("")}`;
+}
+
+/* A written page's Markdown (escaped by transcriptMarkdown), its [[links]] made buttons. A name the project no longer
+   has stays as text: it says what the writer meant. */
+function docMarkdown(text, cites) {
+  return transcriptMarkdown(text).replace(/\[\[((?:page:)?[\w.$@?:~-]+)\]\]/g, (_, name) => {
+    const to = cites[name];
+    if (to?.kind === "page") return `<button type="button" class="link" data-doc-page="${esc(WRITTEN + name.slice(5))}">${esc(to.title)}</button>`;
+    const made = name.startsWith("page:") && D.pages.find((p) => p.id === name.slice(5));
+    if (made) return `<button type="button" class="link" data-doc-page="${esc(made.id)}">${esc(made.title)}</button>`;
+    if (to?.kind === "function") return `<button type="button" class="fn link mono" data-fn="${esc(name)}">${esc(name)}</button>`;
+    return `<code${to ? "" : ` title="Not in this project now"`}>${esc(name)}</code>`;
+  });
+}
+
+function renderWritten() {
+  const doc = D.doc, about = D.written.find((p) => WRITTEN + p.id === D.page);
+  $("docsTitle").textContent = doc?.title || about?.title || "";
+  $("docsAbout").textContent = doc ? `Written by ${doc.author || "you"}, ${new Date(doc.updated_at * 1000).toLocaleString()}${doc.open_to_agents ? "" : ". Agents can't change it"}` : "";
+  $("docsSearch").hidden = true;
+  $("docsTools").hidden = !doc;
+  $("docsTools").innerHTML = `<button class="ghost small-btn" type="button" data-doc-act="edit">Edit</button><button class="ghost small-btn" type="button" data-doc-act="history">History</button><button class="ghost small-btn" type="button" data-doc-act="delete">Delete</button>`;
+  $("docsBody").innerHTML = doc ? `<article class="docs-written transcript-markdown">${docMarkdown(doc.body, doc.cites)}</article>` : "";
+}
+
+/* Drawn once for a draft, then left alone: redrawing would take the cursor out of the text. */
+function renderDocEditor() {
+  const draft = D.drafts[S.slug];
+  $("docsTitle").textContent = draft.page ? "Edit page" : "New page";
+  $("docsAbout").textContent = "Markdown. Link code with [[function_name]] and other pages with [[page:name]]: the links follow a rename.";
+  $("docsSearch").hidden = $("docsTools").hidden = true;
+  if ($("docsBody").querySelector(".docs-editor")?._draft === draft) return;
+  $("docsBody").innerHTML = `<form class="docs-editor">
+    <label class="field"><span>Title</span><input name="title" maxlength="100" value="${esc(draft.title)}" placeholder="How the tyres grip"></label>
+    <label class="field"><span>Topic</span><select name="topic">${D.topics.map((t) => `<option value="${esc(t.id)}"${t.id === draft.topic ? " selected" : ""}>${esc(t.title)}</option>`).join("")}</select></label>
+    <label class="field"><span>Text</span><textarea name="body" spellcheck="true">${esc(draft.body)}</textarea></label>
+    <label class="check inline"><input type="checkbox" name="open"${draft.open ? " checked" : ""}><span>Let agents change this page</span></label>
+    <p class="notice bad" role="alert" hidden></p>
+    <div class="docs-tools"><button class="ghost small-btn" type="button" data-doc-act="cancel">Cancel</button><button class="primary small-btn" type="submit">Save page</button></div></form>`;
+  const form = $("docsBody").querySelector(".docs-editor");
+  form._draft = draft;
+  form.oninput = () => Object.assign(draft, { title: form.elements.title.value, topic: form.elements.topic.value, body: form.elements.body.value, open: form.elements.open.checked });
+  form.onsubmit = (e) => { e.preventDefault(); saveDoc(form, draft); };
+}
+
+function editDoc(from) {
+  if (from && D.drafts[S.slug]) toast("Save or cancel this page first.");
+  else D.drafts[S.slug] ||= from ? { page: from.id, revision: from.revision, title: from.title, topic: from.topic, body: from.body, open: from.open_to_agents }
+    : { page: "", revision: 0, title: "", topic: "mechanics", body: "", open: false };
+  D.request++; D.writing = true;
+  $("docsError").hidden = $("docsWork").hidden = true;
+  renderDocs();
+}
+
+const postDoc = (slug, body) => api(docsUrl(slug, ""), { method: "POST", body });
+
+async function saveDoc(form, draft) {
+  const slug = S.slug, controls = [...form.elements], error = form.querySelector(".notice"), button = form.querySelector("[type=submit]");
+  if (draft.saving) return;
+  draft.saving = true;
+  controls.forEach((c) => { c.disabled = true; });
+  button.textContent = "Saving…"; error.hidden = true;
+  try {
+    const doc = await postDoc(slug, { page: draft.page, revision: draft.revision, title: draft.title, topic: draft.topic, body: draft.body, open_to_agents: draft.open });
+    delete D.drafts[slug];
+    if (S.slug !== slug || S.tab !== "docs" || !D.writing) return toast(`Saved “${esc(doc.title)}”.`);
+    await loadDocsList(slug);
+    return openDocsPage(WRITTEN + doc.id);
+  } catch (failed) {
+    draft.saving = false;
+    controls.forEach((c) => { c.disabled = false; });
+    button.textContent = "Save page";
+    error.hidden = false; error.textContent = `Not saved: ${failed.message}`;
+    if (!form.isConnected) toast(`“${esc(draft.title)}” was not saved: ${esc(failed.message)}`, "err");
+  }
+}
+
+/* Delete and restore: the button says so at once and can't be pressed twice; a deleted page can be put back. */
+async function changeDoc(button, label, body, done) {
+  const slug = S.slug, was = button.textContent;
+  button.disabled = true; button.textContent = label;
+  try {
+    const result = await postDoc(slug, body);
+    if (S.slug !== slug || S.tab !== "docs") return;
+    await loadDocsList(slug);
+    done(result);
+  } catch (error) {
+    button.disabled = false; button.textContent = was;
+    toast(esc(error.message), "err");
+  }
+}
+
+function restoreDoc(button, page, revision) {
+  return changeDoc(button, "Restoring…", { action: "restore", page, revision }, () => { closeDialog(); openDocsPage(WRITTEN + page); });
+}
+
+async function docHistory(button, page) {
+  const slug = S.slug;
+  button.disabled = true;
+  try {
+    const { title, revision, versions } = await api(docsUrl(slug, `&doc=${encodeURIComponent(page)}&history=1`));
+    if (S.slug !== slug) return;
+    const body = dialog(`History of ${title}`, versions.map((v) => `<details class="panel settings-disclosure"><summary class="panel-head"><h2>${esc(v.author || "You")}, ${esc(new Date(v.created_at * 1000).toLocaleString())}</h2>${v.revision === revision ? `<span class="muted small">current</span>` : ""}</summary>
+      <div class="pad">${v.revision === revision ? "" : `<button class="ghost small-btn" type="button" data-doc-restore="${v.revision}">Restore this version</button>`}<pre class="code">${esc(v.body)}</pre></div></details>`).join(""), "docs-history");
+    body.querySelectorAll("[data-doc-restore]").forEach((b) => { b.onclick = () => restoreDoc(b, page, Number(b.dataset.docRestore)); });
+  } catch (error) { toast(esc(error.message), "err"); }
+  finally { button.disabled = false; }
+}
+
 function renderDocs() {
   if (S.tab !== "docs") return;
-  $("docsNav").innerHTML = D.pages.map((p) => `<button type="button" data-doc-page="${esc(p.id)}" class="${p.id === D.page ? "on" : ""}"${p.id === D.page ? ` aria-current="page"` : ""}>${esc(p.title)}</button>`).join("");
+  renderDocsNav();
+  if (D.writing) return renderDocEditor();
+  if (D.gone) {
+    $("docsTitle").textContent = D.gone.title; $("docsAbout").textContent = "";
+    $("docsSearch").hidden = $("docsTools").hidden = true;
+    $("docsBody").innerHTML = `<p class="notice">This page was deleted. <button type="button" class="link" data-doc-act="undelete">Put it back</button></p>`;
+    return;
+  }
+  if (D.page.startsWith(WRITTEN)) return renderWritten();
+  $("docsTools").hidden = true;
   const about = D.pages.find((p) => p.id === D.page) || { title: "", about: "" }, doc = D.doc;
   $("docsTitle").textContent = about.title;
   $("docsAbout").textContent = about.about;
@@ -144,10 +290,23 @@ function docFunctions(title, names, sort = { key: "name", dir: 1 }) {
   body.querySelectorAll("[data-docfn-sort]").forEach((b) => { b.onclick = () => docFunctions(title, names, { key: b.dataset.docfnSort, dir: b.dataset.docfnSort === sort.key ? -sort.dir : 1 }); });
 }
 
-$("docsNav").addEventListener("click", (e) => { const b = e.target.closest("[data-doc-page]"); if (b) { D.q = $("docsSearch").value = ""; openDocsPage(b.dataset.docPage); } });
+$("docsNav").addEventListener("click", (e) => { if (e.target.closest("[data-doc-new]")) return editDoc(null); const b = e.target.closest("[data-doc-page]"); if (b) { D.q = $("docsSearch").value = ""; openDocsPage(b.dataset.docPage); } });
 $("docsSearch").addEventListener("input", () => { D.q = $("docsSearch").value; D.limits = {}; renderDocs(); });
+function docAction(e) {
+  const b = e.target.closest("[data-doc-act]"), act = b?.dataset.docAct;
+  if (!act) return false;
+  if (act === "edit") editDoc(D.doc);
+  else if (act === "history") docHistory(b, D.doc.id);
+  else if (act === "delete") changeDoc(b, "Deleting…", { action: "delete", page: D.doc.id }, (gone) => { D.gone = { id: gone.deleted, title: gone.title }; renderDocs(); });
+  else if (act === "undelete") restoreDoc(b, D.gone.id, 0);
+  else if (act === "cancel") { delete D.drafts[S.slug]; openDocsPage(D.page); }
+  return true;
+}
+$("docsTools").addEventListener("click", docAction);
 $("docsBody").addEventListener("click", (e) => {
+  if (docAction(e)) return;
   const b = e.target.closest("button");
+  if (b?.dataset.docPage) return openDocsPage(b.dataset.docPage);
   if (!b || !D.doc) return;
   if (b.dataset.fn) return openFn(b.dataset.fn);
   const label = (row, section) => String(row[section.columns.find(([, , kind]) => kind !== "addr")[0]] || section.title);

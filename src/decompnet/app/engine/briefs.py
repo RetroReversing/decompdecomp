@@ -602,9 +602,10 @@ class BriefMixin:
             elif fn["seed"]:
                 fn = dict(fn) | {"seed": self._draft_shown(fn, proj)}
         text = review + super()._brief(fn, agent, header)
-        from .. import third_party
+        from .. import third_party, written_docs
         from ..sdk_evidence import brief as sdk_brief
-        text += '\n'.join(sdk_brief(self, proj, fn) + third_party.brief(self.cfg(proj)))
+        text += '\n'.join(sdk_brief(self, proj, fn) + third_party.brief(self.cfg(proj))
+                          + written_docs.brief(self, proj, fn))
         from ..return_contract_evidence import brief as return_hint
         from ..return_contract_evidence import matched_review, review_text
         advice = (review_text(matched_review(self, proj, fn)) if fn['status'] == 'matched'

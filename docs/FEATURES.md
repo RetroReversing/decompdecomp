@@ -34,8 +34,18 @@ functions' descriptions, by part of the game), the compilers and flags, the SDK 
 laid out in memory, the file formats and assets, the classes and struct layouts, and what is assembly and why. A count
 of functions opens the list, and every function opens in its drawer, which says **Documented in** and links back.
 
-The pages are made from the project's own records when you open them, so nothing runs in the background and no agent
+These pages are made from the project's own records when you open them, so nothing runs in the background and no agent
 is used. A page that needs something first, such as a ROM Explorer scan, says so.
+
+**New page** writes one of your own: a game mechanic, a file format, how the engine fits together. Pages are Markdown.
+`[[function_name]]` links a function or global and follows it when it is renamed; `[[page:name]]` links another page.
+**History** keeps every version and restores any of them, and a deleted page can be put back straight away. Turn on
+**Let agents change this page** to let them; it is off for pages you start.
+
+Agents read the pages while they work (`docs`, `search_docs`), and a function's brief names the pages about it. Polishing
+helpers and your own MCP clients can also write pages (`write_doc`), which must link the code they rest on. Matching
+helpers only read them. A ROM project saves its pages as Markdown in `progress/docs/`, so they are on GitHub with the
+rest and open on another computer. Saving first takes in newer pages and hand edits from that folder.
 
 ## Polish matched code for porting
 

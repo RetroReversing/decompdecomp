@@ -17,7 +17,7 @@ function setup(answer){
   vm.createContext(ctx);vm.runInContext(source,ctx);
   return {ctx,$};
 }
-const pages={pages:[{id:'code',title:'Code',about:'A'},{id:'sdk',title:'SDK',about:'B'}]};
+const pages={pages:[{id:'code',title:'Code',about:'A'},{id:'sdk',title:'SDK',about:'B'}],written:[],topics:[]};
 const click=(t,dataset)=>t.$('docsBody').on.click({target:{closest:()=>({dataset})}});
 async function main(){
   let release,busy=1;const slow=new Promise(r=>{release=r;});
@@ -48,6 +48,11 @@ async function main(){
   await t.ctx.loadDocs('game');assert(!t.$('docsError').hidden&&t.$('docsError').textContent.includes('disk gone')&&t.$('docsWork').hidden);
   t=setup(async url=>url.includes('page=')?page([],{sections:[],unavailable:'Not scanned',tab:'rom'}):pages);
   await t.ctx.loadDocs('game');assert.match(t.$('docsBody').innerHTML,/Not scanned.*#\/p\/game\/rom.*ROM Explorer/);
+
+  // a page opened from the drawer never shows the one before it while it loads
+  t=setup(url=>!url.includes('page=')?Promise.resolve(pages):url.includes('page=code')?Promise.resolve(page([row('old',1)])):new Promise(()=>{}));
+  await t.ctx.loadDocs('game');assert(t.$('docsBody').innerHTML.includes('old'));
+  t.ctx.showDocsPage('sdk');await tick();assert(!t.$('docsBody').innerHTML.includes('old'));
 
   // the drawer: asked once per function and status, hidden when no page has it
   t=setup(async()=>({pages:[{page:'sdk',title:'SDK',what:'"osX"'}]}));
