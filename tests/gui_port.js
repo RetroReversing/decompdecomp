@@ -33,6 +33,13 @@ const report={console:'Nintendo 64',recompiler:{name:'N64Recomp',about:'Looks fo
   graphics:[{name:'F3DEX',variant:'Rej',version:'2.05',support:'rendered'}],audio:{library:'synth',need:'A mixer.'},
   blockers:['Match draw_hud.','Write C for boot_stub.']};
 (async()=>{
+  {const t=setup(),field=id=>t.c.$(id);  // Check state's settings come back per project, a list the check chose stays empty
+   t.run("fillStateOptions({regions:'ball 0x02000000 -',tasks:900,input:'60:A',pointers:true})");
+   assert.deepEqual([field('portStateRegions').value,field('portStateTasks').value,field('portStateInput').value,field('portStatePointers').checked],['ball 0x02000000 -',900,'60:A',true]);
+   t.run("fillStateOptions({regions:'D_02000000 0x02000000 -',guessed:true,tasks:900})");
+   assert.equal(field('portStateRegions').value,'');
+   t.run('fillStateOptions(undefined)');  // another project, never checked: nothing of the last one's
+   assert.deepEqual([field('portStateRegions').value,field('portStateTasks').value,field('portStateInput').value,field('portStatePointers').checked],['',6000,'',false]);}
   {const t=setup();t.c.S.tab='porting';  // the dev boot panel: a recorded recipe is shown, its actions follow what exists
    const recipe={state:'gameplay',redirect:{from:'0x80123450',to:'0x80145670'},writes:[{address:'0x800F1230',size:4,value:'0x00000003',at:120}],
      reach:{vi:600,checks:[{address:'0x800F1234',size:4,equals:'0x00000002'}]},note:'Level 3.'};

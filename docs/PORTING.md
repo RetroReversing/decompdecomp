@@ -949,7 +949,10 @@ from the console's save and replays its pacing), takes both sides' RAM at forty 
 the regions you name from each (`port/state_log.py`). A region is a line `name symbol-or-address size [count]` (`player
 gPlayer 0x80 4`: four structs in a row); size `-` takes the recovered layout's. A global the code reads as a struct is read
 field by field with the project's own layout (`guess_struct`, `structs.py`: sign, float or pointer per field, named by
-offset), anything else as words. Values are compared as raw bits. Pointer fields are skipped unless asked for, because
+offset), anything else as words. With no region named, the check takes the globals in RAM that the game's code reads as
+structs, the ones most functions use first (at most 48); where nothing reads structs for the processor yet (GBA), the
+variables most functions use, word by word. The list, the script and the length of a project's last run come
+back with its panel. Values are compared as raw bits. Pointer fields are skipped unless asked for, because
 where the port allocates is not where the console does. The Porting tab shows the first difference as a sentence ("Frame
 601: enemy[1].+0x4 (0x8010000C) is 4 on the console and 9 in the port") and the count as a button opening the side drawer
 with every field that differs (sortable) and where each region first goes wrong. The logs (`console.json`, `port.json`) stay
@@ -1302,7 +1305,9 @@ is a name only when
 
 The rest is listed as pinned, saying whether code loads it or no code was seen using it. The usual reason is that no
 run has reached it: a level, a menu or a sound the input never gets to. A check that passes speaks for what its run
-did, so give Check shiftability the input that reaches what you changed. Padding also only goes where nothing reaches
+did, so give Check shiftability the input that reaches what you changed. A difference can also be the game's own: one
+real game fades to colours it reads from stack it never filled, where an old return address makes one shade depend on
+where code sits, so one moment's RAM differs with the code moved and nothing in the export is wrong. Padding also only goes where nothing reaches
 across it by distance (a branch, a literal-pool load, a block the game copies out of the ROM in one go), and RAM at or
 below an address an instruction or the C spells out stays where it is (the check's note says which).
 

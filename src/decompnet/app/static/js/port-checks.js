@@ -338,6 +338,18 @@ async function stopByteOrder() {
 /* Check state (app/state_check.py): the first frame, object and field where the port's structs differ from the console's. */
 let stateJob = null;
 
+/* The settings of the project's last comparison, put back when its panel is drawn (one project's structs mean nothing in
+   another). Read once per project, then the fields are the truth. A list the check chose itself stays empty, so the next
+   run chooses again. */
+let stateOptionsSlug = null;
+function fillStateOptions(saved) {
+  const s = saved || {};
+  $("portStateRegions").value = s.guessed ? "" : s.regions || "";
+  $("portStateTasks").value = s.tasks || 6000;
+  $("portStateInput").value = s.input || "";
+  $("portStatePointers").checked = !!s.pointers;
+}
+
 async function checkState(existing = null) {
   if (stateJob) return;
   const slug = S.slug, log = $("portStateLog"), stop = $("portStateStop");

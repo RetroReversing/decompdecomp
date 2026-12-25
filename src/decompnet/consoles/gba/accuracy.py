@@ -46,15 +46,15 @@ ABOUT = {
     "frames": "A frame is one screen, about 60 a second.",
     "pictures": "not checked yet: Check pictures runs your matched C, the ROM alone and mGBA with the same buttons and "
                 "compares the screens",
-    "state": "not checked yet: Check state reads the structs you name from your C's memory, the ROM's and mGBA's at the "
+    "state": "not checked yet: Check state reads the game's variables from your C's memory, the ROM's and mGBA's at the "
              "same frames and names the first that differs",
     "sound": "not checked yet: Check sound compares what your C, the ROM alone and mGBA play, quarter second by quarter "
              "second",
     "titles": {
         "pictures": "Run your matched C, the ROM alone and mGBA with the same buttons and compare the screens. A difference "
                     "is named only where your C matches neither. Local CPU, no AI tokens.",
-        "state": "Run your matched C, the ROM alone and mGBA with the same buttons, read the structs you name from memory "
-                 "at chosen frames and name the first frame, object and field where your C differs from both. Local CPU, "
+        "state": "Run your matched C, the ROM alone and mGBA with the same buttons, read the variables you name (or the "
+                 "most used ones) from memory at chosen frames and name the first frame, object and field where your C differs from both. Local CPU, "
                  "no AI tokens.",
         "sound": "Run your matched C, the ROM alone and mGBA with the same buttons and name the first moment where your C "
                  "sounds unlike both. Local CPU, no AI tokens.",
@@ -335,6 +335,11 @@ def capture(dump: bytes, regions) -> dict[str, int]:
                 if raw := emulator.read(dump, r.address + i * r.size + f.offset, f.size):
                     out[state_log.key(r, i, f)] = int.from_bytes(raw, "little")
     return out
+
+
+def in_ram(address: int) -> bool:
+    """Whether this is a variable's address: EWRAM or IWRAM (a dump holds the video memories too, which aren't structs)."""
+    return address >> 24 in (2, 3) and emulator.offset_of(address) is not None
 
 
 def state(net, slug: str, proj, console, out: Path, *, tasks: int, inputs: str, regions, log, stop: threading.Event,

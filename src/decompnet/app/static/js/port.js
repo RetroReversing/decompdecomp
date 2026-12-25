@@ -198,6 +198,7 @@ function renderPortReadiness(report) {
   portRenderedSlug = S.slug;
   attachPlay(report.play);
   if (report.pictures_available && picturesOptionsSlug !== S.slug) { picturesOptionsSlug = S.slug; loadPictureOptions(S.slug); }
+  if (report.state_available && stateOptionsSlug !== S.slug) { stateOptionsSlug = S.slug; fillStateOptions(report.state?.settings); }
   renderTraceCard(report);
   const todo = $("portBlockers");
   todo.replaceChildren(...report.blockers.map((b) => { const li = document.createElement("li"); li.textContent = b; return li; }));
@@ -349,7 +350,7 @@ function portSteps(report) {
       logs: ["portBehaviourLog"] },
     { title: "Game state matches the console", stage: "verify", eta: "~1–3 min", pct: state ? pct(state.frames - state.differing_frames, state.frames) : null,
       detail: !stateChecked ? "not checked on this console yet"
-        : !state ? accuracy?.state || "not checked yet: Check state reads the structs you name from the console's memory and the port's at the same frames and names the first that differs"
+        : !state ? accuracy?.state || "not checked yet: Check state reads the game's structs from the console's memory and the port's at the same frames and names the first that differs"
         : (state.first ? state.sentence + ` (${state.differences.toLocaleString()} differences in ${state.differing_frames} of ${state.frames} frames)`
           : `the ${state.frames} frames read hold the same state`
             + (state.machine ? ` (${state.machine.toLocaleString()} fields not judged: they depend on the machine or its timing)` : ""))
