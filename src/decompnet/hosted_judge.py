@@ -409,7 +409,8 @@ def preprocess_report(net, request: dict) -> dict:
         return {"error": "this function's compiler isn't a pinned, installed one; nothing is downloaded"}
     cfg = compiler_config(Path(proj["root"]), {"compiler": {"toolchain": tid, "flags": profile.get("flags", [])}})
     header = net._context(proj["id"], fn["unit"])["header"]
-    if toolchains.get(tid).pass_dumps:
+    tc = toolchains.get(tid)
+    if tc.driver and tc.pass_dumps:
         # A driver-run compiler (SN's, under wibo) has no `-E`: its own preprocessor step leaves the .i the compile
         # reads, which the diagnostic compile keeps with the pass dumps.
         from .app import compiler_diagnostics

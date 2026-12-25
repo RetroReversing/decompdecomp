@@ -13,6 +13,7 @@ import hashlib
 import importlib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -868,6 +869,22 @@ def compile_sources_batch(
         return out
 
 
+def shell_driver(cmd: list[str]) -> list[str] | None:
+    """The `gcc -c` command inside a pack's shell wrapper, or None for any other command.
+
+    camelot-gcc, gcc-3.0-gba and alchemy-gcc run `/bin/sh -c 'xgcc ... -S && as ...'` (Arm's assembler, like the
+    decompilations' builds), whose `-c` is the shell's: turning it into `-E` for preprocess.py broke the command."""
+    if cmd[:2] != ['/bin/sh', '-c'] or len(cmd) < 7:
+        return None
+    words = shlex.split(cmd[2].split(' && ')[0])
+    start = next((i for i, w in enumerate(words) if w.endswith('/bin/xgcc')), None)
+    if start is None:
+        return None
+    src, obj, include, *flags = cmd[4:]
+    values = {'$src': src, '$obj.s': obj, '$inc': include, '-S': '-c'}
+    return [part for w in words[start:] for part in (flags if w == '$@' else [values.get(w, w)])]
+
+
 def preprocess_candidate(cfg: CompilerConfig, context_header: str, source: str) -> dict:
     """A candidate preprocessed exactly as the app's compile does it, for an agent who wants the `.i` to run cc1's dumps on.
 
@@ -878,7 +895,7 @@ def preprocess_candidate(cfg: CompilerConfig, context_header: str, source: str) 
     `-Amachine(mips)-Dunix`) is malformed, and only the driver's `-undef` (with its own -D/-A list) skips it.
     Returns {"text": the preprocessed C, "cc1": the cc1 command line to run on it, with `IN.i` and `OUT.s` to fill in,
     "log"} or {"error": ...}. Nothing is judged or recorded."""
-    argv = list(cfg.cmd)
+    argv = shell_driver(cfg.cmd) or list(cfg.cmd)
     if '-c' not in argv or cfg.wsl or cfg.linux_vm or _sandbox_mode(cfg) != 'none':
         return {'error': "this compiler's command isn't a plain native GCC-style driver (-c), so there is no cpp/cc1 pair to show"}
     with _workspace('decompnet-pre-') as tmp:
@@ -918,7 +935,8 @@ def preprocess_candidate(cfg: CompilerConfig, context_header: str, source: str) 
                 words = [w.replace('\0', tool) for w in words]
                 if Path(words[0]).name in ('cc1', 'cc1plus'):
                     # The temporary input and output become the caller's: the driver's name for them is gone with it.
-                    words = [('IN.i' if re.search(r'/cc\w{6}\.i$', w) else w) for w in words]
+                    # GCC 3.0's cc1 preprocesses by itself, so its input is the source the workspace takes with it.
+                    words = [('IN.i' if re.search(r'/cc\w{6}\.i$', w) or w == f'{root}/{name}' else w) for w in words]
                     if '-o' in words:
                         words[words.index('-o') + 1] = 'OUT.s'
                     cc1 = words

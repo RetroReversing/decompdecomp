@@ -1591,6 +1591,7 @@ description = "The patched GCC 2.96 snapshot Camelot's GBA role-playing games we
 binary_name = "bin/xgcc"
 cc = ["{tc}/bin/xgcc"]
 # -fcall-used-r4 is Camelot's own calling convention: r4 is the caller's to save
+pass_dumps = true  # xgcc hands -da to cc1: compiler_diagnostics adds it to the wrapper's flags
 flags = ["-O2", "-mthumb", "-mthumb-interwork", "-mcpu=arm7tdmi", "-fno-builtin", "-ffreestanding", "-fcall-used-r4", "-fno-strict-aliasing"]
 requires = ["arm-gnu"]
 native_only = true  # built from source on the computer itself: there's no build to run in WSL
@@ -1615,6 +1616,7 @@ source = "gcc-3.0 in Coaltergeist/camelot-gcc @ 1197a54 (the GCC 3.0 release, pr
 description = "GCC 3.0, which some later Game Boy Advance games were built with; Thumb and ARM code."
 binary_name = "bin/xgcc"
 cc = ["{tc}/bin/xgcc"]
+pass_dumps = true  # xgcc hands -da to cc1: compiler_diagnostics adds it to the wrapper's flags
 flags = ["-O2", "-mthumb", "-mthumb-interwork", "-mcpu=arm7tdmi"]
 requires = ["arm-gnu"]
 native_only = true  # built from source on the computer itself: there's no build to run in WSL
@@ -1739,6 +1741,7 @@ source = "PascalPixel/alchemy-gcc @ 062e6b0"
 description = "GCC 2.96 with a Game Boy Advance tune (-mtune=gba), as the Alchemy decompilation of Camelot's role-playing games builds with it; Thumb code, with its GCC 2.95.2 for ARM code."
 binary_name = "bin/xgcc"
 cc = ["{tc}/bin/xgcc"]
+pass_dumps = true  # xgcc hands -da to cc1: compiler_diagnostics adds it to the wrapper's flags
 flags = ["-O2", "-mthumb", "-mthumb-interwork", "-fcall-used-r4", "-mtune=gba"]
 requires = ["arm-gnu"]
 native_only = true
