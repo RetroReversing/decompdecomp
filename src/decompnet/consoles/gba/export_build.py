@@ -398,19 +398,21 @@ def trim(path: Path) -> None:
 
 
 def call_own_thunks(obj: str, fn: dict) -> None:
-    """Point a C object's `_call_via_rN` calls at the copy of the thunk its original calls, when the game has several
+    """Point a C object's `_call_via_rN` and division calls at the copy its original calls, when the game has several
     (arm.second_thunk): the compiler writes the first copy's name, and the linker would call that one."""
     from elftools.elf.elffile import ELFFile
 
     from decompnet.arch import arm as processor
 
-    thunks = {f["name"]: f["addr"] for f in B["functions"] if f["name"].startswith("_call_via_")}
+    own = processor._OWN_CALLS
+    thunks = {name: at & ~1 for name, at in B["symbols"].items() if name.startswith(own)}
+    thunks |= {f["name"]: f["addr"] for f in B["functions"] if f["name"].startswith(own)}
     with open(ROOT / obj, "rb") as f:
         elf = ELFFile(f)
         rels, symtab = elf.get_section_by_name(".rel.text"), elf.get_section_by_name(".symtab")
         calls = [(r["r_offset"], symtab.get_symbol(r["r_info_sym"]).name) for r in (rels.iter_relocations() if rels else ())
                  if r["r_info_type"] == processor.R_ARM_THM_CALL]
-    calls = [(at, name) for at, name in calls if name.startswith("_call_via_")]
+    calls = [(at, name) for at, name in calls if name.startswith(own)]
     if not calls:
         return
     start = fn["addr"] - B["base"]

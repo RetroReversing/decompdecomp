@@ -438,6 +438,8 @@ class Core(Network):
                             f"({','.join('?' for _ in sizes)}) ORDER BY vram", project_id, *sizes):
             if name := console.support_identity(bytes(fn["target"] or b"")):
                 table.alias(Symbol(name, fn["vram"], fn["size"], "func"))
+                if table.resolve(name) != fn["vram"]:  # another copy (a ROM holding its program twice): by its address
+                    table.alias(Symbol(f"{name}_{fn['vram']:08X}", fn["vram"], fn["size"], "func"))
 
     def _rom(self, proj) -> tuple[bytes, list[split.Segment]]:
         """(ROM bytes, segments), kept while the project's settings name the same image and segments. A reimport drops
