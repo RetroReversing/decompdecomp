@@ -2525,3 +2525,25 @@ tr[data-gname]:hover, tr[data-gname]:focus-visible { background: var(--bg-alt); 
 @media (max-width: 700px) { .mods-row { flex-wrap: wrap; } }
 .mods-said { margin: 8px 0 14px; padding: 10px 12px; border-left: 2px solid var(--line); }
 .mods-said p { margin: 4px 0 0; white-space: normal; }
+
+/* The Docs tab (js/docs.js): its pages on the left, the open one beside them */
+.docs-view { display: grid; grid-template-columns: 190px minmax(0, 1fr); }
+.docs-view[hidden] { display: none; }
+.docs-nav { display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; border-right: 1px solid var(--line-soft); }
+.docs-nav button { padding: 7px 10px; border-radius: var(--r-sm); text-align: left; font-size: 13px; color: var(--muted); }
+.docs-nav button:hover { color: var(--ink); background: var(--bg-alt); }
+.docs-nav button.on { color: var(--ink); background: var(--bg-alt); font-weight: 500; }
+.docs-page { min-width: 0; padding: 16px; }
+.docs-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.docs-head p { margin: 4px 0 0; }
+.docs-head .search { max-width: 260px; }
+.doc-section { margin-top: 22px; }
+.doc-section h3 { margin: 0; }
+.doc-section > p { margin: 4px 0 8px; max-width: 80ch; }
+.doc-table { overflow-x: auto; border: 1px solid var(--line-soft); border-radius: var(--r-sm); }
+.docs-table tbody tr { cursor: default; }
+.docs-table td.doc-text { white-space: normal; min-width: 180px; max-width: 60ch; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .docs-view { grid-template-columns: minmax(0, 1fr); }
+  .docs-nav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--line-soft); }
+}

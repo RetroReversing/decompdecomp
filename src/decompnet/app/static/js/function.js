@@ -614,6 +614,7 @@ async function refreshFn(first) {
     renderFunctionCalls(d);
     prepareProjectPeers(d);
     renderFunctionNotes(d);
+    if (typeof renderFunctionDocs === "function") renderFunctionDocs(d.name, d.status);
 
     const tab = S.ftab || (d.status === "matched" || !d.scores.length ? "code" : "diff");
     showFnTab(tab);

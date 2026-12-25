@@ -2094,6 +2094,13 @@ def register(app: App) -> None:
         from ..globals_view import globals_list
         return globals_list(net, slug)
 
+    def p_docs(slug, request, data):
+        from .. import docs_view
+        q = request.query_params
+        if q.get('function'):
+            return docs_view.documented_in(net, slug, q['function'])
+        return docs_view.page(net, slug, q['page'], bool(q.get('cached'))) if q.get('page') else docs_view.listing()
+
     def p_global_types(slug, request, data):
         from ..global_types import learn_project
         return learn_project(net, slug)
@@ -2400,6 +2407,7 @@ def register(app: App) -> None:
         "/api/sdk-signatures": (p_sdk, ["POST"]),
         "/api/cross-game/run": (p_cross_run, ["POST"]),
         "/api/variants": (p_variants, ["GET", "POST"]),
+        "/api/docs": (p_docs, ["GET"]),
         "/api/globals": (p_globals, ["GET"]),
         "/api/global-users": (p_global_users, ["GET"]),
         "/api/global-types/learn": (p_global_types, ["POST"]),

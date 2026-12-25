@@ -195,6 +195,10 @@ class Structs:
         """The address of every global some code reads through."""
         return sorted(key[1] for key in self._named if key[0] == GLOBAL)
 
+    def types(self) -> list[int]:
+        """Every type some named thing (an argument, a return, a global) has, for a listing of the whole game's."""
+        return sorted({self._types.find(type_id) for type_id in self._named.values()})
+
     def _index(self) -> None:
         if self._members is not None:
             return

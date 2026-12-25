@@ -252,6 +252,7 @@
       <a data-ptab="functions">Functions <span class="count" id="fnTabCount"></span></a>
       <a data-ptab="globals">Globals <span class="count" id="gTabCount"></span></a>
       <a data-ptab="rom">ROM Explorer</a>
+      <a data-ptab="docs">Docs</a>
       <a data-ptab="porting">Porting</a>
       <a data-ptab="modding">Modding</a>
       <a data-ptab="matching">Local Matching</a>
@@ -976,6 +977,18 @@
         <pre id="portRenameLog" class="joblog" hidden></pre>
         <pre id="portFixCallsLog" class="joblog" hidden></pre>
         <pre id="portDraftLog" class="joblog" hidden></pre>
+    </div>
+  </section>
+
+  <!-- docs: how the game is made, from what the project recorded about it (js/docs.js, app/docs_view.py) -->
+  <section class="ptab panel docs-view" data-pane="docs" hidden>
+    <nav class="docs-nav" id="docsNav" aria-label="Docs pages"></nav>
+    <div class="docs-page">
+      <header class="docs-head"><div><h2 id="docsTitle"></h2><p class="muted small" id="docsAbout"></p></div>
+        <input id="docsSearch" class="search" type="search" placeholder="Find on this page" aria-label="Find on this page" autocomplete="off" spellcheck="false" hidden></header>
+      <div class="workbar" id="docsWork" role="progressbar" aria-label="Putting the page together" hidden><i></i></div>
+      <p class="notice bad" id="docsError" role="alert" hidden></p>
+      <div id="docsBody"></div>
     </div>
   </section>
 
@@ -1709,6 +1722,7 @@
         <h2 id="fnName" class="mono"></h2>
         <p class="muted small" id="fnNaming" hidden></p>
         <p class="small fn-description" id="fnDescription" hidden title="What the function does, written by the polishing agents"></p>
+        <p class="small muted" id="fnDocs" hidden></p>
         <details id="fnSdkEvidence" hidden><summary>SDK identification</summary><pre class="joblog" id="fnSdkEvidenceText"></pre><button type="button" class="ghost small-btn" id="fnSdkRename" hidden>Use SDK name in source…</button><pre class="joblog" id="fnSdkNameLog" hidden></pre></details>
       </div>
       <div class="row fn-header-actions">
@@ -1947,6 +1961,7 @@
 <script defer src="/assets/js/variants.js"></script>
 <script defer src="/assets/js/modding.js"></script>
 <script defer src="/assets/js/globals.js"></script>
+<script defer src="/assets/js/docs.js"></script>
 <script defer src="/assets/js/map-kinds.js"></script>
 <script defer src="/assets/js/background-work.js"></script>
 <script defer src="/assets/js/data-directories.js"></script>

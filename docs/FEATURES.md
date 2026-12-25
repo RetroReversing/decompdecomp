@@ -27,6 +27,16 @@ Packaged builds use a Rust instruction aligner when available. Source checkouts 
 `uv run python packaging/build_alignment.py` and Rust installed. Set `DECOMP_NATIVE_ALIGNMENT=0`
 to use the Python aligner while retaining the same search cache.
 
+## Docs: how a game is made
+
+A project's **Docs** tab puts what decompdecomp has found out about the game on seven pages: how the code works (the
+functions' descriptions, by part of the game), the compilers and flags, the SDK and other libraries, how the code is
+laid out in memory, the file formats and assets, the classes and struct layouts, and what is assembly and why. A count
+of functions opens the list, and every function opens in its drawer, which says **Documented in** and links back.
+
+The pages are made from the project's own records when you open them, so nothing runs in the background and no agent
+is used. A page that needs something first, such as a ROM Explorer scan, says so.
+
 ## Polish matched code for porting
 
 In a game’s **Agents → Polishing checklist**, set the checks helpers see on their next polishing claim.
