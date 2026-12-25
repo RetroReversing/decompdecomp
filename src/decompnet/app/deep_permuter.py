@@ -1187,6 +1187,31 @@ class Search(Permuter):
         candidates = mined_rules.variants(self.net, proj['arch'], source, fn['name'])
         if candidates:
             self.log(f'Trying rewrites learnt from earlier matches: {len(candidates)}.')
+        return self._first_better(agent, proj, fn, source, candidates, best, fork)
+
+    def symbol_neighbours_pass(self, agent, proj, fn, best, fork):
+        """The rewrites that need the project's symbol addresses (symbol_neighbours.py), a few compiles at most: the
+        repair library, and so every later phase, never sees where the symbols lie. The score reached, or `best`."""
+        from . import symbol_neighbours
+        for _ in range(3):  # (the next one is made from the C the last one improved)
+            source = _candidate_source(fn, best)
+            if not best or not source or fork:
+                break
+            header = (self.net._context(proj['id'], fn['unit']) or {'header': ''})['header']
+            rows = repair_ranking.instruction_rows(repair_ranking.evidence(self.net, fn['id'], getattr(agent, 'id', None)))
+            candidates = symbol_neighbours.proposals(self.net, proj, fn, source,
+                                                     repair_asm.current(self.net, proj, fn['asm'] or '', source), header, rows)
+            if not candidates:
+                break
+            self.log(f"Trying rewrites from the project's symbol addresses: {len(candidates)}.")
+            reached = self._first_better(agent, proj, fn, source, candidates, best, fork)
+            if reached >= best:
+                break
+            best, fn = reached, self.net._function(fn['name'], proj['slug'])
+        return best
+
+    def _first_better(self, agent, proj, fn, source, candidates, best, fork):
+        """The score of the first of `candidates` ([(family, C)], made from `source`) that beats `best`, else `best`."""
         for family, candidate in self._trial_proposals(agent, proj, fn, candidates, fork):
             self.check()
             with repair_trial({'kind': 'deep local repair', 'family': family, 'lineage': [family],
@@ -3134,6 +3159,9 @@ def _run(net, slug, name, minutes, max_variants, log, compiler_profiles=1, *, la
                         fn = net._function(name, slug)
                     if baseline and (lane is None or lane.index == 0):
                         baseline = search.mined_rule_pass(agent, proj, fn, baseline, fork)
+                        fn = net._function(name, slug)
+                    if baseline and not fork and (lane is None or lane.index == 0):
+                        baseline = search.symbol_neighbours_pass(agent, proj, fn, baseline, fork)
                         fn = net._function(name, slug)
                     if prepass_only and baseline and not fork and not search.can_relabel_switch(fn):
                         # The Rust search knows only the function's own settings, and the Python passes after this return hold

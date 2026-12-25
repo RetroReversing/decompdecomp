@@ -457,7 +457,7 @@ def repair_chain(search, agent, proj, fn, source, score, profile, budget, check,
     Each step judges the children (in batches of CHAIN_CHILDREN, FP families first) and keeps the best one that beats the
     current score, up to CHAIN_STEPS steps and `budget` compiles. Returns (best source, best score, compiles spent).
     The profile is only the judging profile of this search: nothing here changes the function's settings."""
-    from . import repair_asm
+    from . import repair_asm, symbol_neighbours
     from .prove_chain import chain
     spent = [0]
     known = {source: score}
@@ -470,7 +470,8 @@ def repair_chain(search, agent, proj, fn, source, score, profile, budget, check,
         if text not in generated:
             options = proposal_options(search, proj, fn, text, header)
             texts, labels = _proposals(search, args_for(text), options, check)
-            generated[text] = _fp_first([(labels.get(child, 'unlabelled'), child) for child in texts])
+            generated[text] = _fp_first([*symbol_neighbours.proposals(search.net, proj, fn, text, args_for(text)[3], header),
+                                         *((labels.get(child, 'unlabelled'), child) for child in texts)])
         return generated[text]
 
     def judge(sources):

@@ -173,7 +173,7 @@ def current_name(source, name, vram, asm='', meta=None):
 
 
 def generator(net, proj, fn, flags):
-    from . import draft_repairs, float_literal_words, repair_asm, switch_tables
+    from . import draft_repairs, float_literal_words, repair_asm, switch_tables, symbol_neighbours
     ctx = net._context(proj['id'], fn['unit'])
     words = float_literal_words.read(net, proj, fn)
     header = ctx['header'] if ctx else ''
@@ -183,12 +183,13 @@ def generator(net, proj, fn, flags):
     def generate(source):
         source = current_name(source, fn['name'], fn['vram'], fn['asm'] or '', _meta(fn))
         labels = draft_repairs.Labels()
-        texts = draft_repairs.variants(source, fn['name'], proj['arch'],
-                                       repair_asm.current(net, proj, fn['asm'] or '', source), flags, labels, limit=None,
+        asm = repair_asm.current(net, proj, fn['asm'] or '', source)
+        texts = draft_repairs.variants(source, fn['name'], proj['arch'], asm, flags, labels, limit=None,
                                        header=header, tables=tables,
                                        callees=draft_repairs.capture_followup_repairs.callee_evidence(net, proj, fn, source),
                                        entry_scope=scope, words=words)
-        return draft_repairs.pairs(texts, labels)  # every family of a source: `families` may name any of them
+        # every family of a source: `families` may name any of them
+        return [*symbol_neighbours.proposals(net, proj, fn, source, asm, header), *draft_repairs.pairs(texts, labels)]
     return generate
 
 
