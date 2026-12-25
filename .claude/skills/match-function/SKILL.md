@@ -332,6 +332,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   test and ends in a dead `addiu $v0, $v0, 4`:** the function is `void` and every arm is alike, in `va_arg`'s comma form; under `s32` as1 can't
   lift the rounding and no spelling of the arm closes it (120 -> 0; decomp-repair `ido_vararg_out_pointer_reader`, `valueless_return_void`,
   docs/learnings/function/ido-o2-variadic-out-pointer-reader.md).
+- **IDO `-O2`, a counter masked into a temporary and moved back (`andi $t2, $s1, 0xff; slt ..; move $s1, $t2`):** it is `ido-5.3` (70 matched functions of
+  one game have it, none on ido-7.1) and a plain `u8 i` in a `for`, the element read as `list[i]` at every use, no local for it. The right C scores worse than the
+  best under 7.1 (4250 against 2300; 0 under 5.3; decomp-repair `masked_step_copy_fold_start_before_guard`, `m2c_element_object_virtual_call_reread`,
+  docs/learnings/function/ido53-list-updater-u8-counter-and-element-reread.md).
 - **IDO 5.3 `-O2`, `$tN` rows only, from a block copy on (`lw $at, 0($t0); sw $at; lw $t3, 4($t0)` where ours loads `$t2`):** a written
   zero compare anywhere before the copy: `if (x)` / `if (!x)` for `if (x != 0)` / `if (x == 0)`, every test at once (165 -> 0, one test alone
   165; decomp-repair `truth_test_zero_compare_drop`,
