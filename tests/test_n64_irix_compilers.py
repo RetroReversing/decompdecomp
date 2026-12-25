@@ -15,6 +15,7 @@ from decompnet.rom.match import RomTarget, link
 from decompnet.rom.symbols import Symbol, SymbolTable
 
 SGI = ['ido-4.1', 'ido-5.2', 'ido-5.3-cxx', 'ido-5.3-tables4', 'ido-6.0', 'ido-6.0-tables4', 'mipspro-7.4.4']
+MAC_NATIVE = ['ido-5.3-cxx', 'ido-5.3-tables4', 'ido-6.0', 'ido-6.0-tables4']  # built on a Mac from source: no Linux VM
 GNU = ['gcc-egcs-1.1.2-4', 'gcc-4.4.0-n64']
 
 
@@ -22,7 +23,7 @@ GNU = ['gcc-egcs-1.1.2-4', 'gcc-4.4.0-n64']
 def test_comparison_profiles_have_pins_host_limits_and_matching_guides(tid, monkeypatch):
     tc = toolchains.get(tid)
     assert tid in [c.id for c in N64.compilers]
-    mac_native = tid == 'ido-5.3-tables4'  # built on a Mac from source: no Linux VM
+    mac_native = tid in MAC_NATIVE
     assert tc.parts_for('linux-x86_64') and bool(tc.parts_for('macos-arm64')) == mac_native
     assert all(len(p['sha256']) == 64 for p in tc.parts)
     assert tc.family == ('ido' if tid in SGI else 'gcc')
@@ -183,7 +184,7 @@ def test_installed_sgi_cxx_frontend_accepts_a_class(tmp_path):
 
 
 def _cfe_edit():
-    (part,) = toolchains.get('ido-6.0-tables4').parts
+    part, _mac = toolchains.get('ido-6.0-tables4').parts
     (edit,) = part['edits']
     return part, edit
 
@@ -275,6 +276,121 @@ def test_ido_5_3_four_case_profile_still_runs_under_the_emulator_elsewhere(platf
     monkeypatch.setattr(toolchains, 'current_platform', lambda: platform)
     tc = toolchains.get('ido-5.3-tables4')
     assert tc.requires == ['runtime-irix-host'] and tc.driver == 'consoles/n64/irix.py' and tc.cmd
+
+
+@pytest.mark.parametrize('platform', ['macos-arm64', 'macos-x86_64'])
+@pytest.mark.parametrize('tid', MAC_NATIVE)
+def test_native_mac_packs_need_no_vm_and_no_emulator(tid, platform, monkeypatch):
+    monkeypatch.setattr(toolchains, 'current_platform', lambda: platform)
+    monkeypatch.setattr(toolchains.wsl, 'wanted', lambda: False)
+    monkeypatch.setattr(linuxvm, 'wanted', lambda: True)
+    tc = toolchains.get(tid)
+    assert tc.supported and not tc.via_vm and tc.requires == []
+    assert not any('LD_LIBRARY_PATH' in a for a in tc.cmd)
+    (part,) = tc.parts_for()
+    (source,) = [p for p in toolchains.get('ido-5.3').parts if p.get('build')]
+    assert (part['url'], part['sha256'], part['build']) == (source['url'], source['sha256'], source['build'])
+
+
+def test_native_ido_6_is_built_from_the_linux_packs_own_archive_and_the_same_edit():
+    linux, mac = toolchains.get('ido-6.0').parts
+    linux4, mac4 = toolchains.get('ido-6.0-tables4').parts
+    assert (mac['irix_url'], mac['irix_sha256']) == (linux['url'], linux['sha256'])
+    assert {k: v for k, v in mac4.items() if k != 'edits'} == mac
+    ((edit,), (linux_edit,)) = mac4['edits'], linux4['edits']
+    assert edit == {**linux_edit, 'file': 'ido/6.0/usr/lib/cfe'}
+
+
+def test_native_ido_5_3_cxx_runs_cc_for_c_and_ncc_for_cxx(tmp_path, monkeypatch):
+    from decompnet.consoles.n64 import irix
+
+    for name in ('cc', 'NCC'):
+        (tmp_path / name).write_text('')
+    seen = []
+
+    def run(argv, **kwargs):
+        seen.append(argv)
+        Path(argv[argv.index('-o') + 1]).write_bytes(b'\x7fELF\x01\x02')
+
+    monkeypatch.setattr(irix.subprocess, 'run', run)
+    for name in ('a.c', 'a.cpp'):
+        (tmp_path / name).write_text('int x;')
+        compile_irix(tmp_path, 'ido-5.3-cxx', tmp_path / name, tmp_path / 'a.o', tmp_path, ['-O2'], native=True)
+    c, cxx = seen
+    assert Path(c[0]).name == 'cc' and '-EB' in c
+    assert Path(cxx[0]).name == 'NCC' and '-EB' not in cxx and any(a.endswith('a.C') for a in cxx)
+    with pytest.raises(ValueError, match='use_cfront'):
+        compile_irix(tmp_path, 'ido-5.3-cxx', tmp_path / 'a.cpp', tmp_path / 'a.o', tmp_path, ['-use_cfront'], native=True)
+    assert len(seen) == 2
+
+
+def test_recompiler_patch_ships_with_the_app():
+    from importlib import resources
+
+    names = {p['patch'] for tid in toolchains.registry() for p in toolchains.get(tid).parts if p.get('build') == 'ido-recomp' and p.get('patch')}
+    assert names
+    for name in names:
+        text = resources.files('decompnet').joinpath('patches', 'n64', name).read_text(encoding='utf-8')
+        assert '--- a/recomp.cpp' in text and 'defined(IDO60)' in text
+
+
+@pytest.mark.parametrize('tid,source', [
+    ('ido-6.0', 'int g; int probe(int a) { switch (a) { case 0: return g; case 1: g++; return 2; case 2: return g * 3; case 3: g = a; return 9; } return a; }'),
+    # an array `new`: edgcpfe writes a CVT record without its last argument, and uopt aborted on what was left there
+    ('ido-5.3-cxx', 'struct S { int a[4]; S(); }; extern "C" S *probe(int n) { return new S[n]; }'),
+    # a template: edgcpfe makes its ii_files folder
+    ('ido-5.3-cxx', 'template<class T> T most(T a, T b) { return a > b ? a : b; } extern "C" int probe(int a, int b) { return most(a, b); }'),
+])
+def test_installed_native_mac_pack_compiles(tid, source, tmp_path):
+    if not toolchains.current_platform().startswith('macos-') or not toolchains.installed(tid):
+        pytest.skip(f'needs {tid} built on a Mac')
+    result = compile_source(compiler_config(tmp_path, {'compiler': {'toolchain': tid}}), '', source)
+    assert result.ok, result.log
+    assert extract_function(result.obj, 'probe').big_endian
+
+
+def test_source_build_adds_the_packs_programs_and_refuses_another_archive(tmp_path, monkeypatch):
+    """IDO 6.0 isn't in the recompiler's source: its programs come from the pinned pack, checked, before make."""
+    import hashlib
+    import shutil
+    import tarfile
+
+    def pack(name, files):
+        tree = tmp_path / name
+        for path, data in files.items():
+            (tree / path).parent.mkdir(parents=True, exist_ok=True)
+            (tree / path).write_bytes(data)
+        with tarfile.open(tmp_path / (name + '.tar.gz'), 'w:gz') as tar:
+            for item in tree.iterdir():
+                tar.add(item, arcname=item.name)
+        return tmp_path / (name + '.tar.gz')
+
+    source = pack('source', {'top/ido/5.3/usr/bin/cc': b''})
+    irix = pack('irix', {'usr/lib/driver': b'driver', 'usr/lib/cfe': b'cfe', 'usr/lib/other': b'other'})
+    seen = []
+
+    def run(argv, cwd, **kwargs):
+        ido = Path(cwd) / 'ido/6.0'
+        seen.append((argv, {p.relative_to(ido).as_posix(): p.read_bytes() for p in ido.rglob('*') if p.is_file()}))
+        out = Path(cwd) / 'build/6.0/out'
+        out.mkdir(parents=True, exist_ok=True)
+        (out / 'cc').write_bytes(b'built')
+        return SimpleNamespace(returncode=0, stdout='', stderr='')
+
+    monkeypatch.setattr(toolchains.shutil, 'which', lambda name: '/usr/bin/' + name)
+    monkeypatch.setattr(toolchains.subprocess, 'run', run)
+    monkeypatch.setattr(toolchains.limits, 'capped', lambda argv: argv)
+    monkeypatch.setattr(toolchains, '_download', lambda url, dest, log: shutil.copyfile(irix, dest))
+    part = {'subdir': 'top', 'version': '6.0', 'patch': 'ido-static-recomp-1.2.patch',
+            'irix_url': 'https://example.invalid/irix.tar.gz', 'irix_sha256': hashlib.sha256(irix.read_bytes()).hexdigest(),
+            'irix_keep': {'usr/lib/driver': 'usr/bin/cc', 'usr/lib/cfe': 'usr/lib/cfe'}}
+    (dest := tmp_path / 'dest').mkdir()
+    toolchains._build_ido_recomp(source, dest, part, lambda *_: None)
+    assert [argv[0] for argv, _ in seen] == ['/usr/bin/patch', 'make', 'make']
+    assert all(files == {'usr/bin/cc': b'driver', 'usr/lib/cfe': b'cfe'} for _, files in seen)
+    with pytest.raises(toolchains.ToolchainError, match='checksum mismatch'):
+        toolchains._build_ido_recomp(source, dest, {**part, 'irix_sha256': '0' * 64}, lambda *_: None)
+    assert len(seen) == 3
 
 
 def test_source_build_patches_the_compiler_before_recompiling_it(tmp_path, monkeypatch):
