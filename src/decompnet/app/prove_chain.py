@@ -14,6 +14,8 @@ size of a batch. A call the cap stopped says how many children it left unjudged.
 through the ordinary compile path (judged again, recorded, saved), so a chain that finds nothing records nothing and
 spends no move-on count, and one that improves resets it like any better compile.
 
+`in_order` applies the named families in the order given instead, worse steps kept (repair_follow.py).
+
 Project mode (a public decomp's own build, judged by objdiff per unit) has no standalone judge worker yet, so the
 tool says so there (ROADMAP.md)."""
 import re
@@ -233,7 +235,10 @@ def _families(families):
     return {str(f).strip() for f in families if str(f).strip()} or None
 
 
-def run(net, agent, slug, function, revision, families=None, steps=STEPS, children=CHILDREN, max_judged=MAX_JUDGED):
+def run(net, agent, slug, function, revision, families=None, steps=STEPS, children=CHILDREN, max_judged=MAX_JUDGED,
+        in_order=False):
+    from . import repair_follow
+    search = repair_follow.chain(families, function) if in_order else chain
     fn = net._function(function, slug)
     if net.fork_slug(slug):
         raise NetworkError('prove_chain works in ROM projects only for now: this project is judged by its own build. '
@@ -259,24 +264,28 @@ def run(net, agent, slug, function, revision, families=None, steps=STEPS, childr
             with native_agent_judge.BatchScorer(
                 native, slug, fn, own['toolchain'], flags, check, deadline, pool_workers=WORKERS
             ) as scorer:
-                final, best, taken, notes = chain(source, generator(net, proj, fn, flags),
-                                                  scorer.score_many, _families(families), steps, children, check,
-                                                  max_judged)
+                final, best, taken, notes = search(source, generator(net, proj, fn, flags),
+                                                   scorer.score_many, _families(families), steps, children, check,
+                                                   max_judged)
                 if best is None:
                     scorer.ensure_error(source)
                 errors = scorer.errors
         else:
             with judge_pool.JudgePool(slug, fn, own['toolchain'], flags, size=WORKERS, net=net) as pool:
-                final, best, taken, notes = chain(source, generator(net, proj, fn, flags),
-                                                  lambda sources: pool.judge_many(sources, check=check, chunk=WORKERS * 4),
-                                                  _families(families), steps, children, check, max_judged)
+                final, best, taken, notes = search(source, generator(net, proj, fn, flags),
+                                                   lambda sources: pool.judge_many(sources, check=check, chunk=WORKERS * 4),
+                                                   _families(families), steps, children, check, max_judged)
                 errors = list(pool.errors)
     from . import repair_rules
-    return report(net, agent, slug, function, final, best, taken, notes + repair_rules.skipped_notes(), errors)
+    return report(net, agent, slug, function, final, best, taken, notes + repair_rules.skipped_notes(), errors,
+                  heading=repair_follow.HEADING if in_order else HEADING)
 
 
-def report(net, agent, slug, function, final, best, taken, notes, errors):
-    lines = ['Greedy chain of library families, judged with the exact judge (nothing recorded yet):']
+HEADING = 'Greedy chain of library families, judged with the exact judge (nothing recorded yet):'
+
+
+def report(net, agent, slug, function, final, best, taken, notes, errors, heading=HEADING):
+    lines = [heading]
     for number, (family, score, scored, offered) in enumerate(taken, 1):
         lines.append(f'  step {number}  {family}  -> {score}  ({scored} of {offered} children judged)')
     lines += [f'  {note}' for note in notes]
