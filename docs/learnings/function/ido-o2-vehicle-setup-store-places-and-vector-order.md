@@ -27,6 +27,13 @@ judge, each on top of the one before; the last is exact in the app too:
 - `veh->b = 1.0f; veh->b += veh->a;` for `veh->b = 1.0f + veh->a;`: 19 -> 9. The literal then takes the lower temporary.
 - Five declared locals (x, y and z of a part's position beside the two above) for the frame's five words: 9 -> 0.
 
+A second case, a craft set-up of the same game (515 instructions, a `switch` of ten cases, five such pairs of positions, thirteen virtual calls):
+written from the target with a typed record, the vectors x, y, z and every zero argument `0.0f` behind an `f32` prototype, it was exact at the
+first compile, under `ido-7.1` and `ido-5.3` alike. From m2c's draft (14355) the library stopped at 2400 with only the order of the five
+pairs left; x, y, z gave 0, with the shared y and z as literals or in two locals, the table pointer loaded between the two vectors or after
+them, and m2c's temporaries kept, folded or written in place. In its draft the table load stood between the two vectors, which decomp-repair PR 5861
+now takes: 14355 -> 3465 -> 245 -> 120 -> 45 -> 0 in one `prove_chain.py` run.
+
 Failed experiments that would otherwise be repeated:
 
 - `1.0f + a` with a cast on either operand, `a + 1.0f`, `1 + a`, and a local holding 1.0f: all the same two register rows (19).
