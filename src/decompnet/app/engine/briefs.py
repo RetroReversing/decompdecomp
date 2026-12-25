@@ -14,6 +14,7 @@ import logging
 import re
 import struct
 import threading
+import time
 
 from ... import arch, classes, kits, m2c_shared_hi, seeds, similarity, toolchains
 from ...network import NetworkError, state_text
@@ -1144,7 +1145,34 @@ class BriefMixin:
                          + (f", best score {r['best_score']}" if r["best_score"] is not None else "")
                          + (f", claimed by {r['claimed_by']}" if r["claimed_by"] else "") for r in rows)
 
-    def read_data(self, project: str | None, what: str, length: int = 64) -> str:
+    def _data_at(self, proj, addr: int, length: int, agent, function: str):
+        """(bytes or None, the function whose ROM offset gave them or "")."""
+        if function:
+            holders = [self._function(function, proj["slug"])]
+        elif agent is not None:
+            holders = self.project_store(proj["id"]).all(
+                "SELECT f.* FROM functions f JOIN claims c ON c.function_id=f.id WHERE f.project_id=? AND c.agent_id=? "
+                "AND c.expires_at>?", proj["id"], agent.id, time.time())
+        else:
+            holders = []
+        for fn in holders:
+            read = self.reader(proj, fn)
+            try:
+                if (data := read(addr, length)) is not None:
+                    return data, ""
+            except NetworkError:
+                continue  # several other overlays cover the address: this one's code doesn't say which
+            own = getattr(read, "own_image", None)
+            if own is not None and (data := own(addr, length)) is not None:
+                return data, fn["name"]
+        return self.reader(proj)(addr, length), ""
+
+    def read_data(self, project: str | None, what: str, length: int = 64, agent=None,
+                  function: str = "") -> str:
+        """The original's bytes at an address or symbol. `function`, or the ones `agent` holds, say whose overlay is
+        meant: overlays share addresses, and one's data past its code is in no segment, only at that code's own offset
+        in the ROM (`own_image`, where the judge checks it). Without that an agent was told "not in a loaded part of
+        the ROM" about a jump table and constants the judge printed from the same place."""
         self._rom_only(project, "read_data")
         proj = self._project(project)
         syms = self.symbols(proj["id"])
@@ -1153,8 +1181,10 @@ class BriefMixin:
         if addr is None:
             raise NetworkError(f"`{what}` is not an address or a known symbol")
         length = max(4, min(int(length), 512))
-        data = self.reader(proj)(addr, length)
         head = f"{syms.label(addr)} at 0x{addr:08X}"
+        data, whose = self._data_at(proj, addr, length, agent, function)
+        if whose:
+            head += f" (at {whose}'s own ROM offset, loaded with its code; no segment of the split holds it, so an address in the overlay's BSS shows other data here)"
         if data is None:
             sym = syms.by_addr.get(addr)
             if sym and sym.kind == "bss":

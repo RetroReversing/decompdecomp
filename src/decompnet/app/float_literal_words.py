@@ -174,6 +174,10 @@ def _read(net, proj, fn, names):
             data = reader(address, size)
         except Exception:  # (an address several overlays cover: no guess)
             continue
+        if data is None and (own := getattr(reader, 'own_image', None)) is not None:
+            # An overlay's constants between its code and the next segment are mapped by nothing, but loaded with
+            # that code: the judge checks them there (rom/match.py, data_read), so the draft reads them there too.
+            data = own(address, size)
         if data is None or len(data) != size:
             continue
         word = struct.unpack(endian + ('I' if size == 4 else 'Q'), bytes(data))[0]

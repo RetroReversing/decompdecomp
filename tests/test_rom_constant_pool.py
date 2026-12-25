@@ -151,3 +151,32 @@ def test_check_again_reopens_only_the_matches_whose_constants_are_wrong(monkeypa
         _reopen=lambda proj, names, why: reopened.extend(names) or names)
     assert constant_recheck.run(net, {"id": 1}, lambda line: None) == 1
     assert reopened == ["invented"]
+
+
+def test_read_data_gives_the_held_functions_own_overlay_data(tmp_path):
+    """Agents asked read_data for a constant the judge had just named and got "not in a loaded part of the ROM"."""
+    from decompnet.app.engine import RomNetwork
+    rom = bytearray(0x4000)
+    rom[FIRST_ROM + POOL:FIRST_ROM + POOL + 4] = struct.pack(">I", RIGHT)
+    rom[SECOND_ROM + POOL:SECOND_ROM + POOL + 4] = struct.pack(">I", WRONG)
+    (tmp_path / "rom.z64").write_bytes(rom)
+    net = RomNetwork(tmp_path / "db", tmp_path)
+    cfg = {"kind": "rom", "platform": "n64", "big_endian": True, "rom": {"file": "rom.z64", "sha1": "homemade"},
+           "compiler": {"toolchain": "gcc-2.7.2-kmc", "flags": []}, "segments": [vars(s) for s in SEGMENTS]}
+    with net.store.tx() as db:
+        db.execute("INSERT INTO projects(id,slug,name,root,arch,big_endian,config) VALUES(1,'game','Game',?,'mips',1,?)",
+                   (str(tmp_path), json.dumps(cfg)))
+        for name, at in (("one", FIRST_ROM), ("two", SECOND_ROM)):
+            db.execute("INSERT INTO functions(project_id,name,vram,rom_offset,size,target,relocs,unit,status) "
+                       "VALUES(1,?,?,?,16,?,'[]',?,'open')", (name, OVERLAY, at, bytes(16), name))
+    where = f"0x{OVERLAY + POOL:08X}"
+    for name, value in (("one", "43 00 00 00"), ("two", "42 fe 00 00")):
+        said = net.read_data("game", where, 4, function=name)
+        assert value in said and f"{name}'s own ROM offset" in said
+    agent, _ = net.local_agent("a")
+    with net.store.tx() as db:
+        db.execute("INSERT INTO claims(function_id,agent_id,claimed_at,expires_at) SELECT id,?,0,9999999999 FROM functions "
+                   "WHERE name='two'", (agent.id,))
+    assert "42 fe 00 00" in net.read_data("game", where, 4, agent)
+    assert "43 00 00 00" in net.read_data("game", where, 4, agent, "one"), "a named function comes before the held one"
+    assert "0 00 00" not in net.read_data("game", where, 4), "nobody's overlay is named: still no guess"
