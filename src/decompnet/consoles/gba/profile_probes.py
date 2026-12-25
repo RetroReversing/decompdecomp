@@ -10,7 +10,8 @@ the autopilot's saved-source pass and the Deep Permuter).
   A function already built with 2.96 is judged with that switch added. A target with code after its epilogue that
   branches back (into the epilogue, or a loop's step to its test) is what only that switch writes, so it is judged at -O2 and -O1 whatever its diff says (-O2
   moves a short arm above the compare, -O1 keeps both), and at -O1 with -O2's passes named one by one: GCC 2.96's
-  BRANCH_COST is 1 at -O2 and 0 at -O1, so ifcvt.c moves no arm while the rest is still -O2's code (2315 -> 0).
+  BRANCH_COST is 1 at -O2 and 0 at -O1, so ifcvt.c moves no arm while the rest is still -O2's code (2315 -> 0). A function already built with 2.96 is
+  judged that way whatever follows its epilogue, and always without strict aliasing as well.
 - GCC 2.96 for ARM code set to agbcc_arm, in a game that builds with 2.96 elsewhere (its project's compiler, or that of
   functions already moved to it) or when only registers and order differ: 2.96 makes both kinds of code, by `-mthumb`.
   A game's run of ARM functions stayed at 1145 and 1545 under agbcc_arm, and was 80 and 25 with no C change under 2.96.
@@ -98,6 +99,16 @@ def arm_probes(facts) -> list[dict]:
             {'toolchain': GCC_296, 'flags': list(GCC_296_ARM_FLAGS), 'family': 'gcc_296_arm', 'lead': True, 'why': why}]
 
 
+def o2_passes(base, family: str, why: str) -> list[dict]:
+    """`base` at -O1 with -O2's passes named, keeping strict aliasing and not: two functions were exact only without
+    it (strict 60). Nothing for flags that already choose among those passes."""
+    o1 = reordered(base, '-O1')
+    if any(f.replace('-fno-', '-f') in O2_PASSES for f in o1):
+        return []
+    return [{'toolchain': GCC_296, 'flags': [*o1, *passes], 'family': family, 'lead': True, 'why': why}
+            for passes in (O2_PASSES, [f.replace('-fstrict', '-fno-strict') for f in O2_PASSES])]
+
+
 def probes(facts) -> list[dict]:
     """The profiles worth one compile each for this function, the likeliest first."""
     own = facts.own
@@ -116,11 +127,12 @@ def probes(facts) -> list[dict]:
         out += [{'toolchain': GCC_296, 'flags': reordered(base, level), 'family': 'gcc_296_epilogue', 'lead': True,
                  'why': 'code follows the epilogue and branches back into it, which only reordered blocks write'}
                 for level in ('-O2', '-O1')]
-        o1 = reordered(base, '-O1')
-        if not any(f.replace('-fno-', '-f') in O2_PASSES for f in o1):  # (its own choice of passes stands)
-            out.append({'toolchain': GCC_296, 'flags': [*o1, *O2_PASSES], 'family': 'gcc_296_epilogue', 'lead': True,
-                        'why': "code follows the epilogue: -O2's passes without its move of a short arm above the compare"})
+        out += o2_passes(base, 'gcc_296_epilogue', "code follows the epilogue: -O2's passes without its move of a "
+                                                   'short arm above the compare')
     if toolchain == GCC_296:
+        if not code_after_epilogue(facts.code):  # (a `return` in the middle that later tests branch back to, too)
+            out += o2_passes(reordered(flags, '-O2'), 'gcc_296_passes',
+                             "-O2's passes without its move of a short arm above the compare, with and without strict aliasing")
         if REORDER not in flags:
             out.append({'toolchain': GCC_296, 'flags': [*flags, REORDER], 'family': 'gcc_296_reorder',
                         'why': 'GCC 2.96 lays basic blocks out another way with it, and -O2 leaves it off'})
