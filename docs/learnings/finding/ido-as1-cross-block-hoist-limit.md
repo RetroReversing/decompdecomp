@@ -33,7 +33,9 @@ On the best C (isolated judge 1480, from m2c's 13248), rows that still differ on
 | jump table moved after the function in ugen's assembly, so as1 does not see where the `jr` goes | 5 |
 | table moved, limit 11 or more | 0 |
 
-So the C is right and the installed compilers cannot finish it. These are experiments on as1, not a profile to use: of 103 matched
+**Solved since:** the installed ido-5.3 does it when the function's own address stands in a table of the same file
+([ido-as1-switch-own-address-makes-body-a-loop](ido-as1-switch-own-address-makes-body-a-loop.md)), 1450 -> 0; the limits below are
+still right. The changed `as1` runs are experiments, not a profile to use: of 103 matched
 ido-5.3 functions, a limit of 20 breaks 3 and 100 breaks 5, and moving the table breaks 9 of the 11 functions that have one.
 
 Steps on the way that are worth repeating (rules in decomp-repair #5708):
@@ -55,5 +57,6 @@ jump table and still leaves the same 14 rows. The Linux-only builds (IDO 5.2, 6.
 What is controlled evidence and what is one function:
 
 Controlled: the limits, read in as1's code and seen in its trace, and the counts over the 103 matched functions. One function: the table
-above and the source steps. Inferred: that the game's own compiler hands as1 the switch in another way. Six more open functions of the game have the
+above and the source steps. The inference first written here, that the
+game's own compiler hands as1 the switch in another way, was wrong. Six more open functions of the game have the
 hoisted form outside a loop.
