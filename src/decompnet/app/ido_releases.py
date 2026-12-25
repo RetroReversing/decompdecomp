@@ -24,11 +24,14 @@ The absence of a sign says nothing. A sign only chooses which profile is tried, 
 linked verdict decides a match, and the usual recheck any change of a function's settings.
 
 `cxx_sign` is apart: a target that looks like C++ compiled by NCC (a virtual call through a cfront-style
-`{s16 delta; function}` table, or a float multiply by a literal, which NCC keeps in the order written and `cfe` does
-not) is worth `ido-7.1-ncc` too.
+`{s16 delta; function}` table, a switch's cases tested in source order, or a float multiply by a literal, which NCC
+keeps in the order written and `cfe` does not) is worth `ido-7.1-ncc` too. Two more need what the judge compiled or
+the C says (`draft_cxx_why`): an argument plus a constant kept in the argument register where C takes a saved one, and
+a product by a loaded 2.0f that the C writes `2.0f *` (`cfe` folds it to an add).
 """
 from __future__ import annotations
 
+import re
 import struct
 
 OLD = 'ido-5.3'
@@ -137,10 +140,12 @@ def other_release(own, code: bytes, big_endian: bool = True) -> dict | None:
 
 
 def virtual_call(words: list[int]) -> bool:
-    """`lh $aN, K($v); lw $t9, K+4($v)` ... `jalr $t9`: a call through a cfront-style `{s16 delta; function}` slot."""
+    """`lh $r, K($v); lw $t9, K+4($v)` ... `jalr $t9`: a call through a cfront-style `{s16 delta; function}` slot.
+    (The delta is added to the object for `$a0` after it, so it is loaded into a temporary as often as into an
+    argument register.)"""
     for k, w in enumerate(words):
-        op, rs, rt = w >> 26, (w >> 21) & 31, (w >> 16) & 31
-        if op != 0x21 or rt not in ARGUMENTS:  # lh
+        op, rs = w >> 26, (w >> 21) & 31
+        if op != 0x21:  # lh
             continue
         offset = w & 0xFFFF
         for j in range(k + 1, min(k + 4, len(words))):
@@ -150,6 +155,76 @@ def virtual_call(words: list[int]) -> bool:
                 if any(x >> 26 == 0 and x & 63 == 9 and (x >> 21) & 31 == target for x in words[j + 1:j + 6]):
                     return True
     return False
+
+
+def source_order_switch(words: list[int]) -> bool:
+    """Three or more `beq $r, $at` tests of one register, closed by `b`, their constants not ascending: `edgcpfe` tests
+    a switch's cases in the order written, while `cfe` sorts them and makes a compare tree of many. Four of four such
+    functions of one game were NCC's; a sorted chain, or two tests, proves nothing."""
+    register, tested, constant, gap = None, [], None, 0
+    for w in words:
+        op, rs, rt = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+        if op in (9, 0xD) and rs == 0 and rt == 1:  # li $at, K (often in the previous test's delay slot)
+            value = w & 0xFFFF
+            constant = value - 0x10000 if op == 9 and value & 0x8000 else value
+        elif op in (4, 0x14) and 1 in (rs, rt) and rs != rt and constant is not None:  # beq $r, $at
+            tested_register = rs if rt == 1 else rt
+            if tested_register != register:
+                register, tested = tested_register, []
+            tested.append(constant)
+            constant, gap = None, 0
+            continue
+        elif op == 4 and rs == 0 and rt == 0:  # b
+            if len(tested) >= 3 and tested != sorted(tested):
+                return True
+            register, tested, gap = None, [], 0
+            continue
+        gap += 1
+        if gap > 4:
+            register, tested = None, []
+    return False
+
+
+def argument_sum_kept(words: list[int], rows) -> bool:
+    """The target adds a constant to an argument register in place and stores it on the stack, and the compiled C
+    (`rows`: the judge's diff) put that sum in a saved register."""
+    for k, w in enumerate(words):
+        op, rs, rt = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+        if op != 9 or rs != rt or rs not in ARGUMENTS:  # addiu $aN, $aN, K
+            continue
+        if not any(x >> 26 == 0x2B and (x >> 21) & 31 == 29 and (x >> 16) & 31 == rs for x in words[k + 1:k + 8]):
+            continue
+        value = w & 0xFFFF
+        ours = re.compile(rf'addiu\s+\$?s[0-7],\s*\$?a{rs - 4},\s*(?:0x{value:x}|{value})\b', re.I)
+        if any(len(row) == 3 and ours.search(row[2]) for row in rows or ()):
+            return True
+    return False
+
+
+def loaded_two(words: list[int]) -> bool:
+    """`lui $at, 0x4000; mtc1 $at, $f` and a later `mul.s` with that register."""
+    at_two, held = False, set()
+    for w in words:
+        op, rs, rt, rd, _, fn = _fields(w)
+        if op == 0xF and rt == 1:
+            at_two = w & 0xFFFF == 0x4000
+        elif op == 0x11 and rs == 4 and rt == 1 and at_two:  # mtc1 $at, $fN
+            held.add(rd)
+        elif op == 0x11 and rs == 16 and fn == 2 and held & {rt, rd}:  # mul.s
+            return True
+    return False
+
+
+def draft_cxx_why(own, code: bytes, rows, source: str, big_endian: bool = True) -> str:
+    """Why the function's C (`source`, compiled to `rows`) says it was C++, or ''. Only for a plain IDO 7.1 one."""
+    if (own or {}).get('toolchain') != NEW or own.get('cmd'):
+        return ''
+    words = _words(bytes(code or b''), big_endian)
+    if argument_sum_kept(words, rows):
+        return 'it keeps an argument plus a constant in place and spills it, where the C takes a saved register'
+    if loaded_two(words) and re.search(r'(?<![\w.])2\.0f \*|\* 2\.0f\b', source or ''):
+        return 'it multiplies by a loaded 2.0f, which IDO\'s C front end folds to an add'
+    return ''
 
 
 def literal_multiply(words: list[int]) -> bool:
@@ -171,7 +246,7 @@ def cxx_profile(own, code: bytes, ncc_in_project: bool, big_endian: bool = True)
     if (own or {}).get('toolchain') != NEW or own.get('cmd'):
         return None
     words = _words(bytes(code or b''), big_endian)
-    if not (virtual_call(words) or (ncc_in_project and literal_multiply(words))):
+    if not (virtual_call(words) or source_order_switch(words) or (ncc_in_project and literal_multiply(words))):
         return None
     flags = own['flags']
     return {'toolchain': NCC, 'flags': flags.split() if isinstance(flags, str) else list(flags)}
@@ -190,8 +265,8 @@ def candidates(cfg: dict, own, code: bytes, big_endian: bool = True) -> list[tup
         out.append((other, why(code, big_endian)))
     ncc = project_uses(cfg, NCC) or project_uses(cfg, OLD_NCC)
     if cxx := cxx_profile(own, code, ncc, big_endian):
-        out.append((cxx, 'it looks like C++ built by NCC (a virtual call, or a float multiply by a literal in a game '
-                         'with NCC matches), which keeps a multiply in the order written'))
+        out.append((cxx, 'it looks like C++ built by NCC (a virtual call, a switch tested in source order, or a float multiply by '
+                         'a literal in a game with NCC matches)'))
         if ncc and (old := other_release(cxx, code, big_endian)):
             out.append((old, 'it looks like C++ and copies a record through $at, as IDO 5.3\'s back end under NCC does'))
     elif other and other['toolchain'] == OLD and ncc and RECORD_COPY in old_signs(_words(bytes(code or b''), big_endian)):
