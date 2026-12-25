@@ -490,6 +490,63 @@ def test_pointers_and_the_save_work_as_on_the_console(demo):
         (root / "port" / "native" / "tricks.c").unlink()
 
 
+EEPROM = """
+#define OUT ((volatile u32 *)0x02038000)
+#define READ ((u16 (*)(u16, u16 *))move_ball)      /* the test names these functions as the SDK's */
+#define WRITE ((u16 (*)(u16, const u16 *))draw_board)
+#define VERIFY ((u16 (*)(u16, const u16 *))beep)
+int main(void) {
+    u16 block[4], back[4]; s32 i, k; static const u16 at[3] = {2, 63, 700};
+    for (k = 0; k < 3; k++) {
+        READ(at[k], back); OUT[k] = back[0] | back[3] << 16;           /* what an earlier game saved */
+        for (i = 0; i < 4; i++) block[i] = 0x1200 + k * 16 + i;
+        WRITE(at[k], block); READ(at[k], back);
+        OUT[3 + k] = back[0] | back[3] << 16;
+        OUT[6 + k] = VERIFY(at[k], block); block[2]++;
+        OUT[9 + k] = VERIFY(at[k], block) != 0;
+    }
+    IE = 1; DISPSTAT = 8; IME = 1; for (;;) vblank_intr_wait();
+}
+"""
+
+
+@needs_tools
+@needs_mac
+def test_an_eeprom_save_keeps_every_block_past_the_small_chips_too(demo, monkeypatch):
+    """The stand-ins wrote straight into mGBA's data, of which a new save has only the small chip's 512 bytes: a block after
+    them never reached the file."""
+    net, root, folder = demo
+    own_c(root)
+    (root / "port" / "native" / "eeprom.c").write_text(EEPROM)
+    store = net.project_store(net.project_row("game", sync=False)["id"])
+    named = {"move_ball": "ReadEepromDword", "draw_board": "ProgramEepromDword", "beep": "VerifyEepromDword"}
+    image = (root / "rom.gba").read_bytes()
+    code = {image[(at := r["vram"] - 0x08000000):at + r["size"]]: named[r["name"]]
+            for r in store.all("SELECT name, vram, size FROM functions") if r["name"] in named}
+    with net.store.tx() as db:
+        kept = {n: db.execute("SELECT matched_source FROM functions WHERE name=?", (n,)).fetchone()[0] for n in named}
+        db.execute("UPDATE functions SET status='open', matched_source=NULL WHERE name IN ('move_ball','draw_board','beep')")
+    for module in (sys.modules[Placement.__module__], pipeline):
+        monkeypatch.setattr(module, "identify", lambda c: {"name": code[c]} if c in code else None)
+    try:
+        headless_build(net)
+        out, save = folder / "eeprom", folder / "eeprom.sav"
+        written = [0x12030000 + 0x1200 + k * 0x100010 for k in range(3)]
+        for before in ([0xFFFFFFFF] * 3, written):  # the second game reads the first one's save
+            done = run_native(root, out, "--frames", 5, "--dump", f"5:{out / 'ram'}", "--save", save)
+            assert done.returncode == 0, done.stdout
+            memory = (out / "ram").read_bytes()
+            values = [int.from_bytes(emulator.read(memory, 0x02038000 + 4 * i, 4), "little") for i in range(12)]
+            assert values == [*before, *written, 0, 0, 0, 1, 1, 1]
+        data = save.read_bytes()
+        assert len(data) == 0x2000 and data[700 * 8:701 * 8] == bytes.fromhex("1223122212211220")
+    finally:
+        (root / "port" / "native" / "eeprom.c").unlink()
+        with net.store.tx() as db:
+            for name, text in kept.items():
+                db.execute("UPDATE functions SET status='matched', matched_source=? WHERE name=?", (text, name))
+
+
 @needs_tools
 def test_the_matched_build_still_reads_its_inputs(demo):
     net, _, _ = demo

@@ -507,34 +507,45 @@ void port_swi(int number, u64 *r) {
     in();
 }
 
-/* The cartridge's EEPROM, a block of eight bytes at a time. The save holds a block as the chip was sent it, most significant bit
-   first, with the last halfword of the game's buffer sent first. */
-static uint8_t *eeprom(u32 block) {
+/* The cartridge's EEPROM, a block of eight bytes at a time, asked as a game's DMA asks the chip: a bit each time, with how many
+   are left (GBATEK, "GBA Cart Backup EEPROM"). mGBA's chip then answers, and makes the save's file longer when a block is past
+   the small chip's 512 bytes. A block's bits go most significant first, from the last halfword of the game's buffer to its first. */
+enum { ADDRESS_BITS = 14 };
+
+static void eeprom_ask(u32 command, u32 block, u32 after) {
     struct GBASavedata *save = &gba->memory.savedata;
+    u32 left = 2 + ADDRESS_BITS + after;
     if (save->type != SAVEDATA_EEPROM && save->type != SAVEDATA_EEPROM512) GBASavedataInitEEPROM(save);
-    return save->data + (block & 0x3FF) * 8;
+    for (int i = 1; i >= 0; i--) GBASavedataWriteEEPROM(save, command >> i & 1, left--);
+    for (int i = ADDRESS_BITS - 1; i >= 0; i--) GBASavedataWriteEEPROM(save, (block & 0x3FF) >> i & 1, left--);
 }
 
-static void from_eeprom(u32 block, uint8_t *out) { /* as the buffer's eight bytes */
-    uint8_t *at = eeprom(block);
-    for (int i = 0; i < 4; i++) out[2 * (3 - i)] = at[2 * i + 1], out[2 * (3 - i) + 1] = at[2 * i];
+static void eeprom_get(u32 block, uint16_t *out) {
+    struct GBASavedata *save = &gba->memory.savedata;
+    eeprom_ask(3, block, 1);
+    GBASavedataWriteEEPROM(save, 0, 1);
+    for (int i = 0; i < 4; i++) GBASavedataReadEEPROM(save); /* four bits that say nothing */
+    memset(out, 0, 8);
+    for (int i = 0; i < 64; i++) out[3 - i / 16] |= (GBASavedataReadEEPROM(save) & 1) << (15 - i % 16);
 }
 
 u64 port_rt_eeprom_read(u64 *r) {
-    uint8_t held[8];
-    from_eeprom((u32)r[0], held);
+    uint16_t held[4];
+    eeprom_get((u32)r[0], held);
     port_copy(r[1], (u64)(uintptr_t)held, 8);
     return 0;
 }
 u64 port_rt_eeprom_write(u64 *r) {
-    uint8_t given[8], *at = eeprom((u32)r[0]);
+    uint16_t given[4];
     port_copy((u64)(uintptr_t)given, r[1], 8);
-    for (int i = 0; i < 4; i++) at[2 * i + 1] = given[2 * (3 - i)], at[2 * i] = given[2 * (3 - i) + 1];
+    eeprom_ask(2, (u32)r[0], 65);
+    for (int i = 0; i < 64; i++) GBASavedataWriteEEPROM(&gba->memory.savedata, given[3 - i / 16] >> (15 - i % 16) & 1, 65 - i);
+    GBASavedataWriteEEPROM(&gba->memory.savedata, 0, 1);
     return 0;
 }
 u64 port_rt_eeprom_verify(u64 *r) {
-    uint8_t held[8], given[8];
-    from_eeprom((u32)r[0], held);
+    uint16_t held[4], given[4];
+    eeprom_get((u32)r[0], held);
     port_copy((u64)(uintptr_t)given, r[1], 8);
     return memcmp(held, given, 8) ? 0x8000 : 0;
 }

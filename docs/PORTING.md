@@ -1591,7 +1591,7 @@ window to say which of them the game reaches, in order.
   in Port readiness and in the drawer's **Reached** column.
 - **Stand-ins** (`standins.py`), for library functions proven by their bytes (`sdk_library.identify`) that no project has C for:
   the SDK's music player and GAX are **silent** (nothing is mixed; a game that waits for a tune to end waits for ever), and the
-  EEPROM library's read, write and verify use the cartridge's save directly. They are written from GBATEK and from what the callers
+  EEPROM library's read, write and verify ask mGBA's chip, whose save file Play keeps. They are written from GBATEK and from what the callers
   pass, not from any library's source.
 - **The interrupt handler** is assembly in the start-up code. `dispatch.py` follows its instructions, with one interrupt pending at
   a time and then two, to learn which pointer it calls for each, what it acknowledges and notes for `IntrWait`, and which is more
