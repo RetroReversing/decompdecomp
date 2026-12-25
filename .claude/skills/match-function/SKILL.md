@@ -632,6 +632,16 @@ Do not grind these; say so in the note and release.
   "boundary" verdict. The user fixes boundaries in Review function boundaries.
 - **Probably SDK or hand-written assembly:** a short leaf that reads a hardware status register with unfilled delay slots.
   Say so in the note.
+- **A few instructions no C makes (inline assembly) is the last resort, and needs evidence.** Plain C first: finish the C
+  until every difference is one of those instructions, and submit it. Then `mcp.py <holder> needs_inline_asm` with, for
+  each group, the exact addresses, a `reason` and `why`:
+  `{"function":"F","evidence":[{"at":["0x08001234-0x0800123A"],"reason":"no_effect","why":"..."}]}`. Reasons:
+  `never_emitted` (any processor); ARM/Thumb also `no_effect`, `special_register`, `pc_call`, `saved_around_call`.
+  The app refuses it when the attempt differs elsewhere, when a function matched in C has the same form (find how that
+  C does it), or past 7 instructions in a row or 12 in the function. "I couldn't match it" is not evidence. Accepted, the
+  function waits for the user: say so in the note and release. Never ask for the switch or write `asm` before the brief
+  says INLINE ASM is allowed, and then only the instructions the evidence covers. The result is an "Inline asm" function,
+  not a match in C: count it apart, and plain C that matches replaces it.
 - **Callbacks stored as `func_X + 8`** reveal a real entry offset.
 
 ## Tool gotchas

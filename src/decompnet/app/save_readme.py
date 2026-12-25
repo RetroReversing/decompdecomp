@@ -23,11 +23,13 @@ TREEMAP_HEIGHT = 480
 COLORS = {
     "matched": "#3fb950",
     "partial": "#238636",
+    "inline_asm": "#a371f7",
     "attempt": "#d29922",
     "open": "#21262d",
     "aside": "#6e3630",
 }
-GRID_COLORS = {"matched": "#238636", "attempt": "#bf8700", "open": "#64748b", "aside": "#b54747"}
+GRID_COLORS = {"matched": "#238636", "attempt": "#bf8700", "open": "#64748b", "aside": "#b54747",
+               "inline_asm": "#8250df"}
 
 
 def block(name, content, newline="\n"):
@@ -55,7 +57,7 @@ def update(net, proj, folder, initial, best, details=None):
     # background workers even though no source payloads are read here.
     packets = store.all(f"""WITH numbered AS (
         SELECT name, CASE WHEN {SET_ASIDE} THEN 'aside'
-            WHEN status='matched' THEN 'matched'
+            WHEN status='matched' AND inline_asm>0 THEN 'inline_asm' WHEN status='matched' THEN 'matched'
             WHEN best_score IS NOT NULL THEN 'attempt' ELSE 'open' END AS state,
             COALESCE(unit, '') AS unit,
             COALESCE(size, 0) AS size,
@@ -94,7 +96,7 @@ def update(net, proj, folder, initial, best, details=None):
     text = _replace(text, "progress", progress)
     visuals = (f"## Progress map\n\n![Decompilation completion treemap]({CARD})\n\n"
                f"![Decompilation completion and function map]({GRID_CARD})\n\n"
-               "Green: matched. Gold: attempted. Grey: open. Red: set aside. "
+               f"Green: matched. {_asm_key(states)}Gold: attempted. Grey: open. Red: set aside. "
                "Functions follow address, then source unit and name order.\n"
                "The images and tagged counts update on save. Keep project notes outside the hidden "
                "`decompdecomp` comment pairs to preserve them.")
@@ -112,10 +114,15 @@ def update(net, proj, folder, initial, best, details=None):
         compiler = compiler.get("toolchain") if isinstance(compiler, dict) else str(compiler)
         details = (f"- **Game:** {proj['name']}\n- **Platform:** {cfg.get('platform') or 'not recorded'}\n"
                    f"- **Compiler:** {compiler or 'not recorded'}")
-    _update_root(folder, details, progress, _port_progress(net, proj, folder))
+    _update_root(folder, details, progress, _port_progress(net, proj, folder), _asm_key(states))
 
 
-def _update_root(folder, details, progress, port=None):
+def _asm_key(states) -> str:
+    """What the pictures' purple means, for a game that has any: matches whose C holds inline assembly (asm_type.py)."""
+    return "Purple: exact, with inline assembly. " if any(row[1] == "inline_asm" for row in states) else ""
+
+
+def _update_root(folder, details, progress, port=None, asm_key=""):
     """In a rebuildable repository the progress folder is a subfolder, and visitors land on the root README: carry
     the game, platform, compiler, counts and progress map there too (the picture is the progress folder's own)."""
     root = folder.parent
@@ -128,7 +135,7 @@ def _update_root(folder, details, progress, port=None):
     newline = "\r\n" if "\r\n" in text else "\n"
     visuals = (f"![Decompilation completion treemap](progress/{CARD})\n\n"
                f"![Decompilation completion and function map](progress/{GRID_CARD})\n\n"
-               "Green: matched. Gold: attempted. Grey: open. Red: set aside.")
+               f"Green: matched. {asm_key}Gold: attempted. Grey: open. Red: set aside.")
     blocks = [(name, content) for name, content in (("details", details), ("progress", progress), ("visuals", visuals),
                                                     ("port", port)) if content is not None]
     if "<!-- decompdecomp:visuals:start -->" in text:
@@ -162,7 +169,9 @@ def progress_cards(states, best, platform, title=""):
     pct = 100 * counts["matched"] / total if total else 0
     progress = (f"- **Progress:** {counts['matched']} matching function(s), {best} best attempt(s)\n"
                 f"- **Completion:** {counts['matched']:,} / {total:,} functions ({pct:.1f}%). "
-                f"{counts['aside']:,} set aside, excluded from completion.")
+                f"{counts['aside']:,} set aside, excluded from completion."
+                + (f"\n- **Inline asm:** {counts['inline_asm']:,} more function(s) rebuild byte for byte only with a few "
+                   "instructions of inline assembly, not counted as matched." if counts["inline_asm"] else ""))
     return (progress, _card(states, counts, total, pct, platform, title=title),
             _grid_card(states, counts, total, pct, platform))
 
@@ -191,10 +200,11 @@ def _grid_card(states, counts, total, pct, platform=""):
            f'<text x="20" y="59" font-size="16">{label}</text>',
            '<rect x="20" y="74" width="800" height="18" rx="4" fill="#334155"/>',
            f'<rect x="20" y="74" width="{8 * pct:.3f}" height="18" rx="4" fill="{GRID_COLORS["matched"]}"/>']
-    for index, (state, color) in enumerate(GRID_COLORS.items()):
-        x = 20 + index * 200
+    legend = [(state, color) for state, color in GRID_COLORS.items() if state != "inline_asm" or counts[state]]
+    for index, (state, color) in enumerate(legend):
+        x = 20 + index * (800 // len(legend))
         svg.extend([f'<rect x="{x}" y="108" width="10" height="10" fill="{color}"/>',
-                    f'<text x="{x + 16}" y="118" font-size="13">{state.title()}: {counts[state]:,}</text>'])
+                    f'<text x="{x + 16}" y="118" font-size="13">{state.replace("_", " ").title()}: {counts[state]:,}</text>'])
     svg.append(f'<text x="20" y="144" font-size="12">Function map: up to {group_size:,} function(s) per tile</text>')
     for index, offset in enumerate(range(0, len(states), group_size)):
         group = states[offset:offset + group_size]
@@ -276,14 +286,16 @@ def _squarify(items, x, y, w, h):
     return rects
 
 
-def _tile_style(matched, attempt, open_cnt, aside):
-    non_aside = matched + attempt + open_cnt
+def _tile_style(matched, attempt, open_cnt, aside, asm=0):
+    non_aside = matched + attempt + open_cnt + asm
     if non_aside == 0:
         return COLORS["aside"], "#f0c4bf"
     if matched == non_aside:
         return COLORS["matched"], "#0d1117"
-    if matched > 0:
-        return (COLORS["partial"], "#e6edf3") if matched * 2 >= non_aside else (COLORS["attempt"], "#0d1117")
+    if asm == non_aside:
+        return COLORS["inline_asm"], "#0d1117"
+    if matched + asm > 0:
+        return (COLORS["partial"], "#e6edf3") if (matched + asm) * 2 >= non_aside else (COLORS["attempt"], "#0d1117")
     if attempt > 0:
         return COLORS["attempt"], "#0d1117"
     return COLORS["open"], "#8b949e"
@@ -324,7 +336,7 @@ def _build_treemap_groups(rows):
         units = {}
         for name, state, unit, size in rows:
             key = unit or "(unassigned)"
-            entry = units.setdefault(key, {"unit": key, "matched": 0, "attempt": 0, "open": 0, "aside": 0,
+            entry = units.setdefault(key, {"unit": key, "matched": 0, "attempt": 0, "open": 0, "aside": 0, "inline_asm": 0,
                                            "bytes": 0, "matched_bytes": 0})
             entry[state] += 1
             entry["bytes"] += size
@@ -338,23 +350,26 @@ def _build_treemap_groups(rows):
         for folder, ulist in groups.items():
             tiles = []
             for info in ulist:
-                non_aside = info["matched"] + info["attempt"] + info["open"]
+                non_aside = info["matched"] + info["attempt"] + info["open"] + info["inline_asm"]
                 weight = info["bytes"] if use_bytes and info["bytes"] > 0 else max(1, non_aside + info["aside"])
                 tile_pct = 100 * info["matched"] / non_aside if non_aside else 0.0
                 tip = f"{info['unit']}\n"
                 if use_bytes and info["bytes"] > 0:
                     tip += f"{_format_bytes(info['bytes'])} code, {tile_pct:.1f}% matched\n"
                 tip += f"{info['matched']:,} of {non_aside:,} functions matched"
+                if info["inline_asm"]:
+                    tip += f", {info['inline_asm']:,} with inline asm"
                 if info["attempt"]:
                     tip += f", {info['attempt']:,} attempted"
                 if info["aside"]:
                     tip += f", {info['aside']:,} set aside"
-                color, text_color = _tile_style(info["matched"], info["attempt"], info["open"], info["aside"])
+                color, text_color = _tile_style(info["matched"], info["attempt"], info["open"], info["aside"],
+                                                info["inline_asm"])
                 tiles.append((weight, {"label": _unit_label(info["unit"]), "tip": tip,
                                        "color": color, "text_color": text_color}))
             tiles.sort(key=lambda t: (-t[0], t[1]["label"]))
             group_bytes = sum(i["bytes"] for i in ulist)
-            group_funcs = sum(i["matched"] + i["attempt"] + i["open"] + i["aside"] for i in ulist)
+            group_funcs = sum(i["matched"] + i["attempt"] + i["open"] + i["aside"] + i["inline_asm"] for i in ulist)
             group_weight = sum(w for w, _ in tiles)
             header = f"{folder} · {_format_bytes(group_bytes)}" if use_bytes and group_bytes > 0 else f"{folder} · {group_funcs:,} funcs"
             result.append((group_weight, {"header": header, "tiles": tiles}))
@@ -370,7 +385,7 @@ def _build_treemap_groups(rows):
         weight = chunk_bytes if use_bytes and chunk_bytes > 0 else len(chunk)
         title = chunk[0][0] if len(chunk) == 1 else f"Functions {offset + 1:,}–{offset + len(chunk):,}"
         tip = f"{title}: {dict(parts)}"
-        color, text_color = _tile_style(parts["matched"], parts["attempt"], parts["open"], parts["aside"])
+        color, text_color = _tile_style(parts["matched"], parts["attempt"], parts["open"], parts["aside"], parts["inline_asm"])
         tiles.append((weight, {"label": chunk[0][0] if len(chunk) == 1 else "", "tip": tip,
                                "color": color, "text_color": text_color}))
     return [(sum(w for w, _ in tiles), {"header": "", "tiles": tiles})], group_size
@@ -419,6 +434,7 @@ def _card(states, counts, total, pct, platform="", title=""):
         svg.append(f'<rect x="12" y="80" width="{matched_w:.2f}" height="6" rx="3" fill="{COLORS["matched"]}"/>')
 
     legend = [("Matched", COLORS["matched"], counts["matched"]),
+              *([("Inline asm", COLORS["inline_asm"], counts["inline_asm"])] if counts["inline_asm"] else []),
               ("Attempted", COLORS["attempt"], counts["attempt"]),
               ("Open", COLORS["open"], counts["open"]),
               ("Set aside", COLORS["aside"], counts["aside"])]

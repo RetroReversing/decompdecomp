@@ -44,6 +44,8 @@ def pack(text):
 def _status(row) -> str:
     if row["status"] == "open" and row["aside_mark"]:
         return "aside"  # no C makes it: not claimable
+    if row["status"] == "matched" and (row["inline_asm"] or 0) > 0:
+        return "aside"  # exact, but not in C alone (asm_type.py): nothing to contribute, and no match in C to count
     return row["status"]
 
 
@@ -57,7 +59,7 @@ def write_fresh(net, slug: str, path: Path) -> dict:
         raise ValueError(f"{slug} builds from its own source tree; only ROM projects can be hosted yet")
     store = net.project_store(proj["id"])
     rows = store.all("SELECT id,name,unit,vram,rom_offset,size,n_insns,target,relocs,asm,status,best_score,best_source,"
-                     "matched_source,matched_at,aside_mark,meta FROM functions WHERE project_id=? AND gone_mark IS NULL "
+                     "matched_source,matched_at,aside_mark,inline_asm,meta FROM functions WHERE project_id=? AND gone_mark IS NULL "
                      "ORDER BY id", proj["id"])
     units = [r["unit"] for r in store.all("SELECT DISTINCT unit FROM context_versions WHERE project_id=?", proj["id"])]
     contexts = []
@@ -81,7 +83,7 @@ def write_fresh(net, slug: str, path: Path) -> dict:
         functions = []
         for r in rows:
             compiler = json.dumps({k: v for k, v in compiler_for(cfg, r["vram"], r).items() if k in COMPILER_KEYS})
-            matched = r["status"] == "matched"
+            matched = _status(r) == "matched"
             functions.append((
                 r["id"], r["name"], r["unit"], r["vram"], r["rom_offset"], r["size"], r["n_insns"],
                 bytes(r["target"]) if r["target"] is not None else None, r["relocs"], pack(r["asm"]), compiler,

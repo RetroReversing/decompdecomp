@@ -821,6 +821,18 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
                                                 }.items()}, "required": ["revision"], "additionalProperties": False},
                                needs=st("Optional direct callee in original assembly; obeys pauses and allows one pivot per unchanged input. Explain inline/header concerns in notes."),
                                start_from=st("Optional: C that does what the game does, when the best attempt scores lowest but doesn't; kept as the best attempt for the next agent"))),
+        "needs_inline_asm": ("Set a function you hold aside because a few instructions can come from no C: the last "
+                             "resort, once plain C matches everything else. The app checks the evidence: exact "
+                             "addresses, a named reason, and a compiled plain C attempt equal everywhere else.",
+                             s(function=st("function you hold", True),
+                               evidence={"type": "array", "minItems": 1, "maxItems": 12, "req": True, "items": {
+                                   "type": "object", "required": ["at", "reason", "why"], "additionalProperties": False,
+                                   "properties": {
+                                       "at": {"type": "array", "items": {"type": "string"},
+                                              "description": "instruction addresses, offsets (+0x20) or ranges with their last instruction (0x08001234-0x0800123A)"},
+                                       "reason": {"type": "string", "description": "never_emitted; on ARM/Thumb also no_effect, special_register, pc_call, saved_around_call"},
+                                       "why": {"type": "string", "description": "what they do and why C can't make the compiler print them"}}}},
+                               notes=st("optional, for whoever reads it next"))),
         "get_context": ("The header used by function; omit only for one held claim or a single-header project.", s(function=st("Function whose per-file header is needed"))),
         "edit_context": ("Replace `old` (exactly once) with `new` in the shared header, or append when old is empty.",
                          s(old=st("text to replace, or empty", True), new=st("replacement", True),

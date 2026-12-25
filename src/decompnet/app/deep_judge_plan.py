@@ -319,7 +319,7 @@ def prepare(net, slug, name, profile=None):
     # The gateway's own source check refuses any inline assembly: where the user allows some, the app judges the
     # functions it was allowed for one by one, and those whose C has some already.
     if (by := asm_allowance.allowed(net, proj, fn)) and (
-            by == 'function' or asm_allowance.has(net, proj, fn, fn['matched_source'] or fn['best_source'])):
+            by == 'function' or asm_allowance.amount(net, proj, fn, fn['matched_source'] or fn['best_source'])):
         return _declined('inline assembly is allowed for it')
     in_room = slug in getattr(net, 'links', ())
     if net.fork_slug(slug) and not in_room:

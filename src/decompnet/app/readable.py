@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 
 from .. import asm_allowance, scoring
+from ..asm_type import IN_C
 from ..forks.csource import _blank, find
 from ..forks.project import ForkProject
 from ..network import GAME_CODE, IN_BUILD, Agent, NetworkError
@@ -160,7 +161,7 @@ class Readability:
     def counts(self, proj) -> dict:
         """The game's own code only (GAME_CODE): library code set aside is out of progress, so out of polishing too."""
         row = self.net.project_store(proj['id']).one("SELECT SUM(status='matched') AS matched, SUM(status='matched' AND readable=1) AS readable "
-                                 f"FROM functions WHERE project_id=? AND {GAME_CODE}", proj["id"])
+                                 f"FROM functions WHERE project_id=? AND {IN_C} AND {GAME_CODE}", proj["id"])
         return {"matched": row["matched"] or 0, "readable": row["readable"] or 0}
 
     @staticmethod
@@ -511,7 +512,7 @@ class Readability:
         source = self._under_preamble(original, source, fn["name"])
         if " ".join(source.split()) == " ".join(original.split()):
             raise NetworkError("that's the C it has already: rename, type and comment it first")
-        if asm_allowance.count(self.net, proj, fn, source) > asm_allowance.count(self.net, proj, fn, original):
+        if asm_allowance.amount(self.net, proj, fn, source) > asm_allowance.amount(self.net, proj, fn, original):
             raise NetworkError("polishing adds no inline assembly: keep the C it matches with")
         from . import polish_automation
         receipt = {}

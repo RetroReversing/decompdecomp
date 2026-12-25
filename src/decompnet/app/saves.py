@@ -28,10 +28,10 @@ import time
 import uuid
 import weakref
 from collections import deque
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext, suppress
 from pathlib import Path
 
-from .. import asm_allowance, compiler, consoles, thread_status, toolchains
+from .. import asm_allowance, asm_evidence, compiler, consoles, thread_status, toolchains
 from ..hostenv import NO_WINDOW, stop_process_tree
 from ..metadata_rows import rows as metadata_rows
 from ..network import CLAIM_ORDERS, NetworkError
@@ -61,6 +61,8 @@ TOP_FILES = (MANIFEST, NOTES_FILE, VERIFICATION_FILE)  # the save's own top-leve
 SAVE_FOLDER = "progress"  # in the project's folder, unless the user picks another
 COMMIT_RETRY_SECONDS = 30  # failed background commits keep their durable work pending
 SET_ASIDE_META = ("asm_code", "not_c", "asm_twin", "verified_assembly")  # why an agent or user set a function aside
+# What a save says of any function's meta: also the evidence that it needs inline assembly (asm_evidence.py)
+SAVED_META = (*SET_ASIDE_META, asm_evidence.KEY)
 SOURCE_COMPONENT_BYTES = 249  # leaves room for the publisher's .c.tmp suffix under common 255-byte limits
 SOURCE_PREFIX_BYTES = 80  # readable hint; the SHA-256 suffix distinguishes symbols with the same prefix
 GIT_TIMEOUT = 300
@@ -663,7 +665,7 @@ def _function_rows(net, project_id: int, *, sources: bool, names: list[str] | No
     # checks must use physical rows so they don't inflate either source again.
     matched = "r.status='matched' AND r.matched_source IS NOT NULL AND r.matched_source != ''"
     columns = ("r.name, r.unit, r.vram, r.size, r.status, r.matched_agent_id, r.best_score, "
-               "r.best_agent_id, r.readable, r.meta, "
+               "r.best_agent_id, r.readable, r.meta, r.inline_asm, "
                "CASE WHEN r.matched_source IS NOT NULL AND r.matched_source != '' THEN 1 ELSE 0 END AS has_matched, "
                "CASE WHEN r.best_source IS NOT NULL AND r.best_source != '' THEN 1 ELSE 0 END AS has_best")
     selected = "" if names is None else " AND r.name IN (SELECT value FROM json_each(?))"
@@ -674,7 +676,7 @@ def _function_rows(net, project_id: int, *, sources: bool, names: list[str] | No
         # rows into seconds of fetch waits. Transport bounded JSON pages in one
         # snapshot; source payloads still use the checksum-validated detail path.
         fields = ('name','unit','vram','size','status','matched_agent_id','best_score',
-                  'best_agent_id','readable','meta','has_matched','has_best')
+                  'best_agent_id','readable','meta','inline_asm','has_matched','has_best')
         pairs = ','.join(f"'{field}',{field}" for field in fields)
         batches = store.all(f"""WITH numbered AS (
             SELECT {columns},row_number() OVER (ORDER BY r.vram) AS ordinal
@@ -706,7 +708,7 @@ def _function_rows(net, project_id: int, *, sources: bool, names: list[str] | No
         SELECT id AS position,'' AS hash,json_object(
             'kind','function','id',id,'name',name,'unit',unit,'vram',vram,'size',size,'status',status,
             'matched_agent_id',matched_agent_id,'best_score',best_score,'best_agent_id',best_agent_id,
-            'readable',readable,'meta',meta,'has_matched',has_matched,'has_best',has_best,
+            'readable',readable,'meta',meta,'inline_asm',inline_asm,'has_matched',has_matched,'has_best',has_best,
             'source',CASE WHEN typeof(source)='blob' THEN lower(hex(source)) ELSE source END,
             'source_ref',typeof(source)='blob') AS record FROM selected
         UNION ALL SELECT NULL,r.hash,json_object('kind','payload','hash',r.hash,
@@ -846,7 +848,8 @@ def _manifest_from_rows(net, proj, cfg: dict, rows, folder: Path) -> tuple[dict,
     for r in rows:
         if r["status"] == "matched" and r["has_matched"]:
             functions[r["name"]] = {"vram": r["vram"], "matched_by": names.get(r["matched_agent_id"], ""),
-                                    "readable": bool(r["readable"])}
+                                    "readable": bool(r["readable"]),
+                                    **({"inline_asm": r["inline_asm"]} if (r["inline_asm"] or 0) > 0 else {})}
             if r["name"] in held:
                 functions[r["name"]]["build"] = held[r["name"]]
         elif r["has_best"] and r["best_score"] is not None:
@@ -905,6 +908,11 @@ def _manifest_from_rows(net, proj, cfg: dict, rows, folder: Path) -> tuple[dict,
         "set_aside": [{"name": r["name"], "vram": r["vram"],
                        **{k: v for k, v in json.loads(r["meta"] or "{}").items() if k in SET_ASIDE_META}}
                       for r in rows if r["status"] == "asm"],
+        # the functions an agent showed to need inline assembly, with the evidence: a restore checks it again
+        **({"needs_inline_asm": needs} if (needs := [
+            {"name": r["name"], "vram": r["vram"], "evidence": found} for r in rows
+            if r["status"] != "asm" and r["meta"] and asm_evidence.KEY in r["meta"]
+            and (found := _meta(r).get(asm_evidence.KEY))]) else {}),
     }
     from ..match_bundle import portable
     if bundle := portable(net, pid):
@@ -913,6 +921,14 @@ def _manifest_from_rows(net, proj, cfg: dict, rows, folder: Path) -> tuple[dict,
     if recovered := recovered_records(net, pid, rows):
         manifest['recovered'] = recovered
     return manifest, functions, units
+
+
+def _meta(row) -> dict:
+    try:
+        meta = json.loads(row["meta"] or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return meta if isinstance(meta, dict) else {}
 
 
 def _gone(row) -> bool:
@@ -940,7 +956,7 @@ def _readme_key(manifest: dict) -> tuple:
         if entry.get("status") == "asm":
             state = "aside"
         elif "matched_by" in info:
-            state = "matched"
+            state = "inline_asm" if info.get("inline_asm") else "matched"
         elif info.get("best_score") is not None:
             state = "attempt"
         else:
@@ -954,6 +970,7 @@ def _readme_key(manifest: dict) -> tuple:
 def _write_readme(net, proj, folder: Path, manifest: dict, functions: dict) -> None:
     """Refresh the progress card and counts. Only the files whose text or map changed are written."""
     matched = sum(1 for f in functions.values() if "matched_by" in f)
+    with_asm = sum(1 for f in functions.values() if "matched_by" in f and f.get("inline_asm"))
     cfg = net.cfg(proj)
     compiler = cfg.get("compiler") or {}
     compiler_name = compiler.get("toolchain") if isinstance(compiler, dict) else str(compiler)
@@ -971,7 +988,7 @@ judge accepted them as matches.
 ## Project details
 
 {save_readme.block('details', details)}
-- **Progress:** {matched} matching function(s), {len(functions) - matched} best attempt(s)
+- **Progress:** {matched - with_asm} matching function(s), {len(functions) - matched} best attempt(s)
 
 ## What's in this folder
 
@@ -1497,6 +1514,8 @@ def _apply_context(net, slug: str, folder: Path, manifest: dict, log,
                        (item.get("description") or None, int(bool(item.get("polished"))), pid, item["address"]))
     net._syms.pop(pid, None)
     _restore_set_aside(store, pid, manifest.get("set_aside") or [])
+    if base is not None:
+        _drop_asm_evidence(net, slug, base, manifest)
 
     def changed(key):
         """Whether the folder changed `key` from what the database had when this import was planned."""
@@ -1769,8 +1788,9 @@ def _judge_saved(net, slug: str, folder: Path, manifest: dict, by_name: dict, sa
 
     def refused_asm(name, text) -> None:
         fn = store.one("SELECT * FROM functions WHERE project_id=? AND name=?", pid, name)
-        if fn is not None and asm_allowance.refusal(net, proj, fn, text):
-            asm_refused.append(name)
+        with asm_allowance.submitted_by(asm_allowance.SAVED):
+            if fn is not None and asm_allowance.refusal(net, proj, fn, text):
+                asm_refused.append(name)
     log(f"judging {len(saved)} saved functions again")
     reported = getattr(log, "progress", lambda **fields: None)
 
@@ -1868,7 +1888,8 @@ def _judge_saved(net, slug: str, folder: Path, manifest: dict, by_name: dict, sa
                             try:
                                 if author not in credits:
                                     credits[author] = net.attribution_agent(author)
-                                with net.compiled_ahead(prepared, strict=True):
+                                with (net.compiled_ahead(prepared, strict=True),
+                                      asm_allowance.submitted_by(asm_allowance.SAVED)):
                                     exact = net._verify_saved_match(pid, name, text, credits[author],
                                                                     info.get("readable", False), check_verdict,
                                                                     previous_source=previous_source, removed_status=status)
@@ -1917,7 +1938,8 @@ def _judge_saved(net, slug: str, folder: Path, manifest: dict, by_name: dict, sa
                         agent=judge_agent
                         function_id=net._function(name, slug)['id']
                         try:
-                            with net.compiled_ahead(prepared, strict=True):
+                            with (net.compiled_ahead(prepared, strict=True),
+                                  asm_allowance.submitted_by(asm_allowance.SAVED)):
                                 result = net.attempt(agent, name, text, slug)
                         except (NetworkError, toolchains.ToolchainError) as e:
                             check_cancel()  # A paused/cancelled check is not a failed match; abort and roll back instead.
@@ -1953,6 +1975,9 @@ def _judge_saved(net, slug: str, folder: Path, manifest: dict, by_name: dict, sa
                     # Compile without the project lock; retry against fresh rows.
                     update(phase="Compiling changed saved inputs",done=index,total=len(saved),function=old_name)
                     prepared = request.prepare(net, check_cancel)
+    if _asm_claims(manifest):
+        with verdict_lock:  # (last: a form nothing matched in C has is only known once the matches are back)
+            _restore_asm_evidence(net, slug, manifest, by_name, check_cancel, log)
     update(done=len(saved), total=len(saved), function=None, matched=matched, best=best, lost=len(lost))
     log(f"restored: {matched} matched functions, {best} best attempts" + (f"; {len(lost)} no longer match" if lost else ""))
     if asm_refused:
@@ -2028,6 +2053,50 @@ def _restore_set_aside(store, project_id: int, items: list[dict]) -> None:
         if pending:
             db.executemany("UPDATE functions SET status='asm',meta=? WHERE id=?",
                            [(json.dumps(meta), identity) for identity, meta in pending.items()])
+
+
+def _asm_claims(manifest: dict) -> dict[str, dict]:
+    claims = manifest.get("needs_inline_asm")
+    return {c["name"]: c for c in (claims if isinstance(claims, list) else [])
+            if isinstance(c, dict) and isinstance(c.get("name"), str) and isinstance(c.get("evidence"), dict)}
+
+
+def _drop_asm_evidence(net, slug: str, base: dict, manifest: dict) -> None:
+    """Functions the user gave back to the agents on another computer: the folder no longer has their evidence."""
+    for name in _asm_claims(base).keys() - _asm_claims(manifest).keys():
+        with suppress(NetworkError):  # (gone from the project too)
+            asm_evidence.give_back(net, name, slug)
+
+
+def _restore_asm_evidence(net, slug: str, manifest: dict, by_name: dict, check_cancel, log) -> None:
+    """Check the saved evidence that functions need inline assembly, as when an agent offered it (asm_evidence.prove,
+    with the C attempt the evidence was accepted on), and keep what still holds. A file is never taken at its word."""
+    pid = net._project(slug)["id"]
+    store = net.project_store(slug)
+    refused = []
+    for name, claim in _asm_claims(manifest).items():
+        check_cancel()
+        fn = store.one("SELECT * FROM functions WHERE project_id=? AND name=?", pid, name)
+        if fn is None or fn["vram"] != claim.get("vram") or fn["status"] == "asm":
+            continue
+        old, kept = claim["evidence"], asm_evidence.saved(fn)
+        if kept is not None:
+            continue  # (its own evidence, checked on this computer)
+        try:
+            found = asm_evidence.prove(net, net._project(slug), fn, asm_evidence.items_of(old),
+                                       sources=[(old["attempt"], old.get("score"))])
+        except (asm_evidence.NotProven, KeyError, TypeError, ValueError, AttributeError) as error:
+            refused.append(f"{name} ({error})")
+            continue
+        found |= {k: old[k] for k in ("agent", "model", "notes") if isinstance(old.get(k), str)}
+        found["t"] = old["t"] if isinstance(old.get("t"), (int, float)) else time.time()
+        with store.tx() as db:
+            row = db.execute("SELECT meta FROM functions WHERE id=?", (fn["id"],)).fetchone()
+            db.execute("UPDATE functions SET meta=? WHERE id=?",
+                       (json.dumps(json.loads(row["meta"] or "{}") | {asm_evidence.KEY: found}), fn["id"]))
+    if refused:
+        log(f"{len(refused)} saved claims that a function needs inline assembly don't hold here: {'; '.join(refused[:5])}"
+            f"{'…' if len(refused) > 5 else ''}")
 
 
 def _decided_after(row, saved_at) -> bool:

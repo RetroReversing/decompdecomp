@@ -226,7 +226,7 @@ class Room:
             improvements.setdefault(agent['owner'], set()).update(history.get(agent['id'], {}).get('verified_improved', ()))
         ids_json = json.dumps([a['id'] for a in children])
         matched_by_agent = {r['matched_agent_id']:r['n'] for r in self.store.all(
-            'SELECT matched_agent_id,COUNT(*) AS n FROM functions WHERE project_id=? AND matched_agent_id IN '
+            'SELECT matched_agent_id,COUNT(*) AS n FROM functions WHERE project_id=? AND inline_asm<=0 AND matched_agent_id IN '
             '(SELECT value FROM json_each(?)) GROUP BY matched_agent_id', self.proj['id'], ids_json)}
         working_by_agent = {}
         for claim in self.store.all('SELECT c.agent_id,f.name FROM claims c JOIN functions f ON f.id=c.function_id '
@@ -579,6 +579,10 @@ def host_app(net, rooms: dict[str, Room], own_computers: bool = False, everythin
                                      bool(d.get("not_c")), claim_token=str(d.get("claim_token") or ""),
                                      room_evidence=validate_room_handoff(d.get("note_evidence")))}
 
+    def needs_asm(room, member, d):
+        return {"text": net.needs_inline_asm(room.agent_for(member, d.get("agent")), str(d.get("function", "")),
+                                             d.get("evidence"), str(d.get("notes", "")), room.slug)}
+
     def context(room, member, d):
         agent = room.agent_for(member, d.get("agent"))
         return {"text": net.edit_context(agent, room.slug, str(d.get("old", "")), str(d.get("new", "")),
@@ -714,6 +718,7 @@ def host_app(net, rooms: dict[str, Room], own_computers: bool = False, everythin
         Route("/collab/attempt", endpoint(attempt), methods=["POST"]),
         Route("/collab/best", endpoint(best), methods=["POST"]),
         Route("/collab/release", endpoint(release), methods=["POST"]),
+        Route("/collab/needs_asm", endpoint(needs_asm), methods=["POST"]),
         Route("/collab/context", endpoint(context), methods=["POST"]),
         Route("/collab/rename", endpoint(rename), methods=["POST"]),
         Route("/collab/split", endpoint(split), methods=["POST"]),

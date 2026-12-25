@@ -1162,7 +1162,7 @@ DEEP_PASS_PROGRESS_SECONDS = 300.0  # --next-after: how often the pass's progres
 def _open_functions(project: dict) -> int:
     """How many of a project's functions are still open, from its sidebar summary (/api/projects)."""
     count = lambda key: project.get(key) if isinstance(project.get(key), int) else 0  # noqa: E731
-    return max(0, count("functions") - count("matched") - count("set_aside") - count("not_c"))
+    return max(0, count("functions") - count("matched") - count("inline_asm_functions") - count("set_aside") - count("not_c"))
 
 
 def _deep_pass_candidates(projects: list[dict], skip_working: bool) -> list[dict]:

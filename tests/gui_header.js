@@ -14,7 +14,7 @@ const elements = new Map();
 const get = (id) => { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); };
 const ctx = {
   $: get, S: { roomSig: "" }, platformStatus: () => "stable", codePct: () => 0, pctNum: (n) => `${n}%`,
-  cFunctions: (ov) => ov.functions, linkedText: () => "", plural: (n, word) => `${n} ${word}s`,
+  cFunctions: (ov) => ov.functions, inlineAsm: (ov) => ov.inline_asm_functions || 0, inlineAsmText: () => "", exactFunctions: (ov) => (ov.matched || 0) + (ov.inline_asm_functions || 0), linkedText: () => "", plural: (n, word) => `${n} ${word}s`,
   workingAgents: () => ({ n: 0, running: [] }), renderRoomCover() {}, retintFeed() {},
   renderQuietProgressSync() {}, renderVariantSelector() {}, refreshMap() {}, toast() {}, api: async () => ({}),
 };

@@ -952,13 +952,15 @@ fn project_info(db: &Connection, project: &Project, arguments: &Value) -> Option
         None | Some(Value::Bool(false)) => {}
         _ => return None,
     }
-    let totals = rows(db, "SELECT total,matched,attempts FROM project_totals WHERE project_id=?", &[&project.id])?;
+    let totals = rows(db, "SELECT total,matched,attempts,inline_asm FROM project_totals WHERE project_id=?", &[&project.id])?;
     let totals = totals.first()?;
+    let with_asm = field(totals, "inline_asm")?.str(); // tools.with_asm
     Some(format!(
-        "{}progress: {}/{} functions matched; {} compiles\n{}",
+        "{}progress: {}/{} functions matched{}; {} compiles\n{}",
         project.info_head,
         field(totals, "matched")?.str(),
         field(totals, "total")?.str(),
+        if with_asm == "0" { String::new() } else { format!(" in C, {with_asm} more with inline asm") },
         field(totals, "attempts")?.str(),
         project.info_tail
     ))

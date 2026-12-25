@@ -143,7 +143,7 @@ function helperResults(stats, task) {
   if (task === "globals") return `<b class="ok">${stats?.polished || 0} globals polished</b>`;
   if (task === "filing") return `<b class="ok">${stats?.polished || 0} filed in folders</b>`;
   if (task === "playthrough") return `<b class="ok">${stats?.milestones || 0} milestones</b> · ${stats?.runs || 0} runs`;
-  return `<b class="ok">${stats?.matched || 0} matched</b> · <span title="Distinct functions where this agent beat the previous best matching score. Includes matches; repeated improvements to the same function count once. An initial candidate must improve on 0%.">${stats?.improved || 0} improved</span>`;
+  return `<b class="ok">${stats?.matched || 0} matched</b>${stats?.inline_asm ? ` · ${stats.inline_asm} inline asm` : ""} · <span title="Distinct functions where this agent beat the previous best matching score. Includes matches; repeated improvements to the same function count once. An initial candidate must improve on 0%.">${stats?.improved || 0} improved</span>`;
 }
 
 const STATE_ORDER = { starting: 0, working: 0, waiting: 0, paused: 1, stopped: 1, failed: 1 };
@@ -239,7 +239,7 @@ function agentMetrics(s, stats) {
   const last = playthrough ? stats?.last_milestone : polishing ? stats?.last_polish : stats?.last_improvement;
   const seconds = last ? Math.max(0, Date.now() / 1000 - last) : null;
   const ago = seconds == null ? "None yet" : seconds < 60 ? `${Math.floor(seconds)}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`;
-  return `<div class="agent-results-summary">${playthrough ? `<span><strong>${stats?.milestones || 0}</strong> milestones</span><span><strong>${stats?.runs || 0}</strong> runs</span><span><strong>${stats?.furthest_vi ? 'VI ' + stats.furthest_vi.toLocaleString() : '—'}</strong> furthest</span>` : s.task === 'globals' ? `<span><strong>${stats?.polished || 0}</strong> globals polished</span>` : s.task === 'filing' ? `<span><strong>${stats?.polished || 0}</strong> functions filed</span>` : s.task === 'readable' ? `<span><strong>${stats?.polished || 0}</strong> functions polished</span>` : metric('matched',stats?.matched || 0) + metric('improved',stats?.improved || 0) + metric('worked',stats?.worked || 0)}</div>
+  return `<div class="agent-results-summary">${playthrough ? `<span><strong>${stats?.milestones || 0}</strong> milestones</span><span><strong>${stats?.runs || 0}</strong> runs</span><span><strong>${stats?.furthest_vi ? 'VI ' + stats.furthest_vi.toLocaleString() : '—'}</strong> furthest</span>` : s.task === 'globals' ? `<span><strong>${stats?.polished || 0}</strong> globals polished</span>` : s.task === 'filing' ? `<span><strong>${stats?.polished || 0}</strong> functions filed</span>` : s.task === 'readable' ? `<span><strong>${stats?.polished || 0}</strong> functions polished</span>` : metric('matched',stats?.matched || 0) + (stats?.inline_asm ? `<span title="Exact only with inline assembly: listed with the matched ones"><strong>${stats.inline_asm}</strong> inline asm</span>` : '') + metric('improved',stats?.improved || 0) + metric('worked',stats?.worked || 0)}</div>
     ${s.task === "boundary" ? `<p class="small"><b>Boundary investigation:</b> ${esc(s.boundary_function || "selected function")} · advice only · no compilation or layout edits</p>` : ""}
     ${s.focus_function ? `<p class="small"><b>Focused:</b> ${esc(s.focus_function)}${s.focus_converted ? " · switched automatically: a stuck near-match; returns to normal rotation afterwards" : ""}${s.focus_max_tries ? ` · ${esc(s.focus_tries_used || 0)} of ${esc(s.focus_max_tries)} tries used` : ""}${s.focus_until ? ` · deadline ${esc(new Date(s.focus_until*1000).toLocaleTimeString())}` : ""}</p>` : ""}
     <div class="agent-timing"><span>${runtime} <span class="muted">since latest start</span></span><span><span class="muted">${playthrough ? 'Last milestone' : s.task === 'filing' ? 'Last filed' : polishing ? 'Last polish' : 'Last improvement'}</span> ${ago === 'None yet' ? ago : ago + ' ago'}</span></div>`;
@@ -1322,6 +1322,7 @@ function eventHtml(ev) {
     case "stopped": return `${who} stopped: ${esc(d)}`;
     case "autopilot": return `<span class="who">autopilot</span> ${esc(d)}`;
     case "reopen": case "inline_asm": return esc(d);
+    case "needs_asm":
     case "not_c": return `<span class="not-c" aria-hidden="true"></span> ${esc(d)}`;
     case "knowledge": return `${who} and another model agree on something every agent should know (${esc(d)}): What agents learned, below`;
     default: return `${who} ${esc(ev.kind)} ${esc(d)}`;

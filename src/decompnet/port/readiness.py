@@ -296,7 +296,7 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
     cfg = net.cfg(proj)
     root = Path(proj["root"])
     rows = net.project_store(proj["id"]).all(
-        f"SELECT id, name, unit, vram, size, status, matched_source, meta FROM functions WHERE project_id=? AND {IN_BUILD} "
+        f"SELECT id, name, unit, vram, size, status, matched_source, inline_asm, meta FROM functions WHERE project_id=? AND {IN_BUILD} "
         "ORDER BY vram, id", proj["id"])
     project_source = None
     if not rom_mode:
@@ -323,7 +323,7 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
             group = ("replaced" if "replaced" in groups else "glue" if "glue" in groups else "native" if "native" in groups
                      else "library_other")
             code[group].append(name)
-            if has_c:
+            if has_c and not r["inline_asm"]:
                 code["c"] += 1
             elif project_source is not None and group in ("native", "library_other"):
                 if r["status"] == "asm" or (project_source is not None and r["id"] in project_source["assembly"]):
@@ -335,7 +335,9 @@ def _readiness(net, slug: str, full: bool = True) -> dict:
             continue
         if kit and kit.sdk_group(r["name"]):
             code["unproven"].append(r["name"])
-        if has_c:
+        if has_c and r["inline_asm"]:  # (the console's instructions in it: no PC compiler takes it)
+            code["game_asm"].append(r["name"])
+        elif has_c:
             code["c"] += 1
             game_c.append(r)
         elif r["status"] == "asm" or (project_source is not None and r["id"] in project_source["assembly"]):
@@ -552,7 +554,7 @@ def blockers(report: dict) -> list[str]:
     if code["open"]:
         out.append(f"{code['open']} functions have no C yet: match them, or write C for the port that needn't match.")
     if code["game_asm"]:
-        out.append(f"{code['game_asm']} of the game's own functions are assembly: each needs C for the port, behind "
+        out.append(f"{code['game_asm']} of the game's own functions are assembly, or C with inline assembly: each needs C for the port, behind "
                    "#ifdef PORT if it can't match.")
     if code["unproven"]:
         out.append(f"{code['unproven']} functions are named like library code the kit replaces, but the app hasn't "

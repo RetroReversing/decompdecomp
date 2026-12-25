@@ -4,7 +4,7 @@ kind: finding
 compiler: agbcc, old_agbcc
 evidence: verified
 date: 2026-12-24
-fix: Three `mov r8, r8` in a row, or `mov r0, ip; push {r0}; bl; pop {r0}; mov ip, r0` around one call, come from an asm statement: write the rest as C, and where the user allows a little inline assembly for the function (its brief says so) put just those rows in one; otherwise note it and stop.
+fix: Three `mov r8, r8` in a row, or `mov r0, ip; push {r0}; bl; pop {r0}; mov ip, r0` around one call, come from an asm statement: write the rest as C, show those rows with needs_inline_asm (no_effect, saved_around_call, pc_call), and once the user allows inline assembly for the function (its brief says so) put just those rows in one.
 ---
 
 What the function (or case) looked like and the exact compiler and flags:

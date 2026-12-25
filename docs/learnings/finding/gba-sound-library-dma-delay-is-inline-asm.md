@@ -4,7 +4,7 @@ kind: finding
 compiler: old_agbcc -mthumb-interwork -O2
 evidence: verified
 date: 2026-12-24
-fix: `adds r3, r3, #0` (0x1C1B) and three `mov r8, r8` between two writes to a DMA control register are an asm statement; write the rest as plain C, note it and stop.
+fix: `adds r3, r3, #0` (0x1C1B) and three `mov r8, r8` between two writes to a DMA control register are an asm statement; write the rest as plain C, show the four rows with needs_inline_asm (no_effect) and stop.
 ---
 
 What the function (or case) looked like and the exact compiler and flags:

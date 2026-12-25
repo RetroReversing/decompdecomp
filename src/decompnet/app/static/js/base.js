@@ -52,6 +52,10 @@ const codeBytes = (p) => Math.max(0, (p.bytes || 0) - (p.set_aside_bytes || 0));
 const readableText = (p) => `${p.readable.toLocaleString()} readable${p.matched ? ` (${pctNum((100 * p.readable) / p.matched)}% of matched)` : ""}`;
 const codePct = (p) => (codeBytes(p) ? (100 * (p.matched_bytes || 0)) / codeBytes(p) : 0);
 const cFunctions = (p) => (p.functions || 0) - (p.set_aside || 0);
+// Matches that aren't C alone (a little inline assembly, asm_type.py): rebuilt exactly, in the total, never in `matched`
+const inlineAsm = (p) => p.inline_asm_functions || 0;
+const inlineAsmText = (p) => (inlineAsm(p) ? ` · ${inlineAsm(p).toLocaleString()} inline asm` : "");
+const exactFunctions = (p) => (p.matched || 0) + inlineAsm(p);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 // An open function with no best score: "not started" only when nobody compiled it (every compile failing to build left
