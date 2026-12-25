@@ -605,6 +605,10 @@ class EditMixin:
 
         Keep internal symbols at their original addresses, so callers and already matched C stay valid.
         Matching still requires a fresh compile and the normal linked code/data comparison.
+
+        Bytes between the pieces that no function lists are taken in only when the first piece's own code proves the
+        whole extent (Console.extended_function): GBA imports listed the second half of a constant as a function, with
+        the first half in none.
         """
         self._rom_only(slug, "join_rom_functions")
         if self._link(slug) is not None or slug in self.rooms:
@@ -620,9 +624,14 @@ class EditMixin:
         unit = source_scope.common_unit(pieces)
         if unit is None:
             raise NetworkError("the pieces must belong to the same source unit")
+        gaps = []
         for a, b in zip(pieces, pieces[1:]):
             gap = b["rom_offset"] - (a["rom_offset"] + a["size"])
-            if gap not in (0, -4) or b["vram"] - a["vram"] != b["rom_offset"] - a["rom_offset"]:
+            if gap > 0:
+                gaps.append((a["vram"] + a["size"], b["vram"]))
+            elif gap not in (0, -4):
+                raise NetworkError("the pieces must be consecutive in the original image and memory")
+            if b["vram"] - a["vram"] != b["rom_offset"] - a["rom_offset"]:
                 raise NetworkError("the pieces must be consecutive in the original image and memory")
             if gap == -4 and a["target"][-4:] != b["target"][:4]:
                 raise NetworkError("overlapping delay-slot bytes disagree")
@@ -638,6 +647,8 @@ class EditMixin:
         end = head["rom_offset"] + len(raw)
         if owner is None or end > owner.rom_end or image[head["rom_offset"]:end] != raw:
             raise NetworkError("the pieces do not describe one unchanged original segment")
+        console = self.console(proj)
+        whole = self._joined_across_gaps(proj, console, image, pieces, gaps) if gaps else None
         if not unit and any(f["unit"] for f in pieces):  # only private units, each another function's
             unit = source_scope.unit_at(self.project_store(proj["id"]), proj["id"], segments, head["vram"], head["rom_offset"])
         relocations = set()
@@ -649,12 +660,12 @@ class EditMixin:
         relocations.update((at - head["vram"], rtype, address)
                            for at, (rtype, address, _) in joined_pairs(proj, raw, head["vram"], found).items()
                            if at not in found)
-        relocs = sorted(relocations)
+        # (a gap may hold part of an address, which no piece's own relocations have)
+        relocs = whole.to_json() if whole else sorted(relocations)
         meta = {k: v for k, v in json.loads(head["meta"] or "{}").items()
                 if k not in ("asm_code", "asm_twin", "not_c", "set_aside")}
         meta["joined_from"] = [{k: f[k] for k in ("name", "size", "vram", "rom_offset", "meta", "status")} for f in pieces]
         meta["reopened"] = True
-        console = self.console(proj)
         meta.update(console.joined_meta(pieces))
         lines, labels = {}, {}
         for f in pieces:
@@ -705,6 +716,25 @@ class EditMixin:
         self.twins.forget(proj)
         self.bump_generation(proj["id"])
         return f"Joined {len(pieces)} original pieces as {head['name']} ({len(raw)} bytes); not matched until judged"
+
+    def _joined_across_gaps(self, proj, console, image: bytes, pieces: list, gaps: list[tuple[int, int]]):
+        """The target of `pieces` joined with the unlisted bytes between them (`gaps`: address ranges), or a refusal
+        when something else is there or the first piece's code doesn't prove the function ends with the last one."""
+        for lo, hi in gaps:
+            if other := self.project_store(proj["id"]).one(
+                    "SELECT name FROM functions WHERE project_id=? AND vram<? AND vram+size>?", proj["id"], hi, lo):
+                raise NetworkError(f"{other['name']} lies between the pieces: join it too, or leave them apart")
+        head, last = pieces[0], pieces[-1]
+        end = last["vram"] + last["size"]
+        fn = console.extended_function(image, head, end)
+        if fn is None:
+            raise NetworkError(f"the pieces must be consecutive in the original image and memory: no function has the "
+                               f"bytes at 0x{gaps[0][0]:08X}, and the code of {head['name']} doesn't show that it runs "
+                               f"to 0x{end:08X}")
+        target = self._make_target(proj, fn, self.symbols(proj["id"]))
+        if target.code != image[head["rom_offset"]:head["rom_offset"] + end - head["vram"]]:
+            raise NetworkError(f"{head['name']} did not retain its original bytes")
+        return target
 
     def request_boundary(self, agent: Agent, slug: str, function: str, end: str, reason: str) -> str:
         """An agent's report that a function really ends earlier: what follows is alignment padding, linker leftovers
