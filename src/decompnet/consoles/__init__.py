@@ -579,6 +579,12 @@ class Console:
         multiple of."""
         return 4
 
+    def other_processor_code(self, image: bytes, start: int, end: int) -> tuple[int, int, str] | None:
+        """Where [start, end) of the image, a stretch the split made no function of, holds code for another
+        processor than the one the static recompiler reads: (first, last, what it is, as a phrase for the user).
+        None: it holds none. A function the recompiler "found" in there is no function (N64: RSP microcode)."""
+        return None
+
     def discovered_function(self, image: bytes, offset: int, size: int, vram: int, name: str, segment: str,
                             entry: dict):
         """ROM mode: a function the static recompiler found, from the image's bytes, as the splitter's object.

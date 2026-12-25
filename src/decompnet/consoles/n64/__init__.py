@@ -656,6 +656,13 @@ class Nintendo64(Console):
                 return {'observations': [], 'complete': False}
         return runtime_indirect.observe(image_path, image, functions, log)
 
+    def other_processor_code(self, image, start, end):
+        from .rsp_prefix import microcode_extent
+
+        if found := microcode_extent(image, start, end):
+            return (*found, "RSP microcode (code for the console's graphics and audio processor, not its CPU)")
+        return None
+
     def preserve_reimport_entries(self, net, project, result, image, rows, log=print):
         from .reimport_preserve import preserve
 
