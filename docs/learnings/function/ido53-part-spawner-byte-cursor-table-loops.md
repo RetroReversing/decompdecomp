@@ -48,5 +48,5 @@ Failed experiments:
 - The untouched draft under 5.3 is 9709, worse than the best kept under 7.1: the profile alone shows nothing before the copies are records.
 - `ido_outparam_array_promote` for the last step: 2 at best, 13 for most of its children.
 
-One function's evidence for the scores. The loop rule was also run over the game's stored drafts: a child on nine functions,
+One function's evidence for the scores. The loop rule was also run over the game's stored drafts: a child on eight functions,
 each read and found the same program, but not judged on the others.
