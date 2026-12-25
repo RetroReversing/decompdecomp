@@ -1111,6 +1111,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Machine drafts (m2c, Ghidra for x86) | ✓ | ✓ | ✓ | — | ✓ Ghidra | ✓ | ✓ (m2c `gba-gcc-c`) | ✓ | ✓ Ghidra | ✓ Ghidra | ✓ Ghidra (PPC64) | — (no assembly to read) | by architecture |
 | Draft cleanup stage (record views, gbi macros, m2c's byte steps, table cursors as indexes) | ✓ | ✓ m2c path | ✓ m2c path | — | — Ghidra drafts planned | ✓ m2c path | ✓ m2c path | ✓ m2c path | — Ghidra drafts planned | — Ghidra drafts planned | — Ghidra drafts planned | — (no assembly to read) | m2c drafts |
 | Drafts from a close matched look-alike (`twin_drafts`) | ✓ | ✓ not run yet | ✓ not run yet | — | — | ✓ not run yet | — | — project-mode alignment planned | — project-mode alignment planned | — | — | — project-mode alignment planned | — |
+| Drafts with the record types, prototypes and callers' arguments of matched functions (`matched_types`, on) | ✓ | ✓ not run yet | ✓ not run yet | — | — | ✓ not run yet | — ARM symbol offsets planned | — project-mode types planned | — project-mode types planned | — project-mode types planned | — project-mode types planned | — project-mode types planned | — project-mode types planned |
 | Matched neighbours in the brief and the skill's orient (callers, callees, file neighbours, shared globals, look-alikes, with their C; in the skill, also matched functions sharing the mismatched region's instruction shape, with their C there) | ✓ | ✓ not run yet | ✓ not run yet | — | — | ✓ not run yet | — | — no cross-references in project mode | — no cross-references in project mode | — | — | — no cross-references in project mode | — |
 | Draft result type from the exits and callers (`draft_return_type`, on: the callers decide where the exits cannot; 5 better / 7 worse of 20 fires, 2 exact) | ✓ reader | ✓ reader | ✓ reader | — PPC reader planned | — | ✓ reader | — ARM reader planned | — PPC reader planned | — x86 reader planned | — x86 reader planned | — PPC reader planned | — ARM reader planned | — |
 | Callers and the result type they show (`get_callers`, the brief's line, `callers.py`) | ✓ stored callees | ✓ not run yet | ✓ not run yet | — | — | ✓ not run yet | — ARM reader planned | — project callees not stored | — project callees not stored | — | — | — project callees not stored | — |
@@ -1571,6 +1572,14 @@ when the project lets compiler changes apply themselves, otherwise a note (never
 PC, Xbox, DS) builds each source file with its own compiler and has no per-function profile to adopt, so it gets the
 own-profile trial only: — there until a per-function build adapter exists. Fresh matches are offered to the other
 active games' identical open functions in every mode (`match_library.offer`).
+
+### Drafts with the matched functions' types beyond MIPS ROM projects
+
+A ROM function's draft is made a second time with the record types, prototypes and callers' arguments its project's matched
+functions already use, and the better of the two is kept (`app/matched_types.py`). It is measured on N64 only. Two parts keep
+it from the rest: a symbol inside a record is given to m2c as the record's address plus an offset, written for MIPS `%hi`/`%lo`
+pairs (GBA needs the same for its literal pools), and a project-mode function's file already includes its own headers, so
+there the types would come from the project's headers instead of matched sources, for m2c (GameCube, Wii) and Ghidra drafts.
 
 ### Float constants written as literals beyond MIPS ROM projects
 
