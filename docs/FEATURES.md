@@ -777,6 +777,14 @@ log and the new project's slug. `--name` names the project, `--toolchain` picks 
 `--no-wait` returns once the import has started. It talks to the app of the same home (`DECOMP_HOME`), which must be
 running.
 
+A repository forked with saved progress can be set up from a terminal as well. A game can be open in only one
+project, so `--replace` names the project of the same game to remove first (its files stay on disk). The game, the
+save and that project's ROM are checked before anything is removed:
+
+```bash
+decomp restore my-fork --game "/path/to/rom.gba" --replace my-old-project
+```
+
 The running app's helpers can be managed from a terminal too:
 
 ```bash

@@ -2,7 +2,7 @@
 
 `decomp serve` runs the same engine as a localhost webserver without a window or tray. The other commands act on the app: `decomp stop`, `decomp update`, `decomp setup` (the
 free compilers and tools), `decomp shortcut` (the apps menu entry), `decomp commit` and `decomp push` (a project's
-save repository). A development copy (run from a git checkout) is
+save repository), `decomp restore` (a forked repository's saved progress). A development copy (run from a git checkout) is
 a separate app with its own home, port and wine prefix, and never touches the installed one (edition.py).
 """
 
@@ -944,6 +944,65 @@ def sync_cmd(args) -> int:
         return 1
 
 
+def restore_cmd(args) -> int:
+    """Restore the progress a forked repository came with (`decomp restore`), as its setup panel does: the running
+    app imports your copy of the game and judges every saved function again. A game can be open in only one project,
+    so --replace names the one to remove first, and everything that could refuse the restore is checked before it."""
+    import urllib.parse
+
+    from .. import consoles
+    from ..forks.project import ForkError, ForkProject
+    running = _running_app()
+    if running is None:
+        print(f"{edition.NAME} isn't running for {home_dir()}: start it (`decomp`) first", file=sys.stderr)
+        return 1
+    game = Path(args.game).expanduser().resolve()
+    if not game.is_file():
+        print(f"no file at {game}", file=sys.stderr)
+        return 2
+
+    def project(slug):
+        return _ask(running, "/api/project?" + urllib.parse.urlencode({"slug": slug}))
+
+    try:
+        try:
+            saved = ForkProject(Path(project(args.project)["folder"]), create_state=False).progress_save()
+            if saved is None:
+                raise SystemExit(f"{args.project} holds no saved progress to restore")
+            wanted = saved[1]["game"]["sha1"]
+            if consoles.identify(game).read_game(game, game.name).info["sha1"] != wanted:
+                raise SystemExit(f"{game.name} isn't the game this progress was saved from")
+        except (ForkError, ValueError, OSError) as error:
+            raise SystemExit(str(error)) from None
+        old = None
+        if args.replace:
+            if args.replace == args.project:
+                raise SystemExit("--replace names the other project that holds the game, not the one being restored")
+            old = project(args.replace)
+            if (old.get("rom") or {}).get("sha1") != wanted:
+                raise SystemExit(f"{args.replace} isn't a project of the same game: nothing was removed")
+        if not args.yes:
+            removing = (f" This removes the project {args.replace}: its matches, notes and history leave the app "
+                        f"(its files stay in {old.get('folder') or 'its folder'}).") if old else ""
+            question = f"Is {game.name} your own legally obtained copy of the game?{removing} [y/N] "
+            answer = input(question) if sys.stdin.isatty() else ""
+            if answer.strip().lower() not in ("y", "yes"):
+                raise SystemExit("nothing was changed: confirm it (or pass --yes)")
+        if old:
+            _ask(running, "/api/delete", {"slug": args.replace})
+            print(f"removed {args.replace}; its files are still in {old.get('folder') or 'its folder'}")
+        job = _follow(running, _ask(running, "/api/fork/setup",
+                                    {"slug": args.project, "path": str(game), "confirmed": True})["job"])
+        if job.get("state") != "done":
+            raise SystemExit(f"Restore failed: {job.get('error') or job.get('state')}")
+        result = job.get("result") or {}
+        print(f"restored {result.get('slug') or args.project}: {result.get('matched') or 0} matched")
+        return 0
+    except SystemExit as stop:
+        print(stop, file=sys.stderr)
+        return 1
+
+
 def reimport_cmd(args) -> int:
     """Reimport a project's game (`decomp reimport`), as the project settings' Reimport game button does: the running
     app splits the game again and keeps the matches whose code is unchanged (asked as the window asks, server.json's
@@ -1626,6 +1685,11 @@ def main(argv: list[str] | None = None) -> int:
     ri = sub.add_parser("reimport", help="split a project's game again and keep its matches (the running app does it)")
     ri.add_argument("project", help="the project's slug")
     ri.add_argument("--game", default="", help="the game file to reimport (default: the original saved in the project's folder)")
+    rs = sub.add_parser("restore", help="restore the progress a forked repository came with (the running app does it)")
+    rs.add_argument("project", help="the forked project's slug")
+    rs.add_argument("--game", required=True, help="your own copy of the game")
+    rs.add_argument("--replace", default="", help="remove this project of the same game first (its files stay)")
+    rs.add_argument("--yes", action="store_true", help="don't ask: it's your own copy, and --replace may remove")
     cm = sub.add_parser("compiler", help="show or change a project's default compiler (the running app does it)",
                         usage="decomp compiler [-h] [--default-flags] [--keep-matches] project [toolchain [flags ...]]",
                         description="Without a compiler: show the project's, and the installed ones that fit. Every "
@@ -1746,7 +1810,7 @@ def main(argv: list[str] | None = None) -> int:
     limits.no_core_dumps()
     return {"setup": setup, "stop": stop, "diagnostics": diagnostics_cmd, "shortcut": shortcut, "update": update_cmd, "import": import_cmd,
             "agents": agents_cmd, "commit": repository_cmd, "push": repository_cmd,
-            "pull": pull_cmd, "sync": sync_cmd, "reimport": reimport_cmd, "auto-commit": auto_commit_cmd, "room": room_cmd,
+            "pull": pull_cmd, "sync": sync_cmd, "reimport": reimport_cmd, "restore": restore_cmd, "auto-commit": auto_commit_cmd, "room": room_cmd,
             "compiler": compiler_cmd,
             "set-aside": set_aside_cmd, "boundary": boundary_cmd, "deep-pass": deep_pass_cmd, "work": work_cmd,
             "install-info": install_info, "hosted-export": hosted_export,

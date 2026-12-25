@@ -1310,7 +1310,8 @@ def _restore(net, source: str, game: Path | None, log) -> dict:
             names = ", ".join(f'"{row["name"] or row["slug"]}" ({row["slug"]})' for row, _ in same_game)
             raise NetworkError(f"This game is already open in this decompdecomp, as {names}. Open that project to keep "
                                "working. To start from this saved progress instead, remove that project (its "
-                               "matches, notes and history go with it), then run setup here again.")
+                               "matches, notes and history go with it), then run setup here again, or run "
+                               f"`decomp restore <new project> --game <your copy> --replace {same_game[0][0]['slug']}`.")
         progress = getattr(net, "progress", None)
         existing_slug = same_game[0][0]["slug"] if same_linked_save else None
         import_lock = progress._project_lock(existing_slug) if progress is not None and existing_slug else nullcontext()
