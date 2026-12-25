@@ -1,0 +1,5 @@
+# Two unbroken runs of the music player's hand-written assembly (hashes, sizes and names; no code), in the format of
+# sdk_signatures.tsv's `object` lines. Most of these routines are in that table by their own bytes; the short ones between
+# them (ply_prio, ldrb_r3_r2) can only be told by their place. Six games by four makers have both runs byte for byte.
+object	36be109a808e008e53658c514bf61d7f7ea08be283d5c66033024be05672ca17	500	96:a:0:0	ply_fine:0:46:asm,MPlayJumpTableCopy:48:22:asm,ldrb_r3_r2:72:2:asm,chk_adr_r2:74:26:asm,ld_r3_tp_adr_i:100:10:asm,ply_goto:112:32:asm,ply_patt:144:26:asm,ply_pend:172:20:asm,ply_rept:192:46:asm,ply_prio:240:10:asm,ply_tempo:252:20:asm,ply_keysh:272:18:asm,ply_voice:292:46:asm,ply_vol:340:18:asm,ply_pan:360:20:asm,ply_bend:380:20:asm,ply_bendr:400:18:asm,ply_lfodl:420:10:asm,ply_modt:432:24:asm,ply_tune:456:20:asm,ply_port:476:24:asm	mp2000
+object	de4d4fa91c1d4533c890e6dd315bae47e65a39bc30bd5bd00cab97ffe3083fe2	78	-	clear_modM:0:26:asm,ld_r3_tp_adr_i_rev01:28:10:asm,ply_lfos_rev01:40:18:asm,ply_mod_rev01:60:18:asm	mp2000
