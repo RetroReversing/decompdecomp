@@ -71,6 +71,10 @@ def prototype(source, name, header):
     named = set()
     returns = _type(head[1], header, named)
     parameters = head[2].strip()
+    # `f(f32 x, s32 fmt, ...)`: o32 passes a variadic function's floats in $a0-$a3, so without the `...` the caller's
+    # code can't come out right
+    variadic = re.search(r',\s*\.\.\.\s*$', parameters)
+    parameters = parameters[:variadic.start()].strip() if variadic else parameters
     if returns is None or not parameters or '...' in parameters:
         return None
     types = ['void']
@@ -85,6 +89,8 @@ def prototype(source, name, header):
             if kind is None:
                 return None
             types.append(kind)
+        if variadic:
+            types.append('...')
     return f'{returns} {name}({", ".join(types)});', named
 
 
