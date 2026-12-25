@@ -15,6 +15,7 @@ import bisect
 from collections import defaultdict
 
 from ....arch.arm import arm_b_dest, thumb_bl_dest
+from ..labels import address as named
 from ..sdk_library import identify
 from .standins import STAND_INS
 
@@ -226,7 +227,11 @@ class Placement:
                 elif self.address(name) is None and d["how"] == "needs":
                     self.rejected[file] = f"its saved C names {name}, which the project has no address for"
             for name in facts["calls"]:
-                if not self.have(name) and self.canonical(name) not in self.byname and self.address(name) is None:
+                if self.have(name) or self.canonical(name) in self.byname:
+                    continue
+                if named(name) is not None:  # (an address in its name, but no function starts there)
+                    self.rejected[file] = f"its saved C jumps to {name}, where no function starts"
+                elif self.address(name) is None:
                     self.rejected[file] = f"its saved C calls {name}, which the project doesn't have"
 
     def _extent(self, at: int, d: dict) -> dict:

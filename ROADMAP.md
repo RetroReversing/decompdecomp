@@ -3300,8 +3300,8 @@ functions as C. What's left:
   the first difference; the same proof for pictures and sound; and try Windows and Linux.
 - **Native port.** The C compiles for a 64-bit Mac with mGBA's hardware model around it and no emulated processor
   (docs/PORTING.md, "GBA: a native port"; `consoles/gba/native`). Done: the report of what doesn't compile and what's missing,
-  and play in a window, on the homemade demo; a game that isn't all C plays as far as it goes (saved C that doesn't match,
-  compared with the original where it can be; stubs that name what stopped it; silent stand-ins for the sound libraries and
+  and play in a window, on the homemade demo; a game that isn't all C plays as far as it goes (saved C that doesn't match or
+  the machine draft, compared with the original where it can be; stubs that name what stopped it; silent stand-ins for the sound libraries and
   EEPROM saves; the interrupt handler read from the start-up code). Not yet: a whole real game, sound, flash-save library
   stand-ins, linking on Windows and Linux, functions reached only through untyped tables in the missing
   list, unions that hold pointers, assignments to a cast between a pointer and a 32-bit integer, static variables at the

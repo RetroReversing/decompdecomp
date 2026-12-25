@@ -34,10 +34,31 @@ def _kit(net, proj):
 
 TRIES = 4  # saved attempts of a function that are tried, best score first
 ROUNDS = 3  # and compared with the original, when the one before behaves differently
+PROOF_KEY = 2  # changes when a comparison could now end otherwise (2: address labels link)
+
+
+def _draft_missing(net, proj, kit, functions: list[dict], log, stop) -> None:
+    """The app's machine draft for each function without a match that has no saved C at all, made as the background drafter
+    makes it (it isn't an attempt: nothing is judged or counted)."""
+    if not net.can_draft(proj):
+        return
+    store = net.project_store(proj["id"])
+    wanted = {f["name"] for f in functions if "c" not in f and f["status"] == "open" and kit.guessable(f["code"])}
+    rows = [r for r in store.all(f"SELECT * FROM functions WHERE project_id=? AND {IN_BUILD} AND status='open' AND best_source IS NULL "
+                                 "AND id NOT IN (SELECT function_id FROM attempts WHERE compiled=1)", proj["id"]) if r["name"] in wanted]
+    for n, row in enumerate(rows):
+        if stop():
+            raise NetworkError("Stopped.")
+        log(f"drafting {row['name']}, which has no saved C ({n + 1} of {len(rows)})")
+        try:
+            net._seed_for(row, proj)
+        except Exception as error:  # one odd function must not stop the check (as in the background drafter)
+            log(f"{row['name']}: no draft: {error}")
 
 
 def _attempts(net, proj, kit, functions: list[dict]) -> dict[str, list[tuple[str, str]]]:
-    """{function: [(the saved C, its digest)]} for functions without a match that may use one: what compiles, best score first."""
+    """{function: [(the saved C, its digest)]} for functions without a match that may use one: what compiles, best score first,
+    then the machine draft."""
     pid, store = proj["id"], net.project_store(proj["id"])
     shared = [f["vram"] for f in functions]
     wanted = {f["name"] for f in functions if "c" not in f and f["status"] == "open" and shared.count(f["vram"]) == 1
@@ -50,6 +71,9 @@ def _attempts(net, proj, kit, functions: list[dict]) -> dict[str, list[tuple[str
                        "WHERE f.project_id=? AND f.status='open' AND a.compiled=1 AND a.source IS NOT NULL ORDER BY a.score, a.id DESC", pid):
         if a["function"] in saved and len(saved[a["function"]]) < TRIES and a["source"] not in saved[a["function"]]:
             saved[a["function"]].append(a["source"])
+    for i, row in rows.items():
+        if (seed := row["seed"]) and seed not in saved[i]:  # (strict drafting keeps none that couldn't be read)
+            saved[i].append(seed)
     out = {}
     for i, sources in saved.items():
         row = rows[i]
@@ -57,7 +81,7 @@ def _attempts(net, proj, kit, functions: list[dict]) -> dict[str, list[tuple[str
         text = header["header"] if header else ""
         texts = [canonical_source(row, s) for s in sources]
         if texts:
-            out[row["name"]] = [(f"{text}\n{s}\n", hashlib.sha256(f"{text}\0{s}".encode()).hexdigest()[:24], s) for s in texts]
+            out[row["name"]] = [(f"{text}\n{s}\n", hashlib.sha256(f"{PROOF_KEY}\0{text}\0{s}".encode()).hexdigest()[:24], s) for s in texts]
     return out
 
 
@@ -121,7 +145,7 @@ def _project(net, proj, kit):
                           **{k: v for k, v in in_c.get(row["name"], {}).items() if k in ("c", "why")}})
     extra = {p.name: f"{inputs['header']}\n{p.read_text(encoding='utf-8')}\n" for p in sorted((root / kit.OWN_C).glob("*.c"))}
     symbols = net.symbols(proj["id"])
-    return kit.Project(functions, extra, symbols.resolve, symbols.next_after, image)
+    return kit.Project(functions, extra, kit.resolver(symbols.resolve), symbols.next_after, image)
 
 
 def _build(net, slug: str, log, stop, window: bool, tried: bool = True) -> dict:
@@ -129,6 +153,8 @@ def _build(net, slug: str, log, stop, window: bool, tried: bool = True) -> dict:
         proj = net.project_row(slug, sync=False)
         kit = _kit(net, proj)
         project = _project(net, proj, kit)
+    _draft_missing(net, proj, kit, project.functions, log, stop)
+    with net.progress.view():
         attempts = _attempts(net, proj, kit, project.functions)
     unproven = ""
     if attempts:

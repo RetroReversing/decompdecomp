@@ -55,6 +55,7 @@ def prepare(net, slug: str, proj, console, log, stop=lambda: False, attempts: di
     from ...app.analysis_image import original_path
     from ...app.recompile import build_turn
     from ...network import NetworkError
+    from . import labels
     from .matched import headless
 
     kit = console.matched_build
@@ -68,7 +69,7 @@ def prepare(net, slug: str, proj, console, log, stop=lambda: False, attempts: di
             with net.progress.view():
                 inputs = matched_play._inputs(net, proj, console, attempts)
             try:
-                summary = kit.build(inputs["functions"], inputs["total"], inputs["address"], inputs["thumb"], inputs["image"], folder,
+                summary = kit.build(inputs["functions"], inputs["total"], labels.resolver(inputs["address"]), inputs["thumb"], inputs["image"], folder,
                                     log, stop, every=matched_play._every(console, inputs))
             except (kit.BuildError, toolchains.ToolchainError) as error:
                 raise NetworkError(str(error)) from None
