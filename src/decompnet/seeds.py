@@ -1120,10 +1120,25 @@ def run_m2c(asm_text: str, name: str, target: str, context_header: str = "", dat
 _IRREGULAR_SWITCH = re.compile(r"/\*\s*(?:switch \d+;\s*)?irregular\s*\*/")
 
 
+# not m2c's: the draft with its irregular switches as m2c printed them, instead of again as gotos
+KEEP_SWITCHES = "--keep-switches"
+_COMPARED = re.compile(r"\b(\w+)\)? (?:[=!]=|[<>]=?) (-?(?:0x[0-9A-Fa-f]+|\d+))U?\b")
+
+
+def may_be_a_switch(draft: str) -> bool:
+    """Whether a draft compares one variable with two constants or more: only such a draft can be a switch m2c printed and
+    `_run_m2c` had it write again as gotos (all but 10 of 173 such drafts of six N64 games, and those 10 gained nothing)."""
+    constants: dict[str, set[str]] = {}
+    for variable, constant in _COMPARED.findall(draft):
+        constants.setdefault(variable, set()).add(constant)
+    return any(len(found) > 1 for found in constants.values())
+
+
 def _run_m2c(asm_text: str, name: str, target: str, context_header: str = "", data_asm: str | None = None,
              timeout: float = 20, valid: bool = False, strict: bool = False, options: tuple[str, ...] = ()) -> str | None:
-    if any(option not in ('--no-switches', '--no-stack-spill', '--gotos-only', '--stack-structs') for option in options):
+    if any(option not in ('--no-switches', '--no-stack-spill', '--gotos-only', '--stack-structs', KEEP_SWITCHES) for option in options):
         raise ValueError('Unsupported machine-draft option.')
+    keep_switches, options = KEEP_SWITCHES in options, tuple(option for option in options if option != KEEP_SWITCHES)
     if not available():
         return None
     original = asm_text
@@ -1189,7 +1204,7 @@ def _run_m2c(asm_text: str, name: str, target: str, context_header: str = "", da
             if strict:
                 raise DraftError(reason or (_failure(res) if out or res.stderr or res.returncode else 'm2c produced no C for this function.'))
             return None
-        if valid and "--no-switches" not in options and _IRREGULAR_SWITCH.search(out):
+        if valid and "--no-switches" not in options and not keep_switches and _IRREGULAR_SWITCH.search(out):
             # a switch m2c could not structure leaves `case` labels outside any `switch`; as gotos it compiles
             return _run_m2c(original, name, target, context_header, data_asm, timeout, valid, strict,
                             (*options, "--no-switches"))

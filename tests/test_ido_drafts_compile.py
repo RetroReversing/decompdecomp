@@ -339,3 +339,13 @@ def test_an_irregular_switch_is_retried_without_switches_even_when_m2c_numbers_i
     monkeypatch.setattr(seeds.toolchains, 'venv_bin', lambda *a: '/bin/true')
     out = seeds.run_m2c('glabel f\nnop\n', 'f', 'mips-ido-c', valid=True, strict=True)
     assert 'switch' not in out and 'goto done;' in out
+    # both are kept: the switch as m2c printed it is a second candidate (KEEP_SWITCHES never reaches m2c)
+    seen = []
+    monkeypatch.setattr(seeds, '_execute_m2c', lambda argv, timeout: seen.append(argv) or Done(argv))
+    kept = seeds.run_m2c('glabel f\nnop\n', 'f', 'mips-ido-c', valid=True, strict=True, options=(seeds.KEEP_SWITCHES,))
+    assert 'switch (a)' in kept and len(seen) == 1 and seeds.KEEP_SWITCHES not in seen[0]
+
+
+def test_only_a_draft_that_compares_one_variable_with_constants_is_asked_for_its_switch():
+    assert seeds.may_be_a_switch('if (temp_v1 != 0xEC) {\n    if ((s32) temp_v1 < 0xED) {')
+    assert not seeds.may_be_a_switch('if (a == 1) {\n    if (b == 2) {\n        if (a == c) {')

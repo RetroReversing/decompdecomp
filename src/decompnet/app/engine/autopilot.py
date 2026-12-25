@@ -559,6 +559,15 @@ class AutopilotMixin:
             def draft_candidates():
                 yield 'raw_m2c', f"{note}{seeds.with_m2c_macros(draft)}\n"
                 candidates = []
+                if seeds.may_be_a_switch(draft):
+                    # where m2c couldn't structure a compare tree for certain, `draft` has it as gotos: the switch m2c printed
+                    # was closer on 112 of 160 such drafts of six N64 games and further on 45 (one more m2c run, and one
+                    # compile only when it differs)
+                    kept = seeds.generate_from_asm(target_asm, fn['name'], toolchain, context, data_asm, valid=True, strict=False,
+                                                   timeout=20, options=(seeds.KEEP_SWITCHES,),
+                                                   resolve=lambda symbol: self.symbols(proj['id']).resolve(symbol))
+                    if kept and kept != draft:
+                        candidates.append(('m2c_kept_switch', f"{note}{seeds.with_m2c_macros(kept)}\n"))
                 from .. import draft_return_type, twin_drafts
                 if twin_drafts.enabled(self.cfg(proj)):
                     # a close matched look-alike's C with this function's names (app/twin_drafts.py)
