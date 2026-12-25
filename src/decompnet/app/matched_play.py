@@ -18,7 +18,7 @@ from pathlib import Path
 from .. import toolchains
 from ..network import IN_BUILD, NetworkError
 from ..project import compiler_for
-from . import recompile
+from . import recompile, recording
 from .function_names import canonical_source
 from .recompile import _wait_until_playing, build_turn
 
@@ -140,7 +140,7 @@ def build(net, slug: str, log=print, stop=lambda: False, translated: Path | None
         raise NetworkError(str(error)) from None
 
 
-def play(net, slug: str, log=print, translated: bool = False) -> dict:
+def play(net, slug: str, log=print, translated: bool = False, record: dict | None = None) -> dict:
     """Build what changed, then open the game in its own window. Stop, and one game per project, are Play's
     (port/wasm/play.py). `translated`: the ROM's code runs translated (the console's recompiler's work) under the C."""
     from ..port.wasm import play as games
@@ -161,14 +161,16 @@ def play(net, slug: str, log=print, translated: bool = False) -> dict:
             kit.offer_library(rom, folder, log, translated)
         except kit.BuildError as error:
             raise NetworkError(str(error)) from None
-        link = kit.play_rom(rom, folder)
+        link, extra, recorder = kit.play_rom(rom, folder), {}, None
+        if record is not None:  # a new game on a blank save, which the recording's checks start from too
+            link, extra, recorder = recording.start(net, slug, kit, rom, record)
         off = original(root)
         switched = [f["vram"] for f in summary["built"] if f["name"] in off]
         log("Starting the game")
         output = folder / "play.log"
         with open(output, "wb") as sink:
             proc = subprocess.Popen(kit.play_command(toolchains.binary(kit.TOOL), link), cwd=folder, stdout=sink,
-                                    stderr=subprocess.STDOUT, env={**os.environ, **kit.environment(folder, switched)})
+                                    stderr=subprocess.STDOUT, env={**os.environ, **kit.environment(folder, switched), **extra})
         try:
             _wait_until_playing(proc, output, log, cancel)
             if not kit.loaded(output.read_text(encoding="utf-8", errors="replace")):
@@ -178,12 +180,15 @@ def play(net, slug: str, log=print, translated: bool = False) -> dict:
             if proc.poll() is None:
                 games.end(proc)
             raise
-        games.adopt(slug, proc)
+        games.adopt(slug, proc, recorder)
     ran = len(summary["built"]) - len(switched)
     rest = "the ROM's translated code" if translated else "the ROM"
     message = f"{ran:,} of the game's {summary['functions']:,} functions run from your C, the rest from {rest}."
-    log(f"Playing. {message} The game's save is {link.with_suffix('.sav')}")
-    return {"native": True, "message": f"The game opened in its own window: {message} Closing it stops the game."}
+    if recorder is not None:
+        message += recording.message(recorder)
+    log(f"Playing. {message}" + ("" if recorder is not None else f" The game's save is {link.with_suffix('.sav')}"))
+    return {"native": True, "message": f"The game opened in its own window: {message} Closing it stops the game.",
+            **(recording.view(recorder) if recorder is not None else {})}
 
 
 @contextmanager

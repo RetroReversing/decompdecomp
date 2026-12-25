@@ -177,9 +177,16 @@ def _screenshot_sheet(proj) -> dict | None:
 
 def _playthrough(net, slug: str) -> dict | None:
     """Saved RAM-verified controller scripts and milestones (port/playthrough.py). Never run here."""
+    from ..app import playthrough_check
     from . import dev_boot, playthrough
     try:
+        proj = net._project(slug)
+        console = net.console(proj)
         items = playthrough.list_playthroughs(net, slug)
+        if playthrough_check.offered(console):
+            # the script in the frames Check pictures, state and sound run by, and the last check against the C
+            items = [item | {"check_inputs": console.accuracy.earlier(item["inputs"]),
+                             "c_check": playthrough_check.summary(Path(proj["root"]), item)} for item in items]
         active = items[0] if items else playthrough.read(net, slug)
         recipe = dev_boot.read(net, slug).get("recipe")
         return {
@@ -208,6 +215,7 @@ def console_facts(net, proj) -> dict:
     """What the report says because of the project's console and this version of the app: cheap, and never taken
     from a saved report, whose copy may be older than the console's support (a GBA report saved before GBA had a
     recompiler and a native port drew "no port kit yet" until the fresh one arrived)."""
+    from ..app import playthrough_check
     from ..app.recompile import about
 
     rom_mode = net.is_rom(proj)
@@ -239,6 +247,9 @@ def console_facts(net, proj) -> dict:
         "playthrough_available": rom_mode and (kit is not None or console.emulator is not None),
         # whether there is a port a playthrough can run, record and replay in (else only the emulator)
         "playthrough_port": rom_mode and kit is not None and kit.wasm is not None,
+        # whether a saved playthrough can be checked against the matched C, and recorded in the window that plays it
+        "playthrough_check_available": rom_mode and playthrough_check.offered(console),
+        "playthrough_record": rom_mode and any(hasattr(part, "record_env") for part in (console.matched_build, console.recompiler)),
     }
 
 
@@ -568,6 +579,10 @@ def blockers(report: dict) -> list[str]:
     if sound and sound["first"]:
         out.append(f"The port's sound differs from the console's: {sound['sentence']} (Check sound, {sound['differences']} "
                    f"differences in {sound['sounding']} windows that sound).")
+    for script in (report.get("playthrough") or {}).get("playthroughs") or []:
+        check = script.get("c_check")
+        if check and check["failed"]:
+            out.append(f"The playthrough \"{script['name']}\" fails with your C: {check['sentence']} (Check against your C).")
     behaviour = report.get("behaviour")
     if behaviour and behaviour["differs"]:
         out.append(f"{behaviour['differs']} matched functions behave differently from the original once built by "

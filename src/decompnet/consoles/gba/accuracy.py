@@ -81,10 +81,19 @@ def around(n: int) -> range:
     return range(max(n - WINDOW, 1), n + WINDOW + 1)
 
 
+def _moved(inputs: str, frames: int) -> str:
+    entries = "".join(inputs.split()).split(",")
+    return ",".join(f"{max(int(f) + frames, 0)}:{keys}" for f, _, keys in (e.partition(":") for e in entries if e) if f.isdigit())
+
+
 def later(inputs: str) -> str:
     """The script for mGBA, whose frame n + 1 is the player's frame n: every press a frame later."""
-    entries = "".join(inputs.split()).split(",")
-    return ",".join(f"{int(f) + 1}:{keys}" for f, _, keys in (e.partition(":") for e in entries if e) if f.isdigit())
+    return _moved(inputs, 1)
+
+
+def earlier(inputs: str) -> str:
+    """A playthrough's script, timed in mGBA's frames, for the checks here, timed in the player's."""
+    return _moved(inputs, -1)
 
 
 def bisect(functions: list[dict], persists) -> dict | None:
@@ -174,6 +183,38 @@ def _files(folder: Path, prefix: str, frames, later_by: int = 0) -> dict[int, Pa
 
 def _read(path: Path) -> bytes | None:
     return path.read_bytes() if path.is_file() else None
+
+
+# --- playthroughs ------------------------------------------------------------------------------------------------------
+
+class Playthrough:
+    """A saved playthrough's two sides for app/playthrough_check.py, by the playthrough's own frames (mGBA's, one later
+    than the player's)."""
+
+    WINDOW, STALLS, FILLS = WINDOW, STALLS, FILLS
+
+    def __init__(self, runs: Runs):
+        self.runs, self.locate, self.count = runs, runs.locate, 0
+
+    def _dumps(self, run, points: list[int], **how) -> dict[int, bytes]:
+        self.count += 1
+        files = {n: self.runs.work / f"p{self.count}-{n:06d}" for n in points}
+        run(max(points) - 1, dumps={n - 1: path for n, path in files.items() if n > 1}, **how)
+        found = {n: path.read_bytes() for n, path in files.items() if path.is_file()}
+        for path in files.values():
+            path.unlink(missing_ok=True)
+        return found
+
+    def matched(self, points: list[int], *, original=(), stall: int = 0) -> dict[int, bytes]:
+        return self._dumps(self.runs.c, points, original=original, stall=stall)
+
+    def rom_alone(self, points: list[int], *, stall: int = 0, fill: int | None = None) -> dict[int, bytes]:
+        return self._dumps(self.runs.rom_alone, points, stall=stall, fill=fill)
+
+
+def playthrough(net, slug: str, proj, console, work: Path, *, inputs: str, frames: int, log, stop: threading.Event,
+                report) -> Playthrough:
+    return Playthrough(Runs(net, slug, proj, console, work, earlier(inputs), log, stop, report))
 
 
 # --- pictures ---------------------------------------------------------------------------------------------------------
