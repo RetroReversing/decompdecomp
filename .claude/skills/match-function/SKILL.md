@@ -552,9 +552,9 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   value iterator that has a copy constructor, everything else in `extern "C"` (4812 -> 0; the same class gave a second function 0 at the first
   compile; docs/learnings/finding/sn281-inlined-list-code-is-cplusplus-write-the-class.md). In C the slot records stall in the hundreds.
 - **SN GCC 2.8.1, a search's found arm lying before the loop (at the start of the switch), m2c's `loop: if (i < n) { ..; if (f == 0) { i++; goto
-  loop; } FOUND }`:** `while (1) { if (i >= n) break; ..; if (f) { FOUND break; } i++; }`; a flag zeroed, set by `xor; sltiu` and tested is an
-  inlined predicate, not `&&`; a table address formed again on each pass in C is formed once in C++ (9656 -> 0; decomp-repair #5613's rules,
-  docs/learnings/function/sn281-roster-setup-search-loops-cplusplus.md).
+  loop; } FOUND }`:** `while (1) { if (i >= n) break; ..; if (f) { FOUND break; } i++; }`; a flag zeroed, set by `xor; sltiu` and tested is a
+  local flag or an inlined predicate, not `&&`; a table address formed again on each pass in C is formed once in C++ (9656 -> 0; decomp-repair #5613's and
+  #5624's rules, docs/learnings/function/sn281-roster-setup-search-loops-cplusplus.md).
 - **SN GCC 2.8.1, display-list packets in switch arms (`addu $v0, $t0, $zero; addiu $t0, $t0, 8` a packet, one shared last packet), stuck in the thousands:** one
   function-level `Gfx *gfx`, loaded and stored in every arm, `{ Gfx *_g = gfx++; _g->w0 = A; _g->w1 = B; }` with record members (not `u32 *`) and no local for
   a table element (a cursor per arm 320, one local 0; decomp-repair #5620's rules, docs/learnings/function/sn281-light-packets-global-cursor-shared-tail-switch.md).
