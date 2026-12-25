@@ -33,6 +33,6 @@ That one step was 28450 -> 375. The rest, on typed C:
 - One local for each crossing axis (`hx`, `hy`, `hz`), not one shared by all: two frame words. No pads are needed. The
   differences set just before the first block, not at the top: 116 -> 108, the order of the spilled members' slots.
 
-From m2c's untouched draft (25913) `prove_chain.py` reaches 0 in 8 steps with decomp-repair's rules. The largest are
+From m2c's untouched draft (25913) `prove_chain.py` reaches 0 in 9 steps with decomp-repair's rules. The largest are
 `m2c_segment_differences_named_before_clips` (25913 -> 16917), `m2c_goto_next_statement_dropped` (16917 -> 11578: m2c's
 `goto block_37; } block_37:` ends uopt's block) and `m2c_addressed_slot_pair_as_array` (11578 -> 7740).
