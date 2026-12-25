@@ -31,7 +31,8 @@ for the function, and its copy at another address was matched by the app from th
 
 Failed experiments that would otherwise be repeated, from the 365:
 
-- `u` set only at the loop's end: 1640. Any second set of `u` earlier, even a dead `u = 0;`, gives 0.
+- `u` set only at the loop's end: 1640. With a second set elsewhere it is 0 (seven places tried, a dead
+  `u = 0;` too), except when the loop's guard also reads through `u` (1375).
 - The bound left on `g`: 365 whatever `u` does.
 - `do { } while (0)` between the two sets: 525. `u++; u--;`, or a use of `u` that folds to nothing in the step: 365.
 - One local for the head's reads and the loop's end: 10, that local then has r4 in both places.
