@@ -108,6 +108,11 @@ def judge(sides, milestones: list[dict], evaluate, step) -> tuple[list[dict], di
     return results, located
 
 
+def checkpoints(saved: dict) -> list[dict]:
+    """The milestones a run can be judged by, first frame first."""
+    return sorted((m for m in saved.get("milestones") or [] if m.get("checks") and m.get("vi")), key=lambda m: m["vi"])
+
+
 def check(net, slug: str, playthrough_id: str = playthrough.DEFAULT_ID, log=print) -> dict:
     """Run a saved playthrough's checkpoints against the matched C (a background job): the summary, saved."""
     with net.progress.view():
@@ -116,7 +121,7 @@ def check(net, slug: str, playthrough_id: str = playthrough.DEFAULT_ID, log=prin
     if not net.is_rom(proj) or not offered(console):
         raise NetworkError(f"{console.name} can't check a playthrough against matched C yet (ROADMAP.md).")
     saved = playthrough.read(net, slug, playthrough_id)
-    milestones = sorted((m for m in saved["milestones"] if m.get("checks") and m.get("vi")), key=lambda m: m["vi"])
+    milestones = checkpoints(saved)
     if not milestones:
         raise NetworkError(f"\"{saved['name']}\" has no checkpoints to verify: a playthrough agent records them, with the "
                            "memory each one expects. A recording alone can be copied into the porting checks instead.")
@@ -151,7 +156,7 @@ def check(net, slug: str, playthrough_id: str = playthrough.DEFAULT_ID, log=prin
     out.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps({"at": time.time(), "id": saved["id"], "name": saved["name"], "inputs": saved["inputs"],
-                               "results": results, "located": located}, indent=1), encoding="utf-8")
+                               "milestones": milestones, "results": results, "located": located}, indent=1), encoding="utf-8")
     os.replace(tmp, path)
     found = summary(root, saved)
     log(found["sentence"])
@@ -159,12 +164,13 @@ def check(net, slug: str, playthrough_id: str = playthrough.DEFAULT_ID, log=prin
 
 
 def summary(root: Path, saved: dict) -> dict | None:
-    """The last check of this playthrough, for the Porting tab: None before one ran, or once its script changed."""
+    """The last check of this playthrough, for the Porting tab: None before one ran, or once its script or its
+    checkpoints changed."""
     try:
         done = json.loads(results_file(root, saved["id"]).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if done.get("inputs") != saved.get("inputs"):
+    if done.get("inputs") != saved.get("inputs") or done.get("milestones") != checkpoints(saved):
         return None
     results = done["results"]
     count = {status: sum(r["status"] == status for r in results) for status in (PASSED, FAILED, UNDECIDED)}

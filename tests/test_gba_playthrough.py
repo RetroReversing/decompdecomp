@@ -174,4 +174,8 @@ def test_a_playthrough_made_in_mgba_verifies_against_the_demos_c_and_names_a_wro
     with net.progress.view():
         report = readiness(net, "game")
     assert any("Check against your C" in b for b in report["blockers"])
+    saved = playthrough.read(net, "game")
+    assert playthrough_check.summary(demo[1], saved)
+    fewer = saved | {"milestones": saved["milestones"][:1]}
+    assert playthrough_check.summary(demo[1], fewer) is None, "other checkpoints than the ones it was checked by"
     assert not (demo[1] / "build" / "playthrough-check" / "work").exists()
