@@ -716,10 +716,14 @@ pub(super) fn read_data(db: &Connection, project: &Project, arguments: &Value) -
     };
     let length = length.clamp(4, 512);
     let head = format!("{} at 0x{address:08X}", symbols.label(address));
-    let segment = image
+    let mut covering = image
         .segments
         .iter()
-        .find(|(start, end, vram)| *vram <= address && address + length <= vram + (end - start))?;
+        .filter(|(start, end, vram)| *vram <= address && address + length <= vram + (end - start));
+    let segment = covering.next()?;
+    if covering.next().is_some() {
+        return None; // overlays that share the address: the app reads the one whose function the agent holds
+    }
     let at = segment.0 + address - segment.2;
     let data = {
         let mut file = std::fs::File::open(&image.file).ok()?;

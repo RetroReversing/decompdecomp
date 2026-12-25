@@ -891,8 +891,9 @@ HANDLERS: dict[str, Callable[..., str]] = {
         net.needs_inline_asm(agent, function, evidence, notes, slug),
     "report_boundary": lambda net, agent, slug, function, end, reason:
         net.request_boundary(agent, slug, function, end, reason),
-    "read_data": lambda net, agent, slug, what, length=64: (net.forks.read_data(agent, slug, what, length)
-                                                            if net.fork_slug(slug) else net.read_data(slug, what, length)),
+    "read_data": lambda net, agent, slug, what, length=64, function="": (
+        net.forks.read_data(agent, slug, what, length) if net.fork_slug(slug)
+        else net.read_data(slug, what, length, agent, function)),
     "get_class": lambda net, agent, slug, what="": net.get_class(slug, what),
     "get_data_unit": lambda net, agent, slug, name: _data_unit(net, slug, name),
     "compile_data": lambda net, agent, slug, name, source: _compile_data(net, slug, name, source, agent),
@@ -2027,10 +2028,11 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
         return await run(ctx, "resolve_addresses", queries=queries, context_function=context_function)
 
     @tool
-    async def read_data(ctx: Context, what: str, length: int = 64) -> str:
+    async def read_data(ctx: Context, what: str, length: int = 64, function: str = "") -> str:
         """Hex dump of the original's data: an address or symbol (ROM projects), a data symbol such as
-        lbl_1_data_10 (forks); text, pointers and floats decoded."""
-        return await run(ctx, "read_data", what=what, length=length)
+        lbl_1_data_10 (forks); text, pointers and floats decoded. In an overlay, `function` says whose data (default:
+        the function you hold)."""
+        return await run(ctx, "read_data", what=what, length=length, **({"function": function} if function else {}))
 
     @tool
     async def get_data_unit(ctx: Context, name: str) -> str:
