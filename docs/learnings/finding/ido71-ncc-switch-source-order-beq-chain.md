@@ -119,3 +119,15 @@ not compile as C++), `embedded_if_tree_switch` 2415, `ido_byte_flag_one_store_un
 constant than a halfword's, which shares the compared 1 in `$v0`), `switch_chain_empty_case_between` 13 (`case 2: break;`,
 which m2c shows only as a test with no arm), then `m2c_slot_copy_temp_reads` with `m2c_address_only_frame_matrix_slots` 0
 (21 and 19 alone). That exact source has no inline method: the frame word is the one pointer local both matrix arms share.
+
+Fifth case: fall-through switches of two to four cases (2026-12-25)
+
+A 412-instruction result-panel drawer of the same game (`func_802ED694`) stood at 760 after 59 attempts under `ido-7.1`, its notes asking for a
+jump table that the target does not have. It tests a byte `2, 1, 0` and falls through from the default arm. Written from the target with plain
+switches, `default: A; case 2: B; case 1: C; case 0: break;`, and nothing else unusual:
+
+- `ido-7.1`: 800, only the switches' rows (its compares come out `1, 0, 2` or `0, 1`); with `case 0` written first: 800 too;
+- `ido-7.1-ncc`, the same file and flags: **0**, and the app's judge accepted it.
+
+So a small switch whose compares are the only rows left is a reason to change the front end before the C. The two saved near-matches could not show it:
+they jump into blocks with `goto`, and neither compiles under `ido-7.1-ncc`, so a trial of the saved best under the C++ profile gives no score.
