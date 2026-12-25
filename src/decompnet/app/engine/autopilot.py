@@ -507,6 +507,9 @@ class AutopilotMixin:
             from ..return_repair_autopilot import run as return_repair
             if repair_only:
                 if return_repair(self,agent,proj,fn):return 'match'
+                from ..twin_fit_autopilot import run as twin_fit
+                if twin_fit(self,agent,proj,fn):return 'match'
+                fn = store.one('SELECT * FROM functions WHERE id=?', fid)  # (a fitted look-alike may be the best now)
                 from ..profile_probe_autopilot import run as profile_probe
                 if profile_probe(self,agent,proj,fn):return 'match'
                 from ..store_order_autopilot import run as store_order
@@ -756,6 +759,11 @@ class AutopilotMixin:
             if not _draft_pipeline.get():
                 fresh = store.one('SELECT * FROM functions WHERE id=? AND project_id=?',fid,proj['id'])
                 if fresh is not None and fresh['status'] == 'open' and fresh['best_source'] != fn['best_source'] and return_repair(self, agent, proj, fresh):
+                    return 'match'
+            if 'match' not in outcomes and not (_draft_pipeline.get() and report['scored']):
+                # The pipeline's scored drafts get this in the saved-source pass, after every function has a first draft.
+                from ..twin_fit_autopilot import run as twin_fit
+                if twin_fit(self, agent, proj, fn):
                     return 'match'
             return min(outcomes or ['fail'], key=("match", "near", "far", "skip", "fail").index)
         finally:

@@ -8,6 +8,8 @@ name would have to mean two things; constants the aligned immediates change are 
 unambiguous (`similar_matches.literal_variants`). Here it is only a draft candidate: the raw draft is judged first
 and stays the stored seed, and a best is only replaced by a better one.
 
+What renaming leaves different, and look-alikes further off, are fitted by the saved-source pass (twin_fit_autopilot.py).
+
 ROM mode, MIPS (where the similarity search reads instructions); project mode has twins by object fingerprints but
 not this alignment yet (ROADMAP).
 """
@@ -24,7 +26,7 @@ def enabled(cfg) -> bool:
     return bool((cfg or {}).get(SETTING, True))
 
 
-def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, big):
+def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, big, partial=False):
     """[source] for `target` from `donor`'s matched C (rows with name, target, relocs, matched_source), or [] when
     the names can't be mapped consistently. `pa`/`pb`: their prints (twins.rom_print), `ops_*` their mnemonics."""
     from . import twin_fields
@@ -41,7 +43,9 @@ def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, bi
     used_a, used_b = left.addrs, right.addrs
     names = rom_renames(syms, source, left, right, donor['name'], target['name'])
     if names is None:
-        return []
+        if not partial:
+            return []
+        names = {}  # one name is two things here: the fit renames each use by its own instruction (twin_evidence.symbols)
     names = {**names, donor['name']: target['name']}
     words = set(re.findall(r'\b[A-Za-z_]\w*\b', source))
     names = {old: new for old, new in names.items() if old in words}
@@ -55,27 +59,28 @@ def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, bi
     return list(dict.fromkeys(out))
 
 
-def candidates(net, proj, fn, header):
-    """[(family, source)] from the closest matched look-alikes of `fn` in its own game."""
+def look_alikes(net, proj, fn, header, floor=FLOOR, ratio=RATIO, count=DONORS, partial=False):
+    """[(donor row, similarity, sources, its C under the target's name)] from `fn`'s closest matched look-alikes in its own
+    game, closest first. `partial`: a donor whose names conflict is kept, for a fit that sorts them out."""
     if proj['arch'] != 'mips' or not fn['target'] or net.fork_slug(proj['slug']):
         return []
     from .. import similarity
     from . import donor_shape
     from .similar_matches import relocations
-    from .twins import rom_print
+    from .twins import apply, rom_print
 
     out = []
     syms = net.symbols(proj['id'])
     store = net.project_store(proj['id'])
     big = bool(proj['big_endian'])
-    for row, score in net.similar(proj, fn, top=DONORS * 2):
-        if len(out) >= DONORS * 2 or row['status'] != 'matched' or score < FLOOR:
+    for row, score in net.similar(proj, fn, top=count * 2):
+        if len(out) >= count or row['status'] != 'matched' or score < floor:
             continue
         donor = store.one("SELECT * FROM functions WHERE project_id=? AND name=? AND status='matched'", proj['id'], row['name'])
         if donor is None or not donor['matched_source'] or not donor['target']:
             continue
         sizes = sorted((len(donor['target']), len(fn['target'])))
-        if sizes[0] < sizes[1] * RATIO:
+        if sizes[0] < sizes[1] * ratio:
             continue
         try:
             pa, pb = rom_print(donor, proj['arch'], big, syms.label), rom_print(fn, proj['arch'], big, syms.label)
@@ -84,9 +89,15 @@ def candidates(net, proj, fn, header):
             if donor_shape.conflict(proj['arch'], ops_a, relocations(donor), ops_b, relocations(fn)):
                 continue  # a different shape of memory access: its C was never this function's
             header_a = net._context(proj['id'], donor['unit'])['header']
-            sources = transplant(donor, fn, syms, pa, pb, ops_a, ops_b, header_a, header, big)
+            sources = transplant(donor, fn, syms, pa, pb, ops_a, ops_b, header_a, header, big, partial)
         except Exception:  # noqa: BLE001 - a donor the alignment can't read costs only its candidate
             continue
-        note = f'/* draft from the matched look-alike {donor["name"]} ({score:.0%} similar), tried by autopilot */\n'
-        out += [('twin_draft', note + source) for source in sources[:3]]
+        if sources:
+            out.append((donor, score, sources[:3], apply(donor['matched_source'], {donor['name']: fn['name']})))
     return out
+
+
+def candidates(net, proj, fn, header):
+    """[(family, source)] from the closest matched look-alikes of `fn` in its own game."""
+    return [('twin_draft', f'/* draft from the matched look-alike {donor["name"]} ({score:.0%} similar), tried by autopilot */\n' + source)
+            for donor, score, sources, _ in look_alikes(net, proj, fn, header) for source in sources]
