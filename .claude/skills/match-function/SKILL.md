@@ -341,6 +341,11 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   zero compare anywhere before the copy: `if (x)` / `if (!x)` for `if (x != 0)` / `if (x == 0)`, every test at once (165 -> 0, one test alone
   165; decomp-repair `truth_test_zero_compare_drop`,
   docs/learnings/finding/ido53-written-zero-compare-shifts-block-copy-temporaries.md).
+- **IDO 5.3 `-O2`, a command interpreter (a jump table of short arms, m2c's `goto block_N;` to a `return 1;` in the middle of the switch) stuck in the
+  thousands under 7.1:** another 5.3 sign is a halfword argument narrowed through a fresh temporary (`sll $t5, $a2, 16; sra $a2, $t5, 16`; 7.1 stays in
+  `$a2`). Type the command as a record whose payload is a union read at the width the target loads; `x * D[0]` with `extern f32 D[]` where `mul.s`
+  takes the shared constant first (11983 -> 0 from m2c's draft; decomp-repair #5696's rules,
+  docs/learnings/function/ido53-stage-command-interpreter-draft-to-zero.md).
 - **IDO `-O2`, a display-list builder that returns its cursor, order rows around each `jal` (the target steps the cursor in the delay
   slot):** each packet is one macro on ONE source line, `Gfx *g = gfx++; g->w0 = A; g->w1 = f(x);`, on the parameter itself, and a
   list pointer steps in the `for` header after the counter (`count--, s++`). The same statements on separate lines gave 360, on one
