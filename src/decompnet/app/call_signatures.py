@@ -74,16 +74,71 @@ def _params(text):
     return len(parts) - varargs, varargs
 
 
+_ALIAS = re.compile(r'\btypedef\s+((?:\w+\s+)*?\w+)\s+(\w+)\s*;')
+
+
+def scalar_aliases(text):
+    """{name: canonical scalar} of the plain typedefs in some C (`typedef u64 OSTime;`: u64)."""
+    out = {}
+    for spelled, name in _ALIAS.findall(text):
+        kind = CANON.get(spelled) or out.get(spelled)
+        if kind and name not in CANON:
+            out[name] = kind
+    return out
+
+
+def _param_type(text, aliases):
+    """The canonical scalar type of one parameter (`f32 x` and `float` are f32), or None for anything else."""
+    if '*' in text or '[' in text or '(' in text:
+        return None
+    words = [w for w in text.split() if w not in ('const', 'volatile', 'register')]
+    known = {**aliases, **CANON}
+    return known.get(' '.join(words)) or known.get(' '.join(words[:-1]))
+
+
+def split_argument(args, types):
+    """(which parameter, the two word arguments) when the C passes the halves of one 64-bit parameter as two arguments
+    (m2c, before it knew the prototype), or None. Every other argument must fit its parameter one to one."""
+    wide = [i for i, kind in enumerate(types) if kind in ('s64', 'u64')]
+    if len(wide) != 1 or len(args) != len(types) + 1:
+        return None
+    return wide[0], args[wide[0]:wide[0] + 2]
+
+
+_WORD_READ = re.compile(r'(?P<base>\w+(?:(?:->|\.)\w+)*)\[(?P<index>\d+)\]|\*(?P<star>\w+)|'
+                        r'M2C_FIELD\((?P<field>.+), \w+ \*, (?P<offset>0x[0-9A-Fa-f]+|\d+)\)')
+
+
+def whole_value(kind, high, low):
+    """One 64-bit read for two reads of neighbouring words (`p[0], p[1]` is `*(u64 *)p`), or '' when they aren't."""
+    reads = []
+    for text in (high, low):
+        hit = _WORD_READ.fullmatch(text)
+        if not hit:
+            return ''
+        if hit['field']:
+            reads.append((hit['field'], int(hit['offset'], 0)))
+        else:
+            reads.append((hit['star'] or hit['base'], 4 * int(hit['index'] or 0)))
+    (base, first), (other, second) = reads
+    if base != other or second != first + 4:
+        return ''
+    return f'*({kind} *){base}' if not first else f'*({kind} *)((char *){base} + 0x{first:X})'
+
+
 def prototypes(text):
     """{name: {'ret', 'params', 'varargs', 'defined'}} for every function declared or defined in C text."""
     out = {}
-    for hit in DECL.finditer(_strip_comments(text or '')):
+    text = _strip_comments(text or '')
+    aliases = scalar_aliases(text)
+    for hit in DECL.finditer(text):
         ret, name = ' '.join(hit[1].replace('*', ' * ').split()).replace(' *', '*'), hit[2]
         if name in KEYWORDS or ret.split()[-1] in KEYWORDS | {'else'}:
             continue
         ret = ' '.join(w for w in ret.split() if w not in ('extern', 'static', 'inline'))
         count, varargs = _params(hit[3])
-        entry = {'ret': ret, 'params': count, 'varargs': varargs, 'defined': hit[4] == '{'}
+        entry = {'ret': ret, 'params': count, 'varargs': varargs, 'defined': hit[4] == '{',
+                 'types': [_param_type(p, aliases) for p in _split_args(hit[3]) if p != '...'] if count else []}
         if name not in out or entry['defined']:
             out[name] = entry
     return out
@@ -180,7 +235,8 @@ def _jumps(mnemonic):
 def call_sites(asm, aliases=None):
     """[{'callee', 'arg_regs' (highest $aN set before the jal, +1), 'set_args' (the argument positions set there: the $aN, and
     the outgoing stack words from `0x10($sp)` as 4 on),
-    'result' (True read, False overwritten unread, None unknown)}] for each `jal` of a MIPS target. `aliases` maps the
+    'result' (True read, False overwritten unread, None unknown), 'low_result' (whether $v1 is read before anything writes it:
+    the low word of a 64-bit result)}] for each `jal` of a MIPS target. `aliases` maps the
     assembly's labels to function names."""
     aliases = aliases or {}
     insns = _insns(asm)
@@ -221,7 +277,12 @@ def call_sites(asm, aliases=None):
                 break  # `return f();` or a void tail: the caller's own return type decides, not this site
             if m.startswith('b') or m == 'j':
                 break
-        out.append({'callee': aliases.get(ops[0], ops[0]), 'arg_regs': arg_regs, 'result': result,
+        low = False
+        for k, (m, o, _label) in enumerate(window):
+            low = '$v1' in _reads(m, o) or m in ('jal', 'jalr') and k + 1 < len(window) and '$v1' in _reads(*window[k + 1][:2])
+            if low or _jumps(m) or '$v1' in _writes(m, o):
+                break
+        out.append({'callee': aliases.get(ops[0], ops[0]), 'arg_regs': arg_regs, 'result': result, 'low_result': low,
                     'set_args': sorted({ARG_REGS.index(r) for r in written if r in ARG_REGS} | stacked)})
     return out
 
@@ -262,7 +323,9 @@ def entry_params(asm):
 
 WIDTHS = {'s8': ('char', 'signed char', 's8'), 'u8': ('unsigned char', 'u8'), 's16': ('short', 'signed short', 's16'),
           'u16': ('unsigned short', 'u16'), 's32': ('int', 'signed int', 'signed', 'long', 's32'),
-          'u32': ('unsigned', 'unsigned int', 'unsigned long', 'u32'), 'f32': ('float', 'f32'), 'f64': ('double', 'f64')}
+          'u32': ('unsigned', 'unsigned int', 'unsigned long', 'u32'), 'f32': ('float', 'f32'), 'f64': ('double', 'f64'),
+          's64': ('long long', 'signed long long', 'long long int', 's64'),
+          'u64': ('unsigned long long', 'unsigned long long int', 'u64')}
 CANON = {name: canon for canon, names in WIDTHS.items() for name in names}
 
 
@@ -273,7 +336,7 @@ def return_differs(declared, defined):
     a, b = (CANON.get(' '.join(w for w in t.split() if w not in ('const', 'volatile'))) for t in (declared, defined))
     if not a or not b or a == b:
         return False
-    return not {a, b} <= {'s32', 'u32'}
+    return not ({a, b} <= {'s32', 'u32'} or {a, b} <= {'s64', 'u64'})
 
 
 def _arg_list(args):
@@ -373,6 +436,7 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
     header_protos = prototypes(header)
     source_protos = prototypes(source)
     matched = {}
+    scalars = scalar_aliases('\n'.join([header, source, *(callee_sources or {}).values()]))
     for callee, text in (callee_sources or {}).items():
         entry = prototypes(text).get(callee)
         if entry and entry['defined']:
@@ -408,7 +472,17 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
         where = f"line {call['line']}: {callee}({_arg_list(call['args'])})"
         definition = matched.get(callee)
         if definition and definition['params'] is not None and not definition['varargs'] and n != definition['params']:
-            if n > definition['params']:
+            split = split_argument(call['args'], definition['types']) if mips else None
+            if split:
+                # `f(p, w[0], w[1])` against `f(void *, u64)`: dropping the "extra" word puts the other in $a1
+                kind = definition['types'][split[0]]
+                whole = whole_value(kind, *split[1])
+                add('split-64bit-argument', callee, call['line'],
+                    f"{where} passes {n} arguments; {callee}'s matched C takes {definition['params']}, and its argument "
+                    f"{split[0] + 1} is one `{kind}` (two argument words): `{split[1][0]}` and `{split[1][1]}` are its halves. "
+                    + (f"Pass `{whole}`" if whole else f"Pass the one `{kind}` value they come from")
+                    + ", and declare the prototype.")
+            elif n > definition['params']:
                 extra = call['args'][definition['params']:]
                 kept = [_argument_place(p) for p in range(definition['params'], n) if p in loaded[id(call)]]
                 if kept:
@@ -448,6 +522,17 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
             add('prototype', callee, 0, f"the prototype of {callee} declares {declared['params']} parameter"
                 f"{'s' if declared['params'] != 1 else ''}; its matched C takes {definition['params']}: fix the "
                 f"prototype in the header (every caller is compiled against it).")
+        else:
+            # Declared as words, the matched floats are moved as integers: 0 is `move $a1, $zero` where the target has
+            # `mtc1 $zero, $f0; mfc1 $a1, $f0`. Named only when this target has that move, because callers are exact with
+            # either spelling when the value never was in a float register (121 of 2,400 exact functions declare another).
+            floats = [i for i, (a, b) in enumerate(zip(declared['types'], definition['types'])) if a in ('s32', 'u32') and b == 'f32'
+                      and i < len(ARG_REGS) and re.search(rf'\bmfc1\s+\{ARG_REGS[i]}\b', asm if mips else '')]
+            if floats:
+                add('parameter-type', callee, 0, f"the prototype of {callee} declares " + ', '.join(
+                    f"argument {i + 1} `{declared['types'][i]}` where its matched C has `f32`" for i in floats)
+                    + f", and the target moves a float into {', '.join(ARG_REGS[i] for i in floats)} (`mfc1`): declare `f32` and "
+                    f"pass float values (`0.0f` for 0).")
         if return_differs(declared['ret'], definition['ret']):
             add('return-type', callee, 0, f"the prototype of {callee} returns `{declared['ret']}`; its matched C "
                 f"returns `{definition['ret']}`: a width or signedness the callers' code depends on (an extend or "
@@ -463,12 +548,16 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
             ret = (matched.get(callee) or header_protos.get(callee) or source_protos.get(callee) or {}).get('ret')
             float_result = CANON.get(' '.join(w for w in (ret or '').split() if w not in ('const', 'volatile'))) in (
                 'f32', 'f64')
+            wide_result = {**scalars, **CANON}.get(' '.join(w for w in (ret or '').split() if w not in ('const', 'volatile'))) in (
+                's64', 'u64')
             for call, site in zip(mine, theirs):
                 n = len(call['args'])
                 where = f"line {call['line']}: {callee}({_arg_list(call['args'])})"
                 definition = matched.get(callee)
                 if float_result:
                     site = dict(site, result=None)
+                elif wide_result and site['low_result']:
+                    site = dict(site, result=True)  # (a 64-bit result's low word is $v1: `(s32)osGetTime()` reads only that)
                 if site['arg_regs'] > n and not definition and n < 4 and (callee, call['line']) not in told:
                     add('target-argument', callee, call['line'],
                         f"{where} passes {n}; the target sets {ARG_REGS[site['arg_regs'] - 1]} just before the call: "
