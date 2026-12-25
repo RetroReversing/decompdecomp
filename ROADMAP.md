@@ -1221,7 +1221,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Mods (Modding tab, docs/MODDING.md): made and edited in N64Recomp's mod format, each API use checked against the project's functions, shared as a zip, imported | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project | ✓ shared code, checked on a handmade project |
 | Mods built into the decomp's own C: modded source exported for the project's build (patches, hooks, return hooks, events) | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ shared code; a hook needs the function's matched C | ✓ from the checkout's unit source files |
 | Play with mods (the enabled mods built into the port, in a build of their own) | ✓ gathered and compiled with the port's compiler; not yet played on a real game | — no port that plays its C | — no port that plays its C | — | — | — | — its matched build plays the ROM's code | — | — | — | — | — | — |
-| Mods exported for the recompiler's own mod loader | ✓ N64Recomp: source and the game's reference symbols; building the .nrm is the user's step | — no recompiler | — no recompiler | — | — | — | — its recompiler has no mod loader | — | — | — | — | — | — |
+| Mods exported for the recompiler's own mod loader | ✓ N64Recomp: the .nrm built in the app (pinned Zig clang and RecompModTool; Linux, macOS), or its source with the game's reference symbols; not yet loaded in a port | — no recompiler | — no recompiler | — | — | — | — its recompiler has no mod loader | — | — | — | — | — | — |
 | Dev boot: the port starts in gameplay, skipping menus (Porting tab, Dev boot: an agent records a recipe judged by a run)  | ✓ (recipe in port/dev-boot.json, read by the host; accepted only when a run reaches gameplay and one without it does not) | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet | — no port host yet |
 | State checked against the console (Check state, Porting tab: the first frame, struct and field that differ, `port/state_log.py`) | ✓ (the structs you name read from the console's and the port's RAM at the same frames, fields from the recovered layouts) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | ✓ (the structs you name, from your C's memory and mGBA's) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
 | Sound checked against the console (Check sound, Porting tab: the first quarter second where loudness, silence, spectrum, clipping, sample rate or start differs, with both clips to hear, `port/sound_compare.py`) | ✓ (mupenRE's audio plugin and the port host's `PORT_AUDIO_LOG` log each buffer with its retrace) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | ✓ (your C's sound against mGBA's sound log) | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet | — no emulator yet |
@@ -1610,6 +1610,11 @@ owner's judge decides, so it only misleads the contributor).
 
 ## Recently done
 
+- **Mods: the tab builds the `.nrm`.** A mod's ⋮ menu builds it for N64Recomp's mod loader: the pinned Zig's clang
+  and `ld.lld` for MIPS with the mod template's flags, header and linker script, then `RecompModTool`, pinned as
+  `recompmodtool` from the recompiler's own source (docs/MODDING.md, "Building for N64Recomp"). Events and the mod's
+  own name are now read as N64Recomp's header takes them (`RECOMP_DECLARE_EVENT(on_x(args))`, `"."`), so one source
+  builds both ways; a mod with no files no longer breaks the tab.
 - **Mods: the Modding tab.** A project makes mods of its game in N64Recomp's mod format (`mod.toml`, C using
   `RECOMP_PATCH`, `RECOMP_HOOK`, `RECOMP_HOOK_RETURN`, exports, imports and events), checks each against the
   project's functions without compiling, and shares them as a zip another copy imports. One source runs two ways:
@@ -3488,9 +3493,9 @@ x86's do (`arch/x86_fields.py`). GBA gains the ARM reader too. Until then their 
 ### Mods: what comes next
 
 The Modding tab (docs/MODDING.md) makes, checks, shares and natively applies mods. Left:
-- **Build a recompiler mod in the app.** Pin a MIPS clang, `ld.lld` and N64Recomp's `RecompModTool` in
-  `toolchains.toml`, build the `.nrm` from the tab and check it loads; until then the export is the mod's source with
-  the game's reference symbols, and that path hasn't been run through `RecompModTool`.
+- **Load a built mod in a recompiled port.** The tab builds the `.nrm` (below, done); nothing here has loaded one,
+  which needs a recompiled port of a game made from the project's split. Windows has no build yet: N64Recomp's
+  source isn't built there (the recompiler's own gap).
 - **Play with mods on a real game, and in the exports.** The port's build takes the mods and compiles them; play one
   through on a game the user owns, then let the app, browser and handheld exports carry the enabled mods.
 - **The recompiler's runtime, natively.** `recomp_printf`, `recomp_alloc` and the runtime's own events

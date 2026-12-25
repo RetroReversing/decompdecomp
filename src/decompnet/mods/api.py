@@ -19,6 +19,8 @@ KINDS = {"RECOMP_PATCH": "patch", "RECOMP_FORCE_PATCH": "patch", "RECOMP_EXPORT"
 _MACRO = re.compile(r"\b(" + "|".join(sorted(KINDS, key=len, reverse=True)) + r")\b")
 # N64Recomp's name for the runtime itself in RECOMP_IMPORT and RECOMP_CALLBACK ("*": recomp_printf, recomp_on_init...)
 RUNTIME = "*"
+# ... and for the mod itself (its own events and exports): RecompModTool refuses a mod's own id there
+SELF = "."
 _STORAGE = re.compile(r"\b(?:static|extern|inline|__inline__|__inline)\b")
 _NOT_NAMES = {"void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "const", "volatile",
               "struct", "union", "enum", "register", "restrict"}
@@ -37,7 +39,7 @@ NATIVE_HEADER = """\
 #define RECOMP_HOOK_RETURN(func)
 #define RECOMP_CALLBACK(mod, event)
 #define RECOMP_IMPORT(mod, func) func;
-#define RECOMP_DECLARE_EVENT(func) func;
+#define RECOMP_DECLARE_EVENT(func) void func;
 /* What the hooked function returned, for a RECOMP_HOOK_RETURN function (librecomp's names). */
 signed char recomphook_get_return_s8(void);
 unsigned char recomphook_get_return_u8(void);
@@ -201,10 +203,15 @@ def scan(text: str) -> tuple[list[Use], list[str]]:
             arguments = [a.strip() for a in _split(clean[at + after.end():end - 1])]
             at = end
         if kind in ("import", "event"):
-            declared = signature(arguments[-1]) if arguments and len(arguments) == (2 if kind == "import" else 1) else None
-            if declared is None:
-                problems.append(f"line {line}: {macro} takes " + ("a mod's id and a function's prototype"
-                                                                 if kind == "import" else "a function's prototype"))
+            # An event is written without a return type, as N64Recomp's modding.h adds `void` itself:
+            # RECOMP_DECLARE_EVENT(on_x(s32 a)). With one, the mod builds natively and fails for the recompiler.
+            written = ("void " if kind == "event" else "") + arguments[-1] if arguments else ""
+            declared = signature(written) if len(arguments) == (2 if kind == "import" else 1) else None
+            if declared is None or (kind == "event" and declared.ret != "void"):
+                problems.append(f"line {line}: {macro} takes " + (
+                    "a mod's id and a function's prototype" if kind == "import" else
+                    "the event's name and arguments, with no return type (an event returns nothing): "
+                    f"{macro}(on_event(s32 value))"))
                 continue
             uses.append(Use(kind, declared.name, mod=_string(arguments[0]) if kind == "import" else "",
                             signature=declared, line=line))

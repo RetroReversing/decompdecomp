@@ -22,6 +22,7 @@ from ..network import IN_BUILD, NetworkError
 
 KEY = "mods-enabled:{}"
 EXPORTS = ("recomp", "native")
+BUILD = "Build mod"  # the job that builds a mod for the console's recompiler (routes/projects.py p_mods)
 building: dict[str, str] = {}  # project -> the Play job that builds it with its mods (routes/projects.py p_play)
 _ABOUT = {
     "patch": "replaces", "hook": "runs before", "hook_return": "runs after", "export": "exports",
@@ -122,7 +123,19 @@ def capabilities(net, proj) -> dict:
     recomp = console.recomp_mods
     plays = bool(net.is_rom(proj) and console.port_kit is not None and getattr(console.port_kit, "wasm", None))
     return {"recomp": recomp.NAME if recomp is not None and net.is_rom(proj) else None, "play": plays,
-            "console": console.name}
+            "console": console.name, "build": _builder(net, proj) is not None}
+
+
+def _builder(net, proj):
+    """The console's recompiler's mod build (`Console.recomp_mods` with a `build` and the pinned `TOOLS` it needs),
+    or None: no recompiler with a mod loader, a project in its own checkout (its symbols aren't the split's), or a
+    computer the tools aren't made for."""
+    from .. import toolchains
+
+    recomp = net.console(proj).recomp_mods
+    if recomp is None or not net.is_rom(proj) or not callable(getattr(recomp, "build", None)):
+        return None
+    return recomp if all(toolchains.get(tool).supported for tool in recomp.TOOLS) else None
 
 
 def status(net, slug: str) -> dict:
@@ -244,15 +257,15 @@ def enable(net, slug: str, mod_id: str, on: bool) -> dict:
     return {"id": mod_id, "enabled": on}
 
 
-def _downloads(name: str, data: bytes) -> Path:
+def _downloads(name: str, data: bytes, suffix: str = ".zip") -> Path:
     """Exports go to Downloads, as the app's other exports do: the window's page can't save a file itself."""
     directory = Path.home() / "Downloads"
     try:
         directory.mkdir(parents=True, exist_ok=True)
-        path, n = directory / f"{name}.zip", 1
+        path, n = directory / f"{name}{suffix}", 1
         while path.exists():
             n += 1
-            path = directory / f"{name} ({n}).zip"
+            path = directory / f"{name} ({n}){suffix}"
         path.write_bytes(data)
     except OSError as error:
         raise NetworkError(f"Could not save the export in {directory}: {error}. Check that Downloads is writable.") from error
@@ -329,6 +342,45 @@ def export(net, slug: str, mod_id: str, kind: str) -> dict:
     path = _downloads(f"{mod_id}-{manifest.version}-native", out.getvalue())
     return {"path": str(path), "kind": kind, "changed": sorted(n for n in applied.sources if n not in mod_files),
             "notes": applied.notes}
+
+
+def buildable(net, slug: str, mod_id: str) -> None:
+    """Refuse, before a job is started, a build that can't be made: the click gets the sentence at once."""
+    proj = _project(net, slug)
+    if _builder(net, proj) is None:
+        console = net.console(proj)
+        raise NetworkError(f"{console.name} mods can't be built for a recompiler's mod loader on this computer yet: "
+                           "export the mod's source instead")
+    record = store.read(root(net, proj), mod_id)
+    if record["problem"]:
+        raise NetworkError(f"{mod_id} can't be built until its manifest is fixed: {record['problem']}")
+    if not record["files"]["src"]:
+        raise NetworkError(f"{mod_id} has no C to build yet: add a file to its src/")
+
+
+def build(net, slug: str, mod_id: str, log=print) -> dict:
+    """Build the mod for the console's recompiler's mod loader (the N64: N64Recomp's `.nrm`) and save it in
+    Downloads. The compiler and the recompiler's mod tool are pinned tools, installed here the first time."""
+    from .. import toolchains
+
+    buildable(net, slug, mod_id)
+    proj = _project(net, slug)
+    recomp = _builder(net, proj)
+    record, mod = _mod(root(net, proj), mod_id)
+    manifest, symbols = _recomp_files(net, proj, record["manifest"])
+    tools = {}
+    for tool in recomp.TOOLS:
+        toolchains.ensure(tool, log)
+        tools[tool] = toolchains.binary(tool)
+    context = net._context(proj["id"])
+    try:
+        name, data = recomp.build(manifest, mod.sources, mod.headers, symbols=symbols, tools=tools, log=log,
+                                  game_header=context["header"] if context and context["header"] else None)
+    except RuntimeError as error:  # (the console's own error for its tools: said to the user as it is)
+        raise NetworkError(str(error)) from error
+    path = _downloads(Path(name).stem, data, Path(name).suffix)
+    log(f"saved {path}")
+    return {"path": str(path), "id": mod_id, "recomp": recomp.NAME, "bytes": len(data)}
 
 
 def import_zip(net, slug: str, path: str) -> dict:

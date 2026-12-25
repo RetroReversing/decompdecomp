@@ -992,6 +992,8 @@
       </div>
       <p id="modsOutcome" role="status"></p>
       <pre id="modsLog" class="joblog" hidden></pre>
+      <pre id="modsBuildLog" class="joblog" hidden></pre>
+      <button id="modsBuildStop" class="ghost" type="button" hidden>Stop</button>
     </div></section>
     <section class="panel" id="modEditor" hidden>
       <header class="panel-head"><h2 id="modEditorTitle">Mod</h2><button class="ghost small-btn" type="button" id="modEditorClose">Close</button></header>
@@ -1035,8 +1037,8 @@
         <tr><td class="mono">RECOMP_HOOK_RETURN("name") void f(void) { … }</td><td>Runs as <code>name</code> returns. Read its result with <code>recomphook_get_return_s32()</code> and its siblings.</td></tr>
         <tr><td class="mono">RECOMP_EXPORT ret f(args) { … }</td><td>Offers a function to other mods.</td></tr>
         <tr><td class="mono">RECOMP_IMPORT("mod_id", ret f(args));</td><td>Uses a function another mod exports. <code>"*"</code> names the recompiler's runtime (<code>recomp_printf</code>…), which a native build has no copy of.</td></tr>
-        <tr><td class="mono">RECOMP_DECLARE_EVENT(void on_x(args));</td><td>Declares an event. Calling <code>on_x(…)</code> calls every callback registered for it.</td></tr>
-        <tr><td class="mono">RECOMP_CALLBACK("mod_id", on_x) void f(args) { … }</td><td>Registers a callback for another mod's event (or your own).</td></tr>
+        <tr><td class="mono">RECOMP_DECLARE_EVENT(on_x(args));</td><td>Declares an event. Calling <code>on_x(…)</code> calls every callback registered for it.</td></tr>
+        <tr><td class="mono">RECOMP_CALLBACK("mod_id", on_x) void f(args) { … }</td><td>Registers a callback for another mod's event, or your own (<code>"."</code>).</td></tr>
       </tbody></table></div>
       <p class="muted small">Built into the decomp, a hook is written around the function's C, so the function needs matched C in this project; a patch only needs the function to exist. A function another one was inlined into still has its own copy there.</p>
     </div></details>
