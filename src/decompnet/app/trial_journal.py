@@ -22,6 +22,8 @@ import time
 import uuid
 from pathlib import Path
 
+from ..forks import source_text
+
 log = logging.getLogger('decompdecomp')
 _local = threading.local()
 _dirs: set[Path] = set()  # the journals of this process's engines (one home in the app, a test's in tests)
@@ -65,7 +67,11 @@ def note(folder: Path, path: Path, before: str, after: str) -> None:
     try:
         folder.mkdir(parents=True, exist_ok=True)
         _dirs.add(folder)
-        original = before.replace('\n', os.linesep).encode('utf-8')
+        try:
+            written = path.read_bytes()  # the trial, just written: how this file is written (source_text.form)
+        except OSError:
+            written = None
+        original = source_text.encode(before, written)  # the bytes `before` was read from, when it is the file's text
         key = _digest(original)
         content = folder / f'{key}.orig'
         if not content.exists():
@@ -76,7 +82,7 @@ def note(folder: Path, path: Path, before: str, after: str) -> None:
             os.utime(content)
         entry = folder / f'{os.getpid()}-{uuid.uuid4().hex}.json'
         entry.write_text(json.dumps({'path': str(path), 'before': key,
-                                     'after': _digest(after.replace('\n', os.linesep).encode('utf-8')),
+                                     'after': _digest(source_text.encode(after, written)),
                                      'pid': _SELF[0], 'started': _SELF[1]}), encoding='utf-8')
         stack.append(entry)
     except OSError as error:
@@ -127,7 +133,7 @@ def recover(folder: Path, rewrite) -> list[Path]:
             path = Path(data['path'])
             original = folder / f"{data['before']}.orig"
             if path.is_file() and original.is_file() and _digest(path.read_bytes()) == data['after']:
-                rewrite(path, original.read_bytes().decode('utf-8').replace(os.linesep, '\n'))
+                rewrite(path, source_text.read(original))  # (its own bytes go back as they are)
                 restored.append(path)
                 log.warning('trial journal: put back %s, which kept the trial of a process that stopped mid-call',
                             path)
