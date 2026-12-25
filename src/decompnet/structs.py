@@ -191,6 +191,10 @@ class Structs:
             type_id = self._types.children[self._types.find(type_id)].get(offset)
         return None if type_id is None else self._types.find(type_id)
 
+    def globals(self) -> list[int]:
+        """The address of every global some code reads through."""
+        return sorted(key[1] for key in self._named if key[0] == GLOBAL)
+
     def _index(self) -> None:
         if self._members is not None:
             return

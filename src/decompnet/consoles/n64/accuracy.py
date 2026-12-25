@@ -22,6 +22,11 @@ def missing(console) -> str | None:
     return None
 
 
+def in_ram(address: int) -> bool:
+    """Whether a dump holds this address: KSEG0's 8 MB."""
+    return 0x80000000 <= address < 0x80800000
+
+
 def _port(net, slug: str, proj, log):
     """(repository, config, the port's ROM, the console's ROM, the built program)."""
     from ...app.analysis_image import original_path
