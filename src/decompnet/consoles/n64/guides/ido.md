@@ -26,6 +26,11 @@ profile `ido-6.0-tables4`, an IDO 6.0 whose `cfe` tables four (docs/learnings/fi
 When the rest of the function is IDO 5.3's (a block copy through `$at`, the `$t6/$t7` ordering of 5.3), ask for `ido-5.3-tables4` instead: the same
 two bytes changed in 5.3's own `cfe` (docs/learnings/finding/ido53-four-case-switch-needs-ido53-tables4.md). On macOS it runs natively, with no Linux VM.
 
+**A jump-table function with `lui $at, 0x4F00` hoisted above its branch (`beql; mfc1`), or a default arm's `lui $a0` left in its
+arm, where ours has `beqz; lui` and the `lui $a0` in the dispatch:** the function's own address is taken in its file (a C++
+virtual table). Look for the address in the ROM's data and add the table's entry to the source: `static void *t[] = { (void *) f };`
+(docs/learnings/finding/ido-as1-switch-own-address-makes-body-a-loop.md).
+
 **A value stored to a global and masked again for a `beq` run, with no load of the global** (`addiu $v1, $v1, %lo(G); andi
 $v0, $a0, 0xFFFF; ...; sh $a0, 0($v1)`, `-O2`): `G = arg0; switch (G) {`, with G narrow and not `volatile`
 (docs/learnings/function/ido-o2-switch-reads-the-global-just-stored.md).
