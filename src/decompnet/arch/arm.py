@@ -279,11 +279,16 @@ def arm_b_dest(code: bytes, at: int, pc: int) -> int | None:
     return (pc + 8 + (imm << 2)) & 0xFFFFFFFF
 
 
+# the calls a compiler writes by itself: through a pointer, and for `/` and `%`
+_OWN_CALLS = ("_call_via_", "__divsi3", "__udivsi3", "__modsi3", "__umodsi3")
+
+
 def second_thunk(name: str, dest: int, symbols) -> bool:
-    """Whether `dest` is another copy of the `_call_via_rN` thunk `name`. A ROM can hold a program twice, each with its
-    own libgcc; the split names the later copies `_call_via_r8_0808CCC0`, by their bytes. The compiler writes the plain
-    name for every call through a pointer and no C can name the copy, so a call to either is the same source."""
-    return name.startswith("_call_via_") and symbols.resolve(f"{name}_{dest:08X}") == dest
+    """Whether `dest` is another copy of the `_call_via_rN` thunk or libgcc division `name`. A ROM can hold a program
+    twice, each with its own libgcc; the later copies are also named `_call_via_r8_0808CCC0` or `__divsi3_0808CB40`, by
+    their bytes. The compiler writes the plain name for every call through a pointer and every `/`, and no C written
+    that way can name the copy, so a call to either is the same source."""
+    return name.startswith(_OWN_CALLS) and symbols.resolve(f"{name}_{dest:08X}") == dest
 
 
 def _sym_name(elf: ELFFile, symtab, idx: int):
