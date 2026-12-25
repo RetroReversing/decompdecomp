@@ -291,9 +291,13 @@ class Core(Network):
             if wrong := self._recheck_constants(self.project_row(slug), log):
                 done.append(_wrong_constants(wrong))
             # A start or end the bytes prove wrong, in a project imported before the importer fixed them.
-            from ..boundary_repairs import apply_entry_fixes
+            from ..boundary_repairs import _changed, apply_entry_fixes
+            since = self.twins.newest(row)
             try:
-                fixed = len(apply_entry_fixes(self, slug, log)["fixed"])
+                fixes = apply_entry_fixes(self, slug, log)["fixed"]
+                fixed = len(fixes)
+                if fixed:
+                    self.twins.after_new(row, since, _changed(self, row, fixes))
             except NetworkError as e:
                 fixed = 0
                 log(f"function boundaries were not fixed automatically: {e}")

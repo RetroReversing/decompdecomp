@@ -581,6 +581,7 @@ class Twins:
         self._index_lock = threading.Lock()  # full refresh and new matches cannot erase each other's rows
         self._lock = threading.Lock()
         self._queue: dict[int, set[int]] = defaultdict(set)  # project id -> newly matched functions to propagate
+        self._new: dict[int, set[int]] = defaultdict(set)  # project id -> functions a split created or cut
         self._busy: set[int] = set()
         self._trying: set[int] = set()  # functions a pass is trying now (a full pass and one after a match can overlap)
         self.manual_jobs: dict[str, Job] = {}
@@ -800,8 +801,10 @@ class Twins:
 
     # ------------------------------------------------------------------ who's whose twin
 
-    def pairs(self, proj, only: set[int] | None = None, min_size: int = 8) -> list[tuple[int, int]]:
-        """(matched function, unmatched twin) pairs to try, the twins of `only` (newly matched ones) or all."""
+    def pairs(self, proj, only: set[int] | None = None, min_size: int = 8, *,
+              targets: set[int] | None = None) -> list[tuple[int, int]]:
+        """(matched function, unmatched twin) pairs to try, the twins of `only` (newly matched ones) or all;
+        `targets`: only for these unmatched ones (functions a split just made)."""
         prints = self.prints(proj)
         rows = {r["id"]: r for r in self.net.project_store(proj['id']).all(
             "SELECT id, status FROM functions WHERE project_id=?", proj["id"])}
@@ -819,7 +822,7 @@ class Twins:
             if only is not None and not set(matched) & only:
                 continue
             for f in members:
-                if rows.get(f) and rows[f]["status"] == "open":
+                if rows.get(f) and rows[f]["status"] == "open" and (targets is None or f in targets):
                     out.append((matched[0], f))
         return out
 
@@ -2203,15 +2206,16 @@ class Twins:
             feedback.update(res)
         return ("match", "") if res.get("matched") else ("miss", self._why(res))
 
-    def run(self, slug: str, job: Job | None = None, only: set[int] | None = None, workers: int = 3, *, full_pass=False) -> Job:
-        """Try matched code on every unmatched twin (or the twins of `only`), until a pass matches nothing new
-        (a twin that matches can be the matched member of another group's pair next time)."""
+    def run(self, slug: str, job: Job | None = None, only: set[int] | None = None, workers: int = 3, *, full_pass=False,
+            targets: set[int] | None = None) -> Job:
+        """Try matched code on every unmatched twin (or the twins of `only`, or the unmatched `targets`), until a pass
+        matches nothing new (a twin that matches can be the matched member of another group's pair next time)."""
 
         from . import workers as background_workers
         workers = max(1, min(workers, background_workers.WORKERS))
         proj = self.net.project_row(slug)
         job = job or Job()
-        if only is None and not full_pass:  # (a pass after a match runs beside the full one: the overview shows the full one)
+        if only is None and targets is None and not full_pass:  # (a pass after a match runs beside the full one: the overview shows the full one)
             self.jobs[slug] = job
             job.ordered.set()
         agent, _ = self.net.local_agent("autopilot")
@@ -2223,7 +2227,8 @@ class Twins:
                 from .maintenance import checkpoint
                 checkpoint()
                 tried = {q[1] for q in seen}
-                pairs = [p for p in self.pairs(proj, only) if p not in seen and p[1] not in tried]
+                pairs = [p for p in (self.pairs(proj, only) if targets is None else self.pairs(proj, targets=targets))
+                         if p not in seen and p[1] not in tried]
                 if not pairs or job.stop.is_set():
                     break
                 seen |= set(pairs)
@@ -2276,8 +2281,8 @@ class Twins:
                     list(pool.map(inherit_capture_policy(one), by_target.values()))
                 if job.matched == before:
                     break
-                if only is not None:
-                    only = fresh  # the next pass: twins of what this one matched (a whole run already covered all)
+                if only is not None or targets is not None:
+                    only, targets = fresh, None  # the next pass: twins of what this one matched (a whole run already covered all)
         finally:
             if not full_pass:
                 job.state = "stopped" if job.stop.is_set() else "done"
@@ -2290,10 +2295,45 @@ class Twins:
     def after_match(self, proj, fid: int) -> None:
         """A function just matched: try its code on its twins soon, in the background (debounced per project, so
         a burst of matches is one pass)."""
+        self._later(proj, self._queue, {fid})
+
+    def newest(self, proj) -> int:
+        """The last function id, to tell afterwards which functions a boundary edit added (`after_new`)."""
+        return self.net.project_store(proj["id"]).one(
+            "SELECT COALESCE(MAX(id),0) AS id FROM functions WHERE project_id=?", proj["id"])["id"]
+
+    def after_new(self, proj, since: int, changed=()) -> None:
+        """Functions added after id `since`, or recut (`changed`, their ids): try the code already matched here on them
+        soon, as `after_match` does for a new match. That one runs from the donor's side only, so a piece split off
+        after its twin had matched waited for the next full pass (an N64 game's agent matched one by hand from a
+        near-identical neighbour the port would have found). ROM mode: a project-mode split writes a new source file,
+        and its functions are read from the built objects, which the pass after that build does."""
+        if not self.net.is_rom(proj):
+            return
+        ids = {r["id"] for r in self.net.project_store(proj["id"]).all(
+            "SELECT id FROM functions WHERE project_id=? AND status='open' AND gone_mark IS NULL AND (id>? OR id IN "
+            "(SELECT value FROM json_each(?)))", proj["id"], since, json.dumps(list(changed)))}
+        if ids:
+            self._later(proj, self._new, ids)
+
+    def _try_new(self, proj, ids: set[int]) -> None:
+        """The exact twins of new functions, then their look-alikes: one try per function, and similar_matches' budget
+        for one pass (MAX_ATTEMPTS compiles, MAX_SECONDS) however many a scan added."""
+        if self.pairs(proj, targets=ids):
+            self.run(proj["slug"], targets=ids)
+        try:
+            from . import similar_matches
+            if similar_matches.destination_supported(self.net, proj):
+                self.index_project(proj)
+                similar_matches.run(self, proj["slug"], Job(), function_ids=sorted(ids))
+        except Exception as e:
+            log.info("look-alikes of new functions: %s", e)
+
+    def _later(self, proj, queue: dict[int, set[int]], ids: set[int]) -> None:
         if proj["slug"] in self.net.links:
             return
         with self._lock:
-            self._queue[proj["id"]].add(fid)
+            queue[proj["id"]] |= ids
             if proj["id"] in self._busy:
                 return
             self._busy.add(proj["id"])
@@ -2307,7 +2347,8 @@ class Twins:
                     time.sleep(2 if not failures else min(AFTER_MATCH_BACKOFF * failures, 300))
                     with self._lock:
                         batch = self._queue.pop(proj["id"], set())
-                        if not batch:
+                        new = self._new.pop(proj["id"], set())
+                        if not batch and not new:
                             self._busy.discard(proj["id"])
                             return
                     # A successful source build does not change the original target fingerprints. Keep their
@@ -2317,7 +2358,10 @@ class Twins:
                         from . import maintenance
                         with maintenance.slot():
                             maintenance.checkpoint()
-                            if self.pairs(proj, batch):
+                            if new:
+                                self._try_new(proj, new)
+                                new = set()
+                            if batch and self.pairs(proj, batch):
                                 self.run(proj["slug"], only=batch)
                                 # Leave the full pass's ordering in place while it is still running.
                                 self.update_boosts(proj, pending=self._full_running(proj["slug"]))
@@ -2326,7 +2370,8 @@ class Twins:
                             # (their own trials are cached as misses; a failure here does not retry the twins)
                             try:
                                 from . import similar_matches
-                                similar_matches.after_match(self, proj, batch)
+                                if batch:
+                                    similar_matches.after_match(self, proj, batch)
                             except Exception as e:
                                 log.info("look-alikes after a match: %s", e)
                     except Exception as e:
@@ -2336,12 +2381,13 @@ class Twins:
                         failures += 1
                         if failures <= AFTER_MATCH_RETRIES:
                             log.warning("twins after a match (%s, %d functions), trying again: %s",
-                                        proj["slug"], len(batch), e)
+                                        proj["slug"], len(batch) + len(new), e)
                             with self._lock:
                                 self._queue[proj["id"]].update(batch)
+                                self._new[proj["id"]].update(new)
                         else:
                             log.warning("twins after a match (%s): %d functions left for the next full pass: %s",
-                                        proj["slug"], len(batch), e)
+                                        proj["slug"], len(batch) + len(new), e)
                             failures = 0
             finally:
                 with self._lock:

@@ -82,13 +82,20 @@ class EditMixin:
             new = console.function_at(rom, addr, limit, new_name, segment=fn["unit"],
                                       rom_offset=fn["rom_offset"] + addr - fn["vram"] if nearby else None)
             if new is not None:
-                return self._add_function(proj, fn, new, syms, agent.id, new_name)  # cuts nothing of `fn`: a matched one may anchor it
+                since = self.twins.newest(proj)
+                said = self._add_function(proj, fn, new, syms, agent.id, new_name)  # cuts nothing of `fn`: a matched one may anchor it
+                self.twins.forget(proj)
+                self.twins.after_new(proj, since)
+                return said
         if fn["status"] == "matched":
             raise NetworkError(f"{fn['name']} is matched; it can't be split")
         if inside and not by_you and (why := self._split_runs_on(proj, fn, addr)):
             raise NetworkError(why)
+        since = self.twins.newest(proj)
         head, tail, head_padding, tail_padding = self._cut(proj, fn, addr, new_name, syms, agent.id, "split",
                                                             f"{fn['name']} / {new_name}")
+        self.twins.forget(proj)
+        self.twins.after_new(proj, since, [fn["id"]])
         if head_padding and tail_padding:
             cont = "Both halves were pure alignment padding and are set aside; there is nothing to continue with."
         elif head_padding:
@@ -245,6 +252,7 @@ class EditMixin:
         if self._link(slug) is not None or slug in self.rooms:
             raise NetworkError("leave the shared room before adding functions: the host's project decides them")
         proj = self._project(slug)
+        since = self.twins.newest(proj)
         console = self.console(proj)
         configs = sorted(Path(proj["root"]).glob("*.yaml"))
         if not configs:
@@ -481,6 +489,7 @@ class EditMixin:
             self.twins.forget(proj)
             self.bump_generation(proj["id"])
             self.progress.sync(slug, force=True)
+            self.twins.after_new(proj, since)
         kib = sum(a["size"] for a in added) / 1024
         message = (f"Added {len(added)} function{'s' if len(added) != 1 else ''} the split had left as data "
                    f"({kib:.1f} KB). Recognized SDK and assembly code is set aside." if added else
