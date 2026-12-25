@@ -22,7 +22,8 @@ GNU = ['gcc-egcs-1.1.2-4', 'gcc-4.4.0-n64']
 def test_comparison_profiles_have_pins_host_limits_and_matching_guides(tid, monkeypatch):
     tc = toolchains.get(tid)
     assert tid in [c.id for c in N64.compilers]
-    assert tc.parts_for('linux-x86_64') and not tc.parts_for('macos-arm64')
+    mac_native = tid == 'ido-5.3-tables4'  # built on a Mac from source: no Linux VM
+    assert tc.parts_for('linux-x86_64') and bool(tc.parts_for('macos-arm64')) == mac_native
     assert all(len(p['sha256']) == 64 for p in tc.parts)
     assert tc.family == ('ido' if tid in SGI else 'gcc')
     assert N64.m2c_target(tid) == ('mips-ido' if tid in SGI else 'mips-gcc')
@@ -32,7 +33,7 @@ def test_comparison_profiles_have_pins_host_limits_and_matching_guides(tid, monk
     monkeypatch.setattr(toolchains, 'current_platform', lambda: 'macos-arm64')
     monkeypatch.setattr(linuxvm, "wanted", lambda: True)
     monkeypatch.setattr(toolchains.wsl, 'wanted', lambda: False)
-    assert tc.supported and tc.via_vm
+    assert tc.supported and tc.via_vm != mac_native
     monkeypatch.setattr(toolchains, 'current_platform', lambda: 'windows-x86_64')
     monkeypatch.setattr(toolchains.wsl, 'wanted', lambda: True)
     assert tc.via_wsl
@@ -240,8 +241,73 @@ def test_edits_change_bytes_and_check_both_digests(tmp_path):
 def test_ido_5_3_four_case_profile_is_the_pinned_cfront_archive_with_both_immediates_changed():
     """A game built by IDO 5.3 also tabled four cases (an `$at` block copy, so not 6.0): the same two `sltiu $at, n, 5`
     of cfe's case grouping, in 5.3's own cfe, changed to 4."""
-    (part,) = toolchains.get('ido-5.3-tables4').parts
+    part, mac = toolchains.get('ido-5.3-tables4').parts
     (edit,) = part['edits']
     assert {k: v for k, v in part.items() if k != 'edits'} == toolchains.get('ido-5.3-cxx').parts[0]
     assert edit['file'] == 'usr/lib/cfe' and edit['before'] != edit['after']
     assert [(old, new) for _, old, new in edit['at']] == [('05', '04'), ('05', '04')]
+
+
+@pytest.mark.parametrize('platform', ['macos-arm64', 'macos-x86_64'])
+def test_ido_5_3_four_case_profile_is_built_from_source_and_run_natively_on_a_mac(platform, tmp_path, monkeypatch):
+    """No Linux VM: the same two bytes of the same cfe in ido-static-recomp's source, recompiled and run as ido-5.3."""
+    monkeypatch.setenv('DECOMPNET_TOOLCHAINS', str(tmp_path))
+    monkeypatch.setattr(toolchains, 'current_platform', lambda: platform)
+    monkeypatch.setattr(toolchains.wsl, 'wanted', lambda: False)
+    monkeypatch.setattr(linuxvm, 'wanted', lambda: True)
+    tc = toolchains.get('ido-5.3-tables4')
+    assert (tc.cc, tc.cmd, tc.requires, tc.driver) == (['{tc}/cc', '-c'], [], [], '')
+    assert tc.supported and not tc.via_vm
+    (part,) = tc.parts_for()
+    (source,) = [p for p in toolchains.get('ido-5.3').parts if p.get('build')]
+    assert {k: v for k, v in part.items() if k not in ('edits', 'platforms')} == {
+        k: v for k, v in source.items() if k != 'platforms'}
+    (edit,) = part['edits']
+    (linux_edit,) = tc.parts_for('linux-x86_64')[0]['edits']
+    assert edit == {**linux_edit, 'file': 'ido/5.3/usr/lib/cfe'}
+    with pytest.raises(toolchains.ToolchainError, match='accept-license'):
+        toolchains.install('ido-5.3-tables4', log=lambda *_: None)
+    assert not (tmp_path / 'ido-5.3-tables4').exists()
+
+
+@pytest.mark.parametrize('platform', ['linux-x86_64', 'windows-x86_64'])
+def test_ido_5_3_four_case_profile_still_runs_under_the_emulator_elsewhere(platform, monkeypatch):
+    monkeypatch.setattr(toolchains, 'current_platform', lambda: platform)
+    tc = toolchains.get('ido-5.3-tables4')
+    assert tc.requires == ['runtime-irix-host'] and tc.driver == 'consoles/n64/irix.py' and tc.cmd
+
+
+def test_source_build_patches_the_compiler_before_recompiling_it(tmp_path, monkeypatch):
+    """The edits change the IRIX program the recompiler reads, so they apply before make, and a file that isn't the
+    pinned one stops the build before anything runs."""
+    import hashlib
+    import tarfile
+
+    old, new = b'\x05', b'\x04'
+    cfe = tmp_path / 'tree/top/ido/5.3/usr/lib/cfe'
+    cfe.parent.mkdir(parents=True)
+    cfe.write_bytes(old)
+    archive = tmp_path / 'source.tar.gz'
+    with tarfile.open(archive, 'w:gz') as tar:
+        tar.add(tmp_path / 'tree/top', arcname='top')
+    seen = []
+
+    def run(argv, cwd, **kwargs):
+        seen.append((Path(cwd) / 'ido/5.3/usr/lib/cfe').read_bytes())
+        out = Path(cwd) / 'build/5.3/out'
+        out.mkdir(parents=True, exist_ok=True)
+        (out / 'cc').write_bytes(b'built')
+        return SimpleNamespace(returncode=0, stdout='', stderr='')
+
+    monkeypatch.setattr(toolchains.shutil, 'which', lambda name: '/usr/bin/' + name)
+    monkeypatch.setattr(toolchains.subprocess, 'run', run)
+    part = {'subdir': 'top', 'version': '5.3', 'edits': [{
+        'file': 'ido/5.3/usr/lib/cfe', 'before': hashlib.sha256(old).hexdigest(),
+        'after': hashlib.sha256(new).hexdigest(), 'at': [[0, '05', '04']]}]}
+    (dest := tmp_path / 'dest').mkdir()
+    toolchains._build_ido_recomp(archive, dest, part, lambda *_: None)
+    assert seen == [new, new] and (dest / 'cc').read_bytes() == b'built'
+    part['edits'][0]['before'] = '0' * 64
+    with pytest.raises(toolchains.ToolchainError, match='not the pinned build'):
+        toolchains._build_ido_recomp(archive, dest, part, lambda *_: None)
+    assert len(seen) == 2
