@@ -152,7 +152,8 @@ class Console:
     # the console's reversing emulator: a module with run(rom, vis, ...) -> its Run, as consoles/n64/emulator has, which
     # runs the user's own ROM headless with breakpoints (app/emulator_watch.py, the watch_in_emulator tool); None: none yet.
     # Its ensure(log) builds it when missing and never raises: every import calls it, and so does what a user starts
-    # (its run() too)
+    # (its run() too). HELD_RANGES: the memory it can hold words in, and automatic_values(rom), where some cartridges have
+    # hardware it lacks: what to hold for one it recognises (held_values.py; its run asks for_run itself)
     emulator: object = None
     # the checks that run a game in it and compare, each switched on here once it works on the console: "behaviour"
     # (app/behaviour.py), "call_hints", "pictures", "state", "sound" and "shiftability". Watching, the function

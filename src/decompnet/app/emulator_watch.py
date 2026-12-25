@@ -17,7 +17,7 @@ import threading
 import time
 
 from .. import arch as architectures
-from .. import consoles
+from .. import consoles, held_values
 from ..network import NetworkError
 
 WAIT = 40.0  # seconds a call waits for its run, under the gateway's deadline
@@ -103,7 +103,8 @@ def watch(net, slug: str, target: str, kind: str = "write", vis: int = 600, from
     if not rom.is_file():
         raise NetworkError(f"the game's ROM isn't at {rom} any more: import it again to run it")
     address, label = _address(net, proj, target, kind)
-    key = (slug, kind, address, length, vis, from_vi, input.strip(), max_hits, bool(expansion_pak))
+    held = held_values.for_run(rom, console.emulator)  # (the run asks for them itself: here they are named, and part of the key)
+    key = (slug, kind, address, length, vis, from_vi, input.strip(), max_hits, bool(expansion_pak), tuple(sorted(held.items())))
     now = time.monotonic()
     with _lock:
         for k in [k for k, r in _runs.items() if r.get("done") and now - r["done"] > KEEP]:
@@ -131,6 +132,9 @@ def watch(net, slug: str, target: str, kind: str = "write", vis: int = 600, from
     if entry.get("error"):
         raise NetworkError(entry["error"])
     text = describe(net, proj, entry["run"], kind, label, vis, from_vi)
+    if held:  # what the game read there is ours, not its cartridge's: evidence must say so
+        text += "\nHeld for the whole run, in place of hardware the emulator lacks (Porting, Hardware values): " + ", ".join(
+            f"0x{a:08X} = 0x{w:X}" for a, w in sorted(held.items())) + "."
     if kind == "write" and (typed := record_type(net, slug, proj, entry["run"], address)):
         text += "\n" + typed
     return text

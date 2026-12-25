@@ -3772,7 +3772,8 @@ class ForkEngine:
         tried = {r["function_id"] for r in self.net.project_store(proj['id']).all(
             "SELECT DISTINCT a.function_id FROM attempts a JOIN functions f ON f.id=a.function_id WHERE "
             "f.project_id=? AND f.status='open' AND a.agent_id=?", proj["id"], agent.id)}
-        return stale + [r["id"] for r in rows if r["id"] in tried and r["id"] not in set(stale)]
+        seen = set(stale)  # (built once per row, a game with 20,000 open functions paid for it on every drafter pass)
+        return stale + [r["id"] for r in rows if r["id"] in tried and r["id"] not in seen]
 
     def draft_mark(self, proj) -> tuple:
         """What drafts are made from, summed up: the headers (declarations, classes) and functions.json (names, the

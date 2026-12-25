@@ -467,6 +467,12 @@ def register(app: App) -> None:
         from ...port import renamed_calls
         return {"job": jobs.start("rename-calls", lambda log: renamed_calls.fix(net, slug, log), project=slug)}
 
+    def p_hardware_values(slug, request, data):
+        """The words the reversing emulator holds in every run of this game (app/hardware_values.py): GET them; POST
+        {"values": [{"address", "value", "note"}]} saves the user's own, {"reset": true} goes back to the automatic ones."""
+        from .. import hardware_values
+        return hardware_values.view(net, slug) if request.method == "GET" else hardware_values.change(net, slug, data)
+
     def p_dev_boot(slug, request, data):
         """The game's dev boot (port/dev_boot.py): GET what is recorded; POST {"action": "test"} runs the port with
         it again in the background and keeps the verdict, {"action": "forget"} drops it."""
@@ -2352,6 +2358,7 @@ def register(app: App) -> None:
         "/api/rename-calls": (p_rename_calls, ["POST"]),
         "/api/fix-calls": (p_fix_calls, ["POST"]),
         "/api/matched-build": (p_matched_build, ["GET", "POST"]),
+        "/api/hardware-values": (p_hardware_values, ["GET", "POST"]),
         "/api/dev-boot": (p_dev_boot, ["GET", "POST"]),
         "/api/port-identity": (p_port_identity, ["POST"]),
         "/api/asset-extract": (p_asset_extract, ["POST"]),

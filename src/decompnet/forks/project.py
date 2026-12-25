@@ -69,6 +69,20 @@ EDITABLE = re.compile(r"\.(c|cc|cpp|cxx|h|hh|hpp|hxx|inc|inl)$", re.I)
 FORBIDDEN_PARTS = {".git", STATE, "orig", "build", "asm", "expected", "tools", "config", ".github", "assets", "bin"}
 
 
+@functools.lru_cache(maxsize=256)
+def _case_blind(root: Path) -> bool:
+    """Whether the disk `root` (resolved) is on ignores case in names, as a Mac's and Windows' usually do: there a
+    forbidden folder can be spelled in another case. Asked of the disk itself, not the system: a Mac can have a
+    case-sensitive volume, and Linux a case-blind one."""
+    other = root.with_name(root.name.swapcase())
+    if other.name == root.name:  # no letters to swap: go by what the system's disks usually do
+        return sys.platform in ("darwin", "win32")
+    try:
+        return os.path.samefile(other, root)
+    except OSError:
+        return False
+
+
 def _load_yaml(text: str):
     """A splat config's YAML, read with libyaml's safe loader where it's installed: Python's own took 15 s for one
     big game's split config, and the ROM library's picker reads every public decomp's."""
@@ -2649,6 +2663,9 @@ class ForkProject:
         if self.root.resolve() not in p.parents:
             raise ForkError("that path is outside the project")
         parts = set(Path(os.path.relpath(p, self.root.resolve())).parts)
+        if _case_blind(self.root.resolve()):
+            # `Build/gen.h`, `TOOLS/x.h` and `.GIT/config` are build/, tools/ and .git/ on a Mac or Windows disk
+            parts = {part.casefold() for part in parts}
         if write:
             if parts & FORBIDDEN_PARTS or not EDITABLE.search(p.name):
                 raise ForkError("agents may only edit C/C++ source and header files, not the project's build setup, "
