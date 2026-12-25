@@ -58,6 +58,7 @@ class Flow:
     unresolved: bool = False  # a computed jump whose table wasn't found: what isn't reached may be its cases
     image: bytes = b""  # the whole program and the address it starts at, for tables kept outside the function
     base: int = 0
+    jumps: frozenset = frozenset()  # the `bl`s known to be jumps inside the function (read)
 
     @property
     def end(self) -> int:
@@ -138,14 +139,20 @@ def read(code: bytes, address: int, thumb: bool, entries=(), image: bytes = b"",
     """The function at `address`, followed from its start. `entries`: other addresses inside it known to be code (the
     starts of the pieces it was joined from), read when nothing before them leads there. `image` (loaded at `base`):
     the program, when a switch's table may lie outside the function (GCCs that put it with the read-only data)."""
-    flow = Flow(address, bytes(code), thumb, image=image, base=base)
-    _follow(flow, address)
-    for entry in sorted(entries):
-        # (a piece of nothing but zeros is the alignment after the function)
-        if (flow.start < entry < flow.end and any(flow.code[entry - address:]) and not flow.unresolved
-                and not _covered(flow, entry)):
-            _follow(flow, entry)
-    return flow
+    jumps: frozenset = frozenset()
+    while True:
+        flow = Flow(address, bytes(code), thumb, image=image, base=base, jumps=jumps)
+        jump = _follow(flow, address)
+        for entry in sorted(entries):
+            # (a piece of nothing but zeros is the alignment after the function)
+            if (jump is None and flow.start < entry < flow.end and any(flow.code[entry - address:]) and not flow.unresolved
+                    and not _covered(flow, entry)):
+                jump = _follow(flow, entry)
+        if jump is None:
+            return flow
+        # Read as a call, it led into what follows it. Data read as code there loads "pool words" that lie over real
+        # code, which then is never read (a 6,492-byte function was cut in five): start again, knowing it is a jump.
+        jumps |= {jump}
 
 
 def _covered(flow: Flow, address: int) -> bool:
@@ -153,7 +160,8 @@ def _covered(flow: Flow, address: int) -> bool:
         any(a in flow.pool for a in range(address - 3, address + 1))
 
 
-def _follow(flow: Flow, start: int) -> None:
+def _follow(flow: Flow, start: int) -> int | None:
+    """Reads the code from `start` on. The address of a `bl` read as a call that turns out to be a jump, if any."""
     work, jumps = [start], []
     while work or jumps:
         if not work:
@@ -175,7 +183,7 @@ def _follow(flow: Flow, start: int) -> None:
             if ins is None or any(a in flow.pool for a in range(at + 1, at + ins.size)):
                 break
             flow.reached[at] = ins
-            if _far_jump(flow, ins):
+            if at in flow.jumps or _far_jump(flow, ins):
                 ins.call, ins.ends = False, True
             # an interworking return: `pop {r0}; bx r0`
             if ins.mnemonic == "bx" and before and before.mnemonic == "pop" and before.operands == f"{{{ins.operands}}}":
@@ -198,14 +206,13 @@ def _follow(flow: Flow, start: int) -> None:
             if a in flow.reached and a + flow.reached[a].size > word:
                 del flow.reached[a]
     # ... or past a `bl` that is a jump nearer than _far_jump takes for one (GCC guesses the distance from above)
-    for ins in list(flow.reached.values()) if flow.thumb else ():
-        after = ins.address + ins.size
+    for at in sorted(flow.reached) if flow.thumb else ():
+        ins = flow.reached[at]
+        after = at + ins.size
         pad = after % 4 and flow.code[after - flow.start:after - flow.start + 2] == b"\0\0"
         if ins.call and (after + (2 if pad else 0) in flow.pool and _inner(flow, ins) or _far_jump(flow, ins)):
-            ins.call, ins.ends = False, True
-            if pad:
-                flow.reached.pop(after, None)
-            _follow(flow, ins.target)
+            return at
+    return None
 
 
 def _far_jump(flow: Flow, ins: Ins) -> bool:

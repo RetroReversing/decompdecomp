@@ -216,6 +216,21 @@ def test_a_call_far_ahead_whose_result_is_used_is_no_jump():
     assert found[0x210] == (0xA, True) and found[0xB10] == (4, True)
 
 
+def test_data_behind_a_long_jump_does_not_hide_the_code_after_it():
+    # push; cmp; beq to 0x208; b to 0x20A; 0x208: ldr r1, =the word at 0x210; 0x20A: beq to 0x214; bl to 0xAF0 (GCC's
+    # jump past 2 KiB). The word reads as `ldr r1, [pc, #4]`: taken for code before the load that proves it data is
+    # read, it makes a pool word of the instructions at 0x218
+    code = bytearray(half(NOP) * 0x480)
+    code[0:0xC] = half(PUSH, 0x2800, 0xD000, 0xE000, 0x4901, 0xD003)
+    code[0xC:0x10] = bl(0x20C, 0x200 + 0x8F0)
+    code[0x10:0x14] = word(0x46C04901)
+    code[0x8F0:0x8F4] = half(0x2001, POP)
+    code = bytes(code[:0x8F4])
+    flow = arm_flow.read(code, BASE + 0x200, True)
+    assert flow.pool == {BASE + 0x210} and flow.reached[BASE + 0x20C].ends
+    assert missed.entry_at(rom({0x200: code}), BASE + 0x200, BASE + 0x1000) == (BASE + 0x200 + 0x8F4, True)
+
+
 def test_a_start_two_bytes_early_in_the_pool_before_it_is_moved():
     first = half(PUSH, 0x4801, POP, 0) + word(0x0804BD10)  # its pool word's upper half reads as an instruction
     image = rom({0x200: first, 0x20C: first, 0x218: half(PUSH, 0x2001, POP, 0)})
