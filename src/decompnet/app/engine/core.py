@@ -580,7 +580,8 @@ class Core(Network):
         m = _ADDRESS.match(name.strip()) if name else None
         if m:
             proj = self._project(project)
-            row = self.project_store(proj["id"]).one("SELECT * FROM functions WHERE project_id=? AND vram=?", proj["id"], int(m.group(1), 16))
+            row = self.project_store(proj["id"]).one("SELECT * FROM functions WHERE project_id=? AND vram=? ORDER BY gone_mark IS NOT NULL",
+                                                    proj["id"], int(m.group(1), 16))  # (an archived row only when no function starts there)
             if row is not None:
                 return row
         try:
