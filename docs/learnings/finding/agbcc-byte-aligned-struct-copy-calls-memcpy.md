@@ -22,8 +22,7 @@ So the original is most likely an initialised local array. When the bytes have t
 fixed and the draft may not carry the data), a packed struct assignment gives the same code:
 `typedef struct { u8 s[9]; } __attribute__((packed)) Str9; Str9 text = D_08......;`
 
-Measured: a 1,974-instruction and a 1,770-instruction function (3,624 bytes with its literals) are byte-identical with
-packed structs. The second with the attribute removed: 3,656 bytes, 1,729 of 1,812 halfwords differ.
+Measured: two functions, 3,948 and 3,624 bytes with their literals, are byte-identical with packed structs. The second with the attribute removed: 3,656 bytes, 1,729 of 1,812 halfwords differ.
 
 What is controlled evidence and what is one function: the four-line comparison and the removal are controlled; that the
 original source was an array initialiser is a guess.
