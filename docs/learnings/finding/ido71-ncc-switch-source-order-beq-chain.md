@@ -129,5 +129,6 @@ switches, `default: A; case 2: B; case 1: C; case 0: break;`, and nothing else u
 - `ido-7.1`: 800, only the switches' rows (its compares come out `1, 0, 2` or `0, 1`); with `case 0` written first: 800 too;
 - `ido-7.1-ncc`, the same file and flags: **0**, and the app's judge accepted it.
 
-So a small switch whose compares are the only rows left is a reason to change the front end before the C. The two saved near-matches could not show it:
-they jump into blocks with `goto`, and neither compiles under `ido-7.1-ncc`, so a trial of the saved best under the C++ profile gives no score.
+So a small switch whose compares are the only rows left is a reason to change the front end before the C. The saved best could not show it: it
+declares its callees `void f();`, which C++ reads as taking no arguments (`error(3229): too many arguments in function call`), so a trial of it under
+the C++ profile gives no score. With those prototypes written `void f(...);` it compiles there and scores 715 (760 under `ido-7.1`).
