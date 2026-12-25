@@ -8,19 +8,22 @@ function node() {
     querySelectorAll:()=>[], scrollIntoView(){}, append(){}, closest:()=>null};
 }
 const $ = id => { if (!nodes.has(id)) nodes.set(id, {...node(), id}); return nodes.get(id); };
-const calls = [], state = {slug:'game', tab:'modding'};
+const calls = [], state = {slug:'game', tab:'modding'}, LZ = {task:''}; let launched = 0;
 const controls = [$('modCreate'), $('modsImport'), $('modsStop')];
-const context = vm.createContext({$, S:state, Map, Set, Promise, Error, JSON, Object, String, console, esc:String,
+const context = vm.createContext({$, S:state, LZ, showLaunch(){ launched++; }, Date, Map, Set, Promise, Error, JSON, Object, String, console, esc:String,
   encodeURIComponent, confirm:()=>true, prompt:()=>'', window:{open(){}},
   document:{querySelectorAll:()=>controls, createElement:()=>node()},
   dialog(){}, openFn(){}, showJobError(){}, beginWork:()=>()=>{}, followJob:async()=>({}),
   api:(url, options)=>new Promise((resolve, reject)=>calls.push({url, options, resolve, reject}))});
 vm.runInContext(fs.readFileSync('src/decompnet/app/static/js/modding.js', 'utf8'), context);
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-const mod = {id:'fast', display_name:'Fast', version:'1.0.0', short_description:'', enabled:true, problems:[], files:1,
+const noSpec = {has:false, waiting:false, state:null, summary:'', by:'', at:0};
+const mod = {id:'fast', display_name:'Fast', version:'1.0.0', short_description:'', enabled:true, problems:[], files:1, spec:noSpec,
   uses:[{kind:'hook', about:'runs before', function:'h', target:'score_add', mod:'', file:'main.c', line:3, known:true, has_c:true},
         {kind:'patch', about:'replaces', function:'speed_get', target:'speed_get', mod:'', file:'main.c', line:9, known:true, has_c:false}]};
-const listing = mods => ({mods, notes:[], recomp:'N64Recomp', play:true, build:true, console:'Nintendo 64', job:null, build_job:null, playing:null});
+const listing = mods => ({mods, notes:[], recomp:'N64Recomp', play:true, build:true, console:'Nintendo 64', job:null, build_job:null, playing:null, writing:[],
+  specs:[{id:'sixty_fps', title:'60 frames per second', summary:'Runs at 60.', text:'## Goal\nSixty.'}],
+  specs_not_offered:[{title:'Widescreen (16:9)', why:'Not offered: one shape.'}]});
 (async () => {
   // Loading: the list, what the project can do, and Play offered only when a mod is on and none is blocked.
   const load = context.loadMods('game');
@@ -45,6 +48,40 @@ const listing = mods => ({mods, notes:[], recomp:'N64Recomp', play:true, build:t
 
   assert.match(context.modsUsesHtml(mod.uses), /no C yet/);
   assert.ok(context.modsUsesHtml(mod.uses).indexOf('replaces') < context.modsUsesHtml(mod.uses).indexOf('runs before'));
+
+  // Specs: a mod says where its spec stands, a common spec fills New mod without taking the user's own words, and
+  // the helper starts from Start agents on the mods task, after the spec is saved.
+  assert.match(context.modsListHtml(listing([{...mod, spec:{...noSpec, has:true, waiting:true}}])), /Spec waiting/);
+  assert.match(context.modsListHtml(listing([{...mod, spec:{...noSpec, has:true, state:'gave_up'}}])), /Spec not met/);
+  assert.match(context.modsListHtml({...listing([{...mod, spec:{...noSpec, has:true, waiting:true}}]), writing:['fast']}), /A helper is writing it/);
+  assert.match($('modNewFrom').innerHTML, /value="sixty_fps">60 frames per second</);
+  assert.match($('modNewFromAbout').textContent, /Widescreen \(16:9\): Not offered/);
+  $('modNewFrom').value = 'sixty_fps'; $('modNewFrom').onchange();
+  assert.equal($('modNewSpec').value, '## Goal\nSixty.'); assert.equal($('modNewId').value, 'game_sixty_fps');
+  assert.equal($('modNewName').value, '60 frames per second'); assert.match($('modNewFromAbout').textContent, /starting point for Nintendo 64 games/);
+  $('modNewSpec').value = 'My own: 60 fps in races only.'; $('modNewFrom').onchange();
+  assert.equal($('modNewSpec').value, 'My own: 60 fps in races only.');
+  for (const field of ['modNewId', 'modNewName', 'modNewShort', 'modNewSpec', 'modNewFrom']) $(field).value = '';
+  const detail = spec => ({id:'fast', problem:'', enabled:true, files:{src:{'main.c':'x'}, include:{}}, spec, spec_waiting:!!spec, written:null,
+    manifest:{version:'1.0.0', display_name:'Fast', description:'', short_description:'', authors:[], game_id:'game', minimum_recomp_version:'1.2.0', dependencies:[]}});
+  const opening = context.openModsEditor('game', 'fast');
+  calls.at(-1).resolve(detail('')); await opening;
+  assert.match($('modSpecStatus').textContent, /written by hand/); assert.equal($('modSpecWrite').disabled, true);
+  $('modSpec').value = 'Make it 60 fps.'; $('modSpec').oninput();
+  assert.equal($('modSpecStatus').textContent, 'Not saved yet.'); assert.equal($('modSpecWrite').disabled, false);
+  const writing = $('modSpecWrite').onclick();
+  assert.equal($('modSpecStatus').textContent, 'Saving the spec…'); assert.equal(launched, 0);
+  assert.deepEqual({...calls.at(-1).options.body}, {slug:'game', action:'save', id:'fast', spec:'Make it 60 fps.', again:false});
+  calls.at(-1).resolve({id:'fast'}); await flush();
+  calls.at(-1).resolve(listing([{...mod, spec:{...noSpec, has:true, waiting:true}}])); await flush();
+  calls.at(-1).resolve(detail('Make it 60 fps.')); await writing;
+  assert.equal(launched, 1); assert.equal(LZ.task, 'mods');
+  assert.match($('modSpecStatus').textContent, /Nobody has written the mod from this spec yet/);
+  const done = context.openModsEditor('game', 'fast');
+  calls.at(-1).resolve({...detail('Make it 60 fps.'), spec_waiting:false, written:{spec:'Make it 60 fps.', state:'gave_up', summary:'The pacing function has no C yet.', by:'claude-1', at:0}}); await done;
+  assert.match($('modSpecStatus').textContent, /could not write the mod from this spec/); assert.equal($('modSpecAgain').hidden, false);
+  assert.match($('modSpecSaid').innerHTML, /Why it stopped<\/b><p>The pacing function has no C yet\./);
+  context.closeModsEditor();
 
   // A click says what it is doing before its request, holds the controls, and ignores a second click.
   $('modNewId').value = 'second';

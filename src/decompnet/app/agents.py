@@ -109,7 +109,8 @@ _SIGNIN = re.compile(r"auth|log ?in|sign(ed)? ?in|credential|api.?key|unauthori[
 # with 2 per session that was most of what small functions cost.
 PER_SESSION = 8
 # Tasks that are not matching functions: polishing, boundary reviews, asset discovery, the game's data as C
-NOT_MATCHING = frozenset({"readable", "boundary", "assets", "data", "port", "boot", "globals", "playthrough", "filing"})
+NOT_MATCHING = frozenset({"readable", "boundary", "assets", "data", "port", "boot", "globals", "playthrough", "filing",
+                          "mods"})
 STARTUP_FACTS_CHARS = 1800
 STARTUP_BRIEF_CHARS = 6000
 MAX_AT_ONCE = 8  # helpers started with one click
@@ -867,6 +868,8 @@ class Manager:
         options = global_polish.configure(self.net, slug, options, count)
         from . import filing_agents
         options = filing_agents.configure(self.net, slug, options, count)
+        from . import mod_agents
+        options = mod_agents.configure(self.net, slug, options, count)
         from . import playthrough_agents
         options = playthrough_agents.configure(self.net, slug, options, count)
         if type(options.get('focus_near_matches', False)) is not bool:
@@ -1520,6 +1523,9 @@ class Manager:
         if task == "globals":
             from .global_polish import left
             return left(self.net, slug)
+        if task == "mods":
+            from .mod_agents import left
+            return left(self.net, slug)
         if task == "filing":
             from .filing_agents import left
             return left(self.net, slug)
@@ -1718,10 +1724,12 @@ class Manager:
         global_polish.bind(self.net, s, agent)
         from . import filing_agents
         filing_agents.bind(self.net, s, agent)
+        from . import mod_agents
+        mod_agents.bind(self.net, s, agent)
         from . import playthrough_agents
         playthrough_agents.bind(self.net, s, agent)
         if not hasattr(self.net, '_agent_tool_tasks'): self.net._agent_tool_tasks = {}
-        self.net._agent_tool_tasks[agent.id] = 'polishing' if s.options.get('task') == 'readable' else 'boundary' if s.options.get('task') == 'boundary' else 'assets' if s.options.get('task')=='assets' else 'data' if s.options.get('task')=='data' else 'port' if s.options.get('task')=='port' else 'boot' if s.options.get('task')=='boot' else 'globals' if s.options.get('task')=='globals' else 'filing' if s.options.get('task')=='filing' else 'playthrough' if s.options.get('task')=='playthrough' else 'matching'
+        self.net._agent_tool_tasks[agent.id] = 'polishing' if s.options.get('task') == 'readable' else 'boundary' if s.options.get('task') == 'boundary' else 'assets' if s.options.get('task')=='assets' else 'data' if s.options.get('task')=='data' else 'port' if s.options.get('task')=='port' else 'boot' if s.options.get('task')=='boot' else 'globals' if s.options.get('task')=='globals' else 'filing' if s.options.get('task')=='filing' else 'mods' if s.options.get('task')=='mods' else 'playthrough' if s.options.get('task')=='playthrough' else 'matching'
 
         workdir = self.home / "agents" / s.agent_name
         workdir.mkdir(parents=True, exist_ok=True)
@@ -1769,7 +1777,8 @@ class Manager:
                 break
             if task != 'boundary' and self._left(s.slug, task) == 0:
                 what = {'readable': 'polish', 'globals': 'polish', 'filing': 'file in a folder', 'data': 'write as C', 'port': 'fix for the PC',
-                        'boot': 'find a dev boot for', 'playthrough': 'script a playthrough for'}.get(task, 'decompile')
+                        'boot': 'find a dev boot for', 'playthrough': 'script a playthrough for',
+                        'mods': 'write a mod for'}.get(task, 'decompile')
                 self._finish(s, f"nothing left to {what} here 🎉")
                 break
             if task not in NOT_MATCHING and not s.options.get("focus_id") and (ruled := self._ruled_out(s.slug, agent.name)):
@@ -1835,7 +1844,7 @@ class Manager:
             began = time.time()
             before = self._progress(agent.id, project=s.slug)
             asset_before=asset_agents.progress(self.net,s.slug,agent.id) if task=='assets' else 0
-            activity_before = self.net.project_store(s.slug).one('SELECT COUNT(*) AS n FROM events WHERE agent_id=?',agent.id)['n'] if task in ('readable', 'globals', 'filing') else 0
+            activity_before = self.net.project_store(s.slug).one('SELECT COUNT(*) AS n FROM events WHERE agent_id=?',agent.id)['n'] if task in ('readable', 'globals', 'filing', 'mods') else 0
             agent_startup.stage(s, "Preparing session records and prompt settings")
             row = self._session_begin(s)
             kind = agents.get(s.kind)
@@ -1919,11 +1928,11 @@ class Manager:
                 s.continuation_note = session_followups.CONTINUATION
                 s.push('info', 'Session ended early; continuing once with explicit compilation guidance.')
             # polishing a global is progress when it names one or releases one with notes (global_polish.release)
-            readable_progress = task in ('readable', 'globals', 'filing') and self.net.project_store(s.slug).one('SELECT COUNT(*) AS n FROM events WHERE agent_id=?',agent.id)['n'] > activity_before
+            readable_progress = task in ('readable', 'globals', 'filing', 'mods') and self.net.project_store(s.slug).one('SELECT COUNT(*) AS n FROM events WHERE agent_id=?',agent.id)['n'] > activity_before
             work_remains = task != "boundary" and self._left(s.slug,task) > 0
             runner_down = (self.net.readability.blocked_reason(s.slug) if task == 'readable' and ok and work_remains
                            and compiled == 0 and not s.stop.is_set() and not s.rotated else "")
-            no_progress = (task not in {'boundary', 'readable'} and not (task in ('globals', 'filing') and readable_progress)
+            no_progress = (task not in {'boundary', 'readable'} and not (task in ('globals', 'filing', 'mods') and readable_progress)
                            and ok and not investigation
                            and work_remains and not s.stop.is_set() and not s.rotated and compiled == 0
                            and not (s.limited or s.throttled or s.auth_failed or s.signed_out))
@@ -2322,6 +2331,9 @@ class Manager:
             return prompt(self.net, s) + ('\n\n' + s.startup_context if s.startup_context else '')
         if s.options.get('task') == 'globals':
             from .global_polish import prompt
+            return prompt(self.net, s) + ('\n\n' + s.startup_context if s.startup_context else '')
+        if s.options.get('task') == 'mods':
+            from .mod_agents import prompt
             return prompt(self.net, s) + ('\n\n' + s.startup_context if s.startup_context else '')
         if s.options.get('task') == 'filing':
             from .filing_agents import prompt

@@ -39,7 +39,8 @@ OTHER_TASKS = frozenset({'claim_asset_region', 'inspect_asset_region', 'preview_
                          'claim_global', 'polish_global', 'release_global', 'list_unfiled', 'set_source_folders',
                          'get_playthrough', 'list_polished_globals', 'test_controller_script', 'probe_input_effect',
                          'record_playthrough_milestone', 'capture_playthrough_frames', 'save_playthrough_note',
-                         'report_visual_issue'})
+                         'report_visual_issue', 'claim_mod', 'get_mod', 'write_mod_file', 'delete_mod_file',
+                         'finish_mod', 'release_mod'})
 
 
 def matching_helper(net, agent):
@@ -56,6 +57,7 @@ def connection_required(net, agent):
         dev_boot_agents,
         filing_agents,
         global_polish,
+        mod_agents,
         playthrough_agents,
         port_agents,
     )
@@ -65,6 +67,8 @@ def connection_required(net, agent):
         return global_polish.REQUIRED
     if agent is not None and filing_agents.scope(net, agent):
         return filing_agents.REQUIRED
+    if agent is not None and mod_agents.scope(net, agent):
+        return mod_agents.REQUIRED
     if agent is not None and playthrough_agents.scope(net, agent):
         return playthrough_agents.REQUIRED
     if agent is not None and dev_boot_agents.scope(net, agent):
@@ -148,6 +152,7 @@ def visible(net, slug, names, agent=None):
         dev_boot_agents,
         filing_agents,
         global_polish,
+        mod_agents,
         playthrough_agents,
         port_agents,
     )
@@ -163,6 +168,9 @@ def visible(net, slug, names, agent=None):
         return [name for name in names if name in data_agents.TOOLS and (name in data_agents.REQUIRED or name not in blocked)]
     if agent and filing_agents.scope(net, agent):
         return [name for name in names if name in filing_agents.TOOLS and (name in filing_agents.REQUIRED or name not in blocked)]
+    if agent and mod_agents.scope(net, agent):
+        blocked.update(net.selection(slug, agent.name).get('disabled_tools', []))
+        return [name for name in names if name in mod_agents.TOOLS and (name in mod_agents.REQUIRED or name not in blocked)]
     if agent and global_polish.scope(net, agent):
         blocked.update(net.selection(slug, agent.name).get('disabled_tools', []))
         return [name for name in names if name in global_polish.TOOLS and (name in global_polish.REQUIRED or name not in blocked)]

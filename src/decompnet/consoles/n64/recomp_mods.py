@@ -199,9 +199,9 @@ def build(manifest, sources: dict[str, str], headers: dict[str, str], *, symbols
     zig = Path(tools["zig"])
     with tempfile.TemporaryDirectory(prefix="decomp-mod-") as tmp:
         work = Path(tmp)
-        for folder in ("src", "include", "api", "game", "build", "out"):
+        for folder in ("src", "include", "template", "game", "build", "out"):
             (work / folder).mkdir()
-        for folder, texts in (("src", sources), ("include", headers), ("api", {"modding.h": MODDING_H}),
+        for folder, texts in (("src", sources), ("include", headers), ("template", {"modding.h": MODDING_H}),
                               ("game", {GAME_HEADER: game_header} if game_header else {})):
             for name, text in texts.items():
                 (work / folder / name).write_text(text, encoding="utf-8")
@@ -215,7 +215,7 @@ def build(manifest, sources: dict[str, str], headers: dict[str, str], *, symbols
         env = {**os.environ, "ZIG_GLOBAL_CACHE_DIR": cache, "ZIG_LOCAL_CACHE_DIR": cache}
         # modding.h is the template's whatever the mod's include/ holds (a copy of the native one would build a mod
         # with none of its sections), then the mod's headers, then the game's.
-        includes = ["-I", "api", "-I", "include", "-I", "game", "-idirafter", zig.parent / "lib" / "include"]
+        includes = ["-I", "template", "-I", "include", "-I", "game", "-idirafter", zig.parent / "lib" / "include"]
         objects = []
         for name in sorted(sources):
             log(f"compiling src/{name} for MIPS")

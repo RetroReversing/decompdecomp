@@ -94,6 +94,7 @@ GUIDES = {
     "aarch64": "AArch64 and Clang (Switch): registers, matching Clang output",
     "similarity": "finding similar functions and reusing matched code",
     "port": "fixing matched C so it also builds for a PC, without losing the console match",
+    "mods": "writing a mod from its spec: N64Recomp's mod API, finding what to change, what a native build can do",
     "dev-boot": "finding how a port can start straight into gameplay: the entry, the settings, the evidence",
 }
 
@@ -747,6 +748,11 @@ def _filing_agents():
     return filing_agents
 
 
+def _mod_agents():
+    from . import mod_agents
+    return mod_agents
+
+
 def _source_folders():
     from . import source_folders
     return source_folders
@@ -924,6 +930,14 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "claim_readable": lambda net, agent, slug: net.readability.claim(agent, slug),
     "polish_function": lambda net, agent, slug, function, renames="{}", comment="", types="{}", reuse=False, description="": polish_automation.structured(net.readability, agent, slug, function, renames, comment, types, reuse, description),
     "list_unfiled": lambda net, agent, slug, limit=40: _filing_agents().list_unfiled(net, slug, limit),
+    "claim_mod": lambda net, agent, slug, mod="": _mod_agents().claim(net, agent, slug, mod),
+    "get_mod": lambda net, agent, slug, mod, name="": _mod_agents().get(net, slug, mod, name),
+    "write_mod_file": lambda net, agent, slug, mod, name, source, folder="":
+        _mod_agents().write(net, agent, slug, mod, name, source, folder),
+    "delete_mod_file": lambda net, agent, slug, mod, name, folder="":
+        _mod_agents().delete(net, agent, slug, mod, name, folder),
+    "finish_mod": lambda net, agent, slug, mod, summary: _mod_agents().finish(net, agent, slug, mod, summary),
+    "release_mod": lambda net, agent, slug, mod, note: _mod_agents().release(net, agent, slug, mod, note),
     "set_source_folders": lambda net, agent, slug, folders: _filing_agents().set_many(net, agent, slug, folders),
     "set_source_folder": lambda net, agent, slug, function, folder: _source_folders().set_folder(net, slug, function, folder),
     "tidy_file": lambda net, agent, slug, path: polish_automation.tidy(net.readability, agent, slug, path),
@@ -1216,7 +1230,7 @@ def _judge_preflight(name, args):
 def _invoke_once(net: RomNetwork, agent: Agent, slug: str, name: str, args: dict) -> str:
     """Work tools see pulled changes; the pending compact connection handshake reads saved metadata."""
     if (asset_agents.scope(net,agent) or _data_agents().scope(net,agent) or _boot_agents().scope(net,agent)
-            or _playthrough_agents().scope(net, agent)
+            or _playthrough_agents().scope(net, agent) or _mod_agents().scope(net, agent)
             or (_global_polish().scope(net, agent) and name not in ("polish_global", "rename_symbol", "edit_context"))
             or (_port_agents().scope(net,agent) and name != "fix_for_pc")):
         # their work isn't in the saved progress files: no sync before each call (app/data_agents.py). A kept port
@@ -1280,6 +1294,7 @@ def _dispatch(net,agent,slug,name,args, *, count_usage=True):
     _data_agents().guard(net,agent,slug,name,args)
     _global_polish().guard(net,agent,slug,name,args)
     _filing_agents().guard(net,agent,slug,name,args)
+    _mod_agents().guard(net, agent, slug, name, args)
     _playthrough_agents().guard(net, agent, slug, name, args)
     _port_agents().guard(net,agent,slug,name,args)
     _boot_agents().guard(net,agent,slug,name,args)
@@ -1448,7 +1463,7 @@ QUICK_TOOLS = frozenset({
     'add_note', 'report_repair', 'share_knowledge', 'suggest', 'tidy_done', 'claim_asset_region', 'defer_asset_region',
     'inspect_asset_region', 'report_data_region', 'report_boundary', 'suggest_boundary', 'propose_change', 'port_readiness', 'get_data_unit', 'claim_data', 'release_data',
     'claim_global', 'release_global', 'get_playthrough', 'list_polished_globals', 'save_playthrough_note', 'report_visual_issue',
-    'claim_port_fix', 'release_port_fix', 'get_dev_boot',
+    'claim_port_fix', 'release_port_fix', 'get_dev_boot', 'claim_mod', 'get_mod',
 })
 # Keep handshake reads responsive when Python handles them (for example after
 # a native gateway read falls back). Bulk reads still use the ordinary quick lane.
@@ -2105,6 +2120,41 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
         run of the port with it has the checks' words at their values at retrace reach.vi (and 120 retraces later)
         and a run without it doesn't. Takes a minute: it builds and runs the port twice."""
         return await run(ctx, "record_dev_boot", recipe=recipe)
+
+    @tool
+    async def claim_mod(ctx: Context, mod: str = "") -> str:
+        """Mod helpers: take the next mod whose spec is waiting to be written (or the one named): its spec, its
+        files as they are, what an earlier helper said of it, and what the checks say."""
+        return await run(ctx, "claim_mod", mod=mod)
+
+    @tool
+    async def get_mod(ctx: Context, mod: str, name: str = "") -> str:
+        """Mod helpers: a mod's spec, files and checks again, or with `name` one of its files whole."""
+        return await run(ctx, "get_mod", mod=mod, name=name)
+
+    @tool
+    async def write_mod_file(ctx: Context, mod: str, name: str, source: str, folder: str = "") -> str:
+        """Mod helpers: write one file of the mod you hold, whole (`name` ending .c goes in src/, .h in include/).
+        Answers with the checks on the mod: each use of the mod API against the project's functions, and whether it
+        compiles where this computer can tell."""
+        return await run(ctx, "write_mod_file", mod=mod, name=name, source=source, folder=folder)
+
+    @tool
+    async def delete_mod_file(ctx: Context, mod: str, name: str, folder: str = "") -> str:
+        """Mod helpers: delete one file of the mod you hold."""
+        return await run(ctx, "delete_mod_file", mod=mod, name=name, folder=folder)
+
+    @tool
+    async def finish_mod(ctx: Context, mod: str, summary: str) -> str:
+        """Mod helpers: record that the mod is written from its spec. Refused while a check fails. `summary` is for
+        the user: what the mod changes in the game and what the spec asked for that it doesn't do yet."""
+        return await run(ctx, "finish_mod", mod=mod, summary=summary)
+
+    @tool
+    async def release_mod(ctx: Context, mod: str, note: str) -> str:
+        """Mod helpers: give a mod back when its spec can't be met from this project, with what you found and what
+        would unblock it."""
+        return await run(ctx, "release_mod", mod=mod, note=note)
 
     @tool
     async def check_for_pc(ctx: Context, function: str, source: str = "", edits: list[dict] | None = None) -> str:

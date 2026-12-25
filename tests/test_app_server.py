@@ -4235,12 +4235,20 @@ def test_the_modding_tabs_route_makes_lists_and_removes_a_mod_and_says_whether_a
     body = {'slug': slug, 'action': 'create', 'id': 'route_mod', 'display_name': 'Route'}
     assert client.post('/api/mods', json=body).status_code == 403
     headers = {'X-Decomp': '1'}
-    assert client.post('/api/mods', json=body, headers=headers).json() == {'id': 'route_mod'}
+    assert client.post('/api/mods', json=body, headers=headers).json() == {'id': 'route_mod', 'spec_waiting': False}
     again = client.post('/api/mods', json=body, headers=headers)
     assert again.status_code == 400 and 'already has a mod' in again.text
     listed = client.get(f'/api/mods?slug={slug}').json()
     assert [m['id'] for m in listed['mods']] == ['route_mod'] and listed['job'] is None and listed['playing'] is None
     assert client.get(f'/api/mods?slug={slug}&id=route_mod').json()['manifest']['display_name'] == 'Route'
+    # its spec: saved from the tab, then waiting for a helper; the console's common specs come with the listing
+    saved = client.post('/api/mods', json={'slug': slug, 'action': 'save', 'id': 'route_mod', 'spec': 'Make it faster.'}, headers=headers)
+    assert saved.status_code == 200
+    opened = client.get(f'/api/mods?slug={slug}&id=route_mod').json()
+    assert opened['spec'] == 'Make it faster.' and opened['spec_waiting'] is True and opened['written'] is None
+    listed = client.get(f'/api/mods?slug={slug}').json()
+    assert listed['mods'][0]['spec']['waiting'] is True and listed['writing'] == []
+    assert {'sixty_fps', 'skip_intro'} <= {spec['id'] for spec in listed['specs']}
     assert client.post('/api/mods', json={'slug': slug, 'action': 'enable', 'id': 'route_mod', 'on': True},
                        headers=headers).json()['enabled'] is True
     assert client.get(f'/api/mods?slug={slug}').json()['mods'][0]['enabled'] is True

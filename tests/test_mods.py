@@ -291,7 +291,7 @@ def test_the_tab_lists_each_mod_with_what_it_changes_and_what_stops_it(tmp_path,
     net, root = project(tmp_path)
     assert app_mods.status(net, "game")["mods"] == []
     made = app_mods.create(net, "game", {"id": "fast", "display_name": "Fast", "authors": "me, you"})
-    assert made == {"id": "fast"} and (root / "mods" / "fast" / "mod.toml").is_file()
+    assert made == {"id": "fast", "spec_waiting": False} and (root / "mods" / "fast" / "mod.toml").is_file()
     starter = app_mods.detail(net, "game", "fast")
     assert starter["manifest"]["authors"] == ["me", "you"] and starter["manifest"]["game_id"] == "game"
     assert 'RECOMP_HOOK("' in starter["files"]["src"]["main.c"]  # an example on a function the project has C for

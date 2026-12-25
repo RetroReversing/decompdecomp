@@ -48,6 +48,10 @@ function modsListHtml(data) {
   return data.mods.map((mod) => {
     const id = esc(mod.id), changes = mod.uses.filter((use) => ["patch", "hook", "hook_return"].includes(use.kind));
     const summary = changes.length ? `${changes.length} change${changes.length === 1 ? "" : "s"} to the game` : "Changes nothing in the game yet";
+    const spec = data.writing?.includes(mod.id) ? '<span class="chip-s">A helper is writing it</span>'
+      : mod.spec.waiting ? '<span class="chip-s warn" title="Its spec has changed since the mod was written, or nobody has written it yet. Open the mod to start a helper.">Spec waiting</span>'
+      : mod.spec.state === "gave_up" ? '<span class="chip-s warn" title="A helper could not write the mod from its spec. Open the mod to read why.">Spec not met</span>'
+      : mod.spec.state === "written" ? '<span class="chip-s">Written from its spec</span>' : "";
     const state = mod.problems.length
       ? `<button type="button" class="chip-s warn" data-mod-problems="${id}">${mod.problems.length} problem${mod.problems.length === 1 ? "" : "s"}</button>`
       : '<span class="chip-s">Checks pass</span>';
@@ -55,6 +59,7 @@ function modsListHtml(data) {
       <label class="mods-toggle" title="Build this mod into the game (Play with mods, and the modded source)"><input type="checkbox" data-mod-enable="${id}" ${mod.enabled ? "checked" : ""}> On</label>
       <div class="mods-about"><b>${esc(mod.display_name)}</b> <span class="mono dim">${id} · ${esc(mod.version)}</span>
         <div class="small muted">${esc(mod.short_description || summary)}${mod.short_description ? ` · ${summary}` : ""}</div></div>
+      ${spec}
       ${state}
       <button type="button" class="ghost small-btn" data-mod-edit="${id}">Edit</button>
       <details class="agent-menu"><summary aria-label="More actions for ${esc(mod.display_name)}" title="Export and delete">⋮</summary><div class="agent-menu-items">
@@ -143,8 +148,58 @@ async function openModsEditor(slug, id, keep = null) {
   $("modDescription").value = m.description; $("modAuthors").value = m.authors.join(", "); $("modGameId").value = m.game_id;
   $("modDependencies").value = m.dependencies.join(", ");
   $("modEditorStatus").textContent = ""; $("modEditorStatus").dataset.state = "";
+  $("modSpec").value = detail.spec;
+  $("modSpecStatus").dataset.state = "";
+  showModsSpec();
   showModsFile();
   renderModsEditorChecks();
+}
+
+/* A helper is writing a mod while a mods helper works in this project and the mod's spec waits: the server knows
+   who holds which, the page only needs to say that the files may change under the user. */
+const modsWriting = (id) => !!modsData?.writing?.includes(id);
+
+/* The spec's state under its box: waiting, written (with what the helper said) or given up on (with why). */
+function showModsSpec() {
+  const detail = modsDetail, status = $("modSpecStatus"), said = $("modSpecSaid");
+  if (!detail) return;
+  const written = detail.written, changed = $("modSpec").value.trim() !== detail.spec.trim();
+  const when = written?.at ? new Date(written.at * 1000).toLocaleString() : "";
+  let text = "";
+  if (changed) text = "Not saved yet.";
+  else if (modsWriting(detail.id)) text = "A helper is writing this mod now: its files change as it works.";
+  else if (!detail.spec.trim()) text = "No spec: this mod's C is written by hand. Say what it should do and a helper writes it.";
+  else if (detail.spec_waiting) text = written ? "The spec has changed since the mod was written. Start a helper to bring the mod up to it." : "Nobody has written the mod from this spec yet. Start a helper.";
+  else if (written.state === "written") text = `Written from this spec${written.by ? ` by ${written.by}` : ""}${when ? `, ${when}` : ""}. Change the spec to change the mod.`;
+  else text = `A helper${written.by ? ` (${written.by})` : ""} could not write the mod from this spec${when ? `, ${when}` : ""}.`;
+  if (!status.dataset.state) status.textContent = text;
+  const show = !!written && !!written.summary && !changed;
+  said.hidden = !show;
+  if (show) said.innerHTML = `<b>${written.state === "written" ? "What the helper did" : "Why it stopped"}</b><p>${esc(written.summary).replace(/\n/g, "<br>")}</p>`;
+  $("modSpecAgain").hidden = !(written && !detail.spec_waiting && !changed);
+  $("modSpecWrite").textContent = changed || !detail.spec.trim() ? "Save spec and start a helper…" : "Start a helper…";
+  $("modSpecWrite").disabled = modsWorking || !$("modSpec").value.trim() || (!changed && !detail.spec_waiting);
+  $("modSpecWrite").title = !$("modSpec").value.trim() ? "Say what the mod should do first" : !changed && !detail.spec_waiting ? "The mod is written from this spec: change the spec, or have a helper try again" : "";
+}
+
+/* Save the spec box; returns whether it is saved. `again`: the spec waits again as it is. */
+async function saveModsSpec(label, again = false) {
+  const slug = S.slug, open = modsOpen.get(slug), status = $("modSpecStatus");
+  if (!open) return false;
+  const spec = $("modSpec").value;
+  const ok = await modsBusy(status, label, async () => {
+    await api("/api/mods", { method: "POST", body: { slug, action: "save", id: open.id, spec, again } });
+  });
+  if (ok === undefined || S.slug !== slug) return false;
+  await refreshMods(slug).catch(() => {});
+  if (modsOpen.get(slug)?.id === open.id) await openModsEditor(slug, open.id, modsOpen.get(slug)).catch(() => {});
+  return true;
+}
+
+/* Open Start agents on the mods task: the one place helpers start from. */
+function startModsHelper() {
+  LZ.task = "mods";
+  showLaunch();
 }
 
 function closeModsEditor() {
@@ -160,6 +215,7 @@ async function refreshMods(slug) {
   const on = data.mods.filter((mod) => mod.enabled), blocked = on.filter((mod) => mod.problems.length);
   $("modsContext").textContent = data.mods.length ? `${data.mods.length} mod${data.mods.length === 1 ? "" : "s"} · ${on.length} on` : "";
   $("modsCapabilities").textContent = modsCapabilityText(data);
+  fillModsSpecs(data);
   $("modsList").innerHTML = modsListHtml(data) + (data.notes.length ? `<ul class="mods-problems muted small">${data.notes.map((note) => `<li>${esc(note)}</li>`).join("")}</ul>` : "");
   $("modsPlay").hidden = !data.play;
   $("modsPlay").disabled = modsWorking || !!modsPlayJob || !on.length || !!blocked.length;
@@ -339,16 +395,49 @@ $("modsImport").onclick = async () => {
   if (S.slug !== slug) return;
   if (result && result.id) { await refreshMods(slug).catch(() => {}); outcome.textContent = `Imported ${result.id}. It is off until you turn it on.`; }
 };
+/* The common specs for this project's console, in New mod's "Start from". The choice is kept across refreshes. */
+function fillModsSpecs(data) {
+  const select = $("modNewFrom"), chosen = select.value;
+  select.innerHTML = '<option value="">My own words, or no spec</option>'
+    + data.specs.map((spec) => `<option value="${esc(spec.id)}">${esc(spec.title)}</option>`).join("");
+  select.value = data.specs.some((spec) => spec.id === chosen) ? chosen : "";
+  modsSpecAbout();
+}
+function modsSpecAbout() {
+  const spec = modsData?.specs.find((item) => item.id === $("modNewFrom").value);
+  const without = (modsData?.specs_not_offered || []).map((item) => `${item.title}: ${item.why}`).join(" ");
+  $("modNewFromAbout").textContent = spec ? `${spec.summary} A starting point for ${modsData.console} games: change it to say what you want from this one.` : without;
+}
+$("modNewFrom").onchange = () => {
+  const spec = modsData?.specs.find((item) => item.id === $("modNewFrom").value);
+  modsSpecAbout();
+  if (!spec) return;
+  // (never over the user's own words: a spec they typed stays unless it is still an untouched common one)
+  const box = $("modNewSpec"), untouched = !box.value.trim() || modsData.specs.some((item) => item.text === box.value);
+  if (untouched) box.value = spec.text;
+  if (!$("modNewId").value.trim()) $("modNewId").value = `${S.slug.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40)}_${spec.id}`.replace(/^([^A-Za-z])/, "m$1");
+  if (!$("modNewName").value.trim()) $("modNewName").value = spec.title;
+  if (!$("modNewShort").value.trim()) $("modNewShort").value = spec.summary;
+};
 $("modCreate").onclick = async () => {
-  const slug = S.slug, status = $("modNewStatus"), id = $("modNewId").value.trim();
+  const slug = S.slug, status = $("modNewStatus"), id = $("modNewId").value.trim(), spec = $("modNewSpec").value;
   const result = await modsBusy(status, "Creating the mod", () => api("/api/mods", { method: "POST", body: {
-    slug, action: "create", id, display_name: $("modNewName").value, short_description: $("modNewShort").value, authors: $("modNewAuthors").value } }));
+    slug, action: "create", id, spec, display_name: $("modNewName").value, short_description: $("modNewShort").value, authors: $("modNewAuthors").value } }));
   if (!result || S.slug !== slug) return;
-  for (const field of ["modNewId", "modNewName", "modNewShort"]) $(field).value = "";
+  for (const field of ["modNewId", "modNewName", "modNewShort", "modNewSpec", "modNewFrom"]) $(field).value = "";
   $("modNewPanel").open = false;
   await refreshMods(slug).catch(() => {});
   await openModsEditor(slug, result.id).catch(() => {});
   $("modEditor").scrollIntoView({ block: "nearest" });
+  if (result.spec_waiting && S.slug === slug) startModsHelper();  // its C is a helper's to write: offer one at once
+};
+$("modSpec").oninput = () => { $("modSpecStatus").dataset.state = ""; showModsSpec(); };
+$("modSpecSave").onclick = () => saveModsSpec("Saving the spec");
+$("modSpecAgain").onclick = async () => { if (await saveModsSpec("Asking for another try", true)) startModsHelper(); };
+$("modSpecWrite").onclick = async () => {
+  const changed = modsDetail && $("modSpec").value.trim() !== modsDetail.spec.trim();
+  if (changed && !(await saveModsSpec("Saving the spec"))) return;
+  startModsHelper();
 };
 $("modSave").onclick = async () => {
   const slug = S.slug, open = modsOpen.get(slug), status = $("modEditorStatus"), text = $("modSource").value;
