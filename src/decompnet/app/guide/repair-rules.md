@@ -246,7 +246,29 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   site never mentions it, nothing reads it afterwards before it is set again (`never_read_after`), its address is never
   taken, and one the function already uses is preferred. A site with no such local is left alone. Use it where a new
   local (`declare`) would add a stack home the target has not (`rules/ido_global_load_argument_spare_local.json`).
-- The guard `{"inside_loop": true}` takes a body site only in the braces of a `for`, `while` or `do`.
+- The guard `{"inside_loop": true}` takes a body site only in the braces of a `for`, `while` or `do`, and
+  `{"inside_loop": false}` only outside every one. (Library releases before 0.6.1215 refuse `false`.)
+- A site with `"substitute": [{"group": "body", "match": "(?<![\\w.>&]){g}\\b", "replace": "{g}_value"}]` rewrites every
+  match of a pattern in the text a group captured, as `replace` writes that group: a name renamed at each of its uses
+  inside a loop's `@BODY@`, however many and however deep. `{group}` in the entry's `match` is the site's text, taken
+  literally; in its `replace`, `{name}` is a group of the entry's own `match` or else one of the site's, and
+  `{=expression}` works on both (`{=o + d:x}`: each use's own offset plus a distance the site captured). With
+  `"region"` in place of `"group"` the matches are in the body around the site and go into the same child: `"after"`
+  (from the site to the end of the function), `"block"` (to the end of the block the site stands in), `"before"` or
+  `"body"` (all of it but the site). So a site that removes `q = p + 0x24;` can write every later `M2C_FIELD(q, T, k)`
+  as `M2C_FIELD(p, T, k + 0x24)`; add `"must_vanish": ["q"]` so there is no child while some other use of `q` is left.
+  At most 4 entries; an entry that matches nothing leaves the site alone unless it has `"optional": true`; its groups
+  need names the site's `match` has not; a match that covers a string no group of it carries makes no edit. The
+  library only proposes: a rule need not prove that the renamed uses see the same value, the compiler and the judge
+  decide.
+- A site with `"literals": true` reads string and character literals as they are written (comments stay blanked), so
+  its pattern can match inside one and `replace` may leave part of it out: `"A\0B"` cut at its first `\0`.
+- A site with `"declare_above": "extern u8 D_{=hex(a) + k:08X}[];"` puts that line before the function, filled as
+  `declare` is, once for each text and never when the file or its header already has it: the `extern` of a name the
+  replacement made. `{=expression:X}` writes bare upper-case hexadecimal digits and `{=expression:08X}` pads them with
+  zeros to that width, as a symbol's name writes its address (`D_{=hex(a) + k:08X}` is the symbol `k` bytes after
+  `D_<a>`). `declare` takes `{=...}` and `{asm:name}` too. (Library releases before 0.6.1215 refuse a rule with
+  `substitute`, `literals` or `declare_above`, and write the two hexadecimal forms into the C as they stand.)
 - A site with `"must_vanish": ["t"]` names locals the rule takes apart: there is no child while the function still uses
   one of them, outside its declaration, after every edit. A rule with a `companion` or a `must_vanish` site has no
   `children.each`. (Library releases before `declared_as`, `body_before`, `body_through`, `companion`,
@@ -266,4 +288,5 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
 The tool tries the rule on `function`'s current C and saves it only when it makes at least one child there; its answer
 shows what each child changes. Then try a child with `compile_variants`. A rule that only proposes the right C on one
 function is still worth saving if the shape is a compiler idiom; one that mentions a single variable name is not.
-A rewrite that needs to walk blocks or track scopes can't be written as a rule: report it with `report_repair`.
+A rewrite that needs to walk blocks, follow values along paths or read liveness can't be written as a rule: report
+it with `report_repair`. Renaming or rewriting every use of a name is not such a rewrite: that is `substitute`.
