@@ -44,6 +44,10 @@ The source change, and the measured result before and after (scores, the judge u
 - A pool constant times a difference, `K * (A - t)`, wants K loaded first too: K declared as an array and read as
   `K[0]` gives it (80 with the scalar, 0 with the array).
 
+From the untouched draft the library now gets there by itself (prove_chain.py, every family): the four rules of
+RetroReversing/decomp-repair#5728 take 5149 -> 637, then default_into_else 270, carried_store_arms 164,
+m2c_field_record_view 104, scalar_global_read_as_record_member 20, ido_spill_home_order 0.
+
 Failed experiments that would otherwise be repeated:
 
 - For the doubled product, all else equal: `2 * (1.0f - t)`, `2U *`, `(f32) 2 *`, `(1.0f + 1.0f) *` and
