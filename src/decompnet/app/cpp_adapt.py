@@ -19,6 +19,8 @@ _ALREADY_CPP = re.compile(r'\bextern\s*"C"|::|\bclass\b|\btemplate\b|\bnamespace
 _TOP = re.compile(r'^(?P<type>(?!(?:extern|static|inline|typedef|return|struct[ \t]*\{|union|enum|if|else|for|while|switch)\b)'
                   r'[A-Za-z_][\w \t]*?[ \t*]+)(?P<name>[A-Za-z_]\w*)[ \t]*\((?P<args>[^;{}]*?)\)(?P<end>\s*[;{])', re.M)
 _EXTERN = re.compile(r'^extern[ \t]+(?=(?!"C")[A-Za-z_][\w \t]*?[ \t*]+[A-Za-z_]\w*[ \t]*\()', re.M)
+# a record type defined inside a cast, `((struct { f32 f; } *)p)->f`, which repair families write and C++ refuses
+_CAST_RECORD = re.compile(r'\(struct\s*\{(?P<body>[^{}]*)\}\s*(?P<stars>\*+)\)')
 _ERROR = re.compile(r'^"func\.cpp", line (?P<line>\d+): error(?:\(\d+\))?: (?P<message>[^\n]*(?:\n {10}[^\n]*)*)\n'
                     r'(?P<shown> {6}[^\n]*)\n(?P<caret> *\^)', re.M)
 _TARGET = re.compile(r'(?:incompatible with parameter of type|cannot be assigned to an entity of type|'
@@ -40,7 +42,7 @@ def adapted(toolchain: str, source: str) -> str:
         return source
     if known := _RESOLVED.get((toolchain, source)):
         return known
-    out = _NULL.sub(lambda m: m[1] or '0', source)
+    out = _records_named(_NULL.sub(lambda m: m[1] or '0', source))
     if _ALREADY_CPP.search(out):
         return out
     out = _EXTERN.sub('', out)
@@ -50,6 +52,15 @@ def adapted(toolchain: str, source: str) -> str:
         return f'extern "C" {m["type"]}{m["name"]}({args}){m["end"]}'
 
     return _TOP.sub(linkage, out)
+
+
+def _records_named(source: str) -> str:
+    """Records defined inside casts given names at the top of the file: C++ allows no type definition in a cast."""
+    bodies = list(dict.fromkeys(m['body'] for m in _CAST_RECORD.finditer(source)))
+    if not bodies:
+        return source
+    out = _CAST_RECORD.sub(lambda m: f'(CppRecord{bodies.index(m["body"])} {m["stars"]})', source)
+    return ''.join(f'typedef struct {{{body}}} CppRecord{i};\n' for i, body in enumerate(bodies)) + out
 
 
 def _end_of_expression(text: str, start: int) -> int:
