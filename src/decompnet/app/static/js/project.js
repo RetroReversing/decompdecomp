@@ -102,7 +102,8 @@ async function openProject(slug, tab = "overview") {
     showProjectLoadError(slug, e, "Reading project summary or app settings", () => openProject(slug, tab));
     return;
   }
-  if (S.ov.missing) { renderMissingProject(S.ov); return; }
+  // (the loading state hides everything else in the page, this notice and its Remove button included)
+  if (S.ov.missing) { finishProjectLoading(gen); renderMissingProject(S.ov); return; }
   document.querySelectorAll("#ptabs [data-ptab]").forEach((a) => { a.href = `#/p/${slug}/${a.dataset.ptab}`; });
   const fork = S.ov.kind === "fork";
   $("mapHint").textContent = fork ? "Every square is a function, grouped by source file. Click one to see it." : "Every square is a function, in ROM order. Click one to see it.";
