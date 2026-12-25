@@ -1306,7 +1306,11 @@ def _restore(net, source: str, game: Path | None, log) -> dict:
         same_linked_save = (len(same_game) == 1 and source_folder.is_dir()
                             and source_folder.resolve() == same_game[0][1].resolve())
         if same_game and not same_linked_save:
-            raise NetworkError("This game is already open in this decompdecomp. Open its project to keep working, or restore on another computer.")
+            # Named: the cartridge's title is all a project may be called ("DRACULA AGB1" is Castlevania).
+            names = ", ".join(f'"{row["name"] or row["slug"]}" ({row["slug"]})' for row, _ in same_game)
+            raise NetworkError(f"This game is already open in this decompdecomp, as {names}. Open that project to keep "
+                               "working. To start from this saved progress instead, remove that project (its "
+                               "matches, notes and history go with it), then run setup here again.")
         progress = getattr(net, "progress", None)
         existing_slug = same_game[0][0]["slug"] if same_linked_save else None
         import_lock = progress._project_lock(existing_slug) if progress is not None and existing_slug else nullcontext()
