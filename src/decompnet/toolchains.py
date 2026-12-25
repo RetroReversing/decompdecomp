@@ -203,8 +203,8 @@ def _registry_data() -> dict:
         **agbcp, "name": "agbcp (patched)", "native_only": True, "linux_vm": False, "own_copy": False,
         "description": "agbcp with agbcc's -fprologue-bugfix, installed with old_agbcp (the older code generator) and "
                        "an ARM C++ compiler with four default-off options.",
-        "parts": [{**built, "build": "agbcp-patched"},
-                  *[{**p, "platforms": ["macos-arm64"]} for p in agbcp["parts"] if p.get("into")]]}
+        "parts": [{**built, "build": "agbcp-patched", "platforms": ["macos-arm64", "linux-x86_64"]},
+                  *[p for p in agbcp["parts"] if p.get("into")]]}
     for tid, program, name, description, flags in (
             ("old_agbcp", "old_agbcp", "old_agbcp", "old_agbcc's code generator for C++.", patched["flags"]),
             ("agbcp_arm_patched", "agbcp_arm_patched", "agbcp ARM (patched)", "ARM functions written in C++.",
@@ -1500,7 +1500,8 @@ def _check_native_gcc(build: Path, tmp: Path, name: str) -> None:
 # on a 64-bit Mac each rtx operand slot is 8: a double went into LOW's slot whole and CONST_DOUBLE_HIGH was never
 # written. rtx_alloc doesn't clear operands, so whatever the obstack held there decided whether a float constant is
 # `li.s` or a load from .rodata, and it changed from run to run. These helpers copy word by word, laid out as the
-# 32-bit Linux release has them; each bcopy below is replaced exactly, or the build fails closed.
+# 32-bit Linux release has them; each bcopy below is replaced exactly, or the build fails closed. The helpers use
+# compiler builtins: an undeclared bcopy here clashes with glibc's <strings.h> under Debian 12's clang.
 _SN64_CONST_DOUBLE = """
 /* decompdecomp: copy a CONST_DOUBLE's value one HOST_WIDE_INT per operand slot, as a 32-bit host lays it out.  */
 static void decomp_cd_get (struct rtx_def *x, char *to, int size) __attribute__ ((unused));
@@ -1508,13 +1509,13 @@ static void decomp_cd_put (struct rtx_def *x, char *from, int size) __attribute_
 static int decomp_cd_cmp (struct rtx_def *x, char *with, int size) __attribute__ ((unused));
 static void decomp_cd_get (struct rtx_def *x, char *to, int size)
 { int i; for (i = 0; i * (int) sizeof (HOST_WIDE_INT) < size; i++)
-    bcopy ((char *) &XWINT (x, 2 + i), to + i * sizeof (HOST_WIDE_INT), sizeof (HOST_WIDE_INT)); }
+    __builtin_memcpy (to + i * sizeof (HOST_WIDE_INT), (char *) &XWINT (x, 2 + i), sizeof (HOST_WIDE_INT)); }
 static void decomp_cd_put (struct rtx_def *x, char *from, int size)
 { int i; for (i = 0; i * (int) sizeof (HOST_WIDE_INT) < size; i++)
-    bcopy (from + i * sizeof (HOST_WIDE_INT), (char *) &XWINT (x, 2 + i), sizeof (HOST_WIDE_INT)); }
+    __builtin_memcpy ((char *) &XWINT (x, 2 + i), from + i * sizeof (HOST_WIDE_INT), sizeof (HOST_WIDE_INT)); }
 static int decomp_cd_cmp (struct rtx_def *x, char *with, int size)
 { int i; for (i = 0; i * (int) sizeof (HOST_WIDE_INT) < size; i++)
-    if (bcmp ((char *) &XWINT (x, 2 + i), with + i * sizeof (HOST_WIDE_INT), sizeof (HOST_WIDE_INT))) return 1;
+    if (__builtin_memcmp ((char *) &XWINT (x, 2 + i), with + i * sizeof (HOST_WIDE_INT), sizeof (HOST_WIDE_INT))) return 1;
   return 0; }
 """
 
@@ -1839,14 +1840,17 @@ _BUILD_TOOLS_HINT = ("Check Xcode Command Line Tools and try again." if sys.plat
                      else "Install clang and make (apt install clang make) and try again.")
 
 
-def _need_build_tools(what: str) -> None:
-    if shutil.which("/usr/bin/clang") and shutil.which("/usr/bin/make"):
+def _need_build_tools(what: str, *also: str) -> None:
+    """`also`: what a recipe runs besides clang and make (git, patch), which a small Linux install may not have."""
+    missing = [t for t in ("clang", "make", *also) if not shutil.which(f"/usr/bin/{t}")]
+    if not missing:
         return
     if sys.platform == "darwin":
         raise ToolchainError(f"Building {what} needs Xcode Command Line Tools: run `xcode-select --install`, "
                              "then try again.")
-    raise ToolchainError(f"Building {what} needs clang and make in /usr/bin: install them (apt install clang make), "
-                         "then try again.")
+    names = " and ".join(missing)
+    raise ToolchainError(f"Building {what} needs {names} in /usr/bin: install with apt install {' '.join(missing)} "
+                         "(or your distribution's package manager), then try again.")
 
 
 _OLD_GNU_QUIET = ("-DDARWIN -Wno-return-type -Wno-error -Wno-implicit-function-declaration -Wno-implicit-int "
@@ -2019,13 +2023,15 @@ _ARM_000512_EDITS = {
 
 def _x86_clang(tmp: Path, what: str) -> str:
     """A clang that makes Intel programs and accepts 1999's C. These GCC trees crash when built for Arm (their C++
-    front end fails on every class), so Apple Silicon runs them through Rosetta."""
+    front end fails on every class), so Apple Silicon runs them through Rosetta; x86-64 Linux needs neither."""
     _need_build_tools(what)
-    if subprocess.run(["/usr/bin/arch", "-x86_64", "/usr/bin/true"], capture_output=True).returncode:
+    mac = sys.platform == "darwin"
+    if mac and subprocess.run(["/usr/bin/arch", "-x86_64", "/usr/bin/true"], capture_output=True).returncode:
         raise ToolchainError(f"{what} is built as an Intel program and needs Rosetta: run "
                              "`softwareupdate --install-rosetta`, then try again.")
     cc = tmp / "cc-x86_64"
-    cc.write_text('#!/bin/sh\nexec /usr/bin/clang -arch x86_64 -std=gnu89 -w -fcommon -fno-strict-aliasing -fwrapv '
+    arch = '-arch x86_64 ' if mac else ''
+    cc.write_text(f'#!/bin/sh\nexec /usr/bin/clang {arch}-std=gnu89 -w -fcommon -fno-strict-aliasing -fwrapv '
                   '-Wno-implicit-function-declaration -Wno-implicit-int -Wno-int-conversion '
                   '-Wno-incompatible-function-pointer-types -Wno-return-mismatch "$@"\n', encoding="utf-8")
     cc.chmod(0o755)
@@ -2060,15 +2066,14 @@ def _build_gcc_arm_000512(archive: Path, dest: Path, subdir: str | None, log) ->
         # a double copied through 8-byte operand slots comes out wrong on a 64-bit host, as in agbcc_arm
         _edit_exactly(source / "gcc", {}, _ARM_000512_EDITS, what)
         _configure_make(build / "libiberty", [str(source / "libiberty" / "configure"), *_X86_HOST], [], cc, what, log)
+        # the tree's own bison: the grammar is 1999's, and a current bison (Linux's) refuses it
+        _configure_make(build / "bison", [str(source / "bison" / "configure"), f"--prefix={build / 'yacc'}", *_X86_HOST],
+                        ["all", "install"], cc, what, log)
+        bison = f"BISON={build / 'yacc' / 'bin' / 'bison'}"
         gcc = build / "gcc"
         _configure_make(gcc, [str(source / "gcc" / "configure"), "--target=thumb-elf", *_X86_HOST],
-                        ["c-parse.c", "c-parse.h"], cc, what, log)
-        # a current bison also declares the tokens as an enum, whose RETURN is a tree code's name too
-        for name in ("c-parse.c", "c-parse.h"):
-            text = (gcc / name).read_text(encoding="latin-1")
-            (gcc / name).write_text(re.sub(r"^ *enum yytokentype\s*\{.*?\};\n", "", text, flags=re.M | re.S),
-                                    encoding="latin-1")
-        _old_gnu_build(gcc, [["/usr/bin/make", f"CC={cc}", "CFLAGS=-O1", "MAKEINFO=true", "LANGUAGES=c", "cc1"]],
+                        [bison, "c-parse.c", "c-parse.h"], cc, what, log)
+        _old_gnu_build(gcc, [["/usr/bin/make", f"CC={cc}", "CFLAGS=-O1", "MAKEINFO=true", "LANGUAGES=c", bison, "cc1"]],
                        "-O1", what, log)
         (dest / "bin").mkdir(parents=True, exist_ok=True)
         shutil.copy2(gcc / "cc1", dest / "bin" / "cc1")
@@ -2086,10 +2091,13 @@ def _build_alchemy_gcc(archive: Path, dest: Path, subdir: str | None, log) -> No
         source = Path(tmp) / "source"
         source.mkdir()
         _extract(archive, source, subdir)
-        _need_build_tools(what)
-        # the Makefile refuses sources Git doesn't list (it checks the vendored GCC and agbcc are unchanged)
+        _need_build_tools(what, "git")
+        # the Makefile refuses sources Git doesn't list (it checks the vendored GCC and agbcc are unchanged).
+        # Its flags name a warning clang 14 (Debian 12) doesn't know, and the warning it prints about that makes
+        # 1999's configure think no system header exists.
         _old_gnu_build(source, [["/usr/bin/git", "init", "-q"], ["/usr/bin/git", "add", "-A", "-f"],
-                                ["/usr/bin/make", "gcc", "arm"]], "-w", what, log)
+                                ["/usr/bin/make", "gcc", "arm", "CC=/usr/bin/clang -Wno-unknown-warning-option"]],
+                       "-w", what, log)
         (dest / "bin").mkdir(parents=True, exist_ok=True)
         for built, name in (("build/gcc/xgcc", "xgcc"), ("build/gcc/cc1", "cc1"), ("build/gcc/cpp0", "cpp0"),
                             ("build/gcc/tradcpp0", "tradcpp0"), ("arm/build/gcc/cc1", "gcc2952_arm")):
@@ -2132,7 +2140,7 @@ def _gba_patch(name: str) -> str:
 def _build_agbcc_arm_patched(archive: Path, dest: Path, subdir: str | None, log) -> None:
     """agbcc's ARM compiler with four default-off options (patches/gba/agbcc_arm_prologue_return.patch)."""
     what = "agbcc_arm (patched)"
-    _need_build_tools(what)
+    _need_build_tools(what, "patch")
     with tempfile.TemporaryDirectory(prefix="decomp-agbcc-arm-patched-") as tmp:
         source = Path(tmp) / "source"
         source.mkdir()
@@ -2156,6 +2164,7 @@ def _build_agbcp_patched(archive: Path, dest: Path, subdir: str | None, log) -> 
     """The `cp` branch's C++ compilers as a decompilation patches them: agbcp with agbcc's switches, old_agbcp (the
     same built with -DOLD_COMPILER) and agbcp_arm_patched (g++_arm/, with the ARM compiler's four options)."""
     what = "agbcp (patched)"
+    _need_build_tools(what, "patch")
     with tempfile.TemporaryDirectory(prefix="decomp-agbcp-patched-") as tmp:
         root = Path(tmp)
         source = root / "source"
