@@ -186,6 +186,13 @@ def _registry_data() -> dict:
         "description": "SGI's MIPSpro 7.2.1 C++ front end in front of IDO 7.1's optimizer, code generator and "
                        "assembler: C++ switches table from four cases. Per-function. Apple Silicon, with the front "
                        "end's native companion already built on this computer."}
+    # The same front end over IDO 5.3's programs: a C++ game's switches that table beside block copies through $at
+    specs["mipspro-7.2.1-ido5.3-ncc"] = {
+        **specs["mipspro-7.2.1-ncc"], "name": "MIPSpro 7.2.1 front end, IDO 5.3 back end", "requires": ["ido-5.3"],
+        "cmd": [a.replace("{tc:ido-7.1}", "{tc:ido-5.3}") for a in specs["mipspro-7.2.1-ncc"]["cmd"]],
+        "description": "SGI's MIPSpro 7.2.1 C++ front end in front of IDO 5.3's optimizer, code generator and "
+                       "assembler: C++ switches table from four cases and block copies go through $at. Per-function. "
+                       "Apple Silicon, with the front end's native companion already built on this computer."}
     specs["ido-5.3-ncc"] = {**specs["ido-7.1-ncc"], "name": "IDO 5.3 back end under NCC", "runtime_from": "",
                            "requires": ["ido-7.1", "ido-5.3"], "own_copy": False,
                            "mix": {"base": "ido-7.1", "take": {"ido-5.3": ["uopt", "ugen", "as1"]}},
