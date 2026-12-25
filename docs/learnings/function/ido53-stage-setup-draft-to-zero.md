@@ -35,4 +35,21 @@ Failed experiments:
 - The exact source under IDO 7.1 with the same flags: 70. The 7.1 best was tuned at -O3 with fences for nothing.
 - `prove_chain.py --families all` before the rules: 3924 from the draft, 727 from 743.
 
-One function's evidence for the steps; a dozen matched functions of the game share the table-and-local ending.
+A second function by the same steps, the rules unchanged: `func_802C6C84` (137 instructions, best 2548 filed under 7.1, 2478 the
+same C under 5.3), from m2c's untouched draft under 5.3:
+
+| step | score |
+|---|---|
+| draft | 9319 |
+| `symbol_block_copy` | 6625 |
+| `struct_retype_raw_offsets` | 4900 |
+| the first two field stores in the other order (`statement_slide`) | 4270 |
+| `m2c_single_integer_argument_float_guess` | 733 |
+| `word_pointer_member_byte_argument` | 583 |
+| `block_copied_table_float_element_argument` | 128 |
+| `record_pointer_member_store_local` | 1 |
+| one unread word above the table, the frame's last hole (`ido_sp_frame_gaps`) | 0 |
+
+A score of 1 with one row (`addiu $v0, $sp, 0x30` against `0x34`, the frame size right) is that hole: declare the word above the table.
+
+Two functions' evidence for the steps; a dozen matched functions of the game share the table-and-local ending.
