@@ -375,11 +375,24 @@ def test_export_renames_callback_forward_declaration_in_private_header(project,m
     assert 'void f(void);' in header and '/* old_entry stays in comments */' in header
     assert 'callback=f;' in (root/'src/game/f.c').read_text()
 def test_commit_push_saves_all_progress_and_removes_old_owned_drafts(project, monkeypatch):
-    from decompnet.app import repository_git, saves
+    from decompnet.app import docs_saves, repository_git, saves
     root, net, _ = project
     (root/'progress/best').mkdir(parents=True)
     (root/'progress/best/old.c').write_text('old draft')
+    index = {'format': 2, 'pages': {'gone': {'updated_at': 1}, 'lap-timer': {'updated_at': 1}}}
+    (root/'docs').mkdir()
+    (root/'docs/gone.md').write_text('deleted since')
+    (root/'docs/theirs.md').write_text('not the app’s')
+    (root/'progress/docs.json').write_text(json.dumps(index))
+    (root/'progress'/saves.MANIFEST).write_text('{}')
     commit(root)
+    def write_docs(net, slug):  # (a full repository's Docs pages are at its root, beside progress/)
+        index['pages'].pop('gone')
+        (root/'progress/docs.json').write_text(json.dumps(index))
+        (root/'docs/gone.md').unlink()
+        (root/'docs/lap-timer.md').write_text('a page')
+    monkeypatch.setattr(docs_saves, 'bring_up_to_date', write_docs)
+    monkeypatch.setattr(docs_saves, 'saved', lambda net, slug, folder: (folder.parent/'docs/lap-timer.md').write_text('a page, its links made again'))
     snapshot = {'decompdecomp.json':'{"notes":["all notes"],"compiler_ranges":[]}',
                 'best/new.c':'newer draft', 'include/common.h':'typedef int s32;'}
     monkeypatch.setattr(saves, '_render', lambda *args, **kwargs:(snapshot, {}))
@@ -396,12 +409,16 @@ def test_commit_push_saves_all_progress_and_removes_old_owned_drafts(project, mo
     assert result['pushed']
     assert {'progress/'+name for name in snapshot} <= captured['files']
     assert 'progress/best/old.c' in captured['files']
+    assert {name for name in captured['files'] if 'docs' in name} == {'docs/lap-timer.md', 'docs/gone.md', 'progress/docs.json'}
+    assert (root/'docs/lap-timer.md').read_text() == 'a page, its links made again' and not (root/'docs/gone.md').exists()
 
 
 def test_commit_push_commits_the_progress_cards_and_root_readme_it_saved(project, monkeypatch):
     """The save rewrites the cards and the root README's summary; leaving them out of the commit left them
     uncommitted after every Commit and push."""
-    from decompnet.app import repository_git, save_readme, saves
+    from decompnet.app import docs_saves, repository_git, save_readme, saves
+    monkeypatch.setattr(docs_saves, 'bring_up_to_date', lambda *args: None)
+    monkeypatch.setattr(docs_saves, 'saved', lambda *args: None)
     root, net, _ = project
     (root/'progress').mkdir()
     for card in save_readme.CARDS:
@@ -427,7 +444,9 @@ def test_commit_push_commits_the_progress_cards_and_root_readme_it_saved(project
 
 
 def test_snapshot_failure_does_not_publish_verified_sources(project, monkeypatch):
-    from decompnet.app import repository_git, saves
+    from decompnet.app import docs_saves, repository_git, saves
+    monkeypatch.setattr(docs_saves, 'bring_up_to_date', lambda *args: None)
+    monkeypatch.setattr(docs_saves, 'saved', lambda *args: None)
     root, net, _ = project
     monkeypatch.setattr(repository_git, 'prepare', lambda *args:('origin', 'refs/heads/main'))
     def fail(*args, **kwargs):raise NetworkError('snapshot failed')

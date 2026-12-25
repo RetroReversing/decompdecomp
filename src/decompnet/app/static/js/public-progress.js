@@ -14,7 +14,7 @@ function publicProgressSignedIn(info) {
   return `<div class="row"><span class="small">Signed in as <b>${esc(info.login)}</b></span><button class="ghost" type="button" id="publicProgressSignOut">Sign out</button></div>
     <p class="small" id="publicProgressCode" hidden></p>
     <label class="check"><input type="checkbox" id="publicProgressOn" ${info.published ? "checked" : ""}><span><b>Publish this project</b> and keep it up to date while you work on it.</span></label>
-    <label class="check"><input type="checkbox" id="publicProgressNames" ${info.names ? "checked" : ""}><span><b>Include function names</b> and their C or links. Off: totals only.</span></label>
+    <label class="check"><input type="checkbox" id="publicProgressNames" ${info.names ? "checked" : ""}><span><b>Include function names</b>, their C or links, and the Docs pages. Off: totals only.</span></label>
     <div class="row"><button class="primary" type="button" id="publicProgressPublish">Save and publish</button><button class="ghost" type="button" id="publicProgressSave">Save</button>${info.page ? `<button class="ghost" type="button" id="publicProgressRemove">Remove from the page</button><a class="link" href="${esc(info.page)}" target="_blank" rel="noopener">Open the page</a>` : ""}<button class="ghost" type="button" id="publicProgressStop" hidden>Stop</button></div>
     <div class="row"><button class="ghost" type="button" id="publicProgressAll">Publish all projects</button><span class="small muted">Every project in decompdecomp goes on the page and stays up to date.</span></div>
     <div class="row"><button class="ghost" type="button" id="publicProgressAdopt">Get matches from the page</button><span class="small muted">Others' matches for this game's ROM, each judged here before it counts.</span></div>
@@ -27,7 +27,7 @@ async function renderPublicProgress(slug = S.slug) {
   if (!box || box.dataset.busy === slug) return;  // a followed job owns the card until it ends
   const info = await api(`/api/public-progress?slug=${encodeURIComponent(slug)}`);
   if (drawn !== publicProgressDrawn || slug !== S.slug) return;
-  box.innerHTML = `<p class="small">Show this game's matched functions on your own public page. Anyone can open it. It gets their names and sizes, never assembly, values or unfinished attempts. Every function's name, address and size is listed, and every global's name and address; C or a link only for matches.</p>
+  box.innerHTML = `<p class="small">Show this game's matched functions on your own public page. Anyone can open it. It gets their names and sizes, never assembly, values or unfinished attempts. Every function's name, address and size is listed, and every global's name and address; C or a link only for matches. The pages of the Docs tab are shown too, unless the project's repository is private.</p>
     ${info.login ? publicProgressSignedIn(info) : publicProgressSignedOut(info)}
     <p class="small muted" role="status">${esc(info.last)}</p>
     <pre class="joblog" id="publicProgressLog" hidden></pre>`;

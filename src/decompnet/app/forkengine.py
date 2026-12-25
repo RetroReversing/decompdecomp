@@ -2122,6 +2122,8 @@ class ForkEngine:
         self._save_cfg(proj, cfg)
         if cfg.get("ready"):
             self.start_indexing(slug)
+        from .docs_saves import arrived
+        arrived(self.net, slug)  # Docs pages a clone or a pull brought
         return m
 
     def _type_of_unread_matches(self, proj, fp: ForkProject, units: dict) -> None:

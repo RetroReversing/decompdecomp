@@ -526,8 +526,9 @@ def integrate(net, proj, root, stage, log, *, rows=None, stop_if_broken=False, p
 
 def _build_path(path):
     """A path the build sync owns or reads, as opposed to the app's own progress save, which it keeps writing. The
-    save also updates the summary in the root README.md (save_readme._update_root), which the sync never writes."""
-    return path not in ('progress', 'README.md') and not path.startswith('progress/')
+    save also updates the summary in the root README.md (save_readme._update_root) and the Docs pages in docs/
+    (docs_saves.py), which the sync never writes."""
+    return path not in ('progress', 'docs', 'README.md') and not path.startswith(('progress/', 'docs/'))
 
 
 def run(net, slug, folder, log=print, *, commit_push=False, automatic=False):
@@ -555,6 +556,10 @@ def run(net, slug, folder, log=print, *, commit_push=False, automatic=False):
         if progress_checkout(net, slug, root):
             from . import repository_progress
             return repository_progress.run(net, slug, root, log, commit_push=commit_push)
+        if saving:
+            from . import docs_saves
+            log('Bringing the Docs pages up to date…')
+            docs_saves.bring_up_to_date(net, slug)
         keep_existing(root, blocking, log)
         checkout(root, blocking=blocking)
         head=git(root,'rev-parse','HEAD')
@@ -643,6 +648,17 @@ def run(net, slug, folder, log=print, *, commit_push=False, automatic=False):
                 from . import save_readme
                 files.update(name for name in ('README.md', *('progress/' + card for card in save_readme.CARDS))
                              if inside(stage, name).is_file())
+                pages, listed = docs_saves.capture(inside(root, 'progress'), root, head.decode().strip())
+                for name in listed:
+                    target = inside(stage, name)
+                    target.unlink(missing_ok=True)
+                    if name in pages:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(pages[name])
+                # Written again where this push puts the C: the matches it took into the build left progress/src/, and
+                # nearly every link in the pages led there.
+                docs_saves.saved(net, slug, destination)
+                files.update(listed | docs_saves.capture(destination, stage.resolve())[1])
             # Recheck before writing: never overwrite work made while the long build ran.
             checkout(root, blocking=blocking)
             if saving:

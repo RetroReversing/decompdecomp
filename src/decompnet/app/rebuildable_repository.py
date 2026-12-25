@@ -73,12 +73,13 @@ def public(name):
     if len(path.parts) == 1:return name in ROOT_FILES
     if name == bytematch.WORKFLOW_PATH:return True
     if path.parts[0] == 'src':return path.suffix in ('.c', '.cpp', '.h')
+    if path.parts[0] == 'docs':return len(path.parts) == 2 and path.suffix == '.md'  # the Docs pages (docs_saves.py)
     if path.parts[0] == 'include':return path.suffix in ('.h', '.inc')
     if path.parts[0] == 'progress':
         rest = path.relative_to('progress')
         # data.json and data/: the game's data in C (app/data_saves.py)
         # playthroughs.json and playthrough/: controller scripts (app/playthrough_saves.py)
-        # docs.json and docs/: the written Docs pages (app/docs_saves.py)
+        # docs.json (and docs/, before they moved to the root): the Docs pages (app/docs_saves.py)
         return (str(rest) in (*saves.TOP_FILES, 'README.md', 'decompdecomp-progress.svg', 'decompdecomp-function-map.svg', 'data.json', 'playthroughs.json', 'docs.json') or
                 len(rest.parts) == 2 and rest.parts[0] in ('src', 'best', 'include', 'data', 'playthrough', 'docs')
                 and rest.suffix == ('.h' if rest.parts[0] == 'include' else '.json' if rest.parts[0] == 'playthrough' else '.md' if rest.parts[0] == 'docs' else '.c'))
@@ -92,6 +93,7 @@ def ignore():
             '\n!/.github/\n/.github/*\n!/.github/workflows/\n/.github/workflows/*\n!/.github/workflows/progress.yml\n'
             '!/src/\n/src/**\n!/src/**/\n!/src/**/*.c\n!/src/**/*.cpp\n!/src/**/*.h\n'
             '!/include/\n/include/**\n!/include/**/\n!/include/**/*.h\n!/include/**/*.inc\n'
+            '!/docs/\n/docs/*\n!/docs/*.md\n'
             '!/progress/\n/progress/*\n!/progress/decompdecomp.json\n!/progress/notes.json\n!/progress/verification.json\n!/progress/README.md\n'
             '!/progress/decompdecomp-progress.svg\n!/progress/decompdecomp-function-map.svg\n!/progress/src/\n/progress/src/*\n!/progress/src/*.c\n'
             '!/progress/best/\n/progress/best/*\n!/progress/best/*.c\n!/progress/include/\n'
@@ -117,7 +119,7 @@ def files(root):
         raise NetworkError('Invalid rebuildable repository file list. No files were committed.')
     captured = {}
     for name in names:
-        if name.startswith('progress/'):continue
+        if name.startswith(('progress/', 'docs/')):continue
         path = repository_sync.inside(root, name)
         # README.md carries the live progress summary (save_readme._update_root), so it may change after the export.
         if not path.is_file() or (name not in (MARKER, 'README.md') and repository_sync.digest(path) != record.get('hashes', {}).get(name)):

@@ -2503,6 +2503,8 @@ class Autosave:
         if cfg.get('auto_commit_matches') or cfg.get('auto_commit_polished') or cfg.get('score_commits', {}).get('enabled'):
             from . import playthrough_saves
             playthrough_saves.commit_pending(self.net, slug, output)
+            from . import docs_saves
+            docs_saves.commit_pending(self.net, slug, output)
 
     def _loop(self) -> None:
         from .workers import lower_priority
