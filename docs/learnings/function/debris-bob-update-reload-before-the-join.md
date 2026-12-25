@@ -33,4 +33,4 @@ The library reaches 0 from m2c's untouched draft (14350) in three stages, with s
 record view, `float_literal_global` and the frame gap were there already.
 
 What is controlled evidence and what is one function: the reload, the casts and the named constant were each undone alone from the
-exact source. Every score is from this one function.
+exact source (1920, 715 and 10). Every score is from this one function.
