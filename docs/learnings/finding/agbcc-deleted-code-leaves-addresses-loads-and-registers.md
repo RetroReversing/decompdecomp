@@ -31,8 +31,10 @@ Also in this game, each the last step to 0 in the app's judge:
 
 - `v = sine[i] >> 3` with the target's `ldrsh; asrs #3` is `(sine[i] * 32) >> 8` (decomp-repair rule
   `arm_signed_halfword_read_scaled_shift`).
-- `p->dir = f() & 7;` with a second read-modify-write in the target is `p->dir = f(); p->dir &= 7;` (240 to 0).
-- `T[i] * 7 * n` is `(T[i] * 8 - T[i]) * n` (440 to 0).
+- `p->dir = f() & 7;` where the target masks with a 7 it already holds in r4 from an earlier store (`movs r4, #7` ... `bl` ...
+  `ands r0, r4`) is `p->dir = f(); p->dir &= 7;`: the mask as its own statement lets cse share the constant, and the two
+  stores still become one (240 to 0; decomp-repair rule `arm_call_result_masked_in_member`).
+- `T[i] * 7 * n` is `(T[i] * 8 - T[i]) * n` (440 to 0; the `reassociate` family finds it).
 - A `u16` coordinate moved once and used twice: write `y + 30` at both uses, not `y += 30` (2030 to 0).
 
 Tried without effect on point 2: reading the fields into locals, `for (;;)` with `break`, a volatile-style bare read, and the dead test at the
