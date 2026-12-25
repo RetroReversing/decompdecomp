@@ -50,7 +50,7 @@ import fast_judge  # noqa: E402
 
 from decompnet.app import row_coverage  # noqa: E402
 from decompnet.app.prove_chain import current_name as _current_name  # noqa: E402
-from decompnet.app.prove_chain import first_round, room, survey  # noqa: E402
+from decompnet.app.prove_chain import first_round, room, second_look, survey, weak  # noqa: E402
 from decomprepair import compose  # noqa: E402
 
 DEFAULT_STEPS = 8
@@ -176,6 +176,7 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
         parent_rows = rows(current)[1] if rows and combine else None
         parent_bad = row_coverage.bad(parent_rows) if parent_rows else None
         options, first = survey(options, budget.left())
+        look = second_look(options, first)  # a weak improvement waits for the rest of the small families
         round_one = first_round(options)  # one child of every family: judged whatever the cap has left
         offset = 0
         # --children is the size of a batch: a batch with no improving child is not a stall while children are left
@@ -196,8 +197,9 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
                 if result is not None:
                     scored.append((result, family, child))
             offset += len(batch)
-            found = bool(scored) and min(row[0] for row in scored) < best
-            if found and offset >= first:
+            closest = min((row[0] for row in scored), default=best)
+            found = closest < best
+            if found and offset >= (look if weak(closest, best) else first):
                 break
             if not found and offset >= first and offset < len(options) and budget.left():
                 log(f"step {step}  note: no child of the first {offset} improves on {best}; judging the other "

@@ -4,7 +4,8 @@ Hand sessions with the match-function skill answer that with `prove_chain.py`: a
 proposal code (`draft_repairs.variants`, the path drafts and the permuter's beam use) for every child of the current
 source, keeps those of the chosen families, judges them with the exact judge and keeps the best child that beats the
 current score, until 0, no improvement, or the step cap. Each step judges the first few children of every family
-before it takes one (`survey`), and its first round, one child of every family, whatever the cap has left. A whole-path audit matched 11 of 42 stalled functions with
+before it takes one (`survey`), and every child of the small families before it takes a weak one (`weak`); its first
+round, one child of every family, whatever the cap has left. A whole-path audit matched 11 of 42 stalled functions with
 the library alone that way; app helpers could only try one family at a time (try_local_repairs), each try a compile.
 
 This is the same chain inside the app: judged by a small judge_pool (the app's judge, attach-only, recording
@@ -17,6 +18,7 @@ Project mode (a public decomp's own build, judged by objdiff per unit) has no st
 tool says so there (ROADMAP.md)."""
 import re
 import time
+from collections import Counter
 
 from ..network import NetworkError
 from ..project import compiler_for
@@ -34,6 +36,10 @@ SECONDS = 120
 WORKERS = 2
 # Children of each family a step judges before it commits to the best one (`survey`).
 FEW = 3
+# A step whose best child gains less than this share of the score is `weak`: the families of at most SMALL children are
+# judged whole before it is taken.
+WEAK = .25
+SMALL = 24
 
 
 def survey(options, left):
@@ -48,7 +54,9 @@ def survey(options, left):
     for family, _ in options:
         ranks.append(seen.get(family, 0))
         seen[family] = ranks[-1] + 1
-    order = sorted(range(len(options)), key=lambda i: min(ranks[i], FEW))  # stable: rounds, then the given order
+    # stable: rounds, then the rest of the small families in rounds too, then the others in the given order
+    order = sorted(range(len(options)), key=lambda i: ranks[i] if ranks[i] < FEW or seen[options[i][0]] <= SMALL
+                   else SMALL)
     count = sum(rank < FEW for rank in ranks)
     if left != float('inf'):
         count = int(min(count, max(len(seen), left // 2)))
@@ -64,6 +72,20 @@ def first_round(options):
     whatever the cap has left; the cap bounds everything after it, and no step starts once a first round went past it,
     so a call judges at most one round (a family count) more than the cap."""
     return len({family for family, _ in options})
+
+
+def second_look(options, first):
+    """How many of `survey`'s options are its first `first` and every child of the small families: what a step judges
+    before it takes a weak improvement (`weak`)."""
+    counts = Counter(family for family, _ in options)
+    return max([first, *(i + 1 for i, (family, _) in enumerate(options) if counts[family] <= SMALL)])
+
+
+def weak(result, best):
+    """Whether a step's best child gains too little to be taken while small families are half judged. A near-miss at 360
+    took a 330 from the survey and stopped there, while the 7th of the 16 children of store_run_order was 40, one
+    repair from exact."""
+    return result > best * (1 - WEAK)
 
 
 def room(left, offset, first_round_size):
@@ -101,6 +123,7 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
                 options.append((family, child))
         options, first = survey(options, left)
         round_one = first_round(options)
+        look = second_look(options, first)
         scores = []
         offset = 0
         out_of_time = False
@@ -116,7 +139,8 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
                 left -= len(batch)
                 scores += score([child for _, child in batch])
                 offset += len(batch)
-                if offset >= first and any(s is not None and s < best for s in scores):
+                found = min((s for s in scores if s is not None), default=best)
+                if found < best and offset >= (look if weak(found, best) else first):
                     break
         except TimeoutError:
             out_of_time = True

@@ -29,6 +29,7 @@ CLIMB_MAX = 400  # ... and never more than this many compiles
 RANDOM_PER_ROUND = 24  # random rewrites tried after each round of local proposals
 CHAIN_SHARE = 2  # a floating-point profile's repair chain may use at most this fraction (1/2) of the climb's compiles
 SIBLING_IDO = {'ido-5.3': 'ido-7.1', 'ido-7.1': 'ido-5.3'}
+CHAIN_LEAD_MAX = 640  # compiles of the chain under a profile the probe chose: CHAIN_STEPS batches of 160, about a round each
 CHAIN_STEPS = 4  # ... in at most this many steps of best-child greedy search
 CHAIN_CHILDREN = 100  # ... judging at most this many children a step
 USUAL_NEIGHBOUR = 1  # profiles of matched neighbours given a repair chain although the current C scores worse there
@@ -506,7 +507,8 @@ def repair_chain(search, agent, proj, fn, source, score, profile, budget, check,
             return exact, 0, spent[0]
 
     batch_size = min(budget, max(CHAIN_CHILDREN, 160)) if budget > CHAIN_CHILDREN else max(1, budget)
-    final, best, taken, notes = chain(source, generate, judge, None, CHAIN_STEPS, batch_size, limit)
+    # (the budget as the chain's cap too: a step's survey then leaves half of it to the steps after)
+    final, best, taken, notes = chain(source, generate, judge, None, CHAIN_STEPS, batch_size, limit, max_judged=budget)
     for family, result, scored, offered in taken:
         search.log(f'Under {key}: {result} ({family}; {scored} of {offered} children judged)')
     return final, best if best is not None else score, spent[0]
@@ -538,13 +540,20 @@ def climb(search, agent, proj, fn, source, profile, score, seed=0, *, require_cl
     if chain or fp_variant(search, proj, fn, profile) or level_variant(search, proj, fn, profile):
         # (the flipped floating-point profile, or another -O level: the source may need a repair under it too: a
         # best-child chain first)
-        best_source, best, spent = repair_chain(search, agent, proj, fn, source, score, profile,
-                                                max(1, budget // CHAIN_SHARE), check, header, key)
+        allowed = max(1, budget // CHAIN_SHARE)
+        if chain:
+            # One step judges a round of every family, 80 to 160 children, so half the climb's budget was one step: a string
+            # length moved to the compiler it was built with stopped at 60 after 300 compiles, and four steps of 160 make
+            # it exact. A function is searched so once per saved C, inside the pass's share.
+            allowed = max(allowed, min(CHAIN_LEAD_MAX, (search.limit - search.tested) // CLIMB_SHARE))
+        best_source, best, spent = repair_chain(search, agent, proj, fn, source, score, profile, allowed, check, header, key)
         seen.add(hashlib.sha256(best_source.encode()).hexdigest())
         if best == 0:
             search.profile_bests[key] = (0, best_source)
             deep_profiles.probe(search, agent, proj, fn, best_source, profile)
             return 0
+    if chain:
+        budget = spent + budget // CHAIN_SHARE  # (the half the climb always kept beside its chain)
     while spent < budget:
         improved = False
         args = (best_source, fn['name'], proj['arch'], repair_asm.current(search.net, proj, fn['asm'] or '', best_source),
