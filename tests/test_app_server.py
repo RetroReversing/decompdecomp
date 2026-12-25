@@ -3200,10 +3200,11 @@ def test_agent_blocker_review_routes_are_guarded_and_acknowledgment_keeps_status
                        (pid,fid,agent.id,'No compile: unresolved asm concern',time.time()))
     response=client.get('/api/agent-reviews',params={'slug':slug})
     assert response.status_code==200 and response.json()['items'][0]['historical']
-    assert client.post('/api/agent-review',json={'slug':slug,'function':'review_fn'}).status_code==403
+    body={'slug':slug,'function':'review_fn','before':response.json()['loaded_at']}
+    assert client.post('/api/agent-review',json=body).status_code==403
     monkeypatch.setattr(net.progress,'sync',lambda *args,**kwargs:pytest.fail('Acknowledging evidence must not reverify project code'))
-    response=client.post('/api/agent-review',json={'slug':slug,'function':'review_fn'},headers={'X-Decomp':'1'})
-    assert response.status_code==200 and response.json()['reviewed']
+    response=client.post('/api/agent-review',json=body,headers={'X-Decomp':'1'})
+    assert response.status_code==200 and response.json()=={'dismissed':1}
     assert client.get('/api/agent-reviews',params={'slug':slug}).json()['items']==[]
     assert net.store.one('SELECT status FROM functions WHERE id=?',fid)['status']=='open'
 

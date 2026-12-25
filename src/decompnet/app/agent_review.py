@@ -139,7 +139,7 @@ def dismiss(net, slug, before, name=None):
     work are untouched, and a new blocker report ends the dismissal (observe).
     """
     store = net.project_store(slug)
-    proj = net.project_row(slug)
+    proj = net.project_row(slug, sync=False)  # hiding a report reads no saved file: the click doesn't wait for a sync
     sql, values = _candidates(proj)
     if name is not None:
         if not store.one('SELECT 1 FROM functions WHERE project_id=? AND name=?', proj['id'], name):
