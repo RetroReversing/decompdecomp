@@ -10,9 +10,11 @@ skips it (a module is never run twice).
 
 The JSON rules are the exception to "a library release and the pin bump": the installed Python package lists only the
 rules its own (older) rule engine reads, while the pinned Rust library (repair_library.toml) ships its own `rules/` and
-runs them. `library_rules` adds the Rust library's rules the package does not list, so a rule shipped since the package's
-tag is offered by every lane too (none of the 177 shipped since was: prove_chain on an IDO game never saw the rules that
-closed two of its functions)."""
+runs them. `library_rules` lists the Rust library's rules, so a rule shipped since the package's tag is offered by every
+lane too (none of the 177 shipped since was: prove_chain on an IDO game never saw the rules that closed two of its
+functions). They are also run by the Rust library when the package lists them as well (the home's own rules it can read):
+the package's engine reads `gate.asm_has` only in splat listings, so on a GBA listing a home rule made its child only
+when four or more repairs were batched into the library, and none when a chain named that one family."""
 import os
 
 from decomprepair import registry
@@ -34,8 +36,9 @@ def _changed(folder):
 
 
 def library_rules():
-    """The pinned Rust library's JSON rules that the installed package's registry does not list (`decompnet.repairs._registry`
-    repairs, whose `variants` asks the library), or [] without a built library. Read again when a rule file changes."""
+    """The pinned Rust library's JSON rules (`decompnet.repairs._registry` repairs, whose `variants` asks the library), or []
+    without a built library. Each replaces the installed package's rule of the same name (`everything`). Read again when a
+    rule file changes."""
     from decomprepair import rules
     shipped = os.environ.get('DECOMP_REPAIR_SHIPPED_RULES')
     # (its time too: newer releases' rules arrive in that same folder, app/rule_updates.py)
@@ -46,15 +49,19 @@ def library_rules():
             listed = [repair for repair in rust.declared() if repair.rule]
         except Exception:  # noqa: BLE001 - no built library (CI, a fresh install): the package's rules only, as before
             listed = []
-        known = {repair.module for repair in registry.all()}
-        _RULES[:] = [key, [repair for repair in listed if repair.module not in known]]
+        _RULES[:] = [key, listed]
     return _RULES[1]
 
 
 def everything():
-    """The package's declared repairs and the library's rules it lacks (`library_rules`), lowest `order` first."""
-    declared, extra = list(registry.all()), library_rules()
-    return sorted([*declared, *extra], key=lambda repair: getattr(repair, 'order', 1000)) if extra else declared
+    """The package's declared repairs, with the library's rules (`library_rules`) added to them or put in place of the
+    package's own copy, lowest `order` first."""
+    declared, rust = list(registry.all()), library_rules()
+    if not rust:
+        return declared
+    replaced = {repair.module for repair in rust}
+    kept = [repair for repair in declared if repair.module not in replaced]
+    return sorted([*kept, *rust], key=lambda repair: getattr(repair, 'order', 1000))
 
 
 def run_rule(module, **context):
