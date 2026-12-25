@@ -40,7 +40,8 @@ OTHER_TASKS = frozenset({'claim_asset_region', 'inspect_asset_region', 'preview_
                          'get_playthrough', 'list_polished_globals', 'test_controller_script', 'probe_input_effect',
                          'record_playthrough_milestone', 'capture_playthrough_frames', 'save_playthrough_note',
                          'report_visual_issue', 'claim_mod', 'get_mod', 'write_mod_file', 'delete_mod_file',
-                         'finish_mod', 'release_mod', 'write_doc', 'facts_to_write', 'leave_facts_off'})
+                         'finish_mod', 'release_mod', 'write_doc', 'facts_to_write', 'leave_facts_off',
+                         'pages_to_check', 'page_checked'})
 
 
 def matching_helper(net, agent):

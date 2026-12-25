@@ -61,6 +61,7 @@ def render(net, slug: str, proj) -> dict[str, str]:
         index[row["slug"]] = {"title": row["title"], "topic": row["topic"], "by": row["author"],
                               "updated_at": row["updated_at"], "open_to_agents": bool(row["open_to_agents"]),
                               "sha256": _digest(text),
+                              **({"checked": check} if (check := written_docs._check_of(store, row)[0]) else {}),
                               "cites": written_docs.saved_cites(store, proj["id"], written_docs._cites(store, row))}
     facts = doc_facts.saved_rows(net, slug, proj)
     if index or facts:
@@ -79,6 +80,7 @@ def _index(folder: Path) -> dict:
         pages = index["pages"]
         if not isinstance(pages, dict) or any(not PAGE.fullmatch(name) or not isinstance(entry, dict)
                                               or not isinstance(entry.get("updated_at"), (int, float))
+                                              or not written_docs.valid_check(entry.get("checked"))
                                               for name, entry in pages.items()):
             raise ValueError("pages must be an object of pages")
         if not doc_facts.valid(index.get("facts", {})):
@@ -130,9 +132,13 @@ def take_in(net, slug: str, folder: Path) -> int:
         if row is not None and not row["deleted"]:
             now, _ = written_docs._current(net.project_store(proj["id"]), row)
             if (title, body) == (row["title"], now):
+                if newer and not by_hand:
+                    written_docs.take_check(net, proj, row, entry)
+                    taken += 1
                 continue
         written_docs._put(net, proj, row, name, title, topic, body, "" if by_hand else str(entry.get("by") or ""),
-                          bool(entry.get("open_to_agents")), at=time.time() if by_hand else at, stamps=None if by_hand else entry.get("cites"))
+                          bool(entry.get("open_to_agents")), at=time.time() if by_hand else at, stamps=None if by_hand else entry.get("cites"),
+                          check=None if by_hand else entry.get("checked"))
         taken += 1
     return taken + doc_facts.take_in(net, slug, proj, index.get("facts", {}))
 

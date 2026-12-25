@@ -5,8 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from decompnet.app import agent_metrics, agents, doc_facts, docs_saves, docs_writer, tool_policy, tools, written_docs
+from decompnet.network import NetworkError
 from tests.test_doc_facts import put
-from tests.test_written_docs import call, game, home  # noqa: F401 (game is a fixture)
+from tests.test_written_docs import call, game, home, rename  # noqa: F401 (game is a fixture)
 
 
 def keep(net, *texts):
@@ -21,7 +22,7 @@ def fact(net, number):
 
 
 def test_only_kept_facts_whose_code_is_the_same_wait_for_the_writer(game):  # noqa: F811
-    with pytest.raises(ValueError, match="no kept facts"):
+    with pytest.raises(ValueError, match="nothing to do"):
         docs_writer.configure(game, "game", {"task": "docs"}, 1)
     keep(game, "Laps count up.", "Tyres wear with speed.")
     call(game, "opus", "propose_doc", text="Nobody looked at this one yet.", basis="guess", evidence="[[func_2]]")
@@ -123,3 +124,87 @@ def test_a_started_writer_works_until_nothing_is_left_and_its_card_counts_the_fa
     assert session.state not in ("paused", *agents.LIVE) and "nothing left to write up" in session.why
     row = agent_metrics.results(game, "game", [SimpleNamespace(agent_name="writer", options={})])["writer"]
     assert row["polished"] == 2 and row["last_polish"] is not None
+
+
+def marked(net, open_to_agents=True):
+    """A page on func_0 and func_1, whose code in func_0 changed since."""
+    written_docs.save(net, "game", "Laps", "[[func_0]] counts, [[func_1]] draws.", open_to_agents=open_to_agents)
+    put(net, "func_0", target=b"\1" * 16)
+
+
+def changed(net):
+    return written_docs.read(net, "game", "laps")["changed"]
+
+
+def test_the_writer_clears_a_mark_only_by_saying_what_the_code_does_now(game):  # noqa: F811
+    marked(game)
+    assert docs_writer.left(game, "game") == 1 and docs_writer.configure(game, "game", {"task": "docs"}, 1)
+    assert "laps: Laps: func_0's code changed" in call(game, "writer", "pages_to_check")
+    assert "1 marked pages are left" in call(game, "writer", "facts_to_write")
+    assert "say in why what the changed code does now: [[func_0]]" in call(game, "writer", "page_checked", page="laps", why="Looks fine.")
+    assert changed(game)
+    assert "isn't marked any more. 0 marked" in call(game, "writer", "page_checked", page="laps", why="[[func_0]] still counts, by two.")
+    assert not changed(game) and docs_writer.left(game, "game") == 0
+    rename(game, "func_0", "AddLap")
+    found = written_docs.read(game, "game", "laps")
+    assert (found["checked"]["by"], found["checked"]["why"]) == ("writer", "[[AddLap]] still counts, by two.")
+    assert found["written_at"] < found["checked"]["at"] == found["updated_at"]
+    assert found["cites"]["AddLap"] == {"kind": "function"} and found["revision"] == 1
+    assert "nothing to check" in call(game, "writer", "page_checked", page="laps", why="Again.")
+
+
+def test_an_agent_that_adds_to_a_marked_page_leaves_it_marked(game):  # noqa: F811
+    """Any save used to take today's code as read: a fact added at the end cleared the mark nobody had looked at."""
+    marked(game)
+    said = call(game, "writer", "write_doc", title="Laps", text="[[func_0]] counts, [[func_1]] draws, [[func_2]] ends.", page="laps", revision=1)
+    assert "still marked for another look: func_0" in said and changed(game) == ["func_0's code changed"]
+    put(game, "func_2", target=b"\2" * 16)
+    assert changed(game) == ["func_0's code changed", "func_2's code changed"]
+    call(game, "writer", "page_checked", page="laps", why="[[func_0]] counts by two; [[func_2]] ends the race.")
+    said = call(game, "writer", "write_doc", title="Laps", text="[[func_1]] draws.", page="laps", revision=2)
+    assert "still marked" not in said and not changed(game) and written_docs.read(game, "game", "laps")["checked"] == {}
+
+
+def test_a_page_on_code_that_is_gone_is_written_anew_not_just_checked(game):  # noqa: F811
+    marked(game)
+    put(game, "func_0", meta=json.dumps({"gone": True}))
+    assert "func_0, which is gone" in call(game, "writer", "page_checked", page="laps", why="[[func_0]] is gone.")
+    call(game, "writer", "write_doc", title="Laps", text="[[func_1]] draws.", page="laps", revision=1)
+    assert not changed(game) and docs_writer.left(game, "game") == 0
+
+
+def test_pages_only_the_user_changes_wait_for_the_user(game):  # noqa: F811
+    marked(game, open_to_agents=False)
+    assert docs_writer.left(game, "game") == 0 and "No page is marked" in call(game, "writer", "pages_to_check")
+    assert "only they check it" in call(game, "writer", "page_checked", page="laps", why="[[func_0]] counts.")
+    assert written_docs.checked(game, "game", "laps")["checked"]["by"] == "" and not changed(game)
+
+
+def test_a_check_travels_with_the_save(game, tmp_path):  # noqa: F811
+    """The text is the same, so the newer save was taken for nothing new and the other computer's page stayed marked."""
+    marked(game)
+    other = home(tmp_path / "two")
+    put(other, "func_0", target=b"\1" * 16)
+    docs_saves.restore(other, "game", game.save_folder, lambda _: None)
+    assert changed(other)
+    call(game, "writer", "page_checked", page="laps", why="[[func_0]] counts by two.")
+    docs_saves.restore(other, "game", game.save_folder, lambda _: None)
+    assert not changed(other) and written_docs.read(other, "game", "laps")["checked"]["why"] == "[[func_0]] counts by two."
+    third = home(tmp_path / "three")
+    docs_saves.restore(third, "game", game.save_folder, lambda _: None)
+    assert written_docs.read(third, "game", "laps")["checked"]["by"] == "writer"
+    index = game.save_folder / docs_saves.INDEX
+    saved = json.loads(index.read_text())
+    saved["pages"]["laps"]["checked"] = "yes"
+    index.write_text(json.dumps(saved))
+    with pytest.raises(NetworkError, match="Fix docs.json"):
+        docs_saves.publish(game, "game")
+
+
+def test_pages_from_before_checks_were_kept_can_be_checked(game):  # noqa: F811
+    marked(game)
+    with game.project_store("game").tx() as db:
+        db.execute("ALTER TABLE doc_pages DROP COLUMN checked")
+    assert written_docs.read(game, "game", "laps")["checked"] == {} and changed(game)
+    call(game, "writer", "page_checked", page="laps", why="[[func_0]] counts by two.")
+    assert not changed(game)

@@ -8,7 +8,7 @@ const tick=async()=>{for(let i=0;i<40;i++)await Promise.resolve();};
 function element(){return {hidden:false,textContent:'',innerHTML:'',value:'',dataset:{},on:{},addEventListener(n,f){this.on[n]=f;},querySelectorAll(){return [];},querySelector(){return null;}};}
 function setup(answer){
   const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);},posts=[],toasts=[];
-  const ctx={$,esc,S:{slug:'game',tab:'docs',map:[],byName:new Map()},location:{hash:''},hex8:n=>'0x'+n.toString(16),plural:(n,w)=>`${n} ${w}s`,
+  const ctx={$,esc,S:{slug:'game',tab:'docs',map:[],byName:new Map()},location:{hash:''},hex8:n=>'0x'+n.toString(16),plural:(n,w)=>`${n} ${w}${n===1?"":"s"}`,
     LIVE:['starting','working','waiting'],LZ:{count:4},showLaunch(){ctx.launched=true;},closeAll(){},closeDialog(){},openFn(n){ctx.opened=n;},setTimeout:f=>f(),dialog(){return element();},toast:t=>toasts.push(t),
     api(url,o={}){if(o.method==='POST'){posts.push(o.body);return answer.post(o.body);}return Promise.resolve(url.includes('&doc=')?answer.doc():
       url.includes('page=')?{id:'code',sections:[],unavailable:'',tab:''}:{pages:[{id:'code',title:'Code',about:'A'}],topics:[{id:'mechanics',title:'Game mechanics'}],written:answer.written});}};
@@ -72,15 +72,25 @@ async function main(){
   // the writer: offered only for kept facts on no page yet; started once, shown working, stopped once
   const box=()=>t.$('docsBody').innerHTML,kept={...fact,status:'kept'};
   t.ctx.D.factsShown='all';t.ctx.D.facts=[kept,{...kept,id:9,written:true,page:'laps'},{...kept,id:10,aside:'<too> odd'},{...kept,id:11,written:true,page:'zapped'}];t.ctx.renderDocs();
-  assert(box().includes('Write pages from 1 fact')&&box().includes('data-doc-page="doc:laps">Laps')&&box().includes('&lt;too&gt; odd')&&box().includes('its page was deleted'));
+  assert(box().includes('>Write up 1 fact<')&&box().includes('data-doc-page="doc:laps">Laps')&&box().includes('&lt;too&gt; odd')&&box().includes('its page was deleted'));
   press(t,'docsBody',{writer:'start'});assert(t.ctx.launched&&t.ctx.LZ.task==='docs'&&t.ctx.LZ.count===1);
   t.ctx.S.sessions=[{id:'w',label:'Writer <1>',task:'docs',state:'working'}];t.ctx.renderDocs();
-  assert(box().includes('Writer &lt;1&gt;')&&!box().includes('Write pages from')&&box().includes('workbar'));
+  assert(box().includes('Writer &lt;1&gt;')&&!box().includes('data-writer="start"')&&box().includes('workbar'));
   let stop=Promise.reject(new Error('gone'));result=()=>stop;const before=t.posts.length;
   press(t,'docsBody',{writer:'stop'});press(t,'docsBody',{writer:'stop'});assert(box().includes('Stopping…'));assert.equal(t.posts.length,before+1);
   await tick();assert(!box().includes('Stopping…')&&t.toasts.at(-1).includes('gone'));
   t.ctx.D.writing=true;const editor=box();t.ctx.S.sessions=[];await t.ctx.docsWriterChanged();t.ctx.D.writerSeen='w/1';await t.ctx.docsWriterChanged();
   assert.equal(box(),editor,'a page being edited is left alone');t.ctx.D.writing=false;
+
+  // a marked page: the writer is offered where agents may change it; what a check found shows, escaped
+  t.ctx.D.facts=[];answer.written=[{id:'laps',title:'Laps',topic:'mechanics',changed:true,open_to_agents:true},{id:'mine',title:'Mine',topic:'mechanics',changed:true,open_to_agents:false}];
+  t.ctx.D.written=answer.written;t.ctx.D.page='facts';t.ctx.renderDocs();assert(box().includes('>Check 1 page<'));
+  t.ctx.D.page='doc:laps';t.ctx.D.doc={...page,slug:'game',page:'doc:laps',changed:["func_a's code changed"]};t.ctx.renderDocs();assert(box().includes('Have the writer check it'));
+  t.ctx.D.doc.open_to_agents=false;t.ctx.renderDocs();assert(!box().includes('Have the writer check it')&&box().includes('still right'));
+  const looked={...page,updated_at:2,checked:{by:'opus',at:2,why:'[[func_a]] <i>still</i> counts'}};answer.doc=()=>looked;answer.written=[{...answer.written[0],changed:false,updated_at:2}];
+  t.ctx.D.writerSeen='w/0';t.ctx.S.sessions=[];await t.ctx.docsWriterChanged();await tick();
+  assert(box().includes('Checked again by opus')&&!box().includes('<i>still')&&!box().includes('needs another look'),'the page on screen shows the check at once');
+  answer.doc=()=>page;
 
   // the click that opens Start agents from here goes on to the popover's click-outside handler, which must leave it open
   const agents=js('agents.js'),pop={hidden:true,querySelector:()=>null},click={composedPath:()=>[]};let outside;

@@ -32,7 +32,7 @@ SCHEMA = (
       id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       slug TEXT NOT NULL, title TEXT NOT NULL, topic TEXT NOT NULL, body TEXT NOT NULL, revision INTEGER NOT NULL,
       author TEXT NOT NULL DEFAULT '', open_to_agents INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0,
-      created_at REAL NOT NULL, updated_at REAL NOT NULL, UNIQUE(project_id, slug))""",
+      created_at REAL NOT NULL, updated_at REAL NOT NULL, checked TEXT NOT NULL DEFAULT '', UNIQUE(project_id, slug))""",
     """CREATE TABLE IF NOT EXISTS doc_revisions(
       page_id INTEGER NOT NULL REFERENCES doc_pages(id) ON DELETE CASCADE, revision INTEGER NOT NULL,
       title TEXT NOT NULL, topic TEXT NOT NULL, body TEXT NOT NULL, author TEXT NOT NULL DEFAULT '',
@@ -49,6 +49,8 @@ MAX_BODY = 40_000  # characters: about fifteen printed pages, past which a page 
 MAX_SLUG = 60
 BRIEF_PAGES = 3  # pages a function's brief names
 SNIPPET = 160
+MAX_WHY = 1000  # characters of what an agent's check found
+GONE = "is gone"
 FACTS = "facts"  # the page of agents' facts (doc_facts.py)
 LINK = re.compile(r"\[\[(page:)?([\w.$@?:~-]+)\]\]")
 
@@ -60,12 +62,15 @@ def _ready(store) -> bool:
 
 def _prepare(store) -> None:
     has = {row["name"] for row in store.all("PRAGMA table_info(doc_cites)")}
-    if "code" in has:
+    pages = {row["name"] for row in store.all("PRAGMA table_info(doc_pages)")}
+    if "code" in has and "checked" in pages:
         return
     with store.tx() as db:
         for sql in SCHEMA:
             db.execute(sql)
-        if has:  # made before cites remembered the code
+        if pages and "checked" not in pages:  # made before a check said who looked and why
+            db.execute("ALTER TABLE doc_pages ADD COLUMN checked TEXT NOT NULL DEFAULT ''")
+        if has and "code" not in has:  # made before cites remembered the code
             db.execute("ALTER TABLE doc_cites ADD COLUMN code TEXT")
             db.execute("ALTER TABLE doc_cites ADD COLUMN matched INTEGER")
 
@@ -161,21 +166,26 @@ def current(store, pid: int, text: str, cites) -> tuple[str, dict[str, dict]]:
 def changes(store, pid: int, cites) -> list[str]:
     """Why a text needs another look: what happened since to the code it cites. A rename, or C written differently that
     still matches, is no reason: the game does the same."""
+    return [f"{name} {why}" if why == GONE else f"{name}{why}" for name, why in changed(store, pid, cites)]
+
+
+def changed(store, pid: int, cites) -> list[tuple[str, str]]:
+    """(today's name, what happened) of each cite whose code isn't what the text was written from."""
     out = []
     for cite in cites:
         if cite["function_id"] is None:
             if _global(store, pid, cite) is None:
-                out.append(f"{cite['name']} is gone")
+                out.append((cite["name"], GONE))
             continue
         row = _function(store, pid, "id", cite["function_id"])
         if row is None or _gone(row):
-            out.append(f"{row['name'] if row is not None else cite['name']} is gone")
+            out.append((row["name"] if row is not None else cite["name"], GONE))
         elif "code" not in cite.keys() or cite["code"] is None:
             continue  # written before cites remembered the code
         elif cite["code"] != stamp(row):
-            out.append(f"{row['name']}'s code changed")
+            out.append((row["name"], "'s code changed"))
         elif cite["matched"] and row["status"] != "matched":
-            out.append(f"{row['name']} isn't matched any more")
+            out.append((row["name"], " isn't matched any more"))
     return out
 
 
@@ -219,7 +229,26 @@ def listing(net, slug: str) -> list[dict]:
     pages = _pages(net, slug)
     store = net.project_store(pages[0]["project_id"]) if pages else None
     return [{"id": p["slug"], "title": p["title"], "topic": p["topic"], "author": p["author"], "updated_at": p["updated_at"],
+             "open_to_agents": bool(p["open_to_agents"]),
              "changed": bool(changes(store, p["project_id"], _cites(store, p)))} for p in pages]
+
+
+def to_check(net, slug: str) -> list[dict]:
+    """The flagged pages an agent may go over (docs_writer.py). The others wait for the user."""
+    return [page for page in listing(net, slug) if page["changed"] and page["open_to_agents"]]
+
+
+def _check_of(store, row) -> tuple[dict, dict]:
+    """Who last looked at the page again without writing it anew, when, and what they found (`why`, by today's names);
+    and what the links in it are."""
+    check = json.loads(row["checked"] or "{}") if "checked" in row.keys() else {}
+    if not check.get("why"):
+        return check, {}
+    cites = _cites(store, row)
+    others = set(links(check["why"])[0]) - {cite["name"] for cite in cites}
+    cites += [{"name": name, **cite} for name, cite in resolve(store, row["project_id"], others).items()]
+    check["why"], known = current(store, row["project_id"], check["why"], cites)
+    return check, known
 
 
 def _find(net, slug: str, page: str, deleted: bool = False):
@@ -234,7 +263,10 @@ def read(net, slug: str, page: str) -> dict:
     from . import doc_facts
     store = net.project_store(row["project_id"])
     body, cites = _current(store, row)
-    return {"changed": changes(store, row["project_id"], _cites(store, row)), "facts": doc_facts.of_page(net, slug, page),
+    check, more = _check_of(store, row)
+    cites = more | cites
+    written = store.one("SELECT created_at FROM doc_revisions WHERE page_id=? AND revision=?", row["id"], row["revision"])
+    return {"checked": check, "written_at": written["created_at"] if written else row["updated_at"], "changed": changes(store, row["project_id"], _cites(store, row)), "facts": doc_facts.of_page(net, slug, page),
             "id": row["slug"], "title": row["title"], "topic": row["topic"], "body": body, "cites": cites,
             "revision": row["revision"], "author": row["author"], "updated_at": row["updated_at"],
             "open_to_agents": bool(row["open_to_agents"])}
@@ -298,8 +330,9 @@ def _checked(title: str, topic: str, body: str) -> tuple[str, str, str]:
 
 
 def _put(net, proj, row, slug: str, title: str, topic: str, body: str, author: str, open_to_agents: bool,
-         at: float | None = None, stamps: dict | None = None) -> str:
-    """Save a new version, in one transaction that checks nobody saved another since `row` was read."""
+         at: float | None = None, stamps: dict | None = None, check: dict | None = None) -> str:
+    """Save a new version, in one transaction that checks nobody saved another since `row` was read. `stamps`: the code
+    as the text knows it, where that isn't today's; `check`: a saved page's last check."""
     store = net.project_store(proj["id"])
     _prepare(store)
     cites = restored(store, proj["id"], links(body)[0], stamps)
@@ -323,6 +356,7 @@ def _put(net, proj, row, slug: str, title: str, topic: str, body: str, author: s
                 raise NetworkError("Someone else saved this page while you were writing. Read it again and add your change.")
         db.execute("INSERT INTO doc_revisions(page_id,revision,title,topic,body,author,created_at) VALUES(?,?,?,?,?,?,?)",
                    (page, revision, title, topic, body, author, now))
+        db.execute("UPDATE doc_pages SET checked=? WHERE id=?", (json.dumps(check) if check else "", page))
         db.execute("DELETE FROM doc_cites WHERE page_id=?", (page,))
         db.executemany("INSERT INTO doc_cites(page_id,name,function_id,address,code,matched) VALUES(?,?,?,?,?,?)",
                        [(page, name, c["function_id"], c["address"], c["code"], c["matched"]) for name, c in cites.items()])
@@ -365,8 +399,8 @@ def restore(net, slug: str, page: str, revision: int = 0) -> dict:
     return read(net, slug, page)
 
 
-def checked(net, slug: str, page: str) -> dict:
-    """The user looked at a flagged page again and it still holds: its cites remember today's code."""
+def checked(net, slug: str, page: str, by: str = "", why: str = "") -> dict:
+    """Somebody (`by`; the user when empty) looked at a flagged page again and it holds: its cites remember today's code."""
     row = _find(net, slug, page)
     store = net.project_store(row["project_id"])
     _prepare(store)
@@ -378,9 +412,54 @@ def checked(net, slug: str, page: str) -> dict:
                            (stamp(now), int(now["status"] == "matched"), row["id"], cite["name"]))
             elif cite["function_id"] is not None or _global(store, row["project_id"], cite) is None:
                 db.execute("DELETE FROM doc_cites WHERE page_id=? AND name=?", (row["id"], cite["name"]))
-        db.execute("UPDATE doc_pages SET updated_at=? WHERE id=?", (time.time(), row["id"]))
+        now = time.time()
+        db.execute("UPDATE doc_pages SET updated_at=?,checked=? WHERE id=?",
+                   (now, json.dumps({"by": by, "at": now, "why": why}), row["id"]))
     saved(net, slug)
     return read(net, slug, page)
+
+
+def valid_check(check) -> bool:
+    """Whether a save's `checked` can be read."""
+    return check is None or (isinstance(check, dict) and isinstance(check.get("at"), (int, float))
+                             and all(isinstance(check.get(key, ""), str) for key in ("by", "why")))
+
+
+def take_check(net, proj, row, entry: dict) -> None:
+    """A saved page with the same text that was checked since: take what its cites remember, and the check."""
+    store = net.project_store(proj["id"])
+    _prepare(store)
+    cites = restored(store, proj["id"], links(_current(store, row)[0])[0], entry.get("cites"))
+    with store.tx() as db:
+        for name, cite in cites.items():
+            db.execute("UPDATE doc_cites SET code=?,matched=? WHERE page_id=? AND function_id=?",
+                       (cite["code"], cite["matched"], row["id"], cite["function_id"]))
+        db.execute("UPDATE doc_pages SET updated_at=?,checked=? WHERE id=?",
+                   (entry["updated_at"], json.dumps(entry["checked"]) if entry.get("checked") else "", row["id"]))
+
+
+def agent_checked(net, agent, slug: str, page: str, why: str) -> str:
+    """The `page_checked` tool: the only way an agent clears a page's mark. It says what the changed code does now."""
+    row = _find(net, slug, page)
+    store = net.project_store(row["project_id"])
+    if not row["open_to_agents"]:
+        raise NetworkError(f"Only the user changes {page!r}, so only they check it.")
+    since = changed(store, row["project_id"], _cites(store, row))
+    if not since:
+        return f"The page {page!r} isn't marked for another look: nothing to check."
+    if gone := [name for name, what in since if what == GONE]:
+        raise NetworkError(f"Not checked: the page rests on {', '.join(gone[:5])}, which is gone. Write the page anew with "
+                           "write_doc, without it.")
+    why = " ".join(str(why).split())
+    if len(why) > MAX_WHY:
+        raise NetworkError(f"Not checked: why is {len(why)} characters, over {MAX_WHY}.")
+    if missing := [name for name, _ in since if name not in links(why)[0]]:
+        raise NetworkError(f"Not checked: say in why what the changed code does now: {', '.join(f'[[{n}]]' for n in missing[:10])}. "
+                           "Read it first; if the page is wrong now, write_doc the correction before this.")
+    checked(net, slug, page, agent.name, why)
+    with store.tx() as db:
+        net._event(db, row["project_id"], agent.id, "doc_checked", f"page {page}: {why}")
+    return f"Checked: {page!r} isn't marked any more. {len(to_check(net, slug))} marked pages left."
 
 
 def delete(net, slug: str, page: str) -> dict:
@@ -465,8 +544,15 @@ def agent_write(net, agent, slug: str, title: str, text: str, topic: str = "othe
         if row["revision"] != revision:
             raise NetworkError(f"The page {name!r} exists, at revision {row['revision']}. Read it with docs(page=\"{name}\"), "
                                f"then send its whole new text with page=\"{name}\" and revision={row['revision']}.")
-    _put(net, proj, row, name, title, topic, body, agent.name, True)
+    # an agent adding a line doesn't mean it read the code that changed: what is still linked stays marked (agent_checked)
+    before = _cites(store, row) if row is not None else []
+    marked = {name for name, _ in changed(store, proj["id"], before)}
+    stamps = {name: was for name, was in saved_cites(store, proj["id"], before).items() if name in marked}
+    _put(net, proj, row, name, title, topic, body, agent.name, True, stamps=stamps)
+    still = sorted(marked & set(names))
     if told:
         doc_facts.written_up(net, agent, slug, told, name)
     saved(net, slug)
-    return f"Saved \"{title}\" as docs(page=\"{name}\"), revision {row['revision'] + 1 if row is not None else 1}."
+    return (f"Saved \"{title}\" as docs(page=\"{name}\"), revision {row['revision'] + 1 if row is not None else 1}."
+            + (f" It is still marked for another look: {', '.join(still[:10])} changed. Once the page says what that code "
+               f"does now, page_checked(page=\"{name}\", why=...)." if still else ""))
