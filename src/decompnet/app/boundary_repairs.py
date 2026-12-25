@@ -1172,6 +1172,8 @@ def entry_findings(net, proj, *, layout=None, mapped=None, check=lambda: None):
         found=entry_fixes.decide(entries,big_endian=bool(proj['big_endian']),word_at=word_at,stored=_Stored(image,proj['big_endian'],check),reviewed=reviewed)
     rows={r['name']:r for r in live}
     _known_entries(net.console(proj),image,live,found)
+    from .extent_entries import add_fixes
+    add_fixes(net,proj,live,relocs,found,check)
     for name,fix in found.items():
         row=rows[name];meta=json.loads(row['meta'] or '{}')
         shape_only=row['status']=='asm' and meta.get('asm_code') and not meta.get('not_c')

@@ -243,6 +243,10 @@
 - Done: boundary repair recognizes an unreachable alignment gap after a return in an adjacent segment with the same
   ROM-to-RAM mapping and overlay scope. Reimport preserves independently called, byte-verified functions whose
   entry shares the preceding return's delay slot, including their saved work and archived tail.
+- Done: MIPS ROM projects follow each extent's own flow (branches, switches, returns) and name what it never reaches:
+  a framed function right after the body is split off by itself, everything less certain (frameless leaves, stubs,
+  data, a start a few words early or late) is in the boundary evidence and the brief with the change to propose.
+  Planned: the same for the other processors' ROM consoles, whose readers only add notes today.
 - Done: N64 imports recover a whole gap between two code segments that share a mapping
   when the game's data stores the gap's start as a pointer and the gap is one balanced
   frame (a racing game's command handlers, 3.5 and 8 KB, called only through a table).

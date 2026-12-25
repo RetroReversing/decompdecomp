@@ -537,7 +537,7 @@ class BriefMixin:
         return super().get_context(project, function)
 
     def _brief(self, fn, agent, header):
-        from .. import claim_state, start_boundaries
+        from .. import claim_state, extent_entries, start_boundaries
         if header == "CLAIMED" and agent and claim_state.fast():
             return claim_state.brief(self,fn,agent,header)
         from .. import draft_reports
@@ -560,6 +560,8 @@ class BriefMixin:
             review += '\nUse get_boundary_evidence before compiling. Review any overlapping entry and original data references.'
         if fn['status'] != 'matched' and (start_note := start_boundaries.brief(self, proj, fn)):
             review += '\n\n' + start_note
+        if fn['status'] != 'matched' and (extent_note := extent_entries.brief(self, proj, fn)):
+            review += '\n\n' + extent_note
         if header_report:review += '\n\n'+header_report
         if fn['status'] == 'open' and (split_note := self.console(proj).split_note(fn)):
             review += '\n\n' + split_note
