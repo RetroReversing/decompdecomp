@@ -30,7 +30,7 @@ Failed experiments that would otherwise be repeated:
 - `u8 *a = line; .. u8 *b = a;` before the loop: cse notes the copy, but combine merges the two sets and drops the note, because a
   frame address is not `CONSTANT_P`.
 - The calls in a `static inline` helper: the address is written as `sp` at every use and no register is kept.
-- 256 mixes of `do { } while (0)` depths on the count and the steps, and about 40 single optimizer flags: none.
+- 411 mixes of `do { } while (0)` depths on the count and the steps, and about 40 single optimizer flags: none.
 
 What is controlled evidence and what is one function: the note and the live lengths (17 under 2.96, 34 under 3.0) were read in
 both compilers' dumps, for one function and its copy. decomp-repair's `thumb_loop_frame_address_before_loop` makes the edit.
