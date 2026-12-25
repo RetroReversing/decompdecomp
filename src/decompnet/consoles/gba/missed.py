@@ -131,6 +131,25 @@ def arm_data_end(rom: bytes, start: int, end: int, limit: int) -> int:
     return end
 
 
+def epilogue_end(rom: bytes, flow: arm_flow.Flow, end: int, limit: int) -> int:
+    """Where the Thumb function `flow`, whose code never returns, ends with the epilogue its compiler still wrote behind
+    a loop without an end (GCC -O0): the one that undoes its own frame, right behind its last pool word at `end`."""
+    first = flow.reached.get(flow.start)
+    if not flow.thumb or first is None or first.mnemonic != "push" or "lr" not in first.operands or flow.unresolved \
+            or any(ins.returns or ins.mnemonic == "bx" for ins in flow.reached.values()):
+        return end
+    room = flow.reached.get(first.address + 2)
+    room = int(room.operands[5:], 0) if room and room.mnemonic == "sub" and room.operands.startswith("sp, #") else 0
+    saved = int.from_bytes(flow.code[:1], "little")
+    tail = [0xB000 | room // 4] * bool(room) + [0xBC00 | saved] * bool(saved)
+    off = end - BASE
+    size = 2 * len(tail) + 4
+    if end + size > limit or rom[off:off + 2 * len(tail)] != b"".join(half.to_bytes(2, "little") for half in tail):
+        return end
+    pop, leave = (int.from_bytes(rom[off + size - back:off + size - back + 2], "little") for back in (4, 2))
+    return end + size if pop in (0xBC01, 0xBC02, 0xBC08) and leave == 0x4700 | (pop & 0xFF).bit_length() - 1 << 3 else end
+
+
 _TEXT = re.compile(rb"[\0 -~\xc1-\xff]*")
 
 
@@ -265,6 +284,8 @@ class _Search:
             size = extent(self.rom, address, thumb, limit, sure or opens, self.owned, shared=sure)
             if size is None and not thumb:
                 size = self._arm(address, limit, sure or reason != AFTER)
+            if size is None and thumb and (sure or reason == "known code loads its address"):
+                size = self._stops(address, limit)
             empty = reason == AFTER and thumb and address % 4 == 0 and self.rom[address - BASE:address - BASE + 2] == b"\x70\x47"  # bx lr
             if size is None or not sure and size < (2 if empty else 4 if thumb else 8):
                 return 0
@@ -300,6 +321,29 @@ class _Search:
             for stop in (inside, limit):
                 if stop - address <= MAX_COMPUTED and (end := computed_end(self.rom, address, stop)) is not None:
                     return end - address
+        return None
+
+    def _stops(self, address: int, limit: int) -> int | None:
+        """The size of Thumb code that ends in a call that never returns, with the pool of the code before it right
+        behind: a cartridge's start code goes on in Thumb, calls main and exit, and both parts load the same pool."""
+        off = address - BASE
+        flow = arm_flow.read(self.rom[off:limit - BASE], address, True, image=self.rom, base=BASE)
+        for call in sorted((ins for ins in flow.reached.values() if ins.call), key=lambda ins: ins.address):
+            after = call.address + call.size
+            at = after + after % 4
+            if at not in self.pool or after % 4 and any(self.rom[after - BASE:at - BASE]):
+                continue
+            code = arm_flow.read(self.rom[off:after - BASE], address, True, image=self.rom, base=BASE)
+            if code.unresolved or any(
+                    not ins.ends and ins is not code.reached.get(call.address) and ins.address + ins.size not in code.reached
+                    or ins.target is not None and not ins.call and ins.target not in code.reached
+                    for ins in code.reached.values()):
+                return None
+            words = self.pool | {ins.literal for ins in code.reached.values() if ins.literal is not None}
+            while at in words and at + 4 <= limit:
+                at += 4
+            self.flows[address, at - address, True] = code  # (the words behind it aren't code)
+            return at - address
         return None
 
     def false_starts(self) -> set[int]:
@@ -340,6 +384,23 @@ class _Search:
                         heapq.heappush(heads, (at, True, True))  # (every start of a file was two bytes early)
                 break
         return out
+
+    def blocking(self) -> set[int]:
+        """Listed starts nothing names that are a pool word of the function before, when that one is missing: only a
+        table names it, so false_starts, which runs before the tables are read, had nothing to read there."""
+        out = set()
+        for address, thumb in self.evidence:
+            start = self.limit(address)
+            if not thumb or self.owned(address) or start == self.top or start in self.why \
+                    or any((start, mode) in self.evidence for mode in (True, False)):
+                continue
+            size = extent(self.rom, address, True, self.limit(start), called=True, known=self.owned)
+            end = address + (size or 0)
+            if end > start and self.rom[end - BASE + 1:end - BASE + 2] == b"\xb5" and not end % 4:
+                flow = self.flow(address, size, True)
+                if start & ~3 in flow.pool and _framed(flow, size):
+                    out.add(start)
+        return out - self.entered(out)
 
     def is_called(self, address: int) -> bool:
         k = bisect.bisect_left(self.called, address)
@@ -439,8 +500,12 @@ class _Search:
         """Whether code nothing calls is a function and not the rest of the one before it."""
         flow = self.flow(address, size, thumb)
         note = arm_flow.entry_note(flow) or ""  # (hand-written code takes its arguments in any register)
+        # (a jump through a register that belongs to the caller, which nothing here sets: a sine table ended in `bx sb`)
+        kept = {"r4", "r5", "r6", "r7", "r8", "sb", "sl", "fp"} if size > 4 else set()  # (`bx r4; nop` is libgcc's stub)
+        written = {register for ins in flow.reached.values() for register in ins.writes}
         return (address, thumb) in self.sure or address not in self.inner and (not note or note.startswith("Uses ")) \
-            and any(ins.returns or ins.mnemonic == "bx" for ins in flow.reached.values())
+            and any(ins.returns or ins.mnemonic == "bx" and (ins.operands not in kept or ins.operands in written)
+                    for ins in flow.reached.values())
 
     def follow(self) -> None:
         """List what the evidence names until it names nothing new."""
@@ -506,7 +571,10 @@ def entry_at(rom: bytes, start: int, limit: int) -> tuple[int, bool] | None:
                 continue
         size = extent(rom, start, thumb, limit, called=True, known=lambda _: True, shared=True)
         if size is not None:
-            return start + size if thumb else arm_data_end(rom, start, start + size, limit), thumb
+            if thumb:
+                flow = arm_flow.read(rom[start - BASE:start + size - BASE], start, True, image=rom, base=BASE)
+                return epilogue_end(rom, flow, start + size, limit), True
+            return arm_data_end(rom, start, start + size, limit), False
         if not thumb and (end := computed_end(rom, start, limit)) is not None:
             return end, False
     return None
@@ -527,12 +595,14 @@ def unlisted(rom: bytes, listed: list[tuple[int, int, bool]], check=lambda: None
 
 
 def complete(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: None,
-             keep: frozenset[int] = frozenset()) -> tuple[set[int], dict[int, int], list[tuple[int, int, bool, str]]]:
+             keep: frozenset[int] = frozenset(), gone: frozenset[int] = frozenset()) -> tuple[set[int], dict[int, int], list[tuple[int, int, bool, str]]]:
     """What to change in the split's `functions`, (address, size, thumb): the starts that are none, {address: new size}
-    of the ones that were cut short or run on over others, and [(address, size, thumb, why)] of the ones it missed."""
+    of the ones that were cut short or run on over others, and [(address, size, thumb, why)] of the ones it missed.
+    `keep`, `gone`: listed starts an earlier round proved to be ones, or none."""
     flows: dict = {}
     listed = functions
     data = {address for address, size, thumb in functions if thumb and _no_code(rom, address, size)}
+    functions = [f for f in functions if f[0] not in gone]
     functions = [f for f in functions if f[0] not in data]
     search = _Search(rom, functions, flows, check)
     grown = search.split_up()
@@ -557,12 +627,17 @@ def complete(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: N
     sizes = {address: size for address, size, _ in listed}
     if entries := search.entered({a for a in false if sizes.get(a, 0) >= SHARED_TAIL}) - keep:
         # code found since calls them: a second way into the function before (hand-written code falls into the next)
-        return complete(rom, listed, check, keep | entries)
-    for address in search.starts:  # an ARM routine's own words, once what follows it is known
+        return complete(rom, listed, check, keep | entries, gone)
+    if blocking := search.blocking() - keep:
+        return complete(rom, listed, check, keep, gone | blocking)
+    for address in search.starts:  # an ARM routine's own words, or an epilogue nothing reaches, once what follows is known
         end, thumb = search.spans[address]
-        if not thumb and (whole := arm_data_end(rom, address, end, search.limit(address))) != end:
+        limit = search.limit(address)
+        whole = epilogue_end(rom, search.flow(address, end - address, True), end, limit) if thumb \
+            else arm_data_end(rom, address, end, limit)
+        if whole != end:
             search.spans[address] = (whole, thumb)
             if address not in search.why:
                 grown[address] = whole - address
     # (a piece split_up listed may be among the false ones: only the listed ones are to be left out)
-    return false & sizes.keys() | data, grown, [(a, search.spans[a][0] - a, search.spans[a][1], search.why[a]) for a in sorted(search.why)]
+    return false & sizes.keys() | data | gone, grown, [(a, search.spans[a][0] - a, search.spans[a][1], search.why[a]) for a in sorted(search.why)]

@@ -325,3 +325,57 @@ def test_arm_code_with_computed_jumps_ends_where_other_code_names_a_function():
     image = rom({0x200: names, 0x220: mixer * 2, 0x220 + 2 * len(mixer): half(PUSH, 0x2001, POP, 0)})
     found = added(image, (0x200, 6, True), (0x220 + 2 * len(mixer), 6, True))
     assert found.get(0x220) == (len(mixer), False) and found.get(0x220 + len(mixer)) == (len(mixer), False)
+
+
+def test_the_thumb_half_of_the_start_code_is_a_function_up_to_its_calls_that_never_return():
+    # the cartridge's branch to ldr r3, =0x080000CD; ldr r0, [0xd8]; bx r3: Thumb code there loads its own word, calls
+    # main and exit, and nothing comes back to the pool behind it, which both halves load
+    thumb = half(0x4903) + bl(0xCE, 0x200) + bl(0xD2, 0x210) + half(0)
+    pool = word(0x03001000, 0x03002000, BASE + 0xCD)
+    main = {0x200: half(PUSH, 0x2001, POP, 0), 0x210: half(PUSH, 0x2002, 0xE7FD, 0)}
+    image = rom({0: word(0xEA00002E), 0xC0: word(0xE59F3018, 0xE59F000C, 0xE12FFF13), 0xCC: thumb + pool, **main})
+    found = added(image, (0x200, 6, True))
+    assert found[0xC0] == (12, False) and found[0xCC] == (0xE4 - 0xCC, True)
+    # where no known code loads what is behind the call, nothing says that it doesn't come back
+    image = rom({0: word(0xEA00002E), 0xC0: word(0xE59F3018, 0xE1A00000, 0xE12FFF13), 0xCC: thumb + pool, **main})
+    assert 0xCC not in added(image, (0x200, 6, True))
+
+
+def test_a_table_that_ends_in_a_jump_to_a_high_register_is_no_function_in_a_listed_one():
+    # movs r0, #1; bx lr, then numbers that read as `strb`, `ldrb` and `bx sb`
+    table = half(0x4655, 0x7369, 0x7877, 0x7977, 0x7A7A, 0x7B7B, 0x7675, 0x7271, 0x4748)
+    image = rom({0x200: half(0x2001, BX_LR) + table + half(0)})
+    false, grown, found = missed.complete(image, [(BASE + 0x200, 4 + len(table), True)])
+    assert not grown and not found
+    # a routine there that returns is still one, by another register too, and so are a far jump and libgcc's stubs
+    for code in (half(0x2002, BX_LR), half(0x7802, 0x3001, 0x4671, 0x4708), half(0x4B00, 0x4718) + word(0x03001235),
+                 half(0x4720, NOP)):
+        image = rom({0x200: half(0x2001, BX_LR) + code})
+        assert 0x204 in added(image, (0x200, 4 + len(code), True)), code.hex()
+
+
+def test_an_epilogue_behind_a_loop_without_an_end_belongs_to_its_function():
+    # push {r7, lr}; sub sp, #4; ldr r0, [pc]; b back; its pool; add sp, #4; pop {r7}; pop {r0}; bx r0
+    loop = half(0xB580, 0xB081, 0x4800, 0xE7FD) + word(0x03001234)
+    rest = half(0xB001, 0xBC80, 0xBC01, 0x4700)
+    after = half(PUSH, 0x2001, POP, 0)
+    image = rom({0x1F8: half(PUSH, 0x2001, POP, 0), 0x200: loop + rest, 0x214: after})
+    assert added(image, (0x1F8, 6, True), (0x214, 6, True)).get(0x200) == (20, True)
+    assert missed.entry_at(image, BASE + 0x200, BASE + 0x214) == (BASE + 0x214, True)
+    # another frame's epilogue isn't this function's
+    image = rom({0x1F8: half(PUSH, 0x2001, POP, 0), 0x200: loop + half(0xB002) + rest[2:], 0x214: after})
+    assert added(image, (0x1F8, 6, True), (0x214, 6, True)).get(0x200) == (12, True)
+
+
+def test_a_listed_start_in_the_pool_of_a_function_only_a_table_names_is_none():
+    # push {lr}; ldr r0, [pc, #4]; pop; its pool, which was listed as the start of the function behind it
+    first = half(PUSH, 0x4801, POP, 0) + word(0x08671BB0)
+    second = half(PUSH, 0x2001, 0x3001, POP)
+    names = word(BASE + 0x211, BASE + 0x21D)
+    image = rom({0x200: half(PUSH, 0x2001, POP, 0), 0x210: first, 0x21C: second, 0x3000: names})
+    false, _, found = missed.complete(image, [(BASE + 0x200, 6, True), (BASE + 0x218, 12, True)])
+    assert false == {BASE + 0x218}
+    assert [(a - BASE, size) for a, size, *_ in found] == [(0x210, 12), (0x21C, 8)]
+    # one that known code calls is a function
+    image = rom({0x200: caller(0x200, 0x218), 0x210: first, 0x21C: second, 0x3000: names})
+    assert BASE + 0x218 not in missed.complete(image, [(BASE + 0x200, 8, True), (BASE + 0x218, 12, True)])[0]
