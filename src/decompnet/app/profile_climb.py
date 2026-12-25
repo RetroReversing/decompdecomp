@@ -190,13 +190,17 @@ def usual_profiles(net, proj, cfg, fn, own) -> list[dict]:
 
 def sibling_ido(cfg, own) -> dict | None:
     """The other IDO release at the function's own flags, when the project builds anything with it: 5.3 for 7.1, 7.1 for 5.3."""
+    from .ido_releases import project_uses
     from .profile_probe import key
     toolchain, flags = key(own)
     sibling = SIBLING_IDO.get(toolchain)
-    used = [cfg.get('compiler') or {}, *(cfg.get('compiler_ranges') or []), *(cfg.get('function_compilers') or {}).values()]
-    if sibling is None or not any(p.get('toolchain') == sibling for p in used):
+    if sibling is None or not project_uses(cfg, sibling):
         return None
     return {'toolchain': sibling, 'flags': list(flags)}
+
+
+def _big(proj) -> bool:
+    return bool(proj['big_endian']) if 'big_endian' in proj.keys() else True
 
 
 def explore_usual(search, agent, proj, fn, source, own_score, *, check) -> bool:
@@ -223,7 +227,8 @@ def explore_usual(search, agent, proj, fn, source, own_score, *, check) -> bool:
     Before them, a target ending in the dead epilogue of an infinite loop is judged once behind its matched predecessors
     under the profile those were matched with, when it isn't the function's own (predecessor_units.profiled)."""
     from ..project import compiler_for
-    from . import debug_pairs, deep_profiles, predecessor_units, profile_probe
+    from . import debug_pairs, deep_profiles, ido_releases, predecessor_units, profile_probe
+    from .deep_profile_sweep import _ready
     from .profile_detection import NEAR_MAX
 
     if not own_score:
@@ -244,6 +249,12 @@ def explore_usual(search, agent, proj, fn, source, own_score, *, check) -> bool:
             profiles.remove(sibling)  # (once, without the near-match's limit)
         if sibling:
             profiles.append(sibling)
+        # What the target's own code points to goes first and without the near-match's limit: under the wrong IDO
+        # release the right C looks worse than the saved best, so no score would lead there (ido_releases)
+        row = dict(fn)
+        signed = [p for p, _ in ido_releases.candidates(cfg, own, bytes(row.get('target') or b''), _big(proj))
+                  if _ready(p['toolchain'])]
+        profiles = [*signed, *(p for p in profiles if p not in signed)]
         header = search.net._context(proj['id'], fn['unit'])['header'] if profiles else ''
     except Exception:  # noqa: BLE001 - this is one more lead: without the project's records there is none
         return False
@@ -268,12 +279,12 @@ def explore_usual(search, agent, proj, fn, source, own_score, *, check) -> bool:
             opened = _judge(search, proj, fn, profile, plain)
             if opened is not None and (score is None or opened < score):
                 start, score = plain, opened
-        if score is None or profile is not sibling and score > (own_score if profile is debug else NEAR_MAX):
+        if score is None or profile is not sibling and profile not in signed and score > (own_score if profile is debug else NEAR_MAX):
             continue
         best_source, best = start, score
         if score:
             search.log(f'Repair chain under {key}, '
-                       f"{'whose marks the target shows' if profile is debug else 'the other IDO release' if profile is sibling else 'which matched functions use'}, from score {score}.")
+                       f"{'whose marks the target shows' if profile is debug else 'which the target\'s code points to' if profile in signed else 'the other IDO release' if profile is sibling else 'which matched functions use'}, from score {score}.")
             best_source, best, _ = repair_chain(search, agent, proj, fn, start, score, profile, budget, check,
                                                 header, key,
                                                 opened_first=profile['toolchain'] != own['toolchain'])

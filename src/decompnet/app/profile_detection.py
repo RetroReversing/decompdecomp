@@ -142,6 +142,7 @@ def evidence(net, proj, cfg, fn, own) -> tuple[list[dict], dict, Counter, int]:
     from . import (
         compiler_fingerprints,
         fp_fingerprints,
+        ido_releases,
         move_fingerprints,
         scheduler_fingerprints,
         small_data_fingerprints,
@@ -159,11 +160,15 @@ def evidence(net, proj, cfg, fn, own) -> tuple[list[dict], dict, Counter, int]:
         if why not in reasons[k]:
             reasons[k].append(why)
     votes, read = neighbours(net, proj, cfg, fn)
+    row = _row(fn)
+    if row.get('target') and 'arch' in proj.keys() and proj['arch'] == 'mips':
+        big_endian = bool(proj['big_endian']) if 'big_endian' in proj.keys() else True
+        for profile, why in ido_releases.candidates(cfg, own, bytes(row['target']), big_endian):
+            add(profile, why)
     for (toolchain, flags), n in votes.most_common():
         add({'toolchain': toolchain, 'flags': list(flags)}, f'{n} of {read} matched neighbours were judged with it')
     if (mapped := _mapped(net, proj, fn, own)) is not None:
         add(mapped, 'the compiler map puts its address in that compiler\'s stretch')
-    row = _row(fn)
     if row.get('target') and 'arch' in proj.keys() and proj['arch'] == 'mips':  # (habits are read from MIPS code)
         try:
             # (each compiler with the other floating-point register model, the function's own and every installed one at

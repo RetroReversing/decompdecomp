@@ -4,6 +4,8 @@ A text drawer of an N64 game stood at 60 for days under KMC GCC, its call short 
 in it. Under the SN GCC 2.7.2 build 61 of the project's functions use, the saved C was 115 and its plain form 60, and
 passthrough_argument on the plain form was exact on the fourth compile. No search tried it: the Rust search's first
 moves return before profile_climb.explore, and from the saved C the chain's budget was gone after one step (55)."""
+import struct
+
 import pytest
 
 from decompnet.app import deep_permuter, profile_climb
@@ -204,3 +206,20 @@ def test_a_far_draft_gets_a_chain_under_the_other_ido_release(monkeypatch):
 def test_the_other_ido_release_is_left_alone_where_the_project_never_uses_it(monkeypatch):
     found, _, search = ido_search(monkeypatch, {}, 2020)
     assert found is False and not search.judged
+
+
+def test_the_release_the_target_shows_gets_the_first_chain_however_far_the_c_is(monkeypatch):
+    # a counter loop was 4,250 under ido-7.1 and 0 under 5.3, which nothing in the project had used yet: no score led there
+    record = struct.pack('>3I', 0x8DC10000, 0x25CE000C, 0xAD01FFF4)  # lw $at; addiu; sw $at
+    _, probed = setup(monkeypatch, {'A': [('frame_gap_scaffold', 'B')]})
+    usual(monkeypatch, [], None)
+    monkeypatch.setattr('decompnet.app.deep_profile_sweep._ready', lambda toolchain: True)
+    monkeypatch.setitem(FN, 'target', record)
+    monkeypatch.setitem(FN, 'asm', None)
+    monkeypatch.setattr(profile_climb, 'sibling_ido', lambda *a: None)
+    own = {'toolchain': 'ido-7.1', 'flags': ['-O2']}
+    monkeypatch.setattr('decompnet.project.compiler_for', lambda cfg, vram, fn: dict(own))
+    search = Search({'A': 4000, 'B': 0})
+    search.net.cfg = lambda proj: {'compiler': own}
+    assert explore(search, own_score=2000) is True
+    assert probed == [('B', {'toolchain': 'ido-5.3', 'flags': ['-O2']})]

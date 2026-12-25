@@ -1,0 +1,200 @@
+"""Which IDO release built a MIPS function, read from habits only one of them has.
+
+IDO 5.3 and 7.1 compile the same C differently, so C that is right for one looks far from right under the other, and no
+search walks towards it: an N64 game built mostly with 7.1 had whole files built with 5.3, their functions searched under
+7.1 for days (a byte counter narrowed in a plain `for` loop was 0 under 5.3 and 4,250 under 7.1, while the closest text
+tuned for 7.1 was 2,300 under both, so comparing scores never found it). Each habit below was controlled (the same C
+under both compilers) and then counted over every function of the user's IDO games, by the profile it matched with:
+12,313 matched 5.3 functions showed them in hundreds of places; 50,731 matched 7.1 functions and 71 `ido-7.1-ncc` ones
+never did.
+
+IDO 5.3's signs (`ugen` computes into a fresh temporary and moves the result back, its front end copies records
+through `$at`):
+
+- a record copy through `$at`: `lw $at, a(rX)` with a `sw $at, b(rY)` within four instructions;
+- a byte or halfword value narrowed into a temporary: `andi $tN, $sM, 0xff` with `move $sM, $tN` after it;
+- an `s16`/`s8` local shifted into a temporary: `sll $tN, $sM, 16; sra $sM, $tN, 16`;
+- an `s16` result converted through a temporary: `sra $tN, $v0, 16; move $v0, $tN`;
+- an argument shifted into a temporary: `sll $tN, $aM, 2; addiu $aM, $tN, K`.
+
+IDO 7.1's sign, used only when the target shows none of those: a saved register narrowed or sign-extended in place
+(`andi $sN, $sN, 0xff`, `sll $sN, $sN, 16; sra $sN, $sN, 16`).
+
+The absence of a sign says nothing. A sign only chooses which profile is tried, and named in the brief; the judge's
+linked verdict decides a match, and the usual recheck any change of a function's settings.
+
+`cxx_sign` is apart: a target that looks like C++ compiled by NCC (a virtual call through a cfront-style
+`{s16 delta; function}` table, or a float multiply by a literal, which NCC keeps in the order written and `cfe` does
+not) is worth `ido-7.1-ncc` too.
+"""
+from __future__ import annotations
+
+import struct
+
+OLD = 'ido-5.3'
+NEW = 'ido-7.1'
+NCC = 'ido-7.1-ncc'
+OLD_NCC = 'ido-5.3-ncc'
+
+SAVED = range(16, 24)
+ARGUMENTS = range(4, 8)
+RESULTS = (2, 3)
+RECORD_COPY = 'record copy through $at'
+NARROWED_TEMPORARY = 'a narrow value narrowed through a temporary'
+ARGUMENT_TEMPORARY = 'an argument shifted through a temporary'
+
+
+def _words(code: bytes, big_endian: bool) -> list[int]:
+    return list(struct.unpack((">" if big_endian else "<") + f"{len(code) // 4}I", code[:len(code) // 4 * 4]))
+
+
+def _fields(w: int) -> tuple[int, int, int, int, int, int]:
+    return w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, (w >> 6) & 31, w & 63
+
+
+def _move(w: int, to: int, source: int) -> bool:
+    """`move to, source` (`or` or `addu` with $zero)."""
+    return w in (source << 21 | to << 11 | 0x25, source << 21 | to << 11 | 0x21)
+
+
+def old_signs(words: list[int]) -> list[str]:
+    """The IDO 5.3 habits a target shows (the module's docstring), in a fixed order; [] when it shows none."""
+    found = set()
+    for k, w in enumerate(words):
+        op, rs, rt, rd, sa, fn = _fields(w)
+        after = words[k + 1] if k + 1 < len(words) else 0
+        nop, nrs, nrt, nrd, nsa, nfn = _fields(after)
+        if op == 0x23 and rt == 1 and rs != 1:  # lw $at
+            if any(x >> 26 == 0x2B and (x >> 16) & 31 == 1 and (x >> 21) & 31 != 1 for x in words[k + 1:k + 5]):
+                found.add(RECORD_COPY)
+        if op == 0xC and w & 0xFFFF in (0xFF, 0xFFFF) and rs != rt and rs not in ARGUMENTS:  # andi rt, rs
+            if any(_move(x, rs, rt) for x in words[k + 1:k + 9]):
+                found.add(NARROWED_TEMPORARY)
+        if op != 0 or fn != 0:  # sll rd, rt, sa
+            continue
+        if sa in (16, 24) and nop == 0 and nfn == 3 and nsa == sa and nrt == rd:  # sra nrd, rd, sa
+            if nrd == rt and rd != rt and rt in SAVED:
+                found.add(NARROWED_TEMPORARY)
+            elif rd in RESULTS and nrd != rd and any(_move(x, rd, nrd) for x in words[k + 2:k + 4]):
+                found.add(NARROWED_TEMPORARY)
+        if 1 <= sa <= 4 and rt in ARGUMENTS and rd != rt and rd not in ARGUMENTS:  # sll $t, $a, k; addiu $a, $t, c
+            added = after
+            if nop == 3 or (nop == 0 and nfn == 9):  # jal/jalr: the add sits in its delay slot
+                added = words[k + 2] if k + 2 < len(words) else 0
+            aop, ars, art = _fields(added)[:3]
+            if aop == 9 and ars == rd and art == rt:
+                found.add(ARGUMENT_TEMPORARY)
+    return [sign for sign in (RECORD_COPY, NARROWED_TEMPORARY, ARGUMENT_TEMPORARY) if sign in found]
+
+
+def new_sign(words: list[int]) -> bool:
+    """A saved register narrowed or sign-extended in place, which only IDO 7.1 was measured to do."""
+    for k, w in enumerate(words):
+        op, rs, rt, rd, sa, fn = _fields(w)
+        if op == 0xC and w & 0xFFFF in (0xFF, 0xFFFF) and rs == rt and rs in SAVED:
+            return True
+        if op == 0 and fn == 0 and sa in (16, 24) and rd == rt and rt in SAVED and k + 1 < len(words):
+            nop, _, nrt, nrd, nsa, nfn = _fields(words[k + 1])
+            if nop == 0 and nfn == 3 and nsa == sa and nrt == rd and nrd == rd:
+                return True
+    return False
+
+
+def release(code: bytes, big_endian: bool = True) -> str | None:
+    """'ido-5.3' or 'ido-7.1' when the target shows that release's habits, else None."""
+    words = _words(bytes(code or b''), big_endian)
+    if old_signs(words):
+        return OLD
+    return NEW if new_sign(words) else None
+
+
+def why(code: bytes, big_endian: bool = True) -> str:
+    words = _words(bytes(code or b''), big_endian)
+    signs = old_signs(words)
+    if signs:
+        return f"it shows {' and '.join(signs)}, which IDO 7.1 never writes"
+    return 'it narrows a saved register in place, which IDO 5.3 was not measured to do' if new_sign(words) else ''
+
+
+def other_release(own, code: bytes, big_endian: bool = True) -> dict | None:
+    """`own`'s flags under the IDO release the target shows, when that is not `own`'s: {toolchain, flags}, else None.
+    A C++ (NCC) function moves to the other release's back end only on the record copy, the one sign measured there."""
+    toolchain = (own or {}).get('toolchain')
+    if toolchain not in (OLD, NEW, NCC, OLD_NCC) or (own or {}).get('cmd'):
+        return None
+    words = _words(bytes(code or b''), big_endian)
+    signs = old_signs(words)
+    if toolchain == NEW and signs:
+        other = OLD
+    elif toolchain == NCC and RECORD_COPY in signs:
+        other = OLD_NCC
+    elif toolchain == OLD and not signs and new_sign(words):
+        other = NEW
+    else:
+        return None
+    flags = own['flags']
+    return {'toolchain': other, 'flags': flags.split() if isinstance(flags, str) else list(flags)}
+
+
+def virtual_call(words: list[int]) -> bool:
+    """`lh $aN, K($v); lw $t9, K+4($v)` ... `jalr $t9`: a call through a cfront-style `{s16 delta; function}` slot."""
+    for k, w in enumerate(words):
+        op, rs, rt = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+        if op != 0x21 or rt not in ARGUMENTS:  # lh
+            continue
+        offset = w & 0xFFFF
+        for j in range(k + 1, min(k + 4, len(words))):
+            u = words[j]
+            if u >> 26 == 0x23 and (u >> 21) & 31 == rs and (u & 0xFFFF) == offset + 4:
+                target = (u >> 16) & 31
+                if any(x >> 26 == 0 and x & 63 == 9 and (x >> 21) & 31 == target for x in words[j + 1:j + 6]):
+                    return True
+    return False
+
+
+def literal_multiply(words: list[int]) -> bool:
+    """`mul.s` with a register a float literal was just built in (`lui $at, K; mtc1 $at, $fN`)."""
+    literals = {}
+    for k, w in enumerate(words):
+        if w >> 26 == 0x11 and (w >> 21) & 31 == 4 and (w >> 16) & 31 == 1:  # mtc1 $at, $fN
+            literals[(w >> 11) & 31] = k
+        if w >> 26 == 0x11 and (w >> 21) & 31 == 16 and w & 63 == 2:  # mul.s
+            used = {(w >> 11) & 31, (w >> 16) & 31}
+            if any(k - at <= 12 for register, at in literals.items() if register in used):
+                return True
+    return False
+
+
+def cxx_profile(own, code: bytes, ncc_in_project: bool, big_endian: bool = True) -> dict | None:
+    """`own`'s flags under `ido-7.1-ncc`, for a plain IDO 7.1 function that looks like NCC's C++: a virtual call, or (in
+    a game that already has NCC matches) a float multiply by a literal. None otherwise."""
+    if (own or {}).get('toolchain') != NEW or own.get('cmd'):
+        return None
+    words = _words(bytes(code or b''), big_endian)
+    if not (virtual_call(words) or (ncc_in_project and literal_multiply(words))):
+        return None
+    flags = own['flags']
+    return {'toolchain': NCC, 'flags': flags.split() if isinstance(flags, str) else list(flags)}
+
+
+def project_uses(cfg: dict, toolchain: str) -> bool:
+    """Whether anything of the project builds with `toolchain`."""
+    used = [cfg.get('compiler') or {}, *(cfg.get('compiler_ranges') or []), *(cfg.get('function_compilers') or {}).values()]
+    return any(p.get('toolchain') == toolchain for p in used)
+
+
+def candidates(cfg: dict, own, code: bytes, big_endian: bool = True) -> list[tuple[dict, str]]:
+    """[(profile, why)] the target's own code points to, best first; [] when it points nowhere."""
+    out = []
+    if other := other_release(own, code, big_endian):
+        out.append((other, why(code, big_endian)))
+    ncc = project_uses(cfg, NCC) or project_uses(cfg, OLD_NCC)
+    if cxx := cxx_profile(own, code, ncc, big_endian):
+        out.append((cxx, 'it looks like C++ built by NCC (a virtual call, or a float multiply by a literal in a game '
+                         'with NCC matches), which keeps a multiply in the order written'))
+        if ncc and (old := other_release(cxx, code, big_endian)):
+            out.append((old, 'it looks like C++ and copies a record through $at, as IDO 5.3\'s back end under NCC does'))
+    elif other and other['toolchain'] == OLD and ncc and RECORD_COPY in old_signs(_words(bytes(code or b''), big_endian)):
+        out.append(({'toolchain': OLD_NCC, 'flags': other['flags']},
+                    'it copies a record through $at, and the game has C++ built by NCC'))
+    return out
