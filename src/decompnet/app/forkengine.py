@@ -41,6 +41,7 @@ from ..forks import (
     ltcg,
     methods,
     objdiff,
+    source_text,
     standins,
     unresolved,
 )
@@ -131,19 +132,26 @@ def refused_assembly(source: str, allowed: int = 0) -> str | None:
 
 
 def _rewrite(path: Path, text: str) -> None:
-    """`path.write_text(text, encoding="utf-8")`, the same bytes, written whole and swapped in at once (a temporary
+    """`path.write_text(text)` in the file's own encoding and line ends, written whole and swapped in at once (a temporary
     file beside it, then os.replace). A compile writes the agent's version of a unit's source and an undo writes the
     original back. Written in place from the first 4 KB block that differed (seek, write, truncate), two writers of
     one file at once (an attempt and a trial's restore) left a run of NUL bytes where one truncated the file and the
     other then wrote past its new end: on a DOS game, ten files in an hour, each then not building and every
     function in it reopened. Now a reader sees the whole old file or the whole new one. An unchanged file is only
     touched, so a build still sees it as new."""
-    data = text.replace("\n", os.linesep).encode("utf-8")  # as text mode writes it
     try:
-        if path.read_bytes() == data:
+        existing = path.read_bytes()
+    except FileNotFoundError:
+        existing = None
+    # A file's own text goes back as the bytes it was read from, and changed text the way the file is written (its
+    # encoding and line ends, source_text): written as UTF-8 with this system's line ends, a trial that wasn't kept
+    # left a Shift-JIS file's comments and strings as U+FFFD, and a CRLF file changed on every line.
+    data = source_text.encode(text, existing)
+    try:
+        if existing == data:
             os.utime(path)
             return
-        mode = path.stat().st_mode & 0o7777
+        mode = path.stat().st_mode & 0o7777 if existing is not None else None
     except FileNotFoundError:
         mode = None
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
@@ -516,6 +524,11 @@ class _UnitBuilds:
         raise mine.with_traceback(None) from ask.error
 
 
+# What a result says where "committed" would be, when git made no commit (no checkout, a locked index, a full disk):
+# the work is in the project's files either way, and the file's next commit takes it.
+NOT_COMMITTED = "saved in the project's files, not committed to git"
+
+
 def _tail(log: str, lines: int = 14) -> str:
     """The end of a build log, where the reason is."""
     return "\n".join(log.strip().splitlines()[-lines:])
@@ -654,7 +667,7 @@ def _headers_defining(fp: ForkProject, rel: str, include_lines: list[str], names
             if not h.is_file():
                 continue
             try:
-                text = csource._blank(h.read_text(errors="replace", encoding="utf-8"))
+                text = csource._blank(source_text.read(h))
             except OSError:
                 break
             if any(re.search(rf"(?:struct|union|enum)\s+{re.escape(n)}\b|\}}\s*{re.escape(n)}\s*;|#\s*define\s+{re.escape(n)}\b|"
@@ -991,11 +1004,9 @@ class ForkEngine:
         self._keep_scores(proj, unit, text, d.unit_scores)
         return d.unit_scores, True
 
-    def _commit(self, proj, fp: ForkProject, rel: str, message: str) -> None:
-        """Commit one file (agents work side by side: never sweep up another one's change)."""
-        with self._git_locks[proj["id"]]:
-            fp.git("add", "--", rel)
-            fp.git("commit", "-q", "-m", message, "--", rel)
+    def _commit(self, proj, fp: ForkProject, rel: str, message: str) -> bool:
+        """Commit one file (agents work side by side: never sweep up another one's change). False when git didn't."""
+        return self._commit_paths(proj, fp, [rel], message)
 
     # ------------------------------------------------------------------ helpers
 
@@ -2003,8 +2014,7 @@ class ForkEngine:
                     if status == "matched" and old["status"] != "matched":
                         if uname not in texts:
                             try:
-                                texts[uname] = (fp.root / u.source).read_text(errors="replace",
-                                                                              encoding="utf-8") if u and u.source else None
+                                texts[uname] = source_text.read(fp.root / u.source) if u and u.source else None
                             except OSError:
                                 texts[uname] = None
                         self._matched(db, proj, old, agent, texts[uname])
@@ -2449,7 +2459,7 @@ class ForkEngine:
         unit = fp.units_for(rel)[0]
         rows = self.net.project_store(slug).all("SELECT id, name, meta FROM functions WHERE project_id=? AND unit=?", proj["id"], unit.name)
         with self._tree(proj).exclusive():  # no other build runs meanwhile
-            text = old_path.read_text(errors="replace", encoding="utf-8") if old_path.exists() else ""
+            text = source_text.read(old_path) if old_path.exists() else ""
             going = self._going_symbols(rows, syms, addr, hi)
             new_text, rest, moved = self._divide(text, rows, going)
             scores_before = self._baseline(proj, fp, unit, text)[0] or {}
@@ -2470,8 +2480,8 @@ class ForkEngine:
                 indent = dtksplits.indent_of(ctext, entry[0])
                 conf.write_text(ctext[:entry[1]] + f",\n{indent}{new_entry}" + ctext[entry[1]:], encoding="utf-8")
                 new_path.parent.mkdir(parents=True, exist_ok=True)
-                new_path.write_text(new_text, encoding="utf-8")
-                old_path.write_text(rest, encoding="utf-8")
+                new_path.write_bytes(source_text.encode(new_text, getattr(text, "raw", None)))  # written as the file it leaves is
+                _rewrite(old_path, rest)
                 ok, out = fp.verify()
                 if not ok:
                     raise ForkError(f"the game didn't build identically with the files divided there:\n{_tail(out)}")
@@ -2488,7 +2498,7 @@ class ForkEngine:
                     raise ForkError(f"these functions would stop matching: {', '.join(lost[:8])}")
             except (ForkError, ObjdiffError, OSError, ValueError) as e:
                 for p_, old in saved.items():
-                    p_.write_text(old, encoding="utf-8")
+                    _rewrite(p_, old)
                 new_path.unlink(missing_ok=True)
                 fp.verify()
                 for u in fp.units_for(rel):
@@ -2583,7 +2593,7 @@ class ForkEngine:
         old_path, new_path = fp.root / rel, fp.root / new
         if not fp.safe_path(new, write=True) or new_path.exists() or fp.units_for(new):
             raise NetworkError(f"{new} exists already: pick another new_name")
-        text = old_path.read_text(errors="replace", encoding="utf-8") if old_path.exists() else ""
+        text = source_text.read(old_path) if old_path.exists() else ""
         new_text, rest, moved = self._divide(text, rows, going)
         protected = {n for n, pct in (self._baseline(proj, fp, unit, text)[0] or {}).items() if pct is not None and pct >= 100}
         checks = consoles.REBUILD_CHECK in console.features
@@ -2592,8 +2602,8 @@ class ForkEngine:
             saved = {old_path: text}
             try:
                 saved.update(console.split_source(fp, version, rel, sym, new, keep=protected))
-                new_path.write_text(new_text, encoding="utf-8")
-                old_path.write_text(rest, encoding="utf-8")
+                new_path.write_bytes(source_text.encode(new_text, getattr(text, "raw", None)))  # written as the file it leaves is
+                _rewrite(old_path, rest)
                 for cmd in fp.setup_commands(version):
                     ok, out = fp.run(cmd, log=lambda *_: None)
                     if not ok:  # (dsd's warnings drown what failed)
@@ -2613,7 +2623,7 @@ class ForkEngine:
                     raise ForkError(f"these functions would stop matching: {', '.join(lost[:8])}")
             except (ForkError, RomError, ObjdiffError, OSError, ValueError) as e:
                 for p_, old in saved.items():
-                    p_.write_text(old, encoding="utf-8")
+                    _rewrite(p_, old)
                 new_path.unlink(missing_ok=True)
                 for cmd in fp.setup_commands(version):
                     fp.run(cmd, log=lambda *_: None)
@@ -2674,7 +2684,7 @@ class ForkEngine:
             # the others' renames, and half of an Xbox game's renames were undone in some files and not others
             files = sorted(p for d in ("src", "include") if (fp.root / d).is_dir() for p in (fp.root / d).rglob("*")
                            if p.is_file() and p.suffix in self.SOURCE_SUFFIXES)
-            texts = {p: p.read_text(errors="replace", encoding="utf-8") for p in files}
+            texts = {p: source_text.read(p) for p in files}
             if not thunk and any(taken.search(t) for t in texts.values()):
                 raise NetworkError(f"{new} is used in the project already: pick another name")
             matched = {self._meta(r).get("symbol") or r["name"] for r in self.net.project_store(slug).all(
@@ -2688,7 +2698,7 @@ class ForkEngine:
                     for p, t in texts.items():
                         if word.search(t):
                             saved[p] = t
-                            p.write_text(word.sub(new, t), encoding="utf-8")
+                            _rewrite(p, word.sub(new, t))
                 for cmd in fp.setup_commands(version):
                     setup_started = True
                     ok, out = fp.run(cmd, log=lambda *_: None)
@@ -2705,7 +2715,7 @@ class ForkEngine:
             except (ForkError, RomError, ObjdiffError, OSError, ValueError) as e:
                 if saved or setup_started:
                     for p, t in saved.items():
-                        p.write_text(t, encoding="utf-8")
+                        _rewrite(p, t)
                     for cmd in fp.setup_commands(version):
                         fp.run(cmd, log=lambda *_: None)
                 raise NetworkError(f"not renamed, nothing changed: {e}") from None
@@ -2728,10 +2738,16 @@ class ForkEngine:
                     record(db, fid, old, new)
         return f"✅ {old} is {new} now, in the game's symbols and in {len(saved)} file(s); every match still matches."
 
-    def _commit_paths(self, proj, fp: ForkProject, paths: list[str], message: str) -> None:
+    def _commit_paths(self, proj, fp: ForkProject, paths: list[str], message: str) -> bool:
+        """Commit these files; False when git didn't (the work stays in the files, and the next commit of them takes
+        it). The result was dropped: with a stale index.lock or no room on the disk nothing was committed, the agent
+        read "Committed to git", and nothing said otherwise."""
         with self._git_locks[proj["id"]]:
-            fp.git("add", "--", *paths)
-            fp.git("commit", "-q", "-m", message, "--", *paths)
+            ok, out = fp.commit(paths, message)
+        if ok is False:  # (None: the project isn't a git checkout, and nothing is expected of git)
+            logging.getLogger("decompdecomp").warning("%s: git didn't commit %s: %s", proj["slug"],
+                                                      ", ".join(paths[:4]), _tail(out))
+        return bool(ok)
 
     @staticmethod
     def _count_uncovered(rep: dict) -> dict:
@@ -2899,7 +2915,7 @@ class ForkEngine:
                 continue
             seen.add(path)
             try:
-                text = path.read_text(errors="replace", encoding="utf-8")
+                text = source_text.read(path)
             except OSError:
                 continue
             _, span = self._find(text, names)
@@ -2923,8 +2939,8 @@ class ForkEngine:
             return None
         includes = includes and theirs is None
         try:
-            text_a = (fa.root / ua.source).read_text(errors="replace", encoding="utf-8")
-            text_b = (fp.root / ub.source).read_text(errors="replace", encoding="utf-8") if (fp.root / ub.source).exists() else ""
+            text_a = source_text.read((fa.root / ua.source))
+            text_b = source_text.read((fp.root / ub.source)) if (fp.root / ub.source).exists() else ""
         except OSError:
             return None
         _, span = self._find(text_a, self._names(self._meta(a), a))
@@ -2986,8 +3002,8 @@ class ForkEngine:
         fp = ForkProject(Path(proj["root"]))
         ua, ub = fp.unit(a["unit"]), fp.unit(b["unit"])
         try:
-            text_a = (fp.root / ua.source).read_text(errors="replace", encoding="utf-8")
-            text_b = (fp.root / ub.source).read_text(errors="replace", encoding="utf-8") if (fp.root / ub.source).exists() else ""
+            text_a = source_text.read((fp.root / ua.source))
+            text_b = source_text.read((fp.root / ub.source)) if (fp.root / ub.source).exists() else ""
         except (OSError, TypeError):
             return None
         a_name = {v: k for k, v in names.items()}.get(missing, missing)
@@ -3021,8 +3037,8 @@ class ForkEngine:
         fp = ForkProject(Path(proj["root"]))
         ua, ub = fp.unit(a["unit"]), fp.unit(b["unit"])
         try:
-            text_a = (fp.root / ua.source).read_text(errors="replace", encoding="utf-8")
-            text_b = (fp.root / ub.source).read_text(errors="replace", encoding="utf-8") if (fp.root / ub.source).exists() else ""
+            text_a = source_text.read((fp.root / ua.source))
+            text_b = source_text.read((fp.root / ub.source)) if (fp.root / ub.source).exists() else ""
         except (OSError, TypeError):
             return ""
         blocks = _type_blocks(text_a)
@@ -3182,7 +3198,7 @@ class ForkEngine:
         if text is None:
             try:
                 u = ForkProject(Path(proj["root"])).unit(unit)
-                text = (Path(proj["root"]) / u.source).read_text(errors="replace", encoding="utf-8") if u.source else ""
+                text = source_text.read((Path(proj["root"]) / u.source)) if u.source else ""
             except (ForkError, OSError):
                 return set()
         out = set()
@@ -3475,11 +3491,11 @@ class ForkEngine:
                     if h.is_file():
                         if h not in seen and len(seen) < MAX_HEADERS and h.is_relative_to(fp.root.resolve()):
                             seen.add(h)
-                            own = h.read_text(errors="replace", encoding="utf-8")
+                            own = source_text.read(h)
                             out += [*headers(own, h.parent), own]
                         break
             return out
-        source = (fp.root / unit.source).read_text(errors="replace", encoding="utf-8")
+        source = source_text.read((fp.root / unit.source))
         return "\n".join([*headers(source, (fp.root / unit.source).parent), _without_bodies(source)])
 
     def _data_used(self, proj, refs: list[str]) -> list[str]:
@@ -3538,7 +3554,7 @@ class ForkEngine:
                 lines.append(f"this file's compiler: {own} (try_compiler(\"{fn['name']}\", \"all\") tries the others)")
                 lines += self.net.filecompilers.brief(proj["slug"], fn, unit.source)
             p = fp.root / unit.source
-            src_text = p.read_text(errors="replace", encoding="utf-8") if p.exists() else None
+            src_text = source_text.read(p) if p.exists() else None
         else:
             lines.append("this unit has no source file yet, so it can't be decompiled from here")
         knowledge_rows = []
@@ -4047,12 +4063,12 @@ class ForkEngine:
             if head.returncode != 0:
                 checked[unit.source] = seen
                 continue
-            committed = head.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n")
+            committed = str(source_text.decode(head.stdout))  # (a plain str: written as the file is, not as git stores it)
             with self._tree(proj).exclusive():
                 try:
                     if (path.stat().st_mtime_ns, path.stat().st_size) != seen:
                         continue  # (changed while this waited: looked at again next time)
-                    current = path.read_text(errors="replace", encoding="utf-8")
+                    current = source_text.read(path)
                 except OSError:
                     continue
                 if current == committed:
@@ -4073,7 +4089,7 @@ class ForkEngine:
             kept = Path(self.net.workspace) / ".decomp" / "repaired" / slug
             kept.mkdir(parents=True, exist_ok=True)
             stamp = time.strftime("%Y%m%d-%H%M%S")
-            (kept / f"{Path(unit.source).name}.{stamp}").write_text(current, encoding="utf-8")
+            (kept / f"{Path(unit.source).name}.{stamp}").write_bytes(source_text.encode(current))
             with (kept / "list.txt").open("a", encoding="utf-8") as listing:
                 listing.write(f"{stamp} {unit.source}: hadn't built for {int((now - stat.st_mtime) // 60)} minutes; "
                               f"its last commit, which builds, put back\n")
@@ -4270,7 +4286,7 @@ class ForkEngine:
             raise NetworkError(f"unit {unit.name} has no source file, so there's nowhere to write it")
         path = fp.safe_path(unit.source, write=True)
         try:
-            before = path.read_text(errors="replace", encoding="utf-8")
+            before = source_text.read(path)
         except OSError:
             before = ""
         includes, before_lines, after_lines = _around(source, span, before, unit.source)
@@ -4361,7 +4377,11 @@ class ForkEngine:
         with tempfile.TemporaryDirectory(prefix="decomp-trial-") as td:
             td_path = Path(td)
             tmp_src = td_path / path.name
-            tmp_src.write_text(after, encoding="utf-8")
+            try:
+                existing = path.read_bytes()
+            except OSError:
+                existing = None
+            tmp_src.write_bytes(source_text.encode(after, existing))  # the bytes the project's file would get
             argv: list[str] = []
             i = 0
             while i < len(template):
@@ -4503,7 +4523,7 @@ class ForkEngine:
                 from ..candidate_scope import key as build_scope
 
                 # The unit, build controls, target and headers may change outside the app.
-                harness = "".join(p.read_text(errors="replace", encoding="utf-8")
+                harness = "".join(source_text.read(p)
                                   for p in sorted((fp.root / "harness").glob(f"{unit.name}.*.cpp")))
                 key = self.net.compile_key(fn, unit.name, after, harness, build_scope(self.net, proj, fn),
                                            verbatim=True)
@@ -4684,10 +4704,11 @@ class ForkEngine:
                 replaced = " ".join(code.split()) not in {" ".join((s or "").split()) for s in (previous, bare)}
                 if replaced:
                     self._kept_as_history(fn, agent, previous, polishing=comment, code=code)
-                self._commit_paths(proj, fp, committed, f"Tidy {meta.get('demangled') or symbol} (still matches)\n\n"
-                                                        f"Edited by {agent.name} with decompdecomp.")
-                said = ("your version is the saved source now, committed (the previous one stays in the function's history)"
-                        if replaced and not comment else "your tidier version is committed" if replaced else
+                kept = "committed" if self._commit_paths(
+                    proj, fp, committed, f"Tidy {meta.get('demangled') or symbol} (still matches)\n\n"
+                                         f"Edited by {agent.name} with decompdecomp.") else NOT_COMMITTED
+                said = (f"your version is the saved source now, {kept} (the previous one stays in the function's history)"
+                        if replaced and not comment else f"your tidier version is {kept}" if replaced else
                         "its own code is unchanged")
                 return {**evidence,"text": f"✅ {fn['name']} still matches; {said}.{_renamed_note(d)}",
                         "score": 0, "matched": True, "adopted": True, "replaced": replaced}
@@ -4696,10 +4717,12 @@ class ForkEngine:
                                via=f"unit diff after a compile of {fn['name']}")
             self._remember(proj, fp, unit, d)
             if matched:
-                self._commit_paths(proj, fp, committed, f"Match {meta.get('demangled') or symbol}\n\n"
-                                                        f"Decompiled by {agent.name} with decompdecomp.")
-                return {**evidence,"text": f"✅ MATCH! {fn['name']} is 100% identical to the original. Committed to git in the "
-                                f"project. Call claim_function for the next one.{_renamed_note(d)}"
+                where = "Committed to git in the project." if self._commit_paths(
+                    proj, fp, committed, f"Match {meta.get('demangled') or symbol}\n\n"
+                                         f"Decompiled by {agent.name} with decompdecomp.") \
+                    else f"It is {NOT_COMMITTED}; the match is recorded all the same."
+                return {**evidence,"text": f"✅ MATCH! {fn['name']} is 100% identical to the original. {where} "
+                                f"Call claim_function for the next one.{_renamed_note(d)}"
                                 f"{self.net.dependents_note(fn['id'], project_id=fn['project_id'])}"
                                 f"{self._file_done(slug, proj, fp, unit, d.unit_scores, agent)}", "score": 0,
                         "matched": True, "new_match": True, "adopted": True}
@@ -4772,7 +4795,7 @@ class ForkEngine:
             with self._tree(proj).exclusive() if linked else self._tree(proj).shared(), self._unit_lock(proj, unit.name):
                 try:
                     # what matches with the file's own compiler, measured before it changes: what every try must keep
-                    self._baseline(proj, fp, unit, (fp.root / unit.source).read_text(errors="replace", encoding="utf-8"))
+                    self._baseline(proj, fp, unit, source_text.read((fp.root / unit.source)))
                     for c in wanted:
                         if tried and time.monotonic() > until:
                             break
@@ -4849,7 +4872,7 @@ class ForkEngine:
         try:
             with self._tree(proj).exclusive() if linked else self._tree(proj).shared(), self._unit_lock(proj, unit.name):
                 try:
-                    self._baseline(proj, fp, unit, (fp.root / unit.source).read_text(errors="replace", encoding="utf-8"))
+                    self._baseline(proj, fp, unit, source_text.read((fp.root / unit.source)))
                     for variant in variants:
                         if done and time.monotonic() > until:
                             break
@@ -4994,7 +5017,7 @@ class ForkEngine:
                     unit_name, source = unit.name, unit.source
             if source not in sources:
                 try:
-                    sources[source] = ((fp.root / source).read_text(errors="replace", encoding="utf-8")
+                    sources[source] = (source_text.read((fp.root / source))
                                        if source else None)
                 except OSError:
                     sources[source] = None
@@ -5008,7 +5031,7 @@ class ForkEngine:
         parts = []
         for path in [*sorted((fp.root / "include").rglob("*.h")), *([fp.root / unit.source] if unit.source else [])]:
             try:
-                parts.append(path.read_text(errors="replace", encoding="utf-8"))
+                parts.append(source_text.read(path))
             except OSError:
                 continue
         return "\n".join(parts)
@@ -5045,7 +5068,7 @@ class ForkEngine:
         if span is None:
             return
         try:
-            current = (fp.root / unit.source).read_text(errors="replace", encoding="utf-8")
+            current = source_text.read((fp.root / unit.source))
         except OSError:
             current = ""
         from decomprepair.narrow_store_repairs import machine_drafts as narrow_drafts
@@ -5403,7 +5426,7 @@ class ForkEngine:
             head = f.read(8192)
         if b"\0" in head or p.stat().st_size > 4 * 1024 * 1024:
             raise NetworkError(f"{path} isn't a source or text file")  # never the user's game data
-        lines = p.read_text(errors="replace", encoding="utf-8").splitlines()
+        lines = source_text.read(p).splitlines()
         start = max(1, int(start))
         chunk = lines[start - 1:start - 1 + max(1, min(int(count), 600))]
         out = [f"{path} (lines {start}-{start + len(chunk) - 1} of {len(lines)})"]
@@ -5537,7 +5560,7 @@ class ForkEngine:
             rel = rp.relative_to(root)
             if {".git", "build", STATE} & set(rel.parts):
                 continue
-            for i, line in enumerate(rp.read_text(errors="replace", encoding="utf-8").splitlines(), 1):
+            for i, line in enumerate(source_text.read(rp).splitlines(), 1):
                 if rx.search(line):
                     hits.append(f"{rel.as_posix()}:{i}: {line.strip()[:160]}")
                     if len(hits) >= 80:
@@ -5567,7 +5590,7 @@ class ForkEngine:
     @staticmethod
     def _edited(p: Path, path: str, old: str, new: str) -> tuple[bool, str, str]:
         existed = p.exists()
-        text = p.read_text(errors="replace", encoding="utf-8") if existed else ""
+        text = source_text.read(p) if existed else ""
         if old:
             return existed, text, replace_once(text, old, new, path)
         return existed, text, text.rstrip("\n") + ("\n" if text else "") + new.strip("\n") + "\n"
@@ -5951,7 +5974,7 @@ class ForkEngine:
         units = fp.units_for(source)
         if own is None or not units:
             raise NetworkError(f"{source} isn't a source file whose compiler this project lets you choose")
-        text = (fp.root / source).read_text(errors="replace", encoding="utf-8")
+        text = source_text.read((fp.root / source))
         with self._tree(proj).exclusive(), self._units_locked(proj, [u.name for u in units]):
             before: dict[str, float] = {}
             for u in units:
@@ -5989,7 +6012,7 @@ class ForkEngine:
             raise NetworkError(consoles.too_new(cfg, compiler) or f"{compiler!r} isn't one of this platform's compilers")
         if compiler == own:
             return
-        text = (fp.root / source).read_text(errors="replace", encoding="utf-8")
+        text = source_text.read((fp.root / source))
         with self._tree(proj).exclusive(), self._units_locked(proj, [u.name for u in units]):
             before = {u.name: self._baseline(proj, fp, u, text)[0] or {} for u in units}
             with self._build_locks[proj["id"]]:
@@ -6022,7 +6045,7 @@ class ForkEngine:
         source = ''
         try:
             path = fp.root / unit.source
-            text = path.read_text(encoding='utf-8', errors='replace')
+            text = source_text.read(path)
             _, span = self._find(text, self._names(self._meta(fn), fn))
             if span:
                 source = csource.definition(text, span)  # (the same lines as the file's)
@@ -6129,7 +6152,7 @@ class ForkEngine:
         except (ObjdiffError, ForkError) as e:
             asm = f"(objdiff: {e})"
         if unit.source and (fp.root / unit.source).exists():
-            text = (fp.root / unit.source).read_text(errors="replace", encoding="utf-8")
+            text = source_text.read((fp.root / unit.source))
             _, span = self._find(text, self._names(meta, fn))
             current = csource.plain(text, span) if span else None
         from .function_history import history

@@ -483,6 +483,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   parameter's together (420 -> 0; decomp-repair `constant_matrix_elements_named_members`). m2c's run of `f32 spXX` with
   `addiu $aN, $sp, X` before a call is one record per passed address, every address an argument (17160 -> 90,
   docs/learnings/function/ido-o2-matrix-concat-frame-records-named-members.md).
+- **IDO `-O2`, `mul.s` by a 2.0 the target builds once and also passes to a call, where ours has `add.s x, x`:** every `2.0f * x` reads one
+  local, `f32 k = 2.0f;`, and a product set in a local starts from the constant, `v = k; v *= (f32) i;` (1911 -> 10 -> 0; `2 * x` only 1260).
+  m2c's `M2C_FIELD((sp + t), s32 *, 0x100)` is a frame array sized to the next slot. From the draft 7440 -> 0 by the library (decomp-repair
+  #5605's rules, docs/learnings/function/ido-o2-missile-volley-frame-arrays-and-shared-two.md).
 - **IDO `-O2`, a matrix's translation row of `x - (a sum of products)` where the target ends the second sum's `add.s` before the
   first `sub.s`:** the three sums are locals set before the first store, and angles scaled by one constant are read first and
   scaled in place after (`a *= K;`). Start from m2c's `-O2` draft, not a tuned `-O1` best (6208 -> 2344 -> 384 -> 0; decomp-repair
@@ -547,6 +551,17 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   stored and read back at the loop's head:** inlined C++. The app compiles a candidate as C++ when it is not valid C: write the list class with a
   value iterator that has a copy constructor, everything else in `extern "C"` (4812 -> 0; the same class gave a second function 0 at the first
   compile; docs/learnings/finding/sn281-inlined-list-code-is-cplusplus-write-the-class.md). In C the slot records stall in the hundreds.
+- **SN GCC 2.8.1, a search's found arm lying before the loop (at the start of the switch), m2c's `loop: if (i < n) { ..; if (f == 0) { i++; goto
+  loop; } FOUND }`:** `while (1) { if (i >= n) break; ..; if (f) { FOUND break; } i++; }`; a flag zeroed, set by `xor; sltiu` and tested is an
+  inlined predicate, not `&&`; a table address formed again on each pass in C is formed once in C++ (9656 -> 0; decomp-repair #5613's rules,
+  docs/learnings/function/sn281-roster-setup-search-loops-cplusplus.md).
+- **SN GCC 2.8.1, display-list packets in switch arms (`addu $v0, $t0, $zero; addiu $t0, $t0, 8` a packet, one shared last packet), stuck in the thousands:** one
+  function-level `Gfx *gfx`, loaded and stored in every arm, `{ Gfx *_g = gfx++; _g->w0 = A; _g->w1 = B; }` with record members (not `u32 *`) and no local for
+  a table element (a cursor per arm 320, one local 0; decomp-repair #5620's rules, docs/learnings/function/sn281-light-packets-global-cursor-shared-tail-switch.md).
+- **SN GCC 2.8.1, m2c's `goto` loop with an `if (v != A) { if (v < A + 1) ..` tree and pointers `p = off + &D` set above it, stuck in the
+  thousands:** write a `while` with a `switch` and subscripts, `T[i]`, at every read (the loop hoists the addresses itself; either half
+  alone is worse), the case the dispatch falls into first (5520 -> 0 at the first compile; from the draft decomp-repair #5619's rules,
+  docs/learnings/function/sn281-random-ladder-switch-from-m2c-draft.md).
 - **SN GCC 2.7.2, register rows in the prologue only, and the target copies one argument register into two saved ones**
   (`addu $s1,$a2,$zero` in the prologue, `addu $s4,$a2,$zero` in the entry guard's delay slot): the parameter is narrow and
   so is the local copied from it (`s16 startX` with `s16 x = startX;`); the parameter alone 600, the local alone 45, both

@@ -31,7 +31,7 @@ MOD = '''#include "modding.h"
 #include "common.h"
 
 // RECOMP_PATCH in a comment is not a use
-RECOMP_DECLARE_EVENT(void on_score(s32 total));
+RECOMP_DECLARE_EVENT(on_score(s32 total));
 
 RECOMP_PATCH s32 speed_get(void) {
     return 10;
@@ -45,7 +45,7 @@ RECOMP_HOOK_RETURN("score_add") void after_score(void) {
     on_score(recomphook_get_return_s32());
 }
 
-RECOMP_CALLBACK("fast", on_score) void heard(s32 total) {
+RECOMP_CALLBACK(".", on_score) void heard(s32 total) {
     gHeard = total;
 }
 '''
@@ -80,7 +80,7 @@ def test_the_api_is_read_from_a_mods_source():
     found = {(u.kind, u.function, u.target, u.mod) for u in uses}
     assert found == {("event", "on_score", "", ""), ("patch", "speed_get", "speed_get", ""),
                      ("hook", "before_score", "score_add", ""), ("hook_return", "after_score", "score_add", ""),
-                     ("callback", "heard", "on_score", "fast"), ("import", "recomp_printf", "", "*"),
+                     ("callback", "heard", "on_score", "."), ("import", "recomp_printf", "", "*"),
                      ("export", "offered", "", "")}
     by_name = {u.function: u for u in uses}
     assert by_name["before_score"].signature.names == ("points", "bonus") and by_name["before_score"].line == 11
@@ -334,12 +334,155 @@ def test_the_tab_lists_each_mod_with_what_it_changes_and_what_stops_it(tmp_path,
         app_mods.import_zip(net, "game", str(tmp_path / "absent.zip"))
 
 
+NRM_MOD = '''#include "modding.h"
+#include <stdint.h>
+
+RECOMP_IMPORT("*", int recomp_printf(const char* fmt, ...));
+RECOMP_IMPORT("*", s32 recomphook_get_return_s32(void));
+RECOMP_DECLARE_EVENT(on_score(s32 total));
+static int32_t calls;
+
+RECOMP_PATCH s32 speed_get(void) {
+    return 10 + gScore;
+}
+
+RECOMP_HOOK("score_add") void before_score(s32 points, s32 bonus) {
+    calls += points;
+    recomp_printf("score");
+}
+
+RECOMP_HOOK_RETURN("score_add") void after_score(void) {
+    on_score(recomphook_get_return_s32());
+}
+
+RECOMP_EXPORT s32 fast_calls(void) {
+    return calls;
+}
+
+RECOMP_CALLBACK(".", on_score) void heard(s32 total) {
+    calls = total + score_add(1, 2);
+}
+'''
+NRM_HEADER = "typedef int s32;\nextern s32 gScore;\ns32 score_add(s32 points, s32 bonus);\ns32 speed_get(void);\n"
+
+
+def nrm_inputs(mod_id="fast"):
+    recomp = get("n64").recomp_mods
+    segments = [{"name": "main", "rom_start": 0x1000, "rom_end": 0x3000, "vram": 0x80000400}]
+    functions = [{"name": "score_add", "vram": 0x80000400, "rom": 0x1000, "size": 0x20},
+                 {"name": "speed_get", "vram": 0x80000420, "rom": 0x1020, "size": 0x10}]
+    return recomp.files(manifests.Manifest(id=mod_id, display_name="Fast", authors=["me"], game_id="my_game"), segments,
+                        functions, [{"name": "gScore", "vram": 0x80001000}])
+
+
+def test_the_mod_tool_is_pinned_from_the_recompilers_own_source_and_the_template_is_the_builds():
+    from decompnet import toolchains
+
+    tool, recompiler = toolchains.get("recompmodtool"), toolchains.get("n64recomp")
+    assert tool.build == "recompmodtool" and tool.license == "MIT" and {"cmake", "zig"} <= set(tool.requires)
+    assert [(p["url"], p["sha256"]) for p in tool.parts] == [(p["url"], p["sha256"]) for p in recompiler.parts]
+    recomp = get("n64").recomp_mods
+    assert recomp.TOOLS == ("zig", "recompmodtool") and all(toolchains.get(t) for t in recomp.TOOLS)
+    # the sections RecompModTool reads, and the same macro names as the native header: one source, both ways
+    for macro in re.findall(r"#define (RECOMP_\w+)", recomp.MODDING_H):
+        assert f"#define {macro}" in api.NATIVE_HEADER, macro
+    assert '".recomp_hook_return." func' in recomp.MODDING_H and "RAMBASE" in recomp.LINKER_SCRIPT
+    assert "-mno-abicalls" in recomp.CFLAGS and "--emit-relocs" in recomp.LDFLAGS
+    # the same source is one the native build reads: an event without `void`, the mod itself as "."
+    out = applied([native.Mod("fast", {"main.c": NRM_MOD})])
+    assert not out.problems and "speed_get.c" in out.sources and "score_add.c" in out.sources
+    assert "no return type" in api.scan("RECOMP_DECLARE_EVENT(void on_score(s32 total));")[1][0]
+    named = applied([native.Mod("fast", {"main.c": NRM_MOD.replace('RECOMP_CALLBACK(".",', 'RECOMP_CALLBACK("fast",')})])
+    assert 'names itself "."' in named.problems["fast"][0]
+
+
+def _nrm_tools():
+    from decompnet import toolchains
+
+    if any(toolchains.installed(t) is None for t in get("n64").recomp_mods.TOOLS):
+        return None
+    return {t: toolchains.binary(t) for t in get("n64").recomp_mods.TOOLS}
+
+
+@pytest.mark.skipif(_nrm_tools() is None, reason="needs the zig and recompmodtool tools")
+def test_a_mod_is_built_into_the_file_a_recompiled_port_loads():
+    recomp = get("n64").recomp_mods
+    manifest, symbols = nrm_inputs()
+    said = []
+    name, data = recomp.build(manifest, {"main.c": NRM_MOD}, {}, symbols=symbols, game_header=NRM_HEADER,
+                              tools=_nrm_tools(), log=said.append)
+    archive = zipfile.ZipFile(io.BytesIO(data))
+    assert name == "fast.nrm" and set(archive.namelist()) == {"mod_syms.bin", "mod_binary.bin", "mod.json"}
+    described = json.loads(archive.read("mod.json"))
+    assert described["id"] == "fast" and described["game_id"] == "my_game" and described["display_name"] == "Fast"
+    assert len(archive.read("mod_binary.bin")) >= 0x40 and len(archive.read("mod_binary.bin")) % 4 == 0
+    assert b"recomp_printf" in archive.read("mod_syms.bin") and b"fast_calls" in archive.read("mod_syms.bin")
+    assert any("compiling src/main.c" in line for line in said)
+    assert recomp.build(manifest, {"main.c": NRM_MOD}, {}, symbols=symbols, game_header=NRM_HEADER,
+                        tools=_nrm_tools(), log=said.append)[1] == data  # the same mod is the same file
+    # what stops a build is said as the tools say it: C that doesn't compile, a function the game doesn't have
+    with pytest.raises(RuntimeError, match=r"Compiling src/main.c failed:(.|\n)*src/main.c:\d+"):
+        recomp.build(manifest, {"main.c": NRM_MOD + "int broken(void) { return missing_name; }\n"}, {},
+                     symbols=symbols, game_header=NRM_HEADER, tools=_nrm_tools(), log=said.append)
+    with pytest.raises(RuntimeError, match="RecompModTool"):
+        recomp.build(manifest, {"main.c": NRM_MOD + 'RECOMP_HOOK("not_in_the_game") void h(void) {}\n'}, {},
+                     symbols=symbols, game_header=NRM_HEADER, tools=_nrm_tools(), log=said.append)
+    with pytest.raises(RuntimeError, match="no C to build"):
+        recomp.build(manifest, {}, {}, symbols=symbols, game_header=None, tools=_nrm_tools(), log=said.append)
+
+
+def test_the_tab_builds_a_mod_with_the_consoles_tools_and_saves_it_in_downloads(tmp_path, monkeypatch):
+    from decompnet import toolchains
+
+    net, _ = project(tmp_path)
+    with net.store.tx() as db:
+        db.execute("UPDATE context_versions SET header=?", (NRM_HEADER,))
+    app_mods.create(net, "game", {"id": "fast"})
+    assert app_mods.status(net, "game")["build"] is True
+    recomp, seen, installed = get("n64").recomp_mods, {}, []
+    monkeypatch.setattr(toolchains, "ensure", lambda tool, log=print: installed.append(tool))
+    monkeypatch.setattr(toolchains, "binary", lambda tool: Path("/tools") / tool)
+
+    def build(manifest, sources, headers, **given):
+        seen.update(given, manifest=manifest, sources=sources)
+        return f"{manifest.id}.nrm", b"the mod"
+
+    monkeypatch.setattr(recomp, "build", build)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "user")
+    app_mods.save(net, "game", {"id": "fast", "folder": "src", "name": "main.c", "text": NRM_MOD})
+    said = []
+    made = app_mods.build(net, "game", "fast", said.append)
+    assert made["path"] == str(tmp_path / "user" / "Downloads" / "fast.nrm") and made["recomp"] == "N64Recomp"
+    assert Path(made["path"]).read_bytes() == b"the mod" and said[-1] == f"saved {made['path']}"
+    assert installed == ["zig", "recompmodtool"] and seen["tools"]["recompmodtool"] == Path("/tools/recompmodtool")
+    assert seen["game_header"] == NRM_HEADER and seen["sources"] == {"main.c": NRM_MOD}
+    assert seen["manifest"].func_reference_syms_file == "syms/game.syms.toml" and "score_add" in seen["symbols"]["syms/game.syms.toml"]
+    assert Path(app_mods.build(net, "game", "fast", said.append)["path"]).name == "fast (2).nrm"  # never over another
+
+    def fails(*a, **k):
+        raise recomp.recomp.RecompError("Compiling src/main.c failed:\nsrc/main.c:3:1: error: no")
+
+    monkeypatch.setattr(recomp, "build", fails)
+    with pytest.raises(NetworkError, match="src/main.c:3:1: error: no"):
+        app_mods.build(net, "game", "fast", said.append)
+    app_mods.remove(net, "game", {"id": "fast", "folder": "src", "name": "main.c"})
+    with pytest.raises(NetworkError, match="no C to build yet"):
+        app_mods.buildable(net, "game", "fast")
+    # a computer the tools aren't made for: no Build offered, and the sentence instead of a job
+    monkeypatch.setattr(type(toolchains.get("recompmodtool")), "supported", property(lambda self: False))
+    assert app_mods.status(net, "game")["build"] is False
+    with pytest.raises(NetworkError, match="export the mod's source instead"):
+        app_mods.buildable(net, "game", "fast")
+
+
 def test_a_console_without_a_recompiler_still_checks_and_exports_a_mods_source(tmp_path, monkeypatch):
     net, _ = project(tmp_path, platform="ps2")
     app_mods.create(net, "game", {"id": "fast"})
     app_mods.save(net, "game", {"id": "fast", "folder": "src", "name": "main.c", "text": MOD})
     listed = app_mods.status(net, "game")
-    assert listed["recomp"] is None and listed["mods"][0]["problems"] == []
+    assert listed["recomp"] is None and listed["build"] is False and listed["mods"][0]["problems"] == []
+    with pytest.raises(NetworkError, match="export the mod's source instead"):
+        app_mods.buildable(net, "game", "fast")
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "user")
     shared = app_mods.export(net, "game", "fast", "recomp")
     assert not shared["symbols"] and set(zipfile.ZipFile(shared["path"]).namelist()) == {"fast/mod.toml", "fast/src/main.c"}

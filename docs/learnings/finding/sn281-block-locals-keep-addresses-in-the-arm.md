@@ -34,6 +34,14 @@ Undoing one step of the exact source: step 3 gives 965, step 4 gives 460, both 1
 JSON rules `two_call_symbol_block_local` (965 -> 0) and `if_call_element_member_pointer` (460 -> 0) recover the first
 two; from 1435 either one leads to the state the other finishes.
 
+From m2c's draft the other steps are rules too, each measured by undoing it in the exact source: the call the arms reach
+by `goto` with one staged argument, written in every leaf (`goto_ladder_shared_call_into_leaves`, 3070 -> 0); cursors
+stepped beside the counter, all written as subscripts at once (`record_cursors_beside_counter_as_subscripts`,
+`raw_cursors_beside_counter_as_record_subscripts`, 1195 -> 0; one cursor alone 870 or 575, byte sums 600); the constant
+stored to `0x10($sp)` that a four-argument call lacks (`stack_constant_fifth_argument`, 1750 -> 0); a status word tested
+with `& 1` declared `u8` (`call_status_local_masked_byte`, 805 -> 0). A saved best that compares a local nothing sets is a
+wrong program: restore the load first (`unset_compare_local_reads_tested_field`), though the score rises (930 -> 1195).
+
 Failed experiments that would otherwise be repeated:
 
 - The member's address as arithmetic, `(cur * 0x1C4) + (u8 *)recs + 8` or through `(s32)recs`: no better than the

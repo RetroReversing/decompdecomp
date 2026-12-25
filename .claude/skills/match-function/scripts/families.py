@@ -10,12 +10,16 @@ the installed library's own registry names those, with the processors they run o
 
 Every QUERY word must appear (case-insensitive) in the family name, module name or purpose. A line is
 `family  module  purpose`; a module with no FAMILY/FAMILIES constant but a `variants` function is listed by its module
-name (it labels its children itself). --all also lists the modules that are neither (shared helpers). The purpose is the
+name (it labels its children itself). JSON rules (`rules/<id>.json`, module `rule:<id>`) are read from the folders the
+app's lanes read: the pinned Rust library's shipped rules (newer releases' rules included), this home's own
+(DECOMP_HOME's repair-rules) and DECOMP_REPAIR_RULES, with the rule's description as its purpose. --all also lists the modules that are neither (shared helpers). The purpose is the
 module docstring's first sentence. To try a family on a source: prove_chain.py --families NAME (and --list).
 """
 import argparse
 import ast
 import importlib.util
+import json
+import os
 import sys
 from pathlib import Path
 
@@ -110,6 +114,40 @@ def rust_only_rows(repairs):
     return rows
 
 
+def rule_rows(folders):
+    """Rows for the JSON rules in `folders` (the first file of an id wins): no .py file declares them and the Rust-only
+    list leaves them out, so a search said "0 families" for rules prove_chain was running."""
+    rows, seen = [], set()
+    for folder in folders:
+        for path in sorted(Path(folder).glob("*.json")):
+            try:
+                rule = json.loads(path.read_text(encoding="utf-8"))
+                name = rule["id"]
+                if name in seen:
+                    continue
+                text = (f"Rule; processors: {', '.join(rule.get('archs') or ()) or 'any'}. "
+                        f"{purpose(rule.get('description'))}")
+                rows += [(family, f"rule:{name}", text.strip()) for family in rule.get("families") or (name,)]
+                seen.add(name)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue
+    return rows
+
+
+def rule_folders(package):
+    """The rule folders the app's lanes read: the Rust library's shipped rules (else the package's own few), this home's
+    rules and any the user named."""
+    try:
+        import fast_judge
+
+        from decompnet.app import repair_rules
+        repair_rules.configure(os.environ.get("DECOMP_HOME") or os.path.expanduser(fast_judge.DEFAULT_HOME))
+    except ImportError:  # not a session's python
+        pass
+    folders = [os.environ.get("DECOMP_REPAIR_SHIPPED_RULES") or Path(package) / "rules"]
+    return folders + [item for item in os.environ.get("DECOMP_REPAIR_RULES", "").split(os.pathsep) if item]
+
+
 def installed_rust_only():
     """The installed library's Rust-only declarations, saying so when its Rust core isn't there to list them."""
     try:
@@ -130,10 +168,14 @@ def main(argv=None):
     ap.add_argument("--library")
     a = ap.parse_args(argv)
     words = [w.lower() for w in a.query]
-    rows = catalogue(library_dir(a.library), a.all)
-    if not a.library:
+    package = library_dir(a.library)
+    rows = catalogue(package, a.all)
+    if a.library:
+        rows += rule_rows([package / "rules"])
+    else:
         listed = {row[:2] for row in rows}
         rows += [row for row in rust_only_rows(installed_rust_only()) if row[:2] not in listed]
+        rows += rule_rows(rule_folders(package))
     shown = [row for row in rows if all(w in " ".join(row).lower() for w in words)]
     for family, module, text in sorted(shown):
         print(f"{family}  {module}  {text}")

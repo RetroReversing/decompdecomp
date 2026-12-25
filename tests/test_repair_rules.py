@@ -1,12 +1,13 @@
 """add_repair_rule: agents save the library's declarative repair rules to the home's folder, and every lane runs them."""
 import json
 import os
+import types
 from types import SimpleNamespace
 
 import pytest
 
 from decompnet.agents.api import api_tool_schemas
-from decompnet.app import agent_tokens, repair_rules, rules_signature, tool_policy, tools
+from decompnet.app import agent_tokens, draft_repairs, repair_rules, rules_signature, tool_policy, tools
 from decompnet.app.engine.core import Core
 from decompnet.network import NetworkError
 
@@ -130,14 +131,17 @@ def test_a_full_folder_takes_no_new_rule_but_still_replaces_one(net, monkeypatch
 
 
 def test_a_saved_rule_is_in_the_draft_pass_and_the_deep_permuters_local_calls(net):
-    """The local lane runs `decomprepair.registry.run('<module>')` in a subprocess: the rule must be listed there by name."""
+    """The local lane runs each repair by name in a subprocess: the rule must be listed there, run by the Rust library
+    where it is built and by the package's registry where it is not."""
     from decompnet.app import library_registry
     assert 'rule:plus_one' not in [r.module for r in library_registry.runnable('local', 'mips')]
     add(net, RULE)
     assert 'rule:plus_one' in [r.module for r in library_registry.runnable('draft', 'mips')]
     context = library_registry.draft_context(SOURCE, 'f', '', 'mips', '', ())
     calls = [call for call in library_registry.local_calls(context) if call[1] == ('rule:plus_one',)]
-    assert calls == [('decomprepair.registry.run', ('rule:plus_one',), {'source': SOURCE, 'name': 'f'})]
+    built = 'rule:plus_one' in [r.module for r in library_registry.library_rules()]
+    runner = library_registry.RULE_CALL if built else 'decomprepair.registry.run'
+    assert calls == [(runner, ('rule:plus_one',), {'source': SOURCE, 'name': 'f'})]
     assert 'plus_one' in library_registry.families()
 
 
@@ -202,3 +206,27 @@ def test_rules_served_by_the_batch_keep_their_own_stage_names(tmp_path, monkeypa
     with repair_generation.session(SimpleNamespace(), 'scope', None, {'first_rule', 'second_rule'}):
         assert repair_generation.call(served, source='s', name='f') == [('first_rule', 'child')]
         assert repair_generation.would_run(repair_generation.for_repair(second), (), {'source': 's', 'name': 'f'})
+
+
+def test_a_named_family_runs_a_gated_rule_on_a_thumb_listing(tmp_path, monkeypatch):
+    """A home rule the package's engine accepts but cannot gate on a GBA listing (`asm_has` reads splat lines only) is
+    run by the Rust library: a chain naming one family (too few repairs to batch) asked the package and got no child."""
+    from decompnet.app import library_registry, repair_generation
+    from decompnet.repairs import _registry as rust
+    folder = tmp_path / 'rules'
+    folder.mkdir()
+    rule = _rule('thumb_probe', 'p\\[0\\] = a;', 'p[0] = a + 0;', 90)
+    rule.update(archs=['arm'], gate=[{'asm_has': ['strh']}])
+    (folder / 'thumb_probe.json').write_text(json.dumps(rule))
+    monkeypatch.setenv(rules.ENVIRONMENT, str(folder))
+    monkeypatch.setattr(library_registry, '_RULES', [None, []])
+    rules_signature.clear()
+    try:
+        rust.declared()
+    except Exception as error:  # CI and a fresh install have no built library
+        pytest.skip(f'no built Rust repair library: {error}')
+    source = 'void f(short *p, int a)\n{\n    p[0] = a;\n}\n'
+    with repair_generation.session(types.SimpleNamespace(), ('t',), None, {'thumb_probe'}):
+        labels = {}
+        out = draft_repairs.variants(source, 'f', 'arm', asm='\tstrh r1, [r0, #0x00]\n\tbx lr\n', labels=labels, limit=None)
+    assert [text for text in out if labels.get(text) == 'thumb_probe'] == [source.replace('= a;', '= a + 0;')]

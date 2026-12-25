@@ -2269,7 +2269,8 @@ def register(app: App) -> None:
 
     def p_mods(slug, request, data):
         """The Modding tab (app/mods.py). GET: every mod and what it does to the game, or one mod's files (`id`).
-        POST {action}: create, save, delete, enable, export (a zip in Downloads) or import (a shared zip's path)."""
+        POST {action}: create, save, delete, enable, export (a zip in Downloads), build (a job: the mod as the file
+        the recompiler's loader takes, in Downloads) or import (a shared zip's path)."""
         from .. import mods
         if request.method == "GET":
             if mod_id := request.query_params.get("id"):
@@ -2278,7 +2279,9 @@ def register(app: App) -> None:
             # a build or a game already going, so the tab shows it again after the user comes back to it
             building = jobs.active(("play",), project=slug)
             ours = building is not None and mods.building.get(slug) == building["id"]
+            making = jobs.active((mods.BUILD,), project=slug)
             return mods.status(net, slug) | {"job": building["id"] if ours else None,
+                                             "build_job": making["id"] if making else None,
                                              "playing": play.running_result(slug)}
         action = data.get("action")
         if action == "create":
@@ -2291,9 +2294,15 @@ def register(app: App) -> None:
             return mods.enable(net, slug, str(data.get("id") or ""), bool(data.get("on")))
         if action == "export":
             return mods.export(net, slug, str(data.get("id") or ""), str(data.get("kind") or "recomp"))
+        if action == "build":
+            mod_id = str(data.get("id") or "")
+            mods.buildable(net, slug, mod_id)
+            if running := jobs.active((mods.BUILD,), project=slug):  # (one at a time: a second click follows it)
+                return {"job": running["id"]}
+            return {"job": jobs.start(mods.BUILD, lambda log: mods.build(net, slug, mod_id, log), project=slug)}
         if action == "import":
             return mods.import_zip(net, slug, str(data.get("path") or ""))
-        raise NetworkError("Unknown mods action: create, save, delete, enable, export or import")
+        raise NetworkError("Unknown mods action: create, save, delete, enable, export, build or import")
 
     def p_split_rom(slug, request, data):
         return {"message": net.split_rom_by_you(slug, str(data.get("name", "")), str(data.get("at", "")),

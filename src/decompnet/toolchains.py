@@ -970,6 +970,13 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 recomp.build(dest, binary("cmake"), log)
             except recomp.RecompError as error:
                 raise ToolchainError(str(error)) from None
+        if tc.build == "recompmodtool":  # the same source's mod builder (the Modding tab: consoles/n64/recomp_mods.py)
+            from .consoles.n64 import recomp
+
+            try:
+                recomp.build(dest, binary("cmake"), log, target="RecompModTool", program="RecompModTool")
+            except recomp.RecompError as error:
+                raise ToolchainError(str(error)) from None
         if tc.build == "gba-headless":
             from .consoles.gba.matched import headless
 

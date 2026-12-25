@@ -563,7 +563,9 @@ class ImportMixin:
         retained = []
         if reimport is not None:
             check_cancel()
-            names = {"progress", "source"}
+            # port/ too: the C written for the port (port/native), the dev boot and the functions switched to the
+            # ROM's own code are kept nowhere else, and a reimport deleted them with the old split.
+            names = {"progress", "source", "port"}
             for key in ("progress_folder", "save_folder", "repository_sync_folder", "auto_commit_folder"):
                 if folder := cfg.get(key):
                     path = Path(folder).expanduser().absolute()

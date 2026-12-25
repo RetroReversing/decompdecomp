@@ -4223,7 +4223,9 @@ def test_other_release_jobs_start_at_once_and_one_at_a_time(app, monkeypatch):
     assert client.post("/api/regional/names", headers=headers, json={"slug": slug}).status_code == 200
 
 
-def test_the_modding_tabs_route_makes_lists_and_removes_a_mod_and_says_whether_a_modded_game_runs(app, tmp_path):
+def test_the_modding_tabs_route_makes_lists_and_removes_a_mod_and_says_whether_a_modded_game_runs(app, tmp_path, monkeypatch):
+    from decompnet.app import mods
+
     from .test_loading import tiny_game
     client, net, _ = app
     slug = 'mods-route'
@@ -4243,6 +4245,19 @@ def test_the_modding_tabs_route_makes_lists_and_removes_a_mod_and_says_whether_a
                        headers=headers).json()['enabled'] is True
     assert client.get(f'/api/mods?slug={slug}').json()['mods'][0]['enabled'] is True
     assert client.post('/api/mods', json={'slug': slug, 'action': 'nonsense'}, headers=headers).status_code == 400
+    # Build is a job the tab follows; what can't be built answers the click itself, with no job started
+    absent = client.post('/api/mods', json={'slug': slug, 'action': 'build', 'id': 'absent_mod'}, headers=headers)
+    assert absent.status_code == 400 and 'job' not in absent.text
+    monkeypatch.setattr(mods, 'buildable', lambda net, slug, mod_id: None)
+    monkeypatch.setattr(mods, 'build', lambda net, slug, mod_id, log: {'path': f'/downloads/{mod_id}.nrm', 'recomp': 'N64Recomp'})
+    started = client.post('/api/mods', json={'slug': slug, 'action': 'build', 'id': 'route_mod'}, headers=headers).json()
+    for _ in range(200):
+        job = client.get(f"/api/job?id={started['job']}").json()
+        if job['state'] != 'running':
+            break
+        time.sleep(0.02)
+    assert job['state'] == 'done' and job['result']['path'] == '/downloads/route_mod.nrm'
+    assert client.get(f'/api/mods?slug={slug}').json()['build_job'] is None
     # Play with mods answers the click itself when nothing can be built in, and never mixes with the checks' runs
     client.post('/api/mods', json={'slug': slug, 'action': 'enable', 'id': 'route_mod', 'on': False}, headers=headers)
     refused = client.post('/api/play', json={'slug': slug, 'mods': True}, headers=headers)

@@ -4,8 +4,8 @@ A project's **Modding** tab makes mods of its game: small C files that replace t
 around them. A mod is written against N64Recomp's mod API and kept in the layout of N64Recomp's mod template, so one
 source has two ways to run:
 
-- **under a recompiled port's mod loader** (N64Recomp and N64ModernRuntime): Export writes the mod's source with the
-  game's reference symbols, ready for N64Recomp's mod template and `RecompModTool`;
+- **under a recompiled port's mod loader** (N64Recomp and N64ModernRuntime): Build makes the `.nrm` file the port
+  loads, and Export writes the mod's source with the game's reference symbols, ready for N64Recomp's mod template;
 - **built into the decomp's own C**, with no recompiler: the port's build takes the enabled mods (Play with mods),
   and any project can export its modded source for its own build.
 
@@ -35,11 +35,16 @@ Include `modding.h` and the game's own header for its types.
 | `RECOMP_HOOK("name") void f(args) { … }` | Runs each time `name` starts, with its arguments (or with none). |
 | `RECOMP_HOOK_RETURN("name") void f(void) { … }` | Runs as `name` returns; `recomphook_get_return_s32()` and its siblings read the result. |
 | `RECOMP_EXPORT ret f(args) { … }` | Offers a function to other mods. |
-| `RECOMP_IMPORT("mod_id", ret f(args));` | Uses a function another mod exports. `"*"` is the recompiler's runtime. |
-| `RECOMP_DECLARE_EVENT(void on_x(args));` | Declares an event: calling `on_x(…)` calls every callback registered for it. |
+| `RECOMP_IMPORT("mod_id", ret f(args));` | Uses a function another mod exports. `"*"` is the recompiler's runtime, `"."` the mod itself. |
+| `RECOMP_DECLARE_EVENT(on_x(args));` | Declares an event: calling `on_x(…)` calls every callback registered for it. |
 | `RECOMP_CALLBACK("mod_id", on_x) void f(args) { … }` | Registers a callback for a mod's event. |
 
 `RECOMP_FORCE_PATCH` is read as `RECOMP_PATCH`.
+
+Written as N64Recomp's own `modding.h` takes it, so the same file builds both ways: an event has no return type
+(`RECOMP_DECLARE_EVENT(on_x(s32 a));`, the header adds `void`), a mod names itself `"."` and never by its id, and
+what comes from the runtime is imported before it is used, the result readers too:
+`RECOMP_IMPORT("*", s32 recomphook_get_return_s32(void));`. The tab's checks refuse the first two.
 
 ## Checks
 
@@ -104,10 +109,24 @@ A mod never contains the game: its C names the game's functions and variables, a
 
 ## Building for N64Recomp
 
-Not done in the app yet: it needs a MIPS clang, `ld.lld` and `RecompModTool`, none of them pinned in
-`toolchains.toml`. The export's README has the steps with N64Recomp's mod template (which has the Makefile, the
-linker script and the `modding.h` whose macros place functions in the sections `RecompModTool` reads). This path was
-written from N64Recomp's documented format and has not been run through `RecompModTool` here.
+A mod's ⋮ menu has **Build for N64Recomp (.nrm)** in an N64 ROM project (Linux and macOS). It does what the mod
+template's Makefile does, with pinned tools and nothing from the PATH (`consoles/n64/recomp_mods.py`, `build`):
+
+1. each file of `src/` is compiled for MIPS by the pinned Zig's clang (`zig clang -target mips`, the template's
+   flags), with the template's `modding.h`, the mod's `include/`, and the project's shared header as `common.h`
+   (given to a file that doesn't include it, as the port's build does);
+2. the objects are linked by Zig's `ld.lld` with the template's `mod.ld`;
+3. `RecompModTool` (pinned as `recompmodtool`: the same N64Recomp source as the recompiler, built on first use)
+   reads the result against the game's reference symbols from the project's split.
+
+The file is saved in Downloads as `<id>.nrm`; a recompiled port of the game loads it from its mods folder. The log
+shows the compiler's and the tool's own messages: C that doesn't compile, a function the game doesn't have, a mod
+imported from but not listed under "Needs these mods". The first build installs the tools, most of a minute.
+
+Checked here: a mod using every part of the API builds, and the file holds what `RecompModTool` wrote. Not checked:
+loading one in a recompiled port, which needs a port of a game made from the same split (the port's `game_id` and
+its symbols must be the mod's). `RecompModTool` packs with the system's `zip`; the app packs the three files it
+wrote itself, so a computer without `zip` builds too.
 
 ## Where the code is
 

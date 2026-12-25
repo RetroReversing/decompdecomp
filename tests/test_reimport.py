@@ -272,6 +272,11 @@ def test_reimport_replaces_analysis_and_keeps_only_unchanged_matches(tmp_path, m
     (root / "old.yaml").write_text("old split", encoding="utf-8")
     (root / "progress").mkdir()
     (root / "progress" / "save.json").write_text("saved work", encoding="utf-8")
+    port = {"port/dev-boot.json": '{"recipe": {}}', "port/matched-original.json": '["clamp_s32"]',
+            "port/native/mine.c": "/* written by hand */"}  # kept nowhere else: a reimport deleted them
+    for name, text in port.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
     repository = root / ("exports/game" if legacy_reset else "source")
     repository.mkdir(parents=True)
     git(repository, "init", "--initial-branch=main")
@@ -384,6 +389,7 @@ def test_reimport_replaces_analysis_and_keeps_only_unchanged_matches(tmp_path, m
         assert git(repository, "show", ":build.py") == "# staged change"
         assert build.read_text(encoding="utf-8") == "# unstaged change\n"
         assert (repository / "local.txt").read_text(encoding="utf-8") == "local work"
+        assert {name: (root / name).read_text(encoding="utf-8") for name in port} == port
 
     def fail_registration(**kwargs):
         assert_repository_preserved()

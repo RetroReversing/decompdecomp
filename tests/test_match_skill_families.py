@@ -1,5 +1,6 @@
 """families.py (the match-function skill): a searchable one-line-per-family list read from the installed library."""
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -66,3 +67,19 @@ def test_the_installed_rust_only_families_are_searchable(capsys):
     item = _rust_core.rust_only_repairs()[0]
     families.main([item["module"]])
     assert item["module"] in capsys.readouterr().out
+
+
+def test_json_rules_are_listed_from_the_package_and_the_rule_folders(tmp_path, monkeypatch, capsys):
+    """Most repairs are `rules/<id>.json` with no .py file: a search said "0 families" for a rule prove_chain ran."""
+    shipped, home = tmp_path / "shipped", tmp_path / "home"
+    for folder, name in ((shipped, "gba_dma_probe"), (home, "home_probe")):
+        folder.mkdir()
+        (folder / f"{name}.json").write_text(json.dumps(
+            {"id": name, "families": [name], "archs": ["arm"], "description": "A DMA block. More."}))
+    (shipped / "broken.json").write_text("{")
+    assert families.rule_rows([shipped, home, shipped]) == [
+        ("gba_dma_probe", "rule:gba_dma_probe", "Rule; processors: arm. A DMA block."),
+        ("home_probe", "rule:home_probe", "Rule; processors: arm. A DMA block.")]
+    monkeypatch.setattr(families, "rule_folders", lambda package: [shipped])
+    families.main(["gba_dma_probe"])
+    assert "rule:gba_dma_probe" in capsys.readouterr().out
