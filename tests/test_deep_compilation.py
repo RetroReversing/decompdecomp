@@ -177,7 +177,7 @@ def test_baseline_evidence_shared_once_and_invalidated(monkeypatch):
 def test_rank_diagnosis_is_only_computed_once(monkeypatch):
     from decompnet.app import allocation_evidence
     original = allocation_evidence.diagnose;calls = []
-    def diagnose(rows):calls.append(1);return original(rows)
+    def diagnose(rows, arch=None):calls.append(1);return original(rows, arch)
     monkeypatch.setattr(allocation_evidence,'diagnose',diagnose)
     repair_ranking.order(['signedness','local_storage'],[('r','move $v0, $a0','move $v0, $a1')])
     assert len(calls)==1
