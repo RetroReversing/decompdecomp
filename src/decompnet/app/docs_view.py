@@ -2,8 +2,8 @@
 
 The compiler map, library detection, the ROM scan, the recovered classes and structs and the reasons code was set
 aside each answer agents one question at a time. Someone who wants to know how the game is made needs them side by
-side, with links to the functions they rest on. Nothing here is written by hand or by an agent, and nothing is
-analysed for it: a page is built when somebody opens it, from what other parts recorded, so it can't go out of date
+side, with links to the functions they rest on. Nothing here is written by hand or by an agent (written_docs.py has those
+pages), and nothing is analysed for it: a page is built when somebody opens it, from what other parts recorded, so it can't go out of date
 on its own and an idle project costs nothing.
 
 A page is sections of typed columns and rows (`_section`), which js/docs.js draws the same way for every page. A page
@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from .. import classes, consoles, structs
 from ..network import IN_BUILD, NetworkError, set_aside
 from ..project import compiler_for
-from . import sdk_functions, third_party, view_cache
+from . import sdk_functions, third_party, view_cache, written_docs
 
 MAX_STRUCTS = 400  # the most used layouts are the game's own types; past this they are two-field guesses
 MIN_STRUCT_FIELDS = 2  # one field seen says a pointer is read, not what the struct is
@@ -388,8 +388,10 @@ PAGES = {
 }
 
 
-def listing() -> dict:
-    return {"pages": [{"id": key, "title": title, "about": about} for key, (title, about, _) in PAGES.items()]}
+def listing(net, slug: str) -> dict:
+    return {"written": written_docs.listing(net, slug),
+            "topics": [{"id": key, "title": title} for key, title in written_docs.TOPICS.items()],
+            "pages": [{"id": key, "title": title, "about": about} for key, (title, about, _) in PAGES.items()]}
 
 
 def build(net, slug: str, page: str) -> dict:
@@ -446,7 +448,7 @@ def documented_in(net, slug: str, function: str) -> dict:
     """The Docs pages a function appears on: [{"page", "title", "what"}]."""
     proj = net.project_row(slug)
     row = net.project_store(proj["id"]).one(
-        "SELECT name, status, meta, description, description_source FROM functions WHERE project_id=? AND name=?", proj["id"], function)
+        "SELECT id, name, status, meta, description, description_source FROM functions WHERE project_id=? AND name=?", proj["id"], function)
     if row is None:
         return {"pages": []}
     meta, found = _meta(row), []
@@ -463,4 +465,67 @@ def documented_in(net, slug: str, function: str) -> dict:
         if what := Counter(listed.get(function, ())):
             names = list(what)
             found.append((page, ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")))
-    return {"pages": [{"page": page, "title": PAGES[page][0], "what": what} for page, what in found]}
+    written = [{"page": "doc:" + p["id"], "title": p["title"], "what": "written about it"}
+               for p in written_docs.citing(net, slug, row["id"])]
+    return {"pages": written + [{"page": page, "title": PAGES[page][0], "what": what} for page, what in found]}
+
+
+# ---------------------------------------------------------------------------------------------- for the agents
+
+TEXT_ROWS = 40  # rows of a section an agent reads at once; `query` finds the rest
+TEXT_NAMES = 8  # function names of a row's list
+SEARCH_ROWS = 5  # matching rows shown of each page
+REBUILD_SECONDS = 3600  # an agent takes a page this old as it is: what it lists changes slowly
+
+
+def _row_text(row: dict, columns) -> str:
+    said = []
+    for key, _, kind in columns:
+        value = row[key]
+        if kind == "fns":
+            value = f"{len(value)} functions" + (": " + ", ".join(value[:TEXT_NAMES]) if value else "") + (
+                ", ..." if len(value) > TEXT_NAMES else "")
+        elif kind == "addr" and value is not None:
+            value = f"0x{value:X}"
+        if value not in ("", None):
+            said.append(str(value))
+    if row.get("c"):
+        said.append("\n" + row["c"])
+    return " | ".join(said)
+
+
+def _matching(section: dict, words: list[str]) -> list[dict]:
+    def text(row):
+        return " ".join([section["title"], *(" ".join(row[key]) if kind == "fns" else str(row[key])
+                                             for key, _, kind in section["columns"]), row.get("c") or ""]).lower()
+    return [row for row in section["rows"] if all(word in text(row) for word in words)] if words else section["rows"]
+
+
+def as_text(net, slug: str, name: str, query: str = "") -> str:
+    """A generated page as an agent reads it, its rows filtered by `query`. A layout's C only when asked for by name:
+    all of them are far more than one question needs."""
+    kept = view_cache.load(net, net.project_row(slug), f"docs-{name}")
+    page = kept if kept and time.time() - kept.get("built_at", 0) < REBUILD_SECONDS else build(net, slug, name)
+    lines = [f"# {page['title']}", page["about"]]
+    if page["unavailable"]:
+        return "\n".join([*lines, "", page["unavailable"]])
+    words = query.lower().split()
+    for section in page["sections"]:
+        rows = _matching(section, words)
+        lines += ["", f"## {section['title']} ({len(rows)}{' matching' if words else ''})"]
+        lines += ["- " + _row_text(row if words else row | {"c": ""}, section["columns"]) for row in rows[:TEXT_ROWS]]
+        if len(rows) > TEXT_ROWS:
+            lines.append(f"{len(rows) - TEXT_ROWS} more: narrow them with query.")
+    return "\n".join(lines)
+
+
+def search_built(net, slug: str, query: str) -> list[str]:
+    """The rows matching a search on pages already built. It builds none: a search would then pay for all of them."""
+    proj, words, lines = net.project_row(slug), query.lower().split(), []
+    for name in PAGES:
+        for section in (view_cache.load(net, proj, f"docs-{name}") or {}).get("sections", ()):
+            rows = _matching(section, words)
+            lines += [f"- {name}, {section['title']}: {_row_text(row | {'c': ''}, section['columns'])}" for row in rows[:SEARCH_ROWS]]
+            if len(rows) > SEARCH_ROWS:
+                lines.append(f"  {len(rows) - SEARCH_ROWS} more: docs(page=\"{name}\", query=...)")
+    return lines

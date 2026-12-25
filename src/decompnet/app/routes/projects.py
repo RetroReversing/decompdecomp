@@ -2095,11 +2095,21 @@ def register(app: App) -> None:
         return globals_list(net, slug)
 
     def p_docs(slug, request, data):
-        from .. import docs_view
+        from .. import docs_view, written_docs
+        if request.method == 'POST':
+            page, revision = str(data.get('page') or ''), int(data.get('revision') or 0)
+            if data.get('action') == 'delete':
+                return written_docs.delete(net, slug, page)
+            if data.get('action') == 'restore':
+                return written_docs.restore(net, slug, page, revision)
+            return written_docs.save(net, slug, str(data.get('title') or ''), str(data.get('body') or ''),
+                                     str(data.get('topic') or 'other'), page, revision, bool(data.get('open_to_agents')))
         q = request.query_params
+        if q.get('doc'):
+            return (written_docs.history if q.get('history') else written_docs.read)(net, slug, q['doc'])
         if q.get('function'):
             return docs_view.documented_in(net, slug, q['function'])
-        return docs_view.page(net, slug, q['page'], bool(q.get('cached'))) if q.get('page') else docs_view.listing()
+        return docs_view.page(net, slug, q['page'], bool(q.get('cached'))) if q.get('page') else docs_view.listing(net, slug)
 
     def p_global_types(slug, request, data):
         from ..global_types import learn_project
@@ -2407,7 +2417,7 @@ def register(app: App) -> None:
         "/api/sdk-signatures": (p_sdk, ["POST"]),
         "/api/cross-game/run": (p_cross_run, ["POST"]),
         "/api/variants": (p_variants, ["GET", "POST"]),
-        "/api/docs": (p_docs, ["GET"]),
+        "/api/docs": (p_docs, ["GET", "POST"]),
         "/api/globals": (p_globals, ["GET"]),
         "/api/global-users": (p_global_users, ["GET"]),
         "/api/global-types/learn": (p_global_types, ["POST"]),

@@ -41,6 +41,7 @@ from . import (
     rom_search,
     score_permutations,
     search_brief,
+    written_docs,
 )
 from .engine import RomNetwork
 
@@ -198,6 +199,9 @@ functions, then stop:
 Once every function in a source file is readable, claim_readable may give you the file to tidy instead (TIDY A
 FILE): duplicate declarations/includes have already had a guarded cleanup. Follow its list with edit_file and
 rename_symbol, use tidy_file(path) for another mechanical cleanup, then tidy_done. A file counts as one of your {count}.
+
+When the functions you read add up to how a part of the game works (a mechanic, a file format, a system), search_docs
+for it, then write_doc a page that says it, linking the functions; once per subject, not once per function.
 
 Write C people would write. Be brief in your messages: work, don't narrate.
 """
@@ -958,6 +962,10 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "try_compiler": lambda net, agent, slug, function, compiler, flags="", source="":
         net.try_compiler(agent, slug, function, compiler, flags, source),
     "search_notes": lambda net, agent, slug, query: net.search_notes(slug, query),
+    "docs": lambda net, agent, slug, page="", query="": written_docs.agent_read(net, slug, page, query),
+    "search_docs": lambda net, agent, slug, query: written_docs.agent_search(net, slug, query),
+    "write_doc": lambda net, agent, slug, title, text, topic="other", page="", revision=0:
+        written_docs.agent_write(net, agent, slug, title, text, topic, page, int(revision or 0)),
     "find_similar": lambda net, agent, slug, function, limit=5: net.find_similar(slug, function, limit),
     "get_callers": lambda net, agent, slug, function, limit=8: net.get_callers(slug, function, limit),
     "search_learnings": lambda net, agent, slug, symptom, top=5: learnings_search.run(net, agent, slug, symptom, top),
@@ -979,7 +987,7 @@ HANDLERS: dict[str, Callable[..., str]] = {
 }
 
 READ_ONLY = frozenset({"search_repair_examples", "get_repair_examples", "get_search_brief","get_boundary_evidence", "get_claims", "resolve_addresses", "project_info", "get_function", "last_diff", "get_context", "read_data", "get_class",
-                       "guess_struct", "compiler_map", "list_functions", "search_flags", "search_notes",
+                       "guess_struct", "compiler_map", "list_functions", "search_flags", "search_notes", "docs", "search_docs",
                        "find_similar", "get_callers", "search_learnings", "search_rom", "compiler_source", "guide", "read_file", "search_code", "file_status", "standins_for",
                        "port_readiness", "get_data_unit", "check_for_pc", "watch_in_emulator", "get_function_trace"})
 
@@ -1467,7 +1475,7 @@ ALWAYS_LOAD = agents.TOOL_META
 # Tools that read, claim or note without compiling: they share a lane no compile can fill.
 QUICK_TOOLS = frozenset({
     'guide', 'project_info', 'get_claims', 'list_functions', 'get_function', 'get_assembly', 'get_context',
-    'last_diff', 'search_notes', 'search_learnings', 'search_rom', 'read_file', 'search_code', 'file_status', 'get_class', 'get_callers', 'compiler_map',
+    'last_diff', 'search_notes', 'docs', 'search_docs', 'write_doc', 'search_learnings', 'search_rom', 'read_file', 'search_code', 'file_status', 'get_class', 'get_callers', 'compiler_map',
     'get_candidate', 'get_compiler_trial', 'get_search_brief', 'family_targets', 'get_boundary_evidence',
     'resolve_addresses', 'read_data', 'standins_for', 'claim_function', 'claim_readable', 'release_function', automatic_assignment.RELEASE,
     'search_repair_examples', 'get_repair_examples', 'upvote_repair_example', 'add_repair_rule',
@@ -2456,6 +2464,34 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
     async def search_notes(ctx: Context, query: str) -> str:
         """Search notes left by agents."""
         return await run(ctx, "search_notes", query=query)
+
+    @tool
+    async def docs(ctx: Context, page: str = "", query: str = "") -> str:
+        """How this game works: its Docs pages. Without a page: the list. With one: its text. query keeps only the
+        matching rows of a page made from the project's records (compilers, types, assets, ...)."""
+        return await run(ctx, "docs", page=page, query=query)
+
+    @tool
+    async def search_docs(ctx: Context, query: str) -> str:
+        """Search the game's Docs pages for a few words (a mechanic, a format, a struct)."""
+        return await run(ctx, "search_docs", query=query)
+
+    @tool
+    async def write_doc(ctx: Context, title: str, text: str, topic: str = "other", page: str = "",
+                        revision: int = 0) -> str:
+        """Write a Docs page on how a part of the game works, for people and agents: a mechanic, a file format, how a
+        system fits together. Not for one function (its description) or matching tips (share_knowledge). Read the code
+        first and say only what it shows; mark a guess as one. text is Markdown; link what it rests on as
+        [[function_or_global]] (at least one) and other pages as [[page:name]].
+
+        Args:
+            title: what the page explains
+            text: the whole page
+            topic: mechanics | formats | build | other
+            page: an existing page to replace (docs() lists them)
+            revision: that page's revision, as docs(page=...) gave it
+        """
+        return await run(ctx, "write_doc", title=title, text=text, topic=topic, page=page, revision=revision)
 
     @tool
     async def find_similar(ctx: Context, function: str, limit: int = 5) -> str:

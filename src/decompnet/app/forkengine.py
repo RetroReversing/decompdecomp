@@ -3684,9 +3684,9 @@ class ForkEngine:
         meta = self._meta(fn)
         unit = fp.unit(fn["unit"])
         lines = [f"## {header}: {fn['name']}  ({proj['name']})", f"unit {unit.name}, {fn['size']} bytes"]
-        from . import third_party
+        from . import third_party, written_docs
         from .sdk_evidence import brief as sdk_brief
-        lines += sdk_brief(self.net, proj, fn) + third_party.brief(cfg)
+        lines += sdk_brief(self.net, proj, fn) + third_party.brief(cfg) + written_docs.brief(self.net, proj, fn)
         if agent:
             from ..release_receipts import current
             if lease := current(self.net,fn,agent):

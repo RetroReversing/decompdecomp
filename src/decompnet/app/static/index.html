@@ -980,11 +980,12 @@
     </div>
   </section>
 
-  <!-- docs: how the game is made, from what the project recorded about it (js/docs.js, app/docs_view.py) -->
+  <!-- docs: how the game is made: pages people and agents write (app/written_docs.py) and pages from the project's records (app/docs_view.py), js/docs.js -->
   <section class="ptab panel docs-view" data-pane="docs" hidden>
     <nav class="docs-nav" id="docsNav" aria-label="Docs pages"></nav>
     <div class="docs-page">
       <header class="docs-head"><div><h2 id="docsTitle"></h2><p class="muted small" id="docsAbout"></p></div>
+        <div class="docs-tools" id="docsTools" hidden></div>
         <input id="docsSearch" class="search" type="search" placeholder="Find on this page" aria-label="Find on this page" autocomplete="off" spellcheck="false" hidden></header>
       <div class="workbar" id="docsWork" role="progressbar" aria-label="Putting the page together" hidden><i></i></div>
       <p class="notice bad" id="docsError" role="alert" hidden></p>

@@ -44,9 +44,10 @@ def owned(manifest, folder=None):
                  for name, value in manifest['functions'].items() if 'build' not in value)
     paths.update('include/' + name for name in manifest['headers'].values())
     if folder is not None:
-        from . import data_saves, playthrough_saves
+        from . import data_saves, docs_saves, playthrough_saves
         paths |= data_saves.owned(Path(folder))
         paths |= playthrough_saves.owned(Path(folder))
+        paths |= docs_saves.owned(Path(folder))
     return paths
 
 
@@ -81,6 +82,11 @@ def data_saves_owned(folder):
 def playthrough_saves_owned(folder):
     from . import playthrough_saves
     return playthrough_saves.owned(Path(folder))
+
+
+def docs_saves_owned(folder):
+    from . import docs_saves
+    return docs_saves.owned(Path(folder))
 
 
 def recover_missing_sources(net, slug, folder, manifest, missing, log):
@@ -221,7 +227,7 @@ def snapshot(net, slug, root, log, *, recover=True, allow_unrelated_edits=False,
             for name in visuals:
                 if (folder/name).is_file():
                     files[name] = (folder/name).read_bytes().decode('utf-8')
-            data_paths = data_saves_owned(folder) | playthrough_saves_owned(folder)
+            data_paths = data_saves_owned(folder) | playthrough_saves_owned(folder) | docs_saves_owned(folder)
             required.update(data_paths)
             for name in data_paths:
                 item = repository_sync.inside(folder, name)

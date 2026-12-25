@@ -8,7 +8,7 @@ agent_tool_usage agent_tool_task_usage room_membership_effects activity_events
 helper_user_messages similar_fanout repair_sequence_costs
 variant_games game_variants logical_functions variant_bindings variant_sources variant_edit_locks variant_jobs'''.split())
 SCOPED = set('''functions agent_family_targets agent_selection agent_variant_runs attempt_hints attempts reimport_attempt_history reimport_context_history
-claims claim_routing_experiments claim_routing_samples claim_routing_focus matching_focus matching_milestones auto_match_commits candidate_rechecks compiler_tests compiler_trial_evidence context_history
+claims doc_pages doc_revisions doc_cites claim_routing_experiments claim_routing_samples claim_routing_focus matching_focus matching_milestones auto_match_commits candidate_rechecks compiler_tests compiler_trial_evidence context_history
 context_versions cross_game_attempts cross_game_index deep_permutation_improvements
  deep_permutation_measurements deep_permutation_passes deep_permutation_recipe_wins
  deep_permutation_recipes events free_match_attempts helper_sessions history_revisions history_rewrites
@@ -54,7 +54,8 @@ def predicate(db,table,pid,slug):
     columns = {r[1] for r in db.execute('PRAGMA table_info('+quote(table)+')')}
     if 'project_id' in columns:return 'project_id=?',(pid,)
     if 'project' in columns:return 'project=?',(slug,)
-    for column,parent,field in (('function_id','functions','project_id'),('attempt_id','attempts',None),
+    # (page_id first: a page's link to a global names no function)
+    for column,parent,field in (('page_id','doc_pages','project_id'),('function_id','functions','project_id'),('attempt_id','attempts',None),
                                 ('knowledge_id','knowledge','project_id'),('example_id','repair_examples','project_id'),
                                 ('session_id','helper_sessions','project'),
                                 ('run','asset_runs','project_id')):
