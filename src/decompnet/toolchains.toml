@@ -2844,13 +2844,13 @@ platforms = ["linux-x86_64"]
 ["ido-4.1"]
 case_sensitive = true
 linux_vm = true
-name = "IDO 4.1 (IRIX emulation)"
+name = "IDO 4.1"
 platform = "N64"
 arch = "mips"
 family = "ido"
 license = "proprietary"
-source = "https://github.com/decompme/compilers/releases/download/compilers/ido4.1.tar.gz"
-description = "Explicit SGI comparison profile. Bundled emulator is a Linux x86_64 program; Windows uses WSL; macOS uses the optional local Linux VM. Install only after license acceptance."
+source = "https://github.com/decompme/compilers/releases/download/compilers/ido4.1.tar.gz (on a Mac: its programs translated to C and built here)"
+description = "Explicit SGI comparison profile. Bundled emulator is a Linux x86_64 program; Windows uses WSL; macOS runs it natively, built on this computer at install (needs Xcode's command line tools). Install only after license acceptance."
 requires = ["runtime-irix-host-modern"]
 driver = "consoles/n64/irix.py"
 flags = ["-O2", "-mips2", "-G", "0"]
@@ -2859,17 +2859,31 @@ cmd = ["/usr/bin/env", "LD_LIBRARY_PATH={tc:runtime-irix-host-modern}", "{python
 url = "https://github.com/decompme/compilers/releases/download/compilers/ido4.1.tar.gz"
 sha256 = "16008087602fe1a39cdd7880a3c6987891ddb594cce4416670f2e96456e9b4d4"
 platforms = ["linux-x86_64"]
+# On a Mac: the same archive's IRIX 4 programs, translated by consoles/n64/ecoff_recomp (docs/learnings/finding/ido41-ido52-and-mipspro744-native-on-macos.md)
+[["ido-4.1".parts]]
+url = "https://github.com/decompme/compilers/releases/download/compilers/ido4.1.tar.gz"
+sha256 = "16008087602fe1a39cdd7880a3c6987891ddb594cce4416670f2e96456e9b4d4"
+build = "ecoff-recomp"
+programs = {cc = "usr/bin/cc", accom = "usr/lib/accom", acpp = "usr/lib/acpp", as0 = "usr/lib/as0", as1 = "usr/lib/as1", ccom = "usr/lib/ccom", cpp = "usr/lib/cpp", ugen = "usr/lib/ugen", ujoin = "usr/lib/ujoin", umerge = "usr/lib/umerge", uopt = "usr/lib/uopt", usplit = "usr/lib/usplit"}
+library = "lib/libc_s"
+uses_library = ["cpp"]
+keep = {"ecoff_tool.py" = "usr/bin/ecoff_tool.py"}
+platforms = ["macos-x86_64", "macos-arm64"]
+["ido-4.1".host]
+platforms = ["macos-x86_64", "macos-arm64"]
+cmd = ["{python}", "{driver}", "--native", "--root", "{tc}", "--profile", "ido-4.1", "{src}", "{obj}", "{include}", "{flags}"]
+requires = []
 
 ["ido-5.2"]
 case_sensitive = true
 linux_vm = true
-name = "IDO 5.2 (IRIX emulation)"
+name = "IDO 5.2"
 platform = "N64"
 arch = "mips"
 family = "ido"
 license = "proprietary"
-source = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido5.2.tar.xz"
-description = "Explicit SGI comparison profile. Bundled emulator is a Linux x86_64 program; Windows uses WSL; macOS uses the optional local Linux VM. Install only after license acceptance."
+source = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido5.2.tar.xz (on a Mac: its programs recompiled here with decompals/ido-static-recomp v1.2)"
+description = "Explicit SGI comparison profile. Bundled emulator is a Linux x86_64 program; Windows uses WSL; macOS runs it natively, built on this computer at install (needs Xcode's command line tools). Install only after license acceptance."
 requires = ["runtime-irix-host"]
 driver = "consoles/n64/irix.py"
 flags = ["-O2", "-mips2", "-G", "0", "-32", "-non_shared", "-Xcpluscomm", "-woff", "649,838,712"]
@@ -2878,6 +2892,25 @@ cmd = ["/usr/bin/env", "LD_LIBRARY_PATH={tc:runtime-irix-host}", "{python}", "{d
 url = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido5.2.tar.xz"
 sha256 = "870cd946d31d6abee24d47926328d15909771520240a0a4f5cb7d27aea90e1ad"
 platforms = ["linux-x86_64"]
+# On a Mac: the same IRIX programs, recompiled as ido-6.0's are (docs/learnings/finding/ido41-ido52-and-mipspro744-native-on-macos.md)
+[["ido-5.2".parts]]
+url = "https://codeload.github.com/decompals/ido-static-recomp/tar.gz/refs/tags/v1.2"
+sha256 = "6af03385e83810a8a8ef93b68c3262d150cc6f1f147e2c5dbd8819f583dbc3cc"
+file = "ido-static-recomp-1.2.tar.gz"
+subdir = "ido-static-recomp-1.2"
+build = "ido-recomp"
+version = "5.2"
+patch = "ido-static-recomp-1.2.patch"
+irix_url = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido5.2.tar.xz"
+irix_sha256 = "870cd946d31d6abee24d47926328d15909771520240a0a4f5cb7d27aea90e1ad"
+irix_keep = {"usr/lib/driver" = "usr/bin/cc", "usr/lib/acpp" = "usr/lib/acpp", "usr/lib/as0" = "usr/lib/as0", "usr/lib/as1" = "usr/lib/as1", "usr/lib/cfe" = "usr/lib/cfe", "usr/lib/ugen" = "usr/lib/ugen", "usr/lib/ujoin" = "usr/lib/ujoin", "usr/lib/umerge" = "usr/lib/umerge", "usr/lib/uopt" = "usr/lib/uopt", "usr/lib/usplit" = "usr/lib/usplit", "usr/lib/err.english.cc" = "usr/lib/err.english.cc"}
+platforms = ["macos-x86_64", "macos-arm64"]
+["ido-5.2".host]
+platforms = ["macos-x86_64", "macos-arm64"]
+cc = ["{tc}/cc", "-c"]
+cmd = []
+driver = ""
+requires = []
 
 ["ido-5.3-cxx"]
 case_sensitive = true
@@ -3060,13 +3093,13 @@ platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
 ["mipspro-7.4.4"]
 case_sensitive = true
 linux_vm = true
-name = "MIPSpro 7.4.4 (IRIX emulation)"
+name = "MIPSpro 7.4.4"
 platform = "N64"
 arch = "mips"
 family = "ido"
 license = "proprietary"
-source = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/mipspro7.4.4.tar.xz"
-description = "Explicit SGI comparison profile. Bundled emulator is a Linux x86_64 program; Windows uses WSL; macOS uses the optional local Linux VM. Install only after license acceptance."
+source = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/mipspro7.4.4.tar.xz (on a Mac: its programs recompiled here with decompals/ido-static-recomp v1.2)"
+description = "Explicit SGI comparison profile. Bundled emulator is a Linux x86_64 program; Windows uses WSL; macOS runs it natively, built on this computer at install (needs Xcode's command line tools). Install only after license acceptance."
 requires = ["runtime-irix-host"]
 driver = "consoles/n64/irix.py"
 flags = ["-O2", "-mips3", "-G", "0", "-32", "-non_shared", "-Xcpluscomm", "-woff", "649,838,712"]
@@ -3075,6 +3108,26 @@ cmd = ["/usr/bin/env", "LD_LIBRARY_PATH={tc:runtime-irix-host}", "{python}", "{d
 url = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/mipspro7.4.4.tar.xz"
 sha256 = "df33be0d9605b00b44070e567121fc00283a9b1f97763403f0898d2216028d24"
 platforms = ["linux-x86_64"]
+# On a Mac: the same IRIX programs, recompiled as ido-6.0's are (docs/learnings/finding/ido41-ido52-and-mipspro744-native-on-macos.md)
+[["mipspro-7.4.4".parts]]
+url = "https://codeload.github.com/decompals/ido-static-recomp/tar.gz/refs/tags/v1.2"
+sha256 = "6af03385e83810a8a8ef93b68c3262d150cc6f1f147e2c5dbd8819f583dbc3cc"
+file = "ido-static-recomp-1.2.tar.gz"
+subdir = "ido-static-recomp-1.2"
+build = "ido-recomp"
+version = "7.4"
+label = "MIPSpro 7.4.4"
+patch = "ido-static-recomp-1.2.patch"
+irix_url = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/mipspro7.4.4.tar.xz"
+irix_sha256 = "df33be0d9605b00b44070e567121fc00283a9b1f97763403f0898d2216028d24"
+irix_keep = {"usr/lib/driver" = "usr/bin/cc", "usr/lib/acpp" = "usr/lib/acpp", "usr/lib/as0" = "usr/lib/as0", "usr/lib/as1" = "usr/lib/as1", "usr/lib/cfe" = "usr/lib/cfe", "usr/lib/ugen" = "usr/lib/ugen", "usr/lib/ujoin" = "usr/lib/ujoin", "usr/lib/uld" = "usr/lib/uld", "usr/lib/umerge" = "usr/lib/umerge", "usr/lib/uopt" = "usr/lib/uopt", "usr/lib/usplit" = "usr/lib/usplit", "usr/lib/err.english.cc" = "usr/lib/err.english.cc"}
+platforms = ["macos-x86_64", "macos-arm64"]
+["mipspro-7.4.4".host]
+platforms = ["macos-x86_64", "macos-arm64"]
+cc = ["{tc}/cc", "-c"]
+cmd = []
+driver = ""
+requires = []
 
 [runtime-irix-host]
 name = "IRIX emulator host libraries"
