@@ -10,7 +10,7 @@ An N64 function of 170 instructions: it unlinks a node, appends its parameter to
 8 bytes apart, copied to two more after `jal insert`), stores a member in each arm of an `if`/`else`, saves and sets
 flags of single records, runs one loop over three record tables, then makes a run of calls.
 
-Its profile was KMC GCC 2.7.2 `-O2`, and about 60 attempts and permuter runs under it ended at 6409. The signs of SN GCC 2.8.1
+Its profile was KMC GCC 2.7.2 `-O2`, and more than 60 attempts and permuter runs under it ended at 6409. The signs of SN GCC 2.8.1
 were in the target: `beql` with the store in an annulled slot, the list class's slot offsets, a global's address formed as
 `addiu $v0, $v0, %lo(G)` then `addiu $v0, $v0, 0x8`. Typed C that scores 11235 under KMC is 60 under SN. Judge a typed
 source under the neighbours' compiler before tuning it.
@@ -42,7 +42,6 @@ What each new step showed:
 - `beql $v0, $zero, E; sw $s5, ..; sw $zero, ..` is a source whose test was `!= 0`: the slot holds the `else` arm's store.
 - The counter's `i = 0` belongs directly before the loop: above two calls, its `move $s4, $zero` comes too early (60 -> 0).
 
-Failed: 30 generated orders of the list statements with one-shot blocks round them in C did not remove the last 60. Writing
-every access of the parameter as a member, instead of the else arm's store only, went from 330 to 600.
+Failed: writing every access of the parameter as a member, instead of the else arm's store only, went from 330 to 600.
 
 Controlled: undoing each of the last three steps on the exact source brings its rows back. The rest is one function's evidence.
