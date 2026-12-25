@@ -185,6 +185,17 @@ const detail = name => ({name,unit:'u',insns:1,status:'open',best:100,source:`so
   assert.equal(unavailable.el('projectLoadDiagnostic').textContent,'');
   unavailable.calls.at(-1).reject(Error('server error'));await reloading;
 
+  // A project whose folder is gone leaves the loading state: it hides the notice and its Remove button.
+  const gone=setup(); let missingShown=null;
+  vm.runInContext(project.slice(project.indexOf('const POLL_MS'),project.indexOf('function stopPolling')),gone.ctx);
+  gone.ctx.renderMissingProject=ov=>{missingShown=ov;};
+  const goneOpening=gone.ctx.openProject('gone');
+  assert.ok('data-loading' in gone.el('project').attrs);
+  gone.calls[1].resolve({slug:'gone',missing:'/games/gone is not there'}); await goneOpening;
+  assert.equal(missingShown.slug,'gone');
+  assert.ok(!('data-loading' in gone.el('project').attrs),'the missing-folder notice must not stay hidden behind Loading');
+  assert.equal(gone.el('project').attrs['aria-busy'],'false'); assert.equal(gone.el('projectLoading').hidden,true);
+
   const close=setup(); let dialogs=0, navLoads=0, workFinishes=0;
   close.ctx.dialog=()=>{dialogs++;}; close.ctx.closeDialog=()=>{dialogs--;};
   close.ctx.loadNav=()=>{navLoads++;};

@@ -1702,6 +1702,11 @@ class Progress:
                           self.signatures, self.stamps, self.published, self.judge_acks, self.sync_changes, self.errors, self._tolerated_logged, self.blocked,
                           self.failed, self.case_checked, self.refusals, self.signature_marks, self.unwatchable):
                 cache.pop(slug, None)
+            # A pause outlived its project: a game imported under the same slug refused every check until someone
+            # pressed Resume on a pause they never set.
+            self.paused.discard(slug)
+            for cache in (self.last_write, self.publish_tried, self._checked_since):
+                cache.pop(slug, None)
             if (watch := self.watches.pop(slug, None)) is not None:
                 watch.close()
 

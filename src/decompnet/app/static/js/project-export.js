@@ -16,7 +16,7 @@ function openExport() {
       const result = await api("/api/open", { method: "POST", body: { slug: S.slug, original: true } });
       if (!result.ok) throw new Error(result.message || "Could not open the original checkout.");
       toast("Opened the original checkout.");
-    } catch (e) { toast(e.message, "error"); }
+    } catch (e) { toast(esc(e.message), "err"); }
     finally { button.disabled = false; button.textContent = "Open original checkout"; }
   };
   renderSource(S.ov);
