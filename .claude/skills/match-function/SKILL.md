@@ -539,6 +539,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   argument local and takes over its `$a0` preference (global.c `expand_preferences`). Write the call in each leaf with the
   values themselves, no locals (20 -> 0; decomp-repair `leaf_assigned_call_arguments`,
   docs/learnings/function/sn-menu-loop-call-in-every-leaf.md).
+- **SN GCC 2.8.1, one pointer stored to several frame slots 8 bytes apart round a list insert, most never read, or a search whose cursor is
+  stored and read back at the loop's head:** inlined C++. The app compiles a candidate as C++ when it is not valid C: write the list class with a
+  value iterator that has a copy constructor, everything else in `extern "C"` (4812 -> 0; the same class gave a second function 0 at the first
+  compile; docs/learnings/finding/sn281-inlined-list-code-is-cplusplus-write-the-class.md). In C the slot records stall in the hundreds.
 - **SN GCC 2.7.2, register rows in the prologue only, and the target copies one argument register into two saved ones**
   (`addu $s1,$a2,$zero` in the prologue, `addu $s4,$a2,$zero` in the entry guard's delay slot): the parameter is narrow and
   so is the local copied from it (`s16 startX` with `s16 x = startX;`); the parameter alone 600, the local alone 45, both
