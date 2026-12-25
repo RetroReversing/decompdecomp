@@ -361,6 +361,49 @@ def raw_target(fn: dict, image: bytes) -> str:
             f"{fn['name']}:\n{body}    .size {fn['name']}, {fn['size']}\n")
 
 
+#: a name for a Thumb function's address without the Thumb bit (keep_even_pointers)
+EVEN = "__even"
+
+
+def even_address(name: str) -> int | None:
+    """Where a Thumb function that C may point at is: a listed one, or what a `sub_` or `func_` name says."""
+    from decompnet.rom.symbols import AUTO_NAME
+
+    fn = next((f for f in B["functions"] if f["name"] == name), None)
+    if fn is not None:
+        return fn["addr"] if fn["thumb"] else None
+    m = AUTO_NAME.match(name)
+    return int(m.group(1), 16) if m and name.startswith(("sub_", "func_")) else None
+
+
+def keep_even_pointers(obj: str, fn: dict) -> None:
+    """Where the original holds a Thumb function's address without the Thumb bit (the start of code it copies to RAM,
+    which the C declares as data), link to another name of that address: GNU ld sets the bit in every pointer to a
+    Thumb function, whatever the C calls it (`runIwramCode` came out one byte too high). Still a name, so it moves."""
+    from elftools.elf.elffile import ELFFile
+
+    from decompnet.arch import arm as processor
+
+    start = fn["addr"] - B["base"]
+    code = (ROOT / B["image"]).read_bytes()[start:start + fn["size"]]
+    even: dict[str, bool] = {}
+    with open(ROOT / obj, "rb") as f:
+        elf = ELFFile(f)
+        text, rels, symtab = (elf.get_section_by_name(n) for n in (".text", ".rel.text", ".symtab"))
+        for rel in rels.iter_relocations() if rels else ():
+            at, sym = rel["r_offset"], symtab.get_symbol(rel["r_info_sym"])
+            if sym["st_shndx"] != "SHN_UNDEF" or (where := even_address(sym.name)) is None:
+                continue
+            here = False
+            if rel["r_info_type"] == processor.R_ARM_ABS32 and at + 4 <= min(len(code), text["sh_size"]):
+                addend = int.from_bytes(text.data()[at:at + 4], "little")
+                here = int.from_bytes(code[at:at + 4], "little") == (where + addend) & 0xFFFFFFFF
+            even[sym.name] = even.get(sym.name, True) and here  # (a call, or a pointer with the bit, keeps the name)
+    renamed = sorted(name for name, only in even.items() if only)
+    if renamed:
+        run([arm("objcopy"), *(f"--redefine-sym={name}={name}{EVEN}" for name in renamed), obj])
+
+
 def name_addresses(thumb: set[str]):
     """What a name is linked as (linker_script), Thumb bit included: a function of the name and the original's word where
     it is used. None: no name of the project. `thumb`: the names of Thumb code that aren't listed functions (thumb_names)."""
@@ -369,6 +412,8 @@ def name_addresses(thumb: set[str]):
     named = {f["name"]: f["addr"] | (1 if f["thumb"] else 0) for f in B["functions"]}
 
     def address(name: str, original: int) -> int | None:
+        if name.endswith(EVEN):
+            return even_address(name.removesuffix(EVEN))
         if name in named:
             return named[name]
         if name in B["symbols"]:
@@ -694,6 +739,7 @@ def build_objects() -> tuple[list[dict], dict[str, str]]:
         listed_name(obj, fn)
         call_own_thunks(obj, fn)
         keep_copied_pointers(obj, fn)
+        keep_even_pointers(obj, fn)
         c_objs[fn["name"]] = obj
     return pieces, c_objs
 
@@ -1095,6 +1141,9 @@ def linker_script(items: list[tuple[int, str, str]], c_objs: dict[str, str], *, 
             continue
         pointed = None
         for name in _undefined(c_objs[fn["name"]]):
+            if name.endswith(EVEN):
+                wanted[name] = even_address(name.removesuffix(EVEN))
+                continue
             if name in wanted or not (m := AUTO_NAME.match(name)):
                 continue
             at = int(m.group(1), 16)

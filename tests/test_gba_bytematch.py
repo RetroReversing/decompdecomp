@@ -90,3 +90,29 @@ def test_an_older_export_is_migrated(gba_project, tmp_path):  # noqa: F811
     assert all({"seg", "vram", "rom"} <= fn.keys() for fn in again["functions"])
     assert gba_export.migrate_export(out, again) == set()
     assert build_tools.hashes(out) == {"build.py": build_tools._digest(build_tools._template("build.py", "gba"))}
+
+
+def test_a_function_is_built_against_its_own_source_files_header(gba_project, tmp_path):  # noqa: F811
+    """An imported decomp keeps one header per source file, and a match is judged against it. The export wrote only
+    the shared one, so `getNextBlock` stopped its rebuild at "`SaveState' undeclared"."""
+    net, slug = gba_project
+    proj = net.project_row(slug)
+    agent, _ = net.local_agent("unit-header")
+    name, source = _game_function(net, slug, "abs_s32")
+    unit, store = "local_source_1", net.project_store(proj["id"])
+    with store.tx() as db:
+        db.execute("UPDATE functions SET unit=? WHERE project_id=? AND name=?", (unit, proj["id"], name))
+        db.execute("INSERT INTO context_versions(project_id,version,header,agent_id,message,created_at,unit) "
+                   "VALUES(?,?,?,?,?,0,?)", (proj["id"], 1000, net._context(proj["id"], "")["header"]
+                                             + "\ntypedef struct { int slot; } SaveState;\n", agent.id, "its own", unit))
+    try:
+        net.attempt(agent, name, "void load(SaveState *);\n" + source, slug)
+        out = tmp_path / "repo"
+        result = gba_export.export_gba(net, slug, out, log=lambda *_: None)
+        assert result["identical"], result["log"]
+        assert (out / "src" / f"{name}.c").read_text().startswith(f'#include "common_{unit}.h"\n')
+        assert "SaveState" in (out / "include" / f"common_{unit}.h").read_text()
+    finally:
+        with store.tx() as db:
+            db.execute("UPDATE functions SET unit='' WHERE project_id=? AND name=?", (proj["id"], name))
+            db.execute("DELETE FROM context_versions WHERE unit=?", (unit,))
