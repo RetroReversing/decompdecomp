@@ -33,8 +33,11 @@ _KEYWORD = re.compile(r"(?<![\w$])(?:__asm__|__asm|_asm|asm__|asm)(?![\w$])")
 _COMMENT = r"//[^\n]*|/\*.*?\*/"
 # Old GCCs take a string over several lines; newer ones and every compiler's skipped text (`#if 0`, `#error don't`)
 # end it with the line. C is read both ways, so neither reading can hide what the other compiles.
+# The third takes a quote left open to the end of its line, as compilers do in a `#define` or skipped text: read
+# otherwise, `/*` after it opened a comment that hid the next lines.
 _TOKENS = tuple(re.compile(_COMMENT + "|" + strings, re.S) for strings in (
-    r'"(?:\\.|[^"\\])*"' + r"|'(?:\\.|[^'\\])*'", r'"(?:\\.|[^"\\\n])*"' + r"|'(?:\\.|[^'\\\n])*'"))
+    r'"(?:\\.|[^"\\])*"' + r"|'(?:\\.|[^'\\])*'", r'"(?:\\.|[^"\\\n])*"' + r"|'(?:\\.|[^'\\\n])*'",
+    r'"(?:\\.|[^"\\\n])*"?' + r"|'(?:\\.|[^'\\\n])*'?"))
 _TRIGRAPHS = {"??=": "#", "??/": "\\", "??<": "{", "??>": "}", "??(": "[", "??)": "]", "??'": "^", "??!": "|", "??-": "~"}
 _DEFINE = re.compile(r"(?m)^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)(\([^)\n]*\))?([^\n]*)")
 _DIRECTIVE = re.compile(r"(?m)^[ \t]*#[^\n]*")
@@ -96,13 +99,25 @@ def _blank(text: str, token, *, strings: bool = True) -> str:
         "%:%:", "##  ").replace("%:", "# ")
 
 
-def _readings(source: str):
-    """The ways a compiler may read `source`, comments and strings blanked."""
+def readings(source: str):
+    """The ways a compiler may read `source`, its comments blanked and its strings kept (source_rules)."""
+    for text in _variants(source):
+        for token in (*_TOKENS, _C89_COMMENT) if "//*" in text else _TOKENS:
+            yield _blank(text, token, strings=False)
+
+
+def _variants(source: str):
+    """`source` as compilers join its lines and read its trigraphs."""
     texts = [source]
     if "??" in source:
         texts.append(re.sub(r"\?\?[=/<>()'!-]", lambda m: _TRIGRAPHS[m[0]], source))
     texts += [_LOOSE_SPLICE.sub("", text) for text in texts if _LOOSE_SPLICE.search(text)]
-    for text in map(_unsplice, texts):
+    yield from map(_unsplice, texts)
+
+
+def blanked(source: str):
+    """The ways a compiler may read `source`, comments and strings blanked."""
+    for text in _variants(source):
         for token in _TOKENS:
             yield _blank(text, token)
 
@@ -450,7 +465,7 @@ def present(source: str, context: "str | Header" = "") -> bool:
         return False
     if "//*" in source and re.search(_KEYWORD.pattern + r"[^;\n]*[({]", _blank(_unsplice(source), _C89_COMMENT)):
         return True
-    masks = list(_readings(source))
+    masks = list(blanked(source))
     return any(_KEYWORD.search(mask) or _pasted(mask, shared) for mask in masks) or brought and any(
         w in shared.names or w in shared.bad for mask in masks for w in _WORD.findall(mask))
 

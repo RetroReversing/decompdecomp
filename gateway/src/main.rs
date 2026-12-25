@@ -62,6 +62,7 @@ mod mips_batch;
 mod rom_project;
 mod render_saves;
 mod sn64;
+mod source_rules;
 mod verifier;
 mod window;
 mod window_db;

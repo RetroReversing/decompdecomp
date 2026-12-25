@@ -39,6 +39,7 @@ from .. import (
     consoles,
     inline_asm,
     similarity,
+    source_rules,
     structs,
     toolchains,
 )
@@ -4610,6 +4611,8 @@ class ForkEngine:
             allowance = asm_allowance.limit(self.net, proj, fn)
         if why := refused_assembly(source, allowance):
             raise NetworkError(why)
+        if refused := source_rules.problems(source, angled=True):
+            raise NetworkError(refused[0][0])
         if fn["status"] == "matched" and fn["inline_asm"] <= 0 and asm_allowance.amount(self.net, proj, fn, source):
             raise NetworkError(f"{fn['name']} is matched in plain C: C that brings inline assembly doesn't replace it")
         names = self._names(meta, fn)
@@ -5745,6 +5748,14 @@ class ForkEngine:
         if refused_assembly(new):  # (what the user allows a function comes with its compile, where it is counted)
             raise NetworkError("inline assembly, asm functions and asm includes aren't allowed")
         rel = Path(os.path.relpath(p, fp.root)).as_posix()
+        # Includes the edit brings in (the file's own may name anything): judged on the whole file, so text joined
+        # to what was there can't make one.
+        _existed, before, after = self._edited(p, path, old, new)
+        folder = Path(rel).parent.as_posix()
+        had = source_rules.problems(before, angled=True, folder=folder)
+        if brought := [why for why, what in source_rules.problems(after, angled=True, folder=folder)
+                       if (why, what) not in had]:
+            raise NetworkError(brought[0])
         units = [u for u in fp.units_for(rel) if u.base is not None]
         if units:  # a unit's own source file: only that unit can change
             return self._edit_source(agent, proj, fp, p, rel, units, old, new, message)

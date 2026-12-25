@@ -39,7 +39,7 @@ def test_compiler_launch_failure_keeps_original_error_and_logs_capacity(tmp_path
     error = BlockingIOError(errno.EAGAIN, 'private-response-body', '/private/compiler')
     def launch(*args, **kwargs):raise error
     monkeypatch.setattr(compiler.spawner, 'Popen', launch)
-    monkeypatch.setattr(compiler, '_wrap', lambda cfg, work, args: args)
+    monkeypatch.setattr(compiler, '_wrap', lambda cfg, work, args, **_: args)
     monkeypatch.setattr(compiler, '_SLOTS', SimpleNamespace(active=3, limit=4))
     caplog.set_level(logging.WARNING, logger='decompdecomp')
     with pytest.raises(BlockingIOError) as caught:
