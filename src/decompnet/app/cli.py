@@ -84,12 +84,17 @@ def _call(info: dict, path: str, body: dict | None = None, timeout: float = 10) 
 
 
 def _state(state_file: Path) -> dict | None:
-    """The running app of this home, from its server.json: {port, secret, pid}, or None when none answers."""
+    """The running app of this home, from its server.json: {port, secret, pid}, or None when none answers. An app
+    that answers while nothing holds this home's instance lock is another home's: this folder is a copy of it."""
     try:
         info = json.loads(state_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return info if isinstance(info, dict) and _alive(info.get("port") or 0) else None
+    if not isinstance(info, dict) or not _alive(info.get("port") or 0):
+        return None
+    from ..writer_gate import WriterGate
+    from . import instance_lock
+    return info if instance_lock.held(WriterGate(state_file.parent / "server-instance")) else None
 
 
 def replace_older(state_file: Path, log=print) -> dict | None:
