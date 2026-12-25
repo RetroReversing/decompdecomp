@@ -341,9 +341,40 @@ def test_check_again_finds_them_in_an_older_project(tmp_path, monkeypatch, toy):
     name_functions(net, slug)
     rows = _rows(net, slug)
     assert [rows[at]["status"] for at in (READ, CALL, OWN)] == ["asm", "asm", "open"]
+    # all of them set aside, so only their proofs say they are the SDK's, and no ARM signature is indexed: named still
+    assert [rows[at]["name"] for at in (READ, CALL)] == ["ToyRead", "ToyCall"]
     detail = net.function_detail(slug, rows[READ]["name"], include_hints=False)
     assert detail["display_name"] == "ToyRead"
     assert net.symbols(net.project_row(slug)["id"]).resolve("ToyRead") == READ  # what a candidate calls it
+
+
+def test_a_proof_under_the_tables_former_name_is_made_again(tmp_path, monkeypatch, toy):
+    net, slug = _game(tmp_path, monkeypatch)
+    with net.project_store(slug).tx() as db:  # as an app whose table called it otherwise left it
+        db.execute("UPDATE functions SET name=printf('sub_%08X', vram), meta=json_set(json_remove(meta, '$.naming'), "
+                   "'$.verified_assembly.name', 'ToyParts', '$.verified_assembly.names', json('[\"ToyParts\"]')) WHERE vram=?",
+                   (READ,))
+        db.execute("UPDATE symbols SET name=? WHERE address=?", (f"sub_{READ:08X}", READ))
+    net._syms.clear()
+    name_functions(net, slug)
+    row = _rows(net, slug)[READ]
+    assert (row["name"], json.loads(row["meta"])["verified_assembly"]["name"]) == ("ToyRead", "ToyRead")
+    assert discover_known(net, net.project_row(slug)) == 0
+
+
+def test_the_double_and_float_helpers_have_a_name_each():
+    """A game links both, and one name for two functions named neither."""
+    lines = sdk_library.TABLE.read_text(encoding="utf-8").splitlines()
+    sizes = {(name, size) for size, by_fields in sdk_library.parse(lines).items() for digests in by_fields.values()
+             for name, *_ in digests.values() if name.startswith("_fpadd_parts")}
+    assert sizes == {("_fpadd_parts_d", 620), ("_fpadd_parts_f", 378)}
+    for whole in sdk_library.parse_objects(lines):
+        names = {name for name, *_ in whole.members}
+        assert "_fpadd_parts" not in names
+        assert ("_fpadd_parts_d" in names) <= ("__pack_d" in names) and ("_fpadd_parts_f" in names) <= ("__pack_f" in names)
+    for pack, name in (("__pack_d", "_fpadd_parts_d"), ("__pack_f", "_fpadd_parts_f")):
+        data = _object([("_fpadd_parts", FILL, len(FILL))], undefined=(pack,))
+        assert [entry[2] for entry, _, _ in tool.entries(data)] == [name]
 
 
 def test_a_match_keeps_its_source_and_gains_the_name(tmp_path, monkeypatch, toy):
