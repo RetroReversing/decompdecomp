@@ -170,3 +170,16 @@ def test_a_constant_set_after_the_stack_is_lowered_is_judged_without_prologue_sc
         f = facts([('o', 'a', 'b')], 60, GCC_296)
         f.code = code
         assert [p['flags'] for p in planned(f) if p['family'] == 'gcc_296_prolog'] == flags
+
+
+def test_a_loop_storing_through_base_and_stepped_offset_is_judged_without_strength_reduction():
+    import struct
+    # LOOP: adds r3, r0, r1; strh r6, [r1, r0]; strh r4, [r3, #2]; adds r1, #8; cmp r1, r2; ble LOOP
+    indexed = struct.pack('<6H', 0x1843, 0x520E, 0x805C, 0x3108, 0x4291, 0xDDF9)
+    # LOOP: strh r6, [r3]; adds r3, #8; cmp r3, r2; ble LOOP
+    pointer = struct.pack('<4H', 0x801E, 0x3308, 0x4293, 0xDDFB)
+    assert profile_probes.indexed_store_in_loop(indexed) and not profile_probes.indexed_store_in_loop(pointer)
+    for code, flags in ((indexed, [[*GCC_296['flags'], '-fno-strength-reduce']]), (pointer, [])):
+        f = facts([('|', 'a', 'b')], 60, GCC_296)
+        f.code = code
+        assert [p['flags'] for p in planned(f) if p['family'] == 'gcc_296_indexed'] == flags
