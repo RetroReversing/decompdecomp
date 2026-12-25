@@ -2882,13 +2882,13 @@ platforms = ["linux-x86_64"]
 ["ido-5.3-cxx"]
 case_sensitive = true
 linux_vm = true
-name = "IDO 5.3 C++ (IRIX emulation)"
+name = "IDO 5.3 C++"
 platform = "N64"
 arch = "mips"
 family = "ido"
 license = "proprietary"
-source = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido5.3_cfront.tar.xz"
-description = "Explicit SGI comparison profile. Bundled emulator is a Linux x86_64 program; Windows uses WSL; macOS uses the optional local Linux VM. Install only after license acceptance."
+source = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido5.3_cfront.tar.xz (on a Mac: decompals/ido-static-recomp v1.2, which has the same programs, built here)"
+description = "Explicit SGI comparison profile. Bundled emulator is a Linux x86_64 program; Windows uses WSL; macOS runs it natively, built on this computer at install (needs Xcode's command line tools; without -use_cfront). Install only after license acceptance."
 requires = ["runtime-irix-host"]
 driver = "consoles/n64/irix.py"
 flags = ["-O2", "-mips2", "-G", "0", "-32", "-non_shared", "-Xcpluscomm", "-woff", "649,838,712"]
@@ -2898,6 +2898,22 @@ cplusplus = true
 url = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido5.3_cfront.tar.xz"
 sha256 = "18b40acdc7b7f7c4ef840245f3f0a62d6be8b92738eee77dc02e05f378fa6fc7"
 platforms = ["linux-x86_64"]
+# A Mac runs no emulator: the source's own IDO 5.3 has this pack's programs (the same digests), its C++ front end
+# edgcpfe included, which a patch to the recompiler lets it build (docs/learnings/finding/
+# ido60-and-ido53-cxx-native-on-macos.md)
+[["ido-5.3-cxx".parts]]
+url = "https://codeload.github.com/decompals/ido-static-recomp/tar.gz/refs/tags/v1.2"
+sha256 = "6af03385e83810a8a8ef93b68c3262d150cc6f1f147e2c5dbd8819f583dbc3cc"
+file = "ido-static-recomp-1.2.tar.gz"
+subdir = "ido-static-recomp-1.2"
+build = "ido-recomp"
+version = "5.3"
+patch = "ido-static-recomp-1.2.patch"
+platforms = ["macos-x86_64", "macos-arm64"]
+["ido-5.3-cxx".host]
+platforms = ["macos-x86_64", "macos-arm64"]
+cmd = ["{python}", "{driver}", "--native", "--root", "{tc}", "--profile", "ido-5.3-cxx", "{src}", "{obj}", "{include}", "{flags}"]
+requires = []
 
 ["ido-5.3-tables4"]
 case_sensitive = true
@@ -2942,13 +2958,13 @@ driver = ""
 ["ido-6.0"]
 case_sensitive = true
 linux_vm = true
-name = "IDO 6.0 (IRIX emulation)"
+name = "IDO 6.0"
 platform = "N64"
 arch = "mips"
 family = "ido"
 license = "proprietary"
-source = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido6.0.tar.xz"
-description = "Explicit SGI comparison profile. Bundled emulator is a Linux x86_64 program; Windows uses WSL; macOS uses the optional local Linux VM. Install only after license acceptance."
+source = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido6.0.tar.xz (on a Mac: its programs recompiled here with decompals/ido-static-recomp v1.2)"
+description = "Explicit SGI comparison profile. Bundled emulator is a Linux x86_64 program; Windows uses WSL; macOS runs it natively, built on this computer at install (needs Xcode's command line tools). Install only after license acceptance."
 requires = ["runtime-irix-host"]
 driver = "consoles/n64/irix.py"
 flags = ["-O2", "-mips2", "-G", "0", "-32", "-non_shared", "-Xcpluscomm", "-woff", "649,838,712"]
@@ -2957,17 +2973,38 @@ cmd = ["/usr/bin/env", "LD_LIBRARY_PATH={tc:runtime-irix-host}", "{python}", "{d
 url = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido6.0.tar.xz"
 sha256 = "c56d4be020bdaf76310ceec455ebc0d443fb7a46c740491f74898b04f6a60356"
 platforms = ["linux-x86_64"]
+# A Mac runs no emulator: the same IRIX programs, from the same pinned pack, are recompiled by ido-static-recomp with a
+# patch that teaches it IDO 6.0 (toolchains._build_ido_recomp, docs/learnings/finding/
+# ido60-and-ido53-cxx-native-on-macos.md)
+[["ido-6.0".parts]]
+url = "https://codeload.github.com/decompals/ido-static-recomp/tar.gz/refs/tags/v1.2"
+sha256 = "6af03385e83810a8a8ef93b68c3262d150cc6f1f147e2c5dbd8819f583dbc3cc"
+file = "ido-static-recomp-1.2.tar.gz"
+subdir = "ido-static-recomp-1.2"
+build = "ido-recomp"
+version = "6.0"
+patch = "ido-static-recomp-1.2.patch"
+irix_url = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido6.0.tar.xz"
+irix_sha256 = "c56d4be020bdaf76310ceec455ebc0d443fb7a46c740491f74898b04f6a60356"
+irix_keep = {"usr/lib/driver" = "usr/bin/cc", "usr/lib/acpp" = "usr/lib/acpp", "usr/lib/as0" = "usr/lib/as0", "usr/lib/as1" = "usr/lib/as1", "usr/lib/cfe" = "usr/lib/cfe", "usr/lib/ugen" = "usr/lib/ugen", "usr/lib/ujoin" = "usr/lib/ujoin", "usr/lib/uld" = "usr/lib/uld", "usr/lib/umerge" = "usr/lib/umerge", "usr/lib/uopt" = "usr/lib/uopt", "usr/lib/usplit" = "usr/lib/usplit", "usr/lib/err.english.cc" = "usr/lib/err.english.cc"}
+platforms = ["macos-x86_64", "macos-arm64"]
+["ido-6.0".host]
+platforms = ["macos-x86_64", "macos-arm64"]
+cc = ["{tc}/cc", "-c"]
+cmd = []
+driver = ""
+requires = []
 
 ["ido-6.0-tables4"]
 case_sensitive = true
 linux_vm = true
-name = "IDO 6.0, four-case jump tables (IRIX emulation)"
+name = "IDO 6.0, four-case jump tables"
 platform = "N64"
 arch = "mips"
 family = "ido"
 license = "proprietary"
-source = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido6.0.tar.xz, with two bytes of cfe changed (its part's edits)"
-description = "IDO 6.0 whose C front end makes a jump table from four cases instead of five, as a 1990s N64 game's compiler did (docs/learnings/finding/ido-four-case-switch-never-a-jump-table.md). Per-function profile only. Linux, WSL or macOS VM; install only after license acceptance."
+source = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido6.0.tar.xz (on a Mac: its programs recompiled here with decompals/ido-static-recomp v1.2), with two bytes of cfe changed (its part's edits)"
+description = "IDO 6.0 whose C front end makes a jump table from four cases instead of five, as a 1990s N64 game's compiler did (docs/learnings/finding/ido-four-case-switch-never-a-jump-table.md). Per-function profile only. Linux or WSL under an IRIX emulator; macOS natively, built on this computer at install (needs Xcode's command line tools). Install only after license acceptance."
 requires = ["runtime-irix-host"]
 driver = "consoles/n64/irix.py"
 flags = ["-O2", "-mips2", "-G", "0", "-32", "-non_shared", "-Xcpluscomm", "-woff", "649,838,712"]
@@ -2979,6 +3016,26 @@ platforms = ["linux-x86_64"]
 # cfe makes a jump table only for a run of at least five cases: `sltiu $at, count, 5`, twice in the function at
 # 0x470834. Both immediates become 4. linuxvm_worker.edit_files checks the digests before and after.
 edits = [{file = "usr/lib/cfe", before = "a0c755f20e8cb990ba41bacb4ed213e8887c9b68538b8092512e4a9cb4163e71", after = "823af4200137232477eab11f4524f2a1811fdb1f95441c80e6bef6389d0186be", at = [[0x70b97, "05", "04"], [0x70de7, "05", "04"]]}]
+# On a Mac: ido-6.0's build, with the same two bytes of the same cfe changed before it is recompiled
+[["ido-6.0-tables4".parts]]
+url = "https://codeload.github.com/decompals/ido-static-recomp/tar.gz/refs/tags/v1.2"
+sha256 = "6af03385e83810a8a8ef93b68c3262d150cc6f1f147e2c5dbd8819f583dbc3cc"
+file = "ido-static-recomp-1.2.tar.gz"
+subdir = "ido-static-recomp-1.2"
+build = "ido-recomp"
+version = "6.0"
+patch = "ido-static-recomp-1.2.patch"
+irix_url = "https://raw.githubusercontent.com/LLONSIT/qemu-irix-helpers/n/qemu/ido6.0.tar.xz"
+irix_sha256 = "c56d4be020bdaf76310ceec455ebc0d443fb7a46c740491f74898b04f6a60356"
+irix_keep = {"usr/lib/driver" = "usr/bin/cc", "usr/lib/acpp" = "usr/lib/acpp", "usr/lib/as0" = "usr/lib/as0", "usr/lib/as1" = "usr/lib/as1", "usr/lib/cfe" = "usr/lib/cfe", "usr/lib/ugen" = "usr/lib/ugen", "usr/lib/ujoin" = "usr/lib/ujoin", "usr/lib/uld" = "usr/lib/uld", "usr/lib/umerge" = "usr/lib/umerge", "usr/lib/uopt" = "usr/lib/uopt", "usr/lib/usplit" = "usr/lib/usplit", "usr/lib/err.english.cc" = "usr/lib/err.english.cc"}
+edits = [{file = "ido/6.0/usr/lib/cfe", before = "a0c755f20e8cb990ba41bacb4ed213e8887c9b68538b8092512e4a9cb4163e71", after = "823af4200137232477eab11f4524f2a1811fdb1f95441c80e6bef6389d0186be", at = [[0x70b97, "05", "04"], [0x70de7, "05", "04"]]}]
+platforms = ["macos-x86_64", "macos-arm64"]
+["ido-6.0-tables4".host]
+platforms = ["macos-x86_64", "macos-arm64"]
+cc = ["{tc}/cc", "-c"]
+cmd = []
+driver = ""
+requires = []
 
 ["mipspro-7.2.1-cxx"]
 name = "MIPSpro 7.2.1 C++ frontend"

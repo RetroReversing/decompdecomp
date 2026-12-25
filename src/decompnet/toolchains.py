@@ -1049,6 +1049,8 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 _build_binutils_kmc(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "ido-recomp":
                 _build_ido_recomp(archive, dest, part, log)
+                if part.get("irix_url"):
+                    pinned.append({"url": part["irix_url"], "sha256": part["irix_sha256"]})
             elif part.get("build") in ("psx-gcc-2.6.3", "psx-gcc"):
                 _build_psx_gcc(archive, dest, part, log)
                 for url_key, hash_key, _ in (
@@ -2480,7 +2482,9 @@ def _build_ido_recomp(archive: Path, dest: Path, part: dict, log) -> None:
     """Build decompals/ido-static-recomp at its release's tag where the release has no build for this computer (Linux
     Arm), or none of the compiler wanted (the four-case IDO on a Mac, whose part's `edits` change the IRIX cfe before
     it is recompiled): the recompiled C of the same IRIX programs, compiled natively. Its objects are the Linux release's, byte for
-    byte (docs/learnings/finding/kmc-ido-native-linux-arm.md). The release's flat folder of programs is what it makes."""
+    byte (docs/learnings/finding/kmc-ido-native-linux-arm.md). The release's flat folder of programs is what it makes.
+    A part's `patch` (in patches/n64/) teaches the recompiler a compiler it doesn't know, and its `irix_url` is the
+    pack that has that compiler's IRIX programs, when the source doesn't (IDO 6.0)."""
     version = str(part["version"])
     what = f"IDO {version}"
     if not shutil.which("gcc") or not shutil.which("g++") or not shutil.which("make"):
@@ -2490,6 +2494,12 @@ def _build_ido_recomp(archive: Path, dest: Path, part: dict, log) -> None:
         source = Path(tmp) / "source"
         source.mkdir()
         _extract(archive, source, part.get("subdir"))
+        if part.get("irix_url"):
+            pack = Path(tmp) / ("irix-" + part["irix_url"].rsplit("/", 1)[-1])
+            _download(part["irix_url"], pack, log)
+            if _sha256(pack) != part["irix_sha256"]:
+                raise ToolchainError(f"checksum mismatch for {part['irix_url']}")
+            _extract(pack, source / "ido" / version, None, part["irix_keep"])
         if part.get("edits"):
             from .linuxvm_worker import edit_files
 
@@ -2501,9 +2511,13 @@ def _build_ido_recomp(archive: Path, dest: Path, part: dict, log) -> None:
         make = ["MAKE=make"] if sys.platform == "darwin" else []
         # two jobs: one recompiled program's C is large enough that four at once ran a 4 GB machine out of memory
         jobs = "-j" + str(max(1, min(2, os.cpu_count() or 1)))
-        for argv in (["make", "setup", jobs], ["make", f"VERSION={version}", "RELEASE=1", jobs]):
-            log(f"  building native {what} for this computer (first install only, a few minutes): {' '.join(argv[1:])}")
-            argv = [*argv, *make]
+        commands = [["make", "setup", jobs, *make], ["make", f"VERSION={version}", "RELEASE=1", jobs, *make]]
+        if part.get("patch"):
+            patch = resources.files("decompnet").joinpath("patches", "n64", part["patch"])
+            commands.insert(0, ["/usr/bin/patch", "-f", "-p1", "-i", str(patch)])
+        for argv in commands:
+            if argv[0] == "make":
+                log(f"  building native {what} for this computer (first install only, a few minutes): {' '.join(argv[1:3])}")
             try:
                 res = subprocess.run(limits.capped(argv), cwd=source, capture_output=True, text=True,
                                      errors="replace", timeout=3600)

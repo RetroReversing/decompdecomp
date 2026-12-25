@@ -1,0 +1,146 @@
+decompals/ido-static-recomp v1.2, for the native macOS builds of IDO 6.0 and IDO 5.3's C++ (toolchains._build_ido_recomp):
+- Makefile, libc_impl.c, version_info.c: IDO 6.0 (its programs, and where they expect libc's data);
+- Makefile: 5.3 also builds the C++ driver NCC and its front end, edgcpfe;
+- recomp.cpp: two switches of edgcpfe whose bounds check is in another block, and the four CVT records it writes
+  without their last argument (docs/learnings/finding/ido60-and-ido53-cxx-native-on-macos.md);
+- libc_impl.c: mkdir, which edgcpfe calls for a file with templates.
+
+--- a/Makefile
++++ b/Makefile
+@@ -22,9 +22,13 @@
+ # copt currently does not build
+   IDO_TC      := cc acpp as0 as1 cfe ugen ujoin uld umerge uopt usplit upas edgcpfe NCC
+   IDO_LIBS    :=
++else ifeq ($(VERSION),6.0)
++  IDO_VERSION := IDO60
++  IDO_TC      := cc acpp as0 as1 cfe ugen ujoin uld umerge uopt usplit
++  IDO_LIBS    :=
+ else ifeq ($(VERSION),5.3)
+   IDO_VERSION := IDO53
+-  IDO_TC      := cc strip acpp as0 as1 cfe copt ugen ujoin uld umerge uopt usplit ld upas c++filt
++  IDO_TC      := cc strip acpp as0 as1 cfe copt ugen ujoin uld umerge uopt usplit ld upas c++filt edgcpfe NCC
+   IDO_LIBS    := crt1.o crtn.o libc.so libc.so.1 libexc.so libgen.so libm.so
+ else
+ $(error Unknown or unsupported IDO version - $(VERSION))
+@@ -139,6 +143,7 @@
+ # 5.3 ugen relies on UB stack reads
+ # to emulate, pass the conservative flag to `recomp`
+ $(BUILD_BASE)/5.3/ugen.c: RECOMP_FLAGS := --conservative
++$(BUILD_BASE)/6.0/ugen.c: RECOMP_FLAGS := --conservative
+ 
+ $(RECOMP_ELF): CXXFLAGS  += -I$(RABBITIZER)/include -I$(RABBITIZER)/cplusplus/include
+ $(RECOMP_ELF): LDFLAGS   += -L$(RABBITIZER)/build -lrabbitizerpp
+@@ -295,8 +300,8 @@
+ 	$(CC) $(CSTD) $(OPTFLAGS) $(CFLAGS) -o $@ $^ $(LDFLAGS)
+ 	$(STRIP) $@
+ 
+-# NCC 7.1 is just a renamed cc
+-$(BUILD_BASE)/7.1/out/NCC: $(BUILD_BASE)/7.1/out/cc
++# NCC is just a renamed cc
++$(BUILT_BIN)/NCC: $(BUILT_BIN)/cc
+ 	cp $^ $@
+ 
+ # edgcpfe 7.1 uses libc 5.3, so we need to hack a way to link a libc_impl file with the 5.3 stuff
+--- a/libc_impl.c
++++ b/libc_impl.c
+@@ -46,7 +46,7 @@
+         param[__i] = MEM_S8(param##_addr + __i);            \
+     }
+ 
+-#if !defined(IDO53) && !defined(IDO71) && !defined(IDO72)
++#if !defined(IDO53) && !defined(IDO60) && !defined(IDO71) && !defined(IDO72)
+ #define IDO71
+ #endif
+ 
+@@ -64,6 +64,19 @@
+ #define OPTIND_ADDR 0x0fb522e4
+ #define OPTOPT_ADDR 0x0fb522e8
+ #define OPTARG_ADDR 0x0fb522ec
++#endif
++
++#ifdef IDO60
++// IDO 6.0. Its programs import no optarg and the like: those four only need a place of their own.
++#define IOB_ADDR 0x0fb513b4
++#define ERRNO_ADDR 0x0fb511f0
++#define CTYPE_ADDR 0x0fb4f450
++#define LIBC_ADDR 0x0fb4c000
++#define LIBC_SIZE 0x6000
++#define OPTERR_ADDR 0x0fb4e000
++#define OPTIND_ADDR 0x0fb4e004
++#define OPTOPT_ADDR 0x0fb4e008
++#define OPTARG_ADDR 0x0fb4e00c
+ #endif
+ 
+ #ifdef IDO71
+@@ -3053,7 +3066,12 @@
+ 
+ // https://linux.die.net/man/3/mkdir
+ int32_t wrapper_mkdir(uint8_t* mem, uint32_t path_addr, uint32_t mode) {
+-    assert(0 && "mkdir not implemented");
++    STRING(path)
++    int ret = mkdir(path, mode);
++    if (ret < 0) {
++        MEM_U32(ERRNO_ADDR) = errno;
++    }
++    return ret;
+ }
+ 
+ // https://en.cppreference.com/w/c/io/fputc
+--- a/recomp.cpp
++++ b/recomp.cpp
+@@ -812,6 +812,24 @@
+                                     num_cases = 6;
+                                 }
+                             }
++                        } else if (i == 37544) {
++                            // Special hard case in edgcpfe 5.3 where the initial sltiu is in another basic block
++                            if ((lw == 37541) && (addu_index == 37540)) {
++                                if ((insns[lw].instruction.getRaw() == 0x8C392FD0) &&
++                                    (insns[addu_index].instruction.getRaw() == 0x00390821)) {
++                                    found = true;
++                                    num_cases = 6;
++                                }
++                            }
++                        } else if (i == 208178) {
++                            // Special hard case in edgcpfe 5.3 where the initial sltiu is in another basic block
++                            if ((lw == 208175) && (addu_index == 208174)) {
++                                if ((insns[lw].instruction.getRaw() == 0x8C2BE11C) &&
++                                    (insns[addu_index].instruction.getRaw() == 0x002B0821)) {
++                                    found = true;
++                                    num_cases = 8;
++                                }
++                            }
+                         } else if (i == 208684) {
+                             // Special hard case in edgcpfe where the initial sltiu is in another basic block
+                             if ((lw == 208681) && (addu_index == 208680)) {
+@@ -2072,6 +2090,19 @@
+ 
+     dump_instr(i + 1);
+ 
++    if (imm == 0x575A8C) {
++        // edgcpfe 5.3 calls its variadic ucw_write for a CVT record without the last argument in these four places, so
++        // $a3 is whatever the previous call left: on IRIX a word-aligned buffer pointer. Here a callee never changes
++        // its caller's $a3, which held a symbol number, and uopt aborts on the record when bit 1 is set.
++        const uint32_t vaddr = text_vaddr + i * sizeof(uint32_t);
++        const uint32_t delay = insns[i + 1].instruction.getRaw();
++
++        if ((vaddr == 0x501468 && delay == 0x00003025) || (vaddr == 0x517DA0 && delay == 0x24060002) ||
++            (vaddr == 0x517EE8 && delay == 0x24060002) || (vaddr == 0x520440 && delay == 0x2406000C)) {
++            printf("%s = 0;\n", r((int)rabbitizer::Registers::Cpu::GprO32::GPR_O32_a3));
++        }
++    }
++
+     if (found_fn != nullptr) {
+         if (found_fn->flags & FLAG_VARARG) {
+             for (int j = 0; j < 4; j++) {
+--- a/version_info.c
++++ b/version_info.c
+@@ -14,6 +14,8 @@
+ 
+ #if defined(IDO53)
+ #define IDO_VERSION "IDO 5.3"
++#elif defined(IDO60)
++#define IDO_VERSION "IDO 6.0"
+ #elif defined(IDO71)
+ #define IDO_VERSION "IDO 7.1"
+ #else
