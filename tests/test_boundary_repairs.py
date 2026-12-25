@@ -1034,3 +1034,16 @@ def test_restore_needs_an_archived_entry_no_function_covers(game):
     with net.store.tx() as db:
         db.execute("UPDATE functions SET size=12,target=target||x'00000000' WHERE name='normal'")
     with pytest.raises(NetworkError,match='normal covers these bytes'):repair.preview(net,'game','padding','restore')
+
+
+@pytest.mark.parametrize('key',['auto_push','auto_repository_sync'])
+def test_a_repository_worker_timer_never_makes_a_preview_stale(game,key):
+    net,_=game
+    def tick(value):
+        cfg=json.loads(json.dumps(net.cfg(net.project_row('game'))));cfg[key]={'enabled':True,'next_check':value,'last_run':value}
+        with net.store.tx() as db:db.execute('UPDATE projects SET config=?',(json.dumps(cfg),))
+    tick(1);plan=repair.preview(net,'game','head','delay_slot')
+    tick(2)
+    result=repair.apply(net,'game','head','delay_slot',plan['revision'],plan['image'],note='evidence')
+    tick(3);repair.undo(net,'game',result['key'])
+    assert net._function('head','game')['size']==4
