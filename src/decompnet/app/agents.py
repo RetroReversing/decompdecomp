@@ -1836,7 +1836,7 @@ class Manager:
             if task != 'boundary' and self._left(s.slug, task) == 0:
                 what = {'readable': 'polish', 'globals': 'polish', 'filing': 'file in a folder', 'data': 'write as C', 'port': 'fix for the PC',
                         'boot': 'find a dev boot for', 'playthrough': 'script a playthrough for',
-                        'mods': 'write a mod for', 'docs': 'write up'}.get(task, 'decompile')
+                        'mods': 'write a mod for', 'docs': 'write up or check'}.get(task, 'decompile')
                 self._finish(s, f"nothing left to {what} here 🎉")
                 break
             if task not in NOT_MATCHING and not s.options.get("focus_id") and (ruled := self._ruled_out(s.slug, agent.name)):

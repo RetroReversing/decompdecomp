@@ -6,6 +6,10 @@ write_doc, naming the facts each page now says. The app checks that the page lin
 fact can't be ticked off by a page that has nothing to do with it. A fact that belongs on no page, or that the code
 contradicts, is left off with a reason the user reads (leave_facts_off).
 
+It also goes over the pages marked for another look because code they cite changed (pages_to_check): it reads that code,
+corrects the page where it is wrong now, and clears the mark with page_checked, saying what the code does now. Pages only
+the user changes, and marked facts, stay the user's to check.
+
 Facts nobody reviewed and facts whose code changed wait for the user, not for the writer. One writer per project: two
 would each write a page about the same thing. Works in both modes and on every console: it only reads code and writes
 the project's database.
@@ -17,15 +21,21 @@ from ..network import NetworkError
 from . import doc_facts, written_docs
 
 TASK = "docs"
-TOOLS = frozenset({"project_info", "facts_to_write", "leave_facts_off", "write_doc", "docs", "search_docs", "list_functions",
+TOOLS = frozenset({"project_info", "facts_to_write", "leave_facts_off", "pages_to_check", "page_checked", "write_doc", "docs",
+                   "search_docs", "list_functions",
                    "get_function", "get_assembly", "get_callers", "get_context", "get_class", "guess_struct", "read_data",
                    "read_file", "search_code", "guide"})
-REQUIRED = frozenset({"project_info", "facts_to_write", "leave_facts_off", "write_doc", "docs"})
+REQUIRED = frozenset({"project_info", "facts_to_write", "leave_facts_off", "pages_to_check", "page_checked",
+                      "write_doc", "docs"})
 BATCH = 20
 PROMPT = (
     "You are a decompdecomp helper writing the Docs pages of {title}, a game the user owns: they explain to people how "
     "the game works. The game's code is private: never publish it.\n"
-    "Loop: facts_to_write() gives you a batch of facts the user kept, each with what it rests on, and the pages there "
+    "First the pages marked for another look: pages_to_check() lists them with the code that changed since they were "
+    "written. For each, read the page (docs(page=...)) and that code as it is now. Correct what is wrong now with "
+    "write_doc, then page_checked(page, why): why says what each changed function does now and whether the page had to "
+    "change. A page that still holds needs only page_checked.\n"
+    "Then loop: facts_to_write() gives you a batch of facts the user kept, each with what it rests on, and the pages there "
     "are. Group the facts that explain one thing together. For each group read the code they cite (get_function), then "
     "write or extend one page with write_doc, passing in facts the numbers the page now says. Prefer extending a page "
     "to starting one: read it first with docs(page=...), send its whole new text, and keep what it says.\n"
@@ -35,12 +45,12 @@ PROMPT = (
     "read show. A fact that is a guess stays one on the page (\"probably\", and why); never fill a gap with what such "
     "games usually do.\n"
     "A fact the code contradicts, or too small or odd for any page: leave_facts_off(facts, why). The user reads why.\n"
-    "Do up to {count} batches, then end; when facts_to_write says nothing is left, end the session."
+    "Do up to {count} batches, then end; when both lists are empty, end the session."
 )
 
 
 def left(net, slug: str) -> int:
-    return len(doc_facts.unwritten(net, slug))
+    return len(doc_facts.unwritten(net, slug)) + len(written_docs.to_check(net, slug))
 
 
 def configure(net, slug, options, count, sessions=()):
@@ -53,7 +63,8 @@ def configure(net, slug, options, count, sessions=()):
     if live := next((s for s in sessions if s.slug == slug and s.options.get("task") == TASK and s.state in LIVE), None):
         raise ValueError(f"{live.label} is already writing this project's pages.")
     if not left(net, slug):
-        raise ValueError("There are no kept facts waiting for a page. Keep some under Docs, Facts from agents.")
+        raise ValueError("The writer has nothing to do: no kept fact waits for a page (keep some under Docs, Facts from "
+                         "agents), and no page agents may change is marked for another look.")
     return options
 
 
@@ -68,14 +79,16 @@ def scope(net, agent):
 
 def guard(net, agent, slug, name, args):
     if scope(net, agent) and name not in TOOLS:
-        raise NetworkError(f"The writer turns facts into Docs pages: {name} isn't one of its tools.")
+        raise NetworkError(f"The writer works on Docs pages: {name} isn't one of its tools.")
 
 
 def facts_to_write(net, slug: str, limit: int = BATCH) -> str:
     """A batch of kept facts on no page yet, those about neighbouring code together, and the pages there are."""
     waiting = doc_facts.unwritten(net, slug)
     if not waiting:
-        return "Nothing left: every kept fact is on a page. End the session."
+        marked = len(written_docs.to_check(net, slug))
+        return "Every kept fact is on a page. " + (f"{marked} marked pages are left: pages_to_check()." if marked
+                                                   else "Nothing left: end the session.")
     pages = written_docs.listing(net, slug)
     known = {page["id"] for page in pages}
     batch = waiting[:max(1, min(int(limit or BATCH), 50))]
@@ -85,6 +98,16 @@ def facts_to_write(net, slug: str, limit: int = BATCH) -> str:
                   f"  Shown by: {fact['evidence']}"]
     lines += ["", "Written pages:", *([f"- {page['id']}: {page['title']}" for page in pages] or ["None yet."]), "",
               'Write them up with write_doc(title, text, topic, facts="3, 5"), or leave_facts_off(facts="4", why=...).']
+    return "\n".join(lines)
+
+
+def pages_to_check(net, slug: str) -> str:
+    """The marked pages the writer may go over, each with what happened to the code it cites."""
+    pages = written_docs.to_check(net, slug)
+    if not pages:
+        return "No page is marked for another look. Go on with facts_to_write()."
+    lines = [f"{len(pages)} pages are marked for another look; here are {len(pages[:BATCH])}."]
+    lines += [f"- {page['id']}: {page['title']}: {'; '.join(written_docs.read(net, slug, page['id'])['changed'])}" for page in pages[:BATCH]]
     return "\n".join(lines)
 
 
