@@ -197,6 +197,32 @@ def test_the_repairs_are_bounded(monkeypatch):
     assert len([j for j in judged if j[1].startswith('C')]) <= neighbour_levels.REPAIR_ROUNDS
 
 
+def test_the_repairs_get_the_float_words_and_the_other_context_the_climb_gives(monkeypatch):
+    """Without the words no family writes a float global as its value: a function at 200 under its right profile stayed
+    there, two such children from exact."""
+    from decompnet.app import draft_repairs, float_literal_words, profile_climb, switch_tables
+    net, store, judged, kept = arrange(monkeypatch, {('-O1', 'D'): 9000}, {})
+    given = []
+
+    def variants(source, name, arch, asm, **options):
+        given.append(options)
+        return []
+    monkeypatch.setattr(draft_repairs, 'variants', variants)
+    monkeypatch.setattr(float_literal_words, 'read', lambda *a: {'D_80001000': 0x3F800000})
+    monkeypatch.setattr(switch_tables, 'read', lambda *a: [(0x80002000, [0x80000010])])
+    monkeypatch.setattr(draft_repairs.capture_followup_repairs, 'callee_evidence', lambda *a: 'int g(void) { return 1; }')
+    monkeypatch.setattr(draft_repairs.promoted_entry_repairs, 'scope', lambda *a: None)
+    net.fork_slug = lambda slug: None
+    search = SimpleNamespace(net=net)
+    assert neighbour_levels.repair(search, None, PROJ, FN, AT_O1, 'D', 9000, lambda text: None) == (9000, 'D')
+    assert given[0]['words'] == {'D_80001000': 0x3F800000} and given[0]['tables'] and 'int g' in given[0]['callees']
+    assert given[0]['limit'] == neighbour_levels.allowance(9000)[1]  # the climb asks with no limit, a repair round never does
+    # a project whose records can't be read gets the header alone, as before
+    monkeypatch.setattr(profile_climb, 'proposal_options', lambda *a: {'limit': None, 'header': ''})
+    neighbour_levels.repair(search, None, PROJ, FN, AT_O1, 'D', 9000, lambda text: None)
+    assert 'words' not in given[1] and given[1]['limit'] == given[0]['limit']
+
+
 def test_a_function_close_to_matching_is_not_redrafted_at_the_neighbours_level(monkeypatch):
     net, store, judged, kept = arrange(monkeypatch, {}, {})
     assert profile_drafts.run_one(net, None, PROJ, {**FN, 'best_score': 300, 'n_insns': 400}, []) == 'tried'

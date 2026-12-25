@@ -422,11 +422,13 @@ def generator(judge, name, families=None):
         context = library_registry.draft_context(source, name, judge.header, judge.arch, asm, judge.compiler["flags"],
                                                  getattr(judge, "words", None), getattr(judge, "callees", ""),
                                                  getattr(judge, "tables", ()), rows=rows)
+        pinned = {repair.module for repair in library_registry.library_rules()}  # (the package's registry can't run them)
         for repair in library_registry.runnable('local', judge.arch):
             if 'rows' not in getattr(repair, 'needs', ()) or not library_registry.wanted(repair):
                 continue
             try:
-                measured = registry.run(repair.module, **repair.arguments(context)) or []
+                run = library_registry.run_rule if repair.module in pinned else registry.run
+                measured = run(repair.module, **repair.arguments(context)) or []
             except Exception as error:  # a family's bug must not end a chain
                 print(f"note: {repair.module} failed ({error})", file=sys.stderr)
                 continue
