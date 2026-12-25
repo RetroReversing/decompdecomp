@@ -29,7 +29,7 @@ evidence that the game's pointer was volatile. decomp-repair #5733 has both edit
 
 Three more functions of the run are exact from plain typed C under a scratch GCC 3.0 `-O2 -mthumb-interwork -mcpu=arm7tdmi`, and not under
 2.96, with `-freorder-blocks` and without it: a run-length decoder (1220 and 910), a run-length size counter (2265 and 2070) and a byte
-histogram's least used value (960 and 960). They are open.
+histogram's least used value (960 and 960). They were matched later: gcc296-arm-mode-arms-kept-conditional.md.
 
 Failed experiments that would otherwise be repeated:
 
