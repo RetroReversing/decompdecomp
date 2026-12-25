@@ -106,3 +106,37 @@ def test_the_function_list_keeps_the_folder_when_the_first_function_is_not_filed
     rows = net.function_map('game')
     assert all('folder' in row for row in rows)
     assert [row['folder'] for row in rows] == [None, 'audio']
+
+
+def test_the_folder_map_colours_functions_by_their_top_folder():
+    import shutil
+    import subprocess
+    from pathlib import Path
+    if not (node := shutil.which('node')):
+        pytest.skip('node unavailable')
+    done = subprocess.run([node, str(Path(__file__).with_name('gui_folder_map.js'))], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    static = Path(__file__).parents[1] / 'src/decompnet/app/static'
+    css = (static / 'app.css').read_text()
+    assert all(f'--folder-{i}: oklch(' in css for i in range(24))
+    assert '/assets/js/map-folders.js' in (static / 'index.html').read_text()
+
+
+def test_filing_a_function_marks_its_map_row_changed(tmp_path):
+    """The map only asks again for rows whose marker moved: a filed function kept its old folder there. A database from
+    before gets the new trigger when it opens."""
+    from decompnet.map_changes import install
+    net, pid = _game(tmp_path, [('f', 20, 'matched')])
+    store = net.project_store(pid)
+    before = net.map_signature('game')
+    set_folder(net, 'game', 'f', 'audio')
+    assert net.map_signature('game') != before
+    sql = "SELECT sql FROM sqlite_master WHERE name='map_change_functions_UPDATE'"
+    old = store.conn.execute(sql).fetchone()[0].replace(',source_folder', '').replace(' OR OLD.source_folder IS NOT NEW.source_folder', '')
+    assert 'source_folder' not in old
+    store.conn.execute('DROP TRIGGER map_change_functions_UPDATE')
+    store.conn.execute(old)
+    install(store.conn)
+    before = net.map_signature('game')
+    set_folder(net, 'game', 'f', 'gfx')
+    assert net.map_signature('game') != before

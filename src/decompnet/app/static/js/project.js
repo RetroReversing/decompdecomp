@@ -331,6 +331,7 @@ async function refreshMap(force = true, prefetched = null) {
     }
     S.mapSig = data.sig;
     applyClaims(false, true);  // (the changed rows came with the server's statuses)
+    if (S.mapView === "folder") renderMapView();  // a function filed since: the counts, and a new folder's colour
     if (S.tab === "overview") drawMap();
     renderList(); renderProgress(); renderOverview();
     return;

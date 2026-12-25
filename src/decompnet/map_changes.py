@@ -7,9 +7,9 @@ def install(db):
         CREATE TABLE IF NOT EXISTS map_changes(project_id INTEGER,function_id INTEGER,revision INTEGER,
                                                PRIMARY KEY(project_id,function_id));
         CREATE INDEX IF NOT EXISTS idx_map_changes_revision ON map_changes(project_id,revision);''')
-    columns = 'project_id,name,vram,size,n_insns,unit,status,best_score,attempts,meta,readable,matched_at,matched_agent_id,target,gone_mark,aside_mark,inline_asm'
+    columns = 'project_id,name,vram,size,n_insns,unit,status,best_score,attempts,meta,readable,matched_at,matched_agent_id,target,gone_mark,aside_mark,inline_asm,source_folder'
     old = db.execute("SELECT sql FROM sqlite_master WHERE name='map_change_functions_UPDATE'").fetchone()
-    if old and 'inline_asm' not in old[0]:  # (from before a match with inline assembly was a type of its own)
+    if old and 'source_folder' not in old[0]:  # (from before filing a function in a folder redrew the map)
         db.execute('DROP TRIGGER map_change_functions_UPDATE')
     for table in ('functions', 'attempts', 'claims'):
         for event in ('INSERT', 'UPDATE', 'DELETE'):

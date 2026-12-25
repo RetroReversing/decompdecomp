@@ -38,6 +38,13 @@
   --cc-4: var(--color-status-success-fill); --cc-5: var(--color-status-warning-fill);
   --cc-6: color-mix(in oklab, var(--color-status-info-fill) 50%, var(--color-status-danger-fill));
   --cc-7: color-mix(in oklab, var(--color-status-success-fill) 50%, var(--color-status-info-fill));
+  /* the folder map: 24 colours readable on both themes, neighbours in the list far apart; past them they repeat */
+  --folder-0: oklch(0.7 0.15 250); --folder-1: oklch(0.7 0.15 40); --folder-2: oklch(0.7 0.15 145); --folder-3: oklch(0.7 0.15 320);
+  --folder-4: oklch(0.7 0.15 95); --folder-5: oklch(0.7 0.15 200); --folder-6: oklch(0.7 0.15 0); --folder-7: oklch(0.7 0.15 280);
+  --folder-8: oklch(0.7 0.15 65); --folder-9: oklch(0.7 0.15 170); --folder-10: oklch(0.7 0.15 345); --folder-11: oklch(0.7 0.15 225);
+  --folder-12: oklch(0.5 0.13 265); --folder-13: oklch(0.5 0.13 55); --folder-14: oklch(0.5 0.13 160); --folder-15: oklch(0.5 0.13 335);
+  --folder-16: oklch(0.5 0.13 110); --folder-17: oklch(0.5 0.13 215); --folder-18: oklch(0.5 0.13 15); --folder-19: oklch(0.5 0.13 295);
+  --folder-20: oklch(0.5 0.13 80); --folder-21: oklch(0.5 0.13 185); --folder-22: oklch(0.5 0.13 0); --folder-23: oklch(0.5 0.13 240);
   /* Extra ROM region colours for maps with several types that share a preferred colour. */
   --rom-color-coral: color-mix(in oklab, var(--cc-3) 65%, var(--cc-5));
   --rom-color-pink: color-mix(in oklab, var(--cc-3) 65%, var(--cc-6));
@@ -407,7 +414,10 @@ a.ghost, a.primary { text-decoration: none; }
 .panel-head h2 { font-size: 14px; font-weight: 600; display: flex; align-items: baseline; gap: 10px; }
 .map-panel { margin-top: 14px; }
 .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
-.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend span, .legend-pick { display: inline-flex; align-items: center; gap: 6px; }
+.legend-pick { padding: 0; color: inherit; }
+.legend-pick:hover, .legend-pick[aria-pressed="true"] { color: var(--ink); }
+.legend-pick[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
 .sw { width: 10px; height: 10px; border-radius: 2.5px; display: inline-block; }
 .sw.asm { background: var(--not-c); opacity: .45; } .sw.not-c { background: var(--not-c); } .sw.open { background: var(--todo); } .sw.tried { background: var(--tried); } .sw.work { background: var(--hl); } .sw.boundary { background: var(--boundary-review); } .sw.match { background: var(--match); } .sw.sdk { background: var(--sdk); } .sw.inline-asm { background: var(--inline-asm); } .sw.close { background: var(--match-hi); } .sw.polished { background: var(--polished); }
 .map-hint { padding: 12px 16px 0; }

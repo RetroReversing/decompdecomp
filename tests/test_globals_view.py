@@ -381,7 +381,7 @@ extern UNK_ARGS gUnkArgs;
 
 def test_the_overview_map_is_a_dropdown_of_function_global_and_rom_maps():
     html = (STATIC / "index.html").read_text()
-    for value in ("function", "compiler", "global", "rom"):
+    for value in ("function", "compiler", "folder", "global", "rom"):
         assert f'<option value="{value}">' in html
     assert 'id="globalMap"' in html and 'id="ovRomTypeMap"' in html and "/assets/js/map-kinds.js" in html
     js = (STATIC / "js/map-kinds.js").read_text()

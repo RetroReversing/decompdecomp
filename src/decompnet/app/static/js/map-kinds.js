@@ -1,4 +1,5 @@
-/* The overview's map picker: the panel title is a dropdown of Function Map (map.js), Global Map (a box per global,
+/* The overview's map picker: the panel title is a dropdown of Function Map and Compiler Map (map.js), Folder Map
+   (map-folders.js), Global Map (a box per global,
    coloured by named / polished) and ROM Map (the ROM Explorer's region boxes, drawn by drawRomTypeMap). */
 let mapKind = "function";
 let mapKindSlug = null;
@@ -13,13 +14,14 @@ function showMapKind() {
   if (mapKindSlug !== S.slug) { mapKindSlug = S.slug; mapKind = "function"; S.mapView = "progress"; }
   if (mapKind === "compiler" && S.ov?.kind === "fork") mapKind = "function";
   const panel = $("mapPanel");
-  // the compiler map is the function map's squares in compiler colours
-  panel.dataset.kind = mapKind === "compiler" ? "function" : mapKind;
+  // the compiler and folder maps are the function map's squares in other colours
+  const squares = ["function", "compiler", "folder"].includes(mapKind);
+  panel.dataset.kind = squares ? "function" : mapKind;
   $("mapKind").value = mapKind;
   $("globalMapPane").hidden = mapKind !== "global";
   $("romMapPane").hidden = mapKind !== "rom";
-  if (mapKind === "function" || mapKind === "compiler") {
-    S.mapView = mapKind === "compiler" ? "compiler" : "progress";
+  if (squares) {
+    S.mapView = mapKind === "function" ? "progress" : mapKind;
     renderMapView();
     if (S.map.length) layoutMap();
     mapChanged(); drawMap();
