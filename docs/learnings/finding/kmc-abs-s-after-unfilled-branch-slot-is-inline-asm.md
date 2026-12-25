@@ -13,8 +13,9 @@ The target has `abs.s $f0, $f2; lui; mtc1 $at, $f4; nop; c.lt.s $f0, $f4; nop; b
 `abs.s $f0, $f2` again, then `sub.s $f2, $f0, $f4`: the constant is shared across the branch and the absolute value is not.
 
 Why no C gives it (read in the compiler's source; three separate things):
-- cse.c shares the second `abs:SF` of the same value along the branch's path, as it shares the constant. The source line
-  is part of an `asm_operands` expression, so two uses of a macro or inline function holding an asm are not shared.
+- cse.c shares the second `abs:SF` of the same value along the branch's path, as it shares the constant. Two asm
+  statements are not shared when they are `volatile` or on different source lines (the line is part of `asm_operands`, and
+  `exp_equiv_p` compares it).
 - When something hides the value from cse (`v = -v;` before the second `fabsf`: combine drops the negation), the two
   `abs.s` are equal at reorg.c, whose `redundant_insn` deletes the one at the branch's target.
 - When their registers differ, reorg.c moves it into the slot (`bc1fl L; abs.s`): `abs.s` is an ordinary one-word instruction
