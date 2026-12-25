@@ -4,8 +4,8 @@ The Deep permuter can use a lot of CPU. **Deep permuter in the cloud** (Local Ma
 an *offload worker* on rented CPU, so your computer stays free:
 
 1. Run the worker once on any container host (below), with a secret token.
-2. In the app, open **Deep permuter in the cloud → Worker address and token**, enter its address and token, and
-   choose **Save and test**.
+2. In the app, open **Deep permuter in the cloud**, choose **My own worker** under *Where to run*, enter its address
+   and token, and choose **Save and test**.
 3. Choose the share of eligible functions, the minutes and candidates per function, and **Send to cloud**.
 
 The app sends the functions closest to matching first. Each comes back with the best C the worker found, and the
@@ -45,10 +45,11 @@ such an image to a public registry. Without one, a function that needs it fails 
 
 ## Providers
 
-**One click (Google Cloud).** The card's **Set up on Google Cloud** does the Cloud Run steps below for you with your
+**One click (Google Cloud).** Choose **Spot VM** or **Cloud Run** under *Where to run*, then **Set up**: it does the steps below for you with your
 own Google Cloud CLI: it signs you in, makes a project on your first open billing account, builds the image (with
-IDO and SN Systems' compilers only if you accepted them in this app), deploys it and saves its address and token. Click it again to update the
-worker. `app/cloud_setup.py`.
+IDO and SN Systems' compilers only if you accepted them in this app), deploys it and saves its address and token. The card says when the
+worker was built from older app code; **Rebuild worker** updates it. The worker is the same for every project, so it
+can't be changed while any run is going on. `app/cloud_setup.py`.
 
 Any host that runs a container and gives it an HTTPS address works. Use one with **per-second billing that scales to
 zero**, so you pay only while searches run.
@@ -79,7 +80,7 @@ Instances sleep ten minutes after their last search. Cloudflare limits a request
 project whose pack is larger (some PS2 games) needs another host for now.
 
 With one-click setup each project gets its own spot VM (`decomp-offload-<project>`), made when its run starts and
-deleted, disk and all, when it ends; a restart of the app keeps it for the resumed run. Several projects therefore
+deleted, disk and all, when it ends, fails to start or is stopped; a restart of the app keeps it for the resumed run. Several projects therefore
 run at once on separate machines, each reached through its own SSH tunnel on a free local port. The project's
 C2D quota (100 cores by default in us-central1) allows six at once.
 

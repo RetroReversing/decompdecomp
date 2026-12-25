@@ -279,3 +279,111 @@ def test_one_x86_only_compiler_or_no_arm_image_keeps_the_x86_vm(monkeypatch, tmp
         create = _create(monkeypatch, tmp_path, compilers, built)
         assert f"--machine-type={cloud_setup.MACHINE}" in create and "--image-family=cos-stable" in create
         assert any(a.startswith("--metadata=offload-image=reg/img:latest,") for a in create)
+
+
+@pytest.fixture
+def spot(monkeypatch, tmp_path):
+    """A data home set up for spot VMs: (net, the VM deletions gcloud was asked for as (name, project), its calls)."""
+    from decompnet.app import cloud_offload
+    calls, deleted = stub(monkeypatch, {"compute instances describe": "RUNNING"}), []
+
+    class Process:
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+    def popen(command, **_):
+        if command[1:4] == ["compute", "instances", "delete"]:
+            deleted.append((command[4], next(a for a in command if a.startswith("--project=")).split("=")[1]))
+        return Process()
+    monkeypatch.setattr(cloud_setup.subprocess, "Popen", popen)
+    monkeypatch.setattr(cloud_setup, "gcloud", lambda: "gcloud")
+    monkeypatch.setattr(cloud_setup, "_tunnel", {})
+    monkeypatch.setattr(cloud_offload, "settings", lambda net: {"url": "u", "token": "t", "parallel": 4})
+    monkeypatch.setattr(cloud_offload.Client, "health", lambda self: {})
+    net = Net(tmp_path)
+    cloud_setup._write_state(net, target="spot", project="p1", url="u")
+    return net, deleted, calls
+
+
+@pytest.mark.parametrize("chosen", ["run", None])
+def test_a_vm_is_deleted_whatever_worker_is_chosen_when_its_run_ends(spot, chosen):
+    """Choosing Cloud Run during a spot run left the project's VM behind: its disk went on billing."""
+    net, deleted, _ = spot
+    cloud_setup.prepare(net, Log(), "game")
+    cloud_setup._write_state(net, target=chosen, project="p2")
+    cloud_setup.finish(net, "game")
+    assert deleted == [("decomp-offload-game", "p1")]  # in the Google project it was made in
+    cloud_setup.finish(net, "game")
+    assert len(deleted) == 1  # forgotten once deleted
+
+
+def test_a_vm_kept_over_a_restart_is_deleted_when_the_run_goes_on_elsewhere(spot):
+    net, deleted, _ = spot
+    cloud_setup.prepare(net, Log(), "game")
+    net.shutting_down = True
+    cloud_setup.finish(net, "game")
+    assert deleted == []  # the run goes on after the restart
+    net.shutting_down = False
+    cloud_setup._write_state(net, target="run")
+    assert cloud_setup.prepare(net, Log(), "game") is None
+    assert deleted == [("decomp-offload-game", "p1")]
+
+
+def test_a_run_stopped_while_its_vm_starts_deletes_the_vm(spot, monkeypatch):
+    from decompnet.app import cloud_offload
+    net, deleted, _ = spot
+    log = Log()
+
+    def not_yet(self):
+        log.cancel_event.set()  # the user presses Stop while it boots
+        raise NetworkError("not up yet")
+    monkeypatch.setattr(cloud_offload.Client, "health", not_yet)
+    monkeypatch.setattr(cloud_setup.time, "sleep", lambda seconds: None)
+    with pytest.raises(RuntimeError, match="Cancelled"):
+        cloud_setup.prepare(net, log, "game")
+    assert deleted == [("decomp-offload-game", "p1")]
+
+
+def test_a_run_from_before_vms_were_recorded_is_still_cleaned_up(spot):
+    net, deleted, _ = spot
+    cloud_setup.finish(net, "game")
+    assert deleted == [("decomp-offload-game", "p1")]
+
+
+def test_the_card_says_when_the_worker_is_behind_the_app(monkeypatch, tmp_path):
+    net = Net(tmp_path)
+    assert cloud_setup.worker_status(net) is None
+    cloud_setup._write_state(net, target="spot", built={"commit": "abc", "ido": "ido"})
+    monkeypatch.setattr(cloud_setup, "_proprietary", lambda: "ido")
+    for same, status in ((True, "current"), (False, "older"), (None, "unknown")):
+        monkeypatch.setattr(cloud_setup, "_same_source", lambda root, commit, same=same: same)
+        assert cloud_setup.worker_status(net) == status
+    monkeypatch.setattr(cloud_setup, "_same_source", lambda root, commit: True)
+    monkeypatch.setattr(cloud_setup, "_proprietary", lambda: "ido,sn")
+    assert cloud_setup.worker_status(net) == "compilers"
+    cloud_setup._write_state(net, built={"commit": None})
+    assert cloud_setup.worker_status(net) == "unknown"  # built from uncommitted code
+
+
+def test_only_the_workers_own_source_makes_it_older(tmp_path):
+    import subprocess
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+    page, code = tmp_path / "src/decompnet/app/static/app.css", tmp_path / "src/decompnet/compiler.py"
+    page.parent.mkdir(parents=True)
+    page.write_text("a")
+    code.write_text("a")
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-qm", "one")
+    built = git("rev-parse", "HEAD")
+    page.write_text("b")
+    assert cloud_setup._same_source(tmp_path, built) is True
+    code.write_text("b")
+    assert cloud_setup._same_source(tmp_path, built) is False
+    assert cloud_setup._same_source(tmp_path, "f" * 40) is None  # a commit this checkout doesn't have

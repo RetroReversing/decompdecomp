@@ -1154,18 +1154,21 @@
       <summary class="panel-head"><h2>Deep permuter in the cloud</h2><span class="disclosure-context" id="offloadState" role="status">Not set up</span></summary>
       <div class="pad">
         <p class="small muted">Send part of the Deep permuter's work to rented CPU, so this computer stays free. Every C that comes back is judged again here before it counts.</p>
-        <p class="small muted" id="offloadSetupNote">One click makes a worker on your own Google Cloud account: it signs you in, makes a project, builds the worker and saves it here. You need the Google Cloud CLI and a billing account. <b>Spot VM</b> (recommended, cheapest): 16 cores for about $0.10–0.25 an hour; the app starts it before each run and it powers off 15 minutes after, but Google may take it back mid-run. <b>Cloud Run</b>: up to 32 cores at about $0.42 an hour per 4 cores, with about 12 free hours a month; use it for short, occasional runs or more cores at once. Click again later to update.</p>
-        <button id="offloadSetupSpot" type="button" class="primary small-btn">Set up a spot VM (cheapest)</button>
-        <button id="offloadSetup" type="button" class="ghost small-btn">Set up on Cloud Run instead</button>
-        <button id="offloadSetupStop" type="button" class="ghost small-btn" hidden>Stop setup</button>
-        <pre id="offloadSetupLog" class="joblog" hidden></pre>
-        <details class="deep-sweep-help"><summary>Use your own worker (address and token)</summary>
-          <p class="small muted">Run the offload worker on any container host (Cloud Run, Cloudflare Containers, Fly.io, a VPS): see docs/PERMUTER_OFFLOAD.md. Then enter its address and the token you gave it.</p>
-          <label class="field"><span>Worker address</span><input id="offloadUrl" type="url" placeholder="https://…" autocomplete="off"></label>
-          <label class="field"><span>Token</span><input id="offloadToken" type="password" autocomplete="off" placeholder="unchanged"></label>
+        <fieldset class="offload-where" id="offloadWhere"><legend>Where to run (every project uses the same one)</legend>
+          <label class="check"><input type="radio" name="offloadKind" value="spot"><span><b>Spot VM</b>: 16 cores for about $0.10–0.25 an hour. Best for long runs. Each run makes its own and deletes it when it ends; Google may take it back mid-run.</span></label>
+          <label class="check"><input type="radio" name="offloadKind" value="run"><span><b>Cloud Run</b>: up to 32 cores at about $0.42 an hour per 4 cores, with about 12 free hours a month. Best for short, occasional runs.</span></label>
+          <label class="check"><input type="radio" name="offloadKind" value="own"><span><b>My own worker</b>: any container host, by its address and token (docs/PERMUTER_OFFLOAD.md).</span></label>
+        </fieldset>
+        <div class="offload-own" id="offloadOwn" hidden>
+          <label class="field" id="offloadUrlField"><span>Worker address</span><input id="offloadUrl" type="url" placeholder="https://…" autocomplete="off"></label>
+          <label class="field" id="offloadTokenField"><span>Token</span><input id="offloadToken" type="password" autocomplete="off"></label>
           <label class="field"><span>Searches at a time (1–256)</span><input id="offloadParallel" type="number" min="1" max="256" value="8"></label>
           <button id="offloadSave" type="button" class="ghost small-btn">Save and test</button>
-        </details>
+        </div>
+        <div class="offload-worker"><p class="small muted" id="offloadWorker" role="status"></p>
+          <button id="offloadSetup" type="button" class="ghost small-btn">Rebuild worker</button>
+          <button id="offloadSetupStop" type="button" class="ghost small-btn" hidden>Stop setup</button></div>
+        <pre id="offloadSetupLog" class="joblog" hidden></pre>
         <div class="local-search-option-pair">
           <label class="field"><span>Share of eligible functions (1–100%)</span><input id="offloadPercent" type="number" min="1" max="100" value="100"></label>
           <label class="field"><span>Stop the whole run after (hours, 0.1–72)</span><input id="offloadHours" type="number" min="0.1" max="72" step="0.1" value="2"><small>No search starts after this, and each gets only the time left, so the workers shut down by then. Blank: no limit.</small></label>

@@ -68,6 +68,25 @@ def save_settings(net, url: str, token: str | None, parallel=None) -> dict:
     return public_settings(net)
 
 
+def save_own_worker(net, url: str, token: str | None, parallel=None) -> dict:
+    """Use a worker the user runs themselves. A new address needs its own token: the saved one may be the one-click
+    worker's, which must not go to another host."""
+    from . import cloud_setup
+    address = (url or "").strip().rstrip("/")
+    if address and not (token or "").strip() and (cloud_setup.target(net) or address != settings(net)["url"]):
+        raise NetworkError("Enter your worker's token too.")
+    saved = save_settings(net, url, token, parallel)
+    cloud_setup.use_own_worker(net)
+    return saved
+
+
+def kind(net) -> str | None:
+    """Where a run would go now: "spot", "run", "own", or None when nothing is set up."""
+    from . import cloud_setup
+    current = settings(net)
+    return cloud_setup.target(net) or ("own" if current["url"] and current["token"] else None)
+
+
 def choose(rows: list[dict], percent: int) -> list[dict]:
     """The share of eligible functions to send, closest to matching first (the likeliest to finish there)."""
     eligible = [r for r in rows if r["status"] == "open" and r["best_source"] and r["best_score"] is not None and r["best_score"] > 0]

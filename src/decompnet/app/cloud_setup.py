@@ -285,8 +285,46 @@ def _proprietary() -> str:
     return ",".join(f for f in FAMILIES if any(t.startswith(f + "-") for t in have))
 
 
+# What the worker's image is built from. The page's own files are in src/ too, but the worker never serves them.
+WORKER_SOURCE = ("src", "gateway", "native", "pyproject.toml", "uv.lock", "packaging/offload",
+                 ":(exclude)src/decompnet/app/static")
+
+
+def _same_source(root: Path, commit: str) -> bool | None:
+    """Whether the worker's part of this checkout is still what `commit` held; None when git can't tell."""
+    try:
+        found = subprocess.run(["git", "-C", str(root), "diff", "--quiet", commit, "--", *WORKER_SOURCE],
+                               capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {0: True, 1: False}.get(found.returncode)
+
+
+def worker_status(net) -> str | None:
+    """How the worker's image compares with this app, for the card: "current", "older" (built from other code),
+    "compilers" (IDO or SN Systems' compilers were accepted here since), "unknown", or None without a setup."""
+    if not target(net):
+        return None
+    state = _state(net)
+    built = state.get("worker") or state.get("built") or {}
+    commit = built.get("commit")
+    if not commit:  # built from uncommitted code, or by a setup from before this was recorded
+        return "unknown"
+    root = Path(__file__).resolve().parents[3]
+    if (root / ".git").exists():
+        same = _same_source(root, commit)
+    else:  # an installed copy builds GitHub's newest main, which may be ahead of it: only the same commit is certain
+        from . import build_info
+        same = True if build_info.commit() == commit else None
+    if same is None:
+        return "unknown"
+    if not same:
+        return "older"
+    return "compilers" if set(_proprietary().split(",")) - set((built.get("ido") or "").split(",")) - {""} else "current"
+
+
 def target(net) -> str | None:
-    """Which worker the last one-click setup made: "run", "spot" or None."""
+    """Which worker the app uses of those one-click setup makes: "run", "spot", or None (the user's own, or none)."""
     return _state(net).get("target")
 
 
@@ -295,10 +333,30 @@ def url(net) -> str | None:
     return _state(net).get("url")
 
 
+_state_lock = threading.RLock()  # several projects' runs record their VMs at once
+
+
 def _write_state(net, **values) -> None:
-    path = _state_path(net)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({**_state(net), **values}), encoding="utf-8")
+    with _state_lock:
+        path = _state_path(net)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(".part")
+        part.write_text(json.dumps({**_state(net), **values}), encoding="utf-8")
+        part.replace(path)
+
+
+def use_own_worker(net) -> None:
+    """The user gave a worker of their own: runs go to its address, no longer to the one-click setup's."""
+    if target(net):
+        _write_state(net, target=None)
+
+
+def _record_vm(net, slug: str, project: str | None) -> None:
+    """Remember the VM a project's run uses until it is deleted (None: forget it). `finish` goes by this, not by the
+    worker chosen at that moment: choosing Cloud Run during a spot run left the VM, and its disk billing, behind."""
+    with _state_lock:
+        vms = {k: v for k, v in (_state(net).get("vms") or {}).items() if k != slug}
+        _write_state(net, vms={**vms, slug: project} if project else vms)
 
 
 def vm_name(slug: str) -> str:
@@ -336,7 +394,7 @@ def _vm_recipe(net, log, project: str) -> tuple[str, str]:
         items = {i["key"]: i["value"] for i in json.loads(found)["metadata"]["items"]}
         return script or items["startup-script"], items["offload-image"]
     except (ValueError, KeyError, TypeError):
-        raise NetworkError("Click Update the spot VM in the cloud card first: it records what each project's VM is made with.") from None
+        raise NetworkError("Click Rebuild worker in the cloud card first: it records what each project's VM is made with.") from None
 
 
 def _project_compilers(net, slug: str) -> set[str]:
@@ -391,10 +449,23 @@ def _open_tunnel(name: str, where: list[str], port: int):
 
 def prepare(net, log, slug: str = "") -> str | None:
     """Before a run on a spot VM: make the project's own VM (or start it), open an SSH tunnel to it on a free local
-    port, and wait until the worker answers. The worker's address, or None for Cloud Run."""
+    port, and wait until the worker answers. The worker's address, or None for Cloud Run.
+
+    A start that fails or is stopped deletes the VM again: no run follows that would."""
     state = _state(net)
     if state.get("target") != "spot":
+        if slug in (state.get("vms") or {}):  # a restart cut off a spot run, and another worker was chosen since
+            finish(net, slug)
         return None
+    _record_vm(net, slug, state["project"])
+    try:
+        return _start_vm(net, log, slug, state)
+    except BaseException:
+        finish(net, slug)
+        raise
+
+
+def _start_vm(net, log, slug: str, state: dict) -> str:
     from . import cloud_offload
     project, where = state["project"], [f"--zone={ZONE}", f"--project={state['project']}"]
     name = vm_name(slug)
@@ -446,7 +517,7 @@ def prepare(net, log, slug: str = "") -> str | None:
                     log, ["compute", "instances", "describe", name, *where, "--format=value(status)"], "check the spot VM",
                     quiet=True, check=False).strip() not in ("RUNNING", "STAGING", "PROVISIONING", ""):
                 raise NetworkError("The spot VM stopped before its worker answered. Its start-up log is in Cloud Logging "
-                                   f"(Compute Engine VM instance {name}); click Update the spot VM to set it up again.")
+                                   f"(Compute Engine VM instance {name}); click Rebuild worker to set it up again.")
             if time.monotonic() > deadline:
                 raise NetworkError(f"The spot VM's worker did not answer within 15 minutes: {error}") from error
             with _tunnel_lock:
@@ -458,16 +529,25 @@ def prepare(net, log, slug: str = "") -> str | None:
 def finish(net, slug: str) -> None:
     """After a run on a spot VM: close its tunnel and delete the project's VM, disk and all, so nothing bills until
     the next run makes it again. Not when the app's own shutdown ended the run: it goes on after the restart."""
+    if getattr(net, "shutting_down", False):
+        return
     state = _state(net)
-    if state.get("target") != "spot" or getattr(net, "shutting_down", False):
+    # A run started before VMs were recorded has only the chosen worker to go by.
+    project = (state.get("vms") or {}).get(slug) or (state.get("project") if state.get("target") == "spot" else None)
+    if not project:
         return
     with _tunnel_lock:
         process, _ = _tunnel.pop(slug, (None, None))
     if process is not None and process.poll() is None:
         process.terminate()
-    subprocess.Popen([gcloud(), "compute", "instances", "delete", vm_name(slug), f"--zone={ZONE}",
-                      f"--project={state['project']}", "--quiet"],
+    try:
+        command = gcloud()
+    except NetworkError:  # nothing here can delete it now: the VM stays recorded for the project's next run
+        return
+    subprocess.Popen([command, "compute", "instances", "delete", vm_name(slug), f"--zone={ZONE}",
+                      f"--project={project}", "--quiet"],
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _record_vm(net, slug, None)
 
 
 def run(net, log, target: str = "run") -> dict:
@@ -511,7 +591,7 @@ def run(net, log, target: str = "run") -> dict:
         if target == "spot":
             url = _spot(net, log, project, image, source, token)
             cloud_offload.save_settings(net, url, token, SPOT_PARALLEL)
-            _write_state(net, target="spot", url=url)
+            _write_state(net, target="spot", url=url, worker=built)
             log.progress({"phase": "Ready", "done": 6, "total": 6})
             return {"url": url, "project": project,
                     "reason": f"Spot VMs ready in project {project}: each project's run makes its own"}
@@ -533,7 +613,7 @@ def run(net, log, target: str = "run") -> dict:
         _run(log, ["artifacts", "docker", "tags", "add", digest, f"{image}:deployed"], "tag the deployed image",
              quiet=True, check=False)
     cloud_offload.save_settings(net, url, token, 8)
-    _write_state(net, target="run", url=url.rstrip("/"))
+    _write_state(net, target="run", url=url.rstrip("/"), worker=built)
     log.progress({"phase": "Checking the worker", "done": 5, "total": 6})
     health = cloud_offload.Client(url, token).health()
     log.progress({"phase": "Ready", "done": 6, "total": 6})

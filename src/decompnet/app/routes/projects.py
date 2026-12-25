@@ -1911,15 +1911,21 @@ def register(app: App) -> None:
         cloud run; POST {action: settings|test|start} saves them, checks the worker, or sends a share of the queue."""
         from .. import cloud_offload as offload
         active = net.__dict__.setdefault('_offload_jobs', {})
+        with jobs._lock:
+            running = [name for name, job in active.items() if jobs.jobs.get(job, {}).get('state') == 'running']
         if request.method == 'GET':
             with jobs._lock:
                 last = jobs.jobs.get(active.get(slug))
             from .. import cloud_cost, cloud_setup
-            return {'settings': offload.public_settings(net), 'target': cloud_setup.target(net), 'cost': cloud_cost.summary(net),
+            return {'settings': offload.public_settings(net), 'kind': offload.kind(net), 'running': running,
+                    'worker': cloud_setup.worker_status(net), 'cost': cloud_cost.summary(net),
                     'supported': net.cfg(net.project_row(slug, sync=False)).get('kind') != 'fork',
                     'job': last['id'] if last and last['state'] == 'running' else None,
                     'setup_job': setup if (setup := getattr(net, '_offload_setup', None)) and jobs.jobs.get(setup, {}).get('state') == 'running' else None}
         action = data.get('action', 'start')
+        if action in ('setup', 'settings') and running:
+            # The worker is one for every project, and a run goes on with its address and token after a restart.
+            raise NetworkError(f"A cloud run is going on ({', '.join(running)}). Stop it or let it end before changing the worker.")
         if action == 'setup':  # one click: the worker on the user's own Google Cloud (cloud_setup.py)
             from .. import cloud_setup
             previous = getattr(net, '_offload_setup', None)
@@ -1929,7 +1935,8 @@ def register(app: App) -> None:
                                             cancel_message='Setup stopped. Run it again to go on; it reuses what it made.')
             return {'job': net._offload_setup}
         if action == 'settings':
-            return {'settings': offload.save_settings(net, data.get('url', ''), data.get('token'), data.get('parallel'))}
+            save = offload.save_own_worker if data.get('own') else offload.save_settings
+            return {'settings': save(net, data.get('url', ''), data.get('token'), data.get('parallel'))}
         if action == 'test':
             current = offload.settings(net)
             if not current['url'] or not current['token']:
@@ -1943,6 +1950,8 @@ def register(app: App) -> None:
         percent, minutes, variants = data.get('percent', 25), data.get('minutes', 10), data.get('variants', 500)
         options, hours = data.get('options') if isinstance(data.get('options'), dict) else {}, data.get('hours') or None
         offload.validate(net, slug, percent, minutes, variants, hours)
+        if jobs.jobs.get(getattr(net, '_offload_setup', None), {}).get('state') == 'running':
+            raise NetworkError("The cloud worker is being set up. Send functions once it is ready.")
         previous = active.get(slug)
         if previous and jobs.jobs.get(previous, {}).get('state') == 'running':
             return {'job': previous}
