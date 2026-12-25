@@ -15,7 +15,7 @@ move $fp, $t0`), which is ido-5.3's.
 
 The source change, and the measured result before and after (scores, the judge used):
 
-`fast_judge.py`; the app records 0. From the untouched m2c draft, one decomp-repair rule a step:
+`fast_judge.py`; the app records 0. From the untouched m2c draft, one decomp-repair rule a step (decomp-repair #5784):
 
 | step | rule | score |
 |---|---|---|
@@ -26,7 +26,7 @@ The source change, and the measured result before and after (scores, the judge u
 | `(&T)[n] = v;` for m2c's `*(&T + (n * 4)) = v;` | `scaled_address_store_subscript` | 2057 |
 | `((s32 *) p)[i]` for `*(s32 *)(p + (i * 4))` | `m2c_pointer_table_sum_subscript` | 1993 |
 | `t <<= 12;` before the loop, not `(t << 12)` in it (`sll $t9, $s7, 12; or $s7, $t9, $zero`) | `loop_shifted_field_scaled_before_for` | 1956 |
-| the warning flag as a `static` inside the function | `global_as_function_local_static` | 122 |
+| the warning flag as a `static` inside the function | `loop_global_as_function_local_static` | 122 |
 | three of m2c's temporaries read in place | `field_pointer_local_read_again` | 84, 34, 26 |
 | the locals in the target's frame order, and one unread word | by hand | 0 |
 
