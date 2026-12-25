@@ -14,8 +14,8 @@ does it where the permuter and the autopilot already are, with no model:
    neighbours' vote are here, and so is `-fforce-addr` for a target that reads offsets off a held symbol address.
    The -O levels need no evidence (opt_levels.py): every function's own flags at each other
    level of its compiler, on any processor.
-   A function that left an IDO project's compiler is judged under the project's flags with `-g3` too
-   (`project_default_twins`).
+   A function that left the project's compiler is judged under it again (`project_default`), and under an IDO project's
+   flags with `-g3` too (`project_default_twins`).
    An IDO function whose code shows the other instruction set than its flags name (`-mips1` puts a `nop` after a load
    that is used next, `-mips2` never does) gets its levels with that one instead (`level_probes`). When its code shows
    neither, the other one is judged too, at its own level (opt_levels.ido_unshown_isa).
@@ -33,10 +33,14 @@ does it where the permuter and the autopilot already are, with no model:
    under that level. The draft is compared with itself (its score under the level against its score under the
    function's own settings): the saved C was climbed under the own settings, and one that scored 145 there and 450
    under -O1 hid a draft at 250 under -O1 that three repairs made exact.
+   When another compiler came closest, its own other -O levels are judged as well (`other_compiler_levels`). When the
+   target shows that the function's compiler did not build it (a console hint marked `refuted`), the search goes on
+   under the compilers the hint names, closer or not (`refuted_lead`).
 
 Cost, once per function, saved C and build inputs, for a GCC function at -O2 (-O0, -O1, -O3, -Os): up to 4 compiles
 for the saved C, 4 for the draft and 1 for the draft under its own settings (IDO: 6 and 6, with its -g3 twins); a
-saved C with scaffolding adds one per profile of another compiler. A verdict the sweep or an earlier pass
+saved C with scaffolding adds one per profile of another compiler, and a closer compiler's levels at most OTHER_LEVELS.
+A verdict the sweep or an earlier pass
 kept is not compiled again. The search under a closer level comes out of the pass's own allowance (at most a quarter of
 what is left, profile_climb).
 
@@ -61,7 +65,7 @@ import json
 import logging
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from ..arch.mips_profile_evidence import (
@@ -232,6 +236,11 @@ def ido_release_hint(arch, own, code, big_endian=True) -> str:
     under the wrong release looks right, so scores never point there: a counter loop was 0 under 5.3 and 4,250 under 7.1
     after 47 attempts."""
     from . import ido_releases
+    if arch == 'mips' and (tabled := ido_releases.tabled_cxx(own, code, big_endian)):
+        return (f"Compiler check (do this before rewriting source): the target was most likely built as C++, not with {own['toolchain']}: "
+                f"{ido_releases.TABLED_WHY}. Write it as a C++ method and judge it with compiler_experiments under "
+                f"{' or '.join(p['toolchain'] for p in tabled)} {' '.join(tabled[0]['flags'])}; an exact result there is "
+                f"applied for this function only.")
     if arch != 'mips' or (other := ido_releases.other_release(own, code, big_endian)) is None:
         return ''
     return (f"Compiler check (do this before rewriting source): the target was built with {other['toolchain']}, not "
@@ -272,6 +281,23 @@ def unscheduled_hint(arch, own, code, big_endian=True) -> str:
             f"copies the parameters into them, as code built without GCC's second scheduler does. Write plain C and "
             f"judge it with compiler_experiments under {lowered} (or the current flags with -fno-schedule-insns2); an "
             f"exact result there is applied for this function only.")
+
+
+def refuted_hint(console, arch, own, code, big_endian=True) -> str:
+    """One line for an open function's brief when its target shows that its profile's compiler did not build it (a
+    console hint marked `refuted`), or ''. C tuned under the wrong compiler does not carry over, and the scores do not
+    say so: the saved C often looks as close under either."""
+    if own.get('cmd') or not own.get('toolchain') or not code:
+        return ''
+    facts = Facts(own={'toolchain': own['toolchain'], 'flags': list(key(own)[1])},
+                  words=words_of(bytes(code), big_endian), arch=arch, big_endian=big_endian)
+    hints = [hint for hint in console.profile_probes(facts) if hint.get('refuted')]
+    if not hints:
+        return ''
+    profiles = ', then '.join(f"{hint['toolchain']} {' '.join(hint['flags'])}" for hint in hints)
+    return (f"Compiler check (do this before rewriting source): the target was most likely not built with "
+            f"{own['toolchain']}: {hints[0]['why']}. Write plain C (no fences or padding tuned for the current compiler) "
+            f"and judge it with compiler_experiments under {profiles}; an exact result there is applied for this function only.")
 
 
 def neighbour_profile_hint(net, proj, cfg, fn, own) -> str:
@@ -336,9 +362,23 @@ def project_default_twins(own, default) -> list[list[str]]:
     return [v for v in opt_levels.variants(default['toolchain'], flags) if '-g3' in v]
 
 
-def project_default(facts) -> list[dict]:
+def project_default(console, facts) -> list[dict]:
+    """The project's own compiler, for a function that was moved to another one: the default as it stands, unless a
+    console hint says the target refutes it, and its IDO `-g3` twins.
+
+    Such a function was never judged under the default again though its C had changed since. An N64 game's message handler
+    stayed at 545 under KMC GCC 2.7.2 while the same C was 420 under the project's SN compiler, 10 with its fence opened
+    and exact one library repair later. Of 60 such near-misses of N64 games, 5 were closer under the default as they
+    stood. One compile for each text the pass has."""
     default = _shown_isa(facts.default, facts.words)
-    return [probe({'toolchain': facts.default['toolchain'], 'flags': flags}, 'project_default',
+    if not default or default.get('cmd') or not default.get('toolchain'):
+        return []
+    out = []
+    plain = {'toolchain': default['toolchain'], 'flags': list(key(default)[1])}
+    if plain['toolchain'] != facts.own['toolchain'] and not any(
+            hint.get('refuted') for hint in console.profile_probes(replace(facts, own=plain))):
+        out.append(probe(plain, 'project_default', "the project's own compiler, which this function was moved off"))
+    return out + [probe({'toolchain': facts.default['toolchain'], 'flags': flags}, 'project_default',
                   "the project's own compiler with -g3: this function was moved to another compiler, whose levels leave it out")
             for flags in project_default_twins(facts.own, default)]
 
@@ -378,7 +418,7 @@ def plan(console, facts) -> list[dict]:
     hints = console.profile_probes(facts)
     # a console's `lead` hint is a tell that settles the compiler's build outright (an `ldc1` and the assembler that
     # writes it): judged before the flag variants of the function's own compiler, which cannot fix a missing build
-    ordered = [*target_signs(facts), *neighbour(facts), *project_default(facts), *(h for h in hints if h.get('lead')), *mips_gcc(facts), *(h for h in hints if not h.get('lead')),
+    ordered = [*target_signs(facts), *neighbour(facts), *project_default(console, facts), *(h for h in hints if h.get('lead')), *mips_gcc(facts), *(h for h in hints if not h.get('lead')),
                *project_common(facts)]
     for item in ordered:
         k = key(item)
@@ -439,6 +479,42 @@ def climb_keys(planned, levels) -> set:
     game's were 415 to 995 under the GCC, their machine drafts 110 to 607 under IDO's `-g3 -O1` and exact one to three
     repairs later. The probe judged the drafts there and only noted them."""
     return {key(item) for item in levels} | {key(item) for item in planned if item.get('family') in CLIMB_FAMILIES}
+
+
+OTHER_LEVELS = 8  # the most compiles other_compiler_levels costs a function: four levels of two texts
+REFUTED_SEARCHED = 2  # profiles searched under when the target refutes the function's own compiler
+
+
+def refuted_lead(scores) -> list[dict]:
+    """The entries to search under when the target shows that the function's own compiler did not build it (a console
+    hint marked `refuted`): the closest text under each profile the hint named, the closest profile first. The saved C's
+    score under the function's own settings is no measure there, since hardly any C is exact under them: a queue function's
+    saved C scored 200 under KMC and 200 under the SN build it needed, where one array rewrite then made it exact."""
+    best = {}
+    for entry in scores:
+        if entry.get('refuted') and entry['score'] is not None \
+                and (key(entry) not in best or entry['score'] < best[key(entry)]['score']):
+            best[key(entry)] = entry
+    return sorted(best.values(), key=lambda entry: entry['score'])[:REFUTED_SEARCHED]
+
+
+def other_compiler_levels(facts, planned, scores, own_score) -> list[dict]:
+    """The other -O levels of the other compiler that came closest, when it is closer than the function's own settings
+    or the target refutes those: a planned profile has the project's usual level, and the levels planned are those of the
+    function's own compiler. A cosine of an SN GCC game was closer under KMC GCC 2.7.2 at -O2 (410) and stayed there for
+    199 attempts; it was exact at that compiler's -O1. The first four levels, judged for the closest text there and the
+    machine draft: OTHER_LEVELS compiles at most, and only for such a function."""
+    from . import opt_levels
+    others = [e for e in scores if e['score'] is not None and e['toolchain'] != facts.own['toolchain']]
+    best = min(others, key=lambda e: e['score'], default=None)
+    if best is None or not (best.get('refuted') or own_score is not None and best['score'] < own_score):
+        return []
+    judged = {key(item) for item in planned} | {key(facts.own)}
+    return [{**probe({'toolchain': best['toolchain'], 'flags': flags}, 'other_level',
+                     'another optimisation level of the other compiler that came closest'),
+             **({'refuted': True} if best.get('refuted') else {})}
+            for flags in opt_levels.variants(best['toolchain'], best['flags'])
+            if key({'toolchain': best['toolchain'], 'flags': flags}) not in judged][:OTHER_LEVELS // 2]
 
 
 def neighbour_lead_unadopted(scores, own_score, draft_own) -> list[dict]:
@@ -557,6 +633,9 @@ def marker_lead(net, proj, fn, own):
     except Exception:  # noqa: BLE001 - it only decides whether to look again
         twins = []
     lead = (lead, 'project -g3') if twins else lead
+    default = net.cfg(proj).get('compiler') or {}
+    if default.get('toolchain') and not default.get('cmd') and default['toolchain'] != own.get('toolchain'):
+        lead = (lead, 'project default')
     try:
         row = dict(fn)
         words = words_of(bytes(row.get('target') or b''), bool(dict(proj).get('big_endian', True)))
@@ -572,10 +651,32 @@ def marker_lead(net, proj, fn, own):
     except Exception:  # noqa: BLE001 - as above
         unshown = None
     lead = (lead, 'other isa') if unshown and not own.get('cmd') else lead
+    lead = _target_lead(net, proj, own, words, lead) if words else lead
     # (the GBA's sibling compilers, consoles/gba/profile_probes.py: passes finished before they were planned look again)
     lead = ((lead, 'gba siblings 3') if own.get('toolchain') in ('agbcc', 'old_agbcc', 'camelot-gcc', 'gcc-3.0-gba')
             else lead)
     return (lead, 'kept isa') if switched else lead
+
+
+def _target_lead(net, proj, own, words, lead):
+    """`lead` with what newer rules read in the target's code, so that passes finished before them are made again for
+    the functions they apply to and no others: a console hint that refutes the function's own compiler, doubles in
+    register pairs under `-mfp64`, and a C++ function with a four-entry jump table."""
+    from .. import consoles
+    from . import fp_fingerprints, ido_releases
+    try:
+        big = bool(dict(proj).get('big_endian', True))
+        profile = {'toolchain': own.get('toolchain') or '', 'flags': list(key(own)[1])}
+        hints = consoles.of(net.cfg(proj)).profile_probes(Facts(own=profile, words=words, big_endian=big))
+        refuted = sorted(key(hint) for hint in hints if hint.get('refuted'))
+        code = b''.join(word.to_bytes(4, 'big' if big else 'little') for word in words)
+        tabled = bool(ido_releases.tabled_cxx(profile, code, big))
+        pairs = fp_fingerprints.mode(profile['flags']) == '64' and fp_fingerprints.doubles_in_pairs(code, big)
+    except Exception:  # noqa: BLE001 - it only decides whether to look again
+        return lead
+    lead = (lead, 'refuted', *refuted) if refuted else lead
+    lead = (lead, 'tabled c++') if tabled else lead
+    return (lead, 'double pairs') if pairs else lead
 
 
 def marker_key(net, fn, source, own, lead=None) -> str:
@@ -590,9 +691,19 @@ def finished(net, proj, fn, source, own) -> dict | None:
     found = net.project_store(proj['id']).one('SELECT feedback FROM reuse_trials WHERE function_id=? AND signature=?',
                                               fn['id'], marker_key(net, fn, source, own, marker_lead(net, proj, fn, own)))
     try:
-        return json.loads(found['feedback']) if found else None
+        record = json.loads(found['feedback']) if found else None
     except (TypeError, ValueError):
         return None
+    return None if record and _lacks_other_levels(record, own) else record
+
+
+def _lacks_other_levels(record, own) -> bool:
+    """Whether a pass recorded before other_compiler_levels found another compiler closer: only those are probed again
+    for it (the pairs they judged come from the judge's cache)."""
+    if record.get('other_levels') or not isinstance(record.get('own_score'), int):
+        return False
+    return any(entry.get('score') is not None and entry['score'] < record['own_score']
+               and entry.get('toolchain') != own['toolchain'] for entry in record.get('probes') or ())
 
 
 def pending(net, proj, fn) -> bool:
@@ -901,6 +1012,11 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
             if judge_children(search, agent, proj, fn, (draft, source), facts, planned, scores):
                 matched = True
                 return True
+            others = other_compiler_levels(facts, planned, scores, fn['best_score'])
+            if others and judge_other_levels(search, agent, proj, fn, source, draft, others, scores):
+                matched = True
+                return True
+            level_keys |= {key(item) for item in others}
             if draft and levels and search.limit - search.tested >= RESERVE:
                 draft_own = draft_under_own(search, agent, proj, fn, draft, facts.own)
                 if draft_own == 0:
@@ -910,7 +1026,7 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
     finally:
         search.phase = previous
         if not matched and (scores or complete):
-            lead = closer_level(scores, level_keys, fn['best_score'], draft_own)
+            lead = refuted_lead(scores) or closer_level(scores, level_keys, fn['best_score'], draft_own)
             record = diagnose(search, agent, proj, fn, source, facts.own, scores, complete, lead=lead,
                               draft_own=draft_own, said=before is not None)
             if not lead and complete and not record.get('adopted'):
@@ -935,6 +1051,30 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
     if not matched and search.tested > spent:  # (no allowance for a single compile: a later pass searches)
         keep(net, proj, fn, source, facts.own, {**record, 'searched': True})
     return matched
+
+
+def judge_other_levels(search, agent, proj, fn, source, draft, items, scores) -> bool:
+    """The text that came closest under the other compiler, and the machine draft, under each of `items`
+    (other_compiler_levels), added to `scores`. True when one was exact."""
+    from . import deep_profiles
+    closest = min((e for e in scores if e['score'] is not None and e['toolchain'] == items[0]['toolchain']),
+                  key=lambda e: e['score'])
+    texts = [(closest.get('source') or (draft if closest.get('draft') else source),
+              {k: closest[k] for k in ('source', 'draft', 'plain', 'kept') if closest.get(k)})]
+    if draft and texts[0][0].strip() != draft.strip():
+        texts.append((draft, {'draft': True}))
+    for item in items:
+        for text, which in texts:
+            if search.limit - search.tested < RESERVE:
+                return False
+            search.check()
+            score = deep_profiles.probe(search, agent, proj, fn, text, {'toolchain': item['toolchain'], 'flags': item['flags']},
+                                        scored=True, review_variants=False)
+            if score == 0:
+                return True
+            if score is not None:
+                scores.append({**item, 'score': score, **which})
+    return False
 
 
 def cpp_first(child, labels) -> tuple:
@@ -1131,7 +1271,7 @@ def diagnose(search, agent, proj, fn, source, own, scores, complete, *, lead=(),
     best = min(scored, key=lambda s: s['score'], default=None)
     stored_probes = [{k: v for k, v in s.items() if k != 'source'} for s in scores]
     record = {'own_score': fn['best_score'], 'draft_own_score': draft_own, 'probes': stored_probes, 'complete': complete,
-              'lead': bool(lead), 'searched': False,
+              'lead': bool(lead), 'searched': False, 'other_levels': True,
               'best': best and {**{k: best[k] for k in ('toolchain', 'flags', 'family', 'score')},
                                 **{k: True for k in ('draft', 'plain', 'kept') if best.get(k)}}}
     if complete and not any(s['score'] == 0 for s in scores):

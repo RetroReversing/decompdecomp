@@ -276,3 +276,18 @@ def test_a_double_s_two_lwc1_may_be_apart_and_name_the_second_word():
     floats = ('lui $at, %hi(D_800DDFB8)\nlwc1 $f0, %lo(D_800DDFB8)($at)\n'
               'lui $at, %hi(D_800DDFBC)\nlwc1 $f2, %lo(D_800DDFBC)($at)\n')
     assert float_literal_words.loads(floats) == {'D_800DDFB8': 4, 'D_800DDFBC': 4}
+
+
+def test_a_constant_in_an_overlays_unmapped_pool_is_read_at_the_codes_own_offset():
+    """No segment holds an overlay's pool past its code: the reader answers None and the judge reads it beside the code
+    (`own_image`). The draft must read the same place, or a constant the judge names stays an address."""
+    net = _net()
+    net.memory = {}
+
+    def reader(proj, fn):
+        def read(address, size):
+            return None
+        read.own_image = lambda address, size: struct.pack('>I', 0x43FA0000) if address == 0x8000930C else None
+        return read
+    net.reader = reader
+    assert float_literal_words.read(net, PROJ, FN) == {'D_8000930C': 0x43FA0000}

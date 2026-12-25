@@ -94,6 +94,14 @@ def prototype(source, name, header):
     return f'{returns} {name}({", ".join(types)});', named
 
 
+def empty_definition(source, name):
+    """Whether the definition is `f(void)` with nothing in it: exact bytes, but no evidence of its parameters."""
+    span = find(source, name) if source else None
+    hit = span and re.match(rf'[^{{]*\b{re.escape(name)}\s*\(\s*void\s*\)\s*\{{', _blank(source[span[0]:span[1]]))
+    text = _blank(source[span[0]:span[1]]) if span else ''
+    return bool(hit and _EMPTY.fullmatch(text[hit.end():text.rfind('}')]))
+
+
 def forwarded(source, name):
     """The function a `void name(void) { g(); }` (or `return g();`) stub passes its registers on to, or None."""
     span = find(source, name) if source else None

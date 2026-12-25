@@ -132,7 +132,7 @@ def _line_edits(source, lines, index, marker, target, ours, found, add, on_line)
                 if t != o:
                     new, old = int(t, 0), int(o, 0)
                     for m in C_INTEGER.finditer(_code_only(line)):
-                        if int(m.group(1), 0) == old and new >= 0:
+                        if not re.fullmatch(r'0\d+', m.group(1)) and int(m.group(1), 0) == old and new >= 0:  # (an octal stays)
                             text = (f'0x{new:X}' if m.group(1).lower().startswith('0x') else str(new)) + m.group(2)
                             on_line(index, [line[:m.start()] + text + line[m.end():]])
         return
@@ -142,7 +142,7 @@ def _line_edits(source, lines, index, marker, target, ours, found, add, on_line)
     if kind == 'constant':  # `return 0;` where the target returns 1
         old, new = found[1], found[2]
         for m in C_INTEGER.finditer(_code_only(line)):
-            if int(m.group(1), 0) == old and new >= 0:
+            if not re.fullmatch(r'0\d+', m.group(1)) and int(m.group(1), 0) == old and new >= 0:
                 on_line(index, [line[:m.start()] + str(new) + m.group(2) + line[m.end():]])
     elif kind == 'compare':
         for m in COMPARE.finditer(_code_only(line)):

@@ -236,3 +236,16 @@ def test_read_data_as_the_app_answers(image, arguments):
                                        {"what": "0x80001000", "extra": 1}, {"what": ""}])
 def test_read_data_left_to_the_app(image, arguments):
     answers(image, "read_data", arguments)
+
+
+def test_an_archived_entry_is_no_owner_and_its_own_name_is_the_apps(world):
+    """A boundary repair keeps the old row at its address, archived: it owns nothing (app/address_lookup.py `_live`)."""
+    with world.net.store.tx() as db:
+        db.execute("INSERT INTO functions(project_id,name,size,n_insns,status,vram,unit,rom_offset,meta,asm) SELECT project_id,"
+                   "'stale',8,2,'open',vram+8,unit,rom_offset+8,'{\"gone\":\"boundary\",\"boundary_absorbed_by\":\"h\"}','' "
+                   "FROM functions WHERE name='h'")
+    inside = answers(world, "resolve_addresses", {"queries": ["0x80003008"]})["result"]["content"][0]["text"]
+    assert '"candidate_count": 1' in inside and world.reached == []
+    for name, arguments in (("resolve_addresses", {"queries": ["stale"]}), ("get_function", {"function": "stale"})):
+        assert "part of h" in answers(world, name, arguments)["result"]["content"][0]["text"]
+        assert world.reached == [name]

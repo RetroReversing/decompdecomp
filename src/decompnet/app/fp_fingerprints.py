@@ -11,7 +11,12 @@ What named it:
   `$f1` in ours);
 - the diff of the best C is only FP register rows: every differing row is the same instruction with another `$fN`.
 
-Either reading proposes the same compiler with the other floating-point flag (`-mfp64` -> `-mfp32`, and the reverse
+- a double built from its two halves (`doubles_in_pairs`): `mtc1 $zero, $f0; mtc1 $zero, $f1` for `0.0`, or `mtc1 $a3,
+  $f10; mtc1 $a2, $f11` for a parameter that came in integer registers. Only the 32-bit file keeps a double in an
+  even register and the odd one after it: `-mfp64` loads the zero from the constant pool and passes the parameter
+  through the stack, whatever the C (435 to 1,887 off on three functions that were exact under `-mfp32`).
+
+Any of them proposes the same compiler with the other floating-point flag (`-mfp64` -> `-mfp32`, and the reverse
 when the project builds with `-mfp32` and the target's arithmetic reads odd registers). Only the judge decides: the
 profile is scored like any other (profile_detection, matching_preflight, profile_climb), and an exact result is never
 applied by itself: it is a suggestion for the user's review (`is_fp_variant`, the same gate `-ffast-math` has).
@@ -90,6 +95,63 @@ def parity(code: bytes, big_endian: bool = True) -> str | None:
     return None
 
 
+PAIR_REACH = 3  # instructions between a double's two `mtc1` halves (a scheduler puts something between them)
+
+
+def doubles_in_pairs(code: bytes, big_endian: bool = True) -> bool:
+    """Whether the target writes a double as two 32-bit halves: `mtc1` to an even register and, within PAIR_REACH, to
+    the odd one after it, both from `$zero` or with the even one then used as a double. Two singles in neighbouring
+    registers are told apart by that use and by the odd one never being used as a single.
+
+    Of the MIPS GCC functions matched in the N64 games of one collection, none of the 32,946 built with `-mfp64` has one
+    and 982 of the 128,323 built with the 32-bit file do; so did 35 open functions on an `-mfp64` profile."""
+    count = len(code) // 4
+    words = struct.unpack((">" if big_endian else "<") + f"{count}I", code[:count * 4])
+
+    def moved(w):
+        return ((w >> 11) & 31, (w >> 16) & 31) if w >> 26 == 0x11 and (w >> 21) & 31 == 4 else None  # mtc1
+
+    for k, w in enumerate(words):
+        first = moved(w)
+        if first is None:
+            continue
+        for j in range(k + 1, min(k + 1 + PAIR_REACH, count)):
+            second = moved(words[j])
+            if second is None or first[0] ^ 1 != second[0]:
+                continue
+            even = min(first[0], second[0])
+            used = _next_use(words[j + 1:], even)
+            if used == 'double' or (used is None and first[1] == second[1] == 0):
+                return True
+    return False
+
+
+def _next_use(words, even: int) -> str | None:
+    """How a register pair is first read: 'double' (the even register of a `.d` operation or `sdc1`), 'single' (either
+    half alone), or None (written over or not read in what follows)."""
+    for w in words:
+        op, form, ft, fs, fd, fn = w >> 26, (w >> 21) & 31, (w >> 16) & 31, (w >> 11) & 31, (w >> 6) & 31, w & 63
+        if op == 0x3D and ft == even:  # sdc1
+            return 'double'
+        if op == 0x39 and ft in (even, even + 1):  # swc1
+            return 'single'
+        if op in (0x31, 0x35) and ft in (even, even + 1):  # lwc1, ldc1
+            return None
+        if op != 0x11:
+            continue
+        if form in (16, 17):
+            read = {fs, ft} if fn in ARITHMETIC or fn >= COMPARE_FROM else {fs}
+            if read & {even, even + 1}:
+                return 'double' if form == 17 and even in read else 'single'
+            if fn < COMPARE_FROM and fd in (even, even + 1):
+                return None
+        elif form == 0 and fs in (even, even + 1):  # mfc1
+            return 'single'
+        elif form == 4 and fs in (even, even + 1):  # mtc1
+            return None
+    return None
+
+
 def mode(flags) -> str:
     """The floating-point register model the flags build: '64' for `-mfp64`, else '32' (GCC's MIPS default here)."""
     flags = flags.split() if isinstance(flags, str) else list(flags)
@@ -123,6 +185,8 @@ def why(own_flags, code: bytes | None, rows, big_endian: bool = True) -> str | N
     seen = parity(code, big_endian) if code else None
     if seen == 'even' and current == '64':
         return 'its single-precision values use even FP registers only, where -mfp64 allocates odd ones'
+    if code and current == '64' and seen != 'odd' and doubles_in_pairs(code, big_endian):
+        return 'it writes a double as two 32-bit halves (mtc1 to an even register and the odd one after it), which -mfp64 never does'
     if seen == 'odd' and current == '32':
         return 'its single-precision arithmetic reads odd FP registers, which -mfp32 does not use'
     if rows and register_rows_only(rows) and seen != ('even' if current == '32' else 'odd'):

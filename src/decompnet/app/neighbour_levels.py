@@ -209,8 +209,11 @@ def repair(search, agent, proj, fn, profile, parent, score, judge) -> tuple[int 
     """Draft repairs on `parent` under `profile`, round after round while a child scores better, within the
     `allowance` of its score: (best score, its C). `judge(text)` is deep_profiles.probe's verdict (0 exact; an exact
     child stops). A round judges its children REPAIR_BUDGET at a time and goes on from the first batch with a better
-    one, so a close text spends its larger allowance only while nothing improves."""
-    from . import draft_repairs, repair_asm
+    one, so a close text spends its larger allowance only while nothing improves. The families get the jump tables,
+    callees and float words the climb gives them (profile_climb.proposal_options): without the words no float global was
+    ever written as its value here, and a 121-instruction N64 function at 200 under its right profile stayed there,
+    two such children from exact."""
+    from . import draft_repairs, profile_climb, repair_asm
     try:
         header = search.net._context(proj["id"], fn["unit"])["header"]
     except Exception:  # noqa: BLE001 - the repairs read the header when there is one
@@ -225,7 +228,8 @@ def repair(search, agent, proj, fn, profile, parent, score, judge) -> tuple[int 
         try:
             asm = fn["asm"] if "asm" in fn.keys() else ""
             children = draft_repairs.variants(parent, fn["name"], arch, repair_asm.current(search.net, proj, asm, parent),
-                                              flags=profile["flags"], header=header, limit=left)
+                                              flags=profile["flags"],
+                                              **{**profile_climb.proposal_options(search, proj, fn, parent, header), "limit": left})
         except Exception:  # noqa: BLE001 - a repair family that fails leaves the draft as it was
             log.info("neighbour level: no repairs of %s", fn["name"], exc_info=True)
             break

@@ -4,6 +4,7 @@ import json
 from .. import arch
 from ..network import NetworkError
 from . import boundary_repairs as repairs
+from . import extent_entries
 
 EDGE_WORD_LIMIT = 65536
 EDGE_LIMIT = 80
@@ -186,7 +187,13 @@ def read(net, slug, name):
     neighbours = previous + following + overlap
     points = [start, end] + [r['vram'] for r in previous]
     if reader is not None:
+        # What the extent holds, from its own flow (other processors' readers say it in `notes` below).
+        held = extent_entries.notes(net, proj, fn)
+        points += [at for at, _ in held if at not in points][:4]
         lines, diagnosis, evidence = _word_review(net, proj, fn, reader, image, owner, points)
+        if held:
+            evidence = [{'address': at, 'text': text} for at, text in held] + evidence[1:]
+            diagnosis = ' '.join(text for _, text in (held if len(held) == 1 else (held[0], held[-1])))
     else:
         lines, notes, scan = _read_extents(net, proj, fn, image, owner, rows, neighbours, points)
         # (the first note is the diagnosis; the page and the agent read each beside its address)

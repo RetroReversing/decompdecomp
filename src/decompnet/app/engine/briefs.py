@@ -14,6 +14,7 @@ import logging
 import re
 import struct
 import threading
+import time
 
 from ... import arch, classes, kits, m2c_shared_hi, seeds, similarity, toolchains
 from ...network import NetworkError, state_text
@@ -537,7 +538,7 @@ class BriefMixin:
         return super().get_context(project, function)
 
     def _brief(self, fn, agent, header):
-        from .. import claim_state, start_boundaries
+        from .. import claim_state, extent_entries, start_boundaries
         if header == "CLAIMED" and agent and claim_state.fast():
             return claim_state.brief(self,fn,agent,header)
         from .. import draft_reports
@@ -560,6 +561,8 @@ class BriefMixin:
             review += '\nUse get_boundary_evidence before compiling. Review any overlapping entry and original data references.'
         if fn['status'] != 'matched' and (start_note := start_boundaries.brief(self, proj, fn)):
             review += '\n\n' + start_note
+        if fn['status'] != 'matched' and (extent_note := extent_entries.brief(self, proj, fn)):
+            review += '\n\n' + extent_note
         if header_report:review += '\n\n'+header_report
         if fn['status'] == 'open' and (split_note := self.console(proj).split_note(fn)):
             review += '\n\n' + split_note
@@ -569,12 +572,15 @@ class BriefMixin:
                 ido_isa_hint,
                 ido_release_hint,
                 neighbour_profile_hint,
+                refuted_hint,
                 unoptimised_hint,
                 unscheduled_hint,
             )
             own = compiler_for(self.cfg(proj), fn['vram'], fn)
             if release_hint := ido_release_hint(proj['arch'], own, fn['target'] or b'', bool(proj['big_endian'])):
                 review += '\n\n' + release_hint
+            if wrong_compiler := refuted_hint(self.console(proj), proj['arch'], own, fn['target'] or b'', bool(proj['big_endian'])):
+                review += '\n\n' + wrong_compiler
             if float_hint := float_profile_hint(proj['arch'], own, fn['target'] or b'', bool(proj['big_endian'])):
                 review += '\n\n' + float_hint
             if o0_hint := unoptimised_hint(proj['arch'], own, fn['target'] or b'', bool(proj['big_endian'])):
@@ -1144,7 +1150,34 @@ class BriefMixin:
                          + (f", best score {r['best_score']}" if r["best_score"] is not None else "")
                          + (f", claimed by {r['claimed_by']}" if r["claimed_by"] else "") for r in rows)
 
-    def read_data(self, project: str | None, what: str, length: int = 64) -> str:
+    def _data_at(self, proj, addr: int, length: int, agent, function: str):
+        """(bytes or None, the function whose ROM offset gave them or "")."""
+        if function:
+            holders = [self._function(function, proj["slug"])]
+        elif agent is not None:
+            holders = self.project_store(proj["id"]).all(
+                "SELECT f.* FROM functions f JOIN claims c ON c.function_id=f.id WHERE f.project_id=? AND c.agent_id=? "
+                "AND c.expires_at>?", proj["id"], agent.id, time.time())
+        else:
+            holders = []
+        for fn in holders:
+            read = self.reader(proj, fn)
+            try:
+                if (data := read(addr, length)) is not None:
+                    return data, ""
+            except NetworkError:
+                continue  # several other overlays cover the address: this one's code doesn't say which
+            own = getattr(read, "own_image", None)
+            if own is not None and (data := own(addr, length)) is not None:
+                return data, fn["name"]
+        return self.reader(proj)(addr, length), ""
+
+    def read_data(self, project: str | None, what: str, length: int = 64, agent=None,
+                  function: str = "") -> str:
+        """The original's bytes at an address or symbol. `function`, or the ones `agent` holds, say whose overlay is
+        meant: overlays share addresses, and one's data past its code is in no segment, only at that code's own offset
+        in the ROM (`own_image`, where the judge checks it). Without that an agent was told "not in a loaded part of
+        the ROM" about a jump table and constants the judge printed from the same place."""
         self._rom_only(project, "read_data")
         proj = self._project(project)
         syms = self.symbols(proj["id"])
@@ -1153,8 +1186,10 @@ class BriefMixin:
         if addr is None:
             raise NetworkError(f"`{what}` is not an address or a known symbol")
         length = max(4, min(int(length), 512))
-        data = self.reader(proj)(addr, length)
         head = f"{syms.label(addr)} at 0x{addr:08X}"
+        data, whose = self._data_at(proj, addr, length, agent, function)
+        if whose:
+            head += f" (at {whose}'s own ROM offset, loaded with its code; no segment of the split holds it, so an address in the overlay's BSS shows other data here)"
         if data is None:
             sym = syms.by_addr.get(addr)
             if sym and sym.kind == "bss":

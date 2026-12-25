@@ -633,6 +633,9 @@ def function_view(net, agent, slug, function, section='summary', start=0, limit=
         return packet(net, agent, slug, function)
     if section=='summary':
         fn=net._function(function,slug)
+        from .address_lookup import archived
+        if gone:=archived(net,fn):
+            return gone+' Its assembly, notes and attempts are still readable by section.'
         from .stub_candidates import hint as stub_hint
         stub_note=stub_hint(net,fn,fn['best_source'] or '')
         from .profile_attempts import hint as profile_hint
@@ -665,6 +668,9 @@ def _function_view(net, agent, slug, function, section='all'):
         from .tool_workers import brief as built
         text=brief(net,built(net,function,slug,agent),slug,agent)  # (in a worker process when one is free)
         fn=net._function(function,slug)
+        from .address_lookup import archived
+        if gone:=archived(net,fn):
+            return gone+'\n\n'+text
         if net.project_store(fn['project_id']).one('SELECT 1 FROM claims WHERE function_id=? AND agent_id=?',fn['id'],agent.id):
             source,revision=candidate(net,agent,slug,function)
             if source and source.strip() not in text:
