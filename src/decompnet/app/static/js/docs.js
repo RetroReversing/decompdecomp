@@ -188,19 +188,21 @@ function docFact(fact) {
 }
 
 const factWaits = (f) => f.status === "kept" && !f.written && !f.aside && !f.changed.length;
+const pageWaits = (p) => p.changed && p.open_to_agents;
 const docsWriter = () => (S.sessions || []).find((s) => s.task === "docs" && LIVE.includes(s.state));
 
 /* The writer (app/docs_writer.py), started and stopped where its work comes from. */
 function writerBox() {
-  const live = docsWriter(), waiting = D.facts.filter(factWaits).length;
+  const live = docsWriter(), waiting = (D.facts || []).filter(factWaits).length, marked = D.written.filter(pageWaits).length;
+  const work = [waiting && `write up ${plural(waiting, "fact")}`, marked && `check ${plural(marked, "page")}`].filter(Boolean).join(" and ");
   if (live) {
     const stopping = D.stopping === live.id;
     return `<div class="docs-writer"><div class="workbar" role="progressbar" aria-label="Writing pages"><i></i></div>
-      <p class="small" role="status"><b>${esc(live.label)}</b> is writing pages. ${plural(waiting, "kept fact")} left to write up.</p>
+      <p class="small" role="status"><b>${esc(live.label)}</b> is working on the pages. ${work ? `Left: ${work}.` : "Finishing."}</p>
       <button class="ghost small-btn" type="button" data-writer="stop"${stopping ? " disabled" : ""}>${stopping ? "Stopping…" : "Stop"}</button></div>`;
   }
-  return waiting ? `<div class="docs-writer"><p class="small">Start a helper that reads the code behind the facts you kept and writes them up as pages.</p>
-    <button class="primary small-btn" type="button" data-writer="start">Write pages from ${plural(waiting, "fact")}</button></div>` : "";
+  return work ? `<div class="docs-writer"><p class="small">Start a helper that writes the facts you kept up as pages, and goes over pages whose code changed since. It reads the code first.</p>
+    <button class="primary small-btn" type="button" data-writer="start">${work[0].toUpperCase()}${work.slice(1)}</button></div>` : "";
 }
 
 function startDocsWriter() {
@@ -218,7 +220,7 @@ async function stopDocsWriter() {
 }
 
 /* The live poll brought sessions: when the writer started, ended or wrote something, ask for the pages and facts again.
-   A page being read or edited stays as it is; only the list beside it changes. */
+   A page being edited stays as it is, and one being read unless it is the one that changed. */
 async function docsWriterChanged() {
   const live = docsWriter(), slug = S.slug, seen = live ? `${live.id}/${live.metrics?.polished || 0}` : "none";
   if (!live) D.stopping = "";
@@ -227,7 +229,10 @@ async function docsWriterChanged() {
   D.writerSeen = seen;
   if (first && !live) return;
   if (!await loadDocsList(slug)) { D.writerSeen = "?"; return; }
-  if (D.page === FACTS && !D.writing) return openDocsPage(FACTS);
+  if (D.writing) return renderDocsNav();
+  if (D.page === FACTS) return openDocsPage(FACTS);
+  const shown = D.written.find((p) => WRITTEN + p.id === D.page);  // the page on screen, written or checked just now
+  if (shown && D.doc && (shown.updated_at !== D.doc.updated_at || D.doc.changed.length)) return openDocsPage(D.page);
   renderDocsNav();
 }
 
@@ -239,7 +244,7 @@ function renderFacts() {
   $("docsTools").hidden = true;
   $("docsSearch").hidden = !D.facts?.length;
   if (!D.facts) { $("docsBody").innerHTML = ""; return; }
-  if (!D.facts.length) { $("docsBody").innerHTML = `<p class="small">None yet. Matching helpers add them when a function shows them how a part of the game works.</p>`; return; }
+  if (!D.facts.length) { $("docsBody").innerHTML = `${writerBox()}<p class="small">None yet. Matching helpers add them when a function shows them how a part of the game works.</p>`; return; }
   const words = D.q.toLowerCase().split(/\s+/).filter(Boolean), kind = FACT_KINDS[D.factsShown][1];
   const facts = D.facts.filter((f) => kind(f) && words.every((w) => `${f.text} ${f.evidence} ${f.author}`.toLowerCase().includes(w)));
   const limit = D.limits[FACTS] || DOC_ROWS;
@@ -267,14 +272,17 @@ async function decideFact(button) {
   }
 }
 
+/* Who looked at the page again since it was written, and what they found. */
+const docCheck = ({ checked, cites }) => !checked?.at ? "" : `<p class="muted small docs-check">Checked again by ${esc(checked.by || "you")}, ${esc(new Date(checked.at * 1000).toLocaleString())}${checked.why ? `: ${docMarkdown(checked.why, cites).replace(/^<p>|<\/p>$/g, "")}` : ""}</p>`;
+
 function renderWritten() {
   const doc = D.doc, about = D.written.find((p) => WRITTEN + p.id === D.page);
   $("docsTitle").textContent = doc?.title || about?.title || "";
-  $("docsAbout").textContent = doc ? `Written by ${doc.author || "you"}, ${new Date(doc.updated_at * 1000).toLocaleString()}${doc.open_to_agents ? "" : ". Agents can't change it"}` : "";
+  $("docsAbout").textContent = doc ? `Written by ${doc.author || "you"}, ${new Date((doc.written_at || doc.updated_at) * 1000).toLocaleString()}${doc.open_to_agents ? "" : ". Agents can't change it"}` : "";
   $("docsSearch").hidden = true;
   $("docsTools").hidden = !doc;
   $("docsTools").innerHTML = `<button class="ghost small-btn" type="button" data-doc-act="edit">Edit</button><button class="ghost small-btn" type="button" data-doc-act="history">History</button><button class="ghost small-btn" type="button" data-doc-act="delete">Delete</button>`;
-  $("docsBody").innerHTML = doc ? `${doc.changed.length ? docChanged(doc.changed, "page", `<button type="button" class="link" data-doc-act="checked">It's still right</button>`) : ""}<article class="docs-written transcript-markdown">${docMarkdown(doc.body, doc.cites)}</article>
+  $("docsBody").innerHTML = doc ? `${doc.changed.length ? docChanged(doc.changed, "page", `<button type="button" class="link" data-doc-act="checked">It's still right</button>${!doc.open_to_agents ? "" : docsWriter() ? " The writer is working and will get to it." : ` <button type="button" class="link" data-writer="start">Have the writer check it</button>`}`) : ""}${docCheck(doc)}<article class="docs-written transcript-markdown">${docMarkdown(doc.body, doc.cites)}</article>
     ${doc.facts.length ? `<section class="doc-section"><h3>Facts from agents</h3>${doc.facts.map(docFact).join("")}</section>` : ""}` : "";
 }
 

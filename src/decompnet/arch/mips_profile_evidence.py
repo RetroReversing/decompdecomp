@@ -146,6 +146,100 @@ def reads_through_held_address(words) -> bool:
     return False
 
 
+ACCESSES = (*GPR_LOADS, 0x28, 0x29, 0x2B, 0x3F, 0x31, 0x35, 0x39, 0x3D)  # and sb sh sw sd lwc1 ldc1 swc1 sdc1
+
+
+def _general_writes(word) -> set[int]:
+    """The general registers an instruction writes (a call: every one the callee may change)."""
+    op, rs, rt, rd = word >> 26, (word >> 21) & 31, (word >> 16) & 31, (word >> 11) & 31
+    if op == 0:
+        return set() if word & 63 == 8 or 0x18 <= word & 63 <= 0x1F else {rd}
+    if op == 3:
+        return {*range(1, 16), 24, 25, 31}
+    if op in (0x10, 0x11, 0x12):
+        return {rt} if rs in (0, 1, 2) else set()
+    return {rt} if 8 <= op <= 15 or op in (0x18, 0x19, 0x1A, 0x1B, 0x37) or 0x20 <= op <= 0x27 else set()
+
+
+def _symbol_highs(words):
+    """(index, register) of each `lui` that builds the high half of an address in the console's cached RAM (0x80000000 to
+    0x807FFFFF), but the assembler's own `$at` ones. A constant with that high half is a pointer too."""
+    for index, word in enumerate(words):
+        register = (word >> 16) & 31
+        if word >> 26 == 0x0F and 0x8000 <= word & 0xFFFF < 0x8080 and register != 1:
+            yield index, register
+
+
+def splits_symbol_addresses(words) -> bool:
+    """A symbol's address whose two halves the compiler wrote itself (GCC's -msplit-addresses): its `lui` finished in
+    another register (`lui $v1, %hi(X); addiu $s0, $v1, %lo(X)`), or read or written through a register that is
+    neither the assembler's `$at` nor the one being loaded (`lui $v1, %hi(X); lw $a0, %lo(X)($v1)`, `lui $v0;
+    sw $a0, %lo(X)($v0)`). A compiler that leaves the address to the assembler writes `la`, `lw` and `sw` with the
+    symbol, which only ever build it in the one register or in `$at`.
+
+    Counted over the functions of the N64 games of one collection: 5 of 113,057 matched with KMC GCC 2.7.2 have it, none
+    of 10,749 matched with GCC 2.8.1's own port or SN 2.7.2's 0001 build, 3 in 10 of those matched with SN GCC 2.8.1,
+    and 39,523 of the 161,887 then open on a KMC profile."""
+    for index, register in _symbol_highs(words):
+        for after in words[index + 1:index + 13]:
+            op, base, value = after >> 26, (after >> 21) & 31, (after >> 16) & 31
+            if base == register:
+                if op == 9 and value != register:
+                    return True
+                if (op in ACCESSES and after & 0xFFFF and words[index] & 0xFFFF != 0x8000  # (0x80000000: a constant)
+                        and not (op in GPR_LOADS and value == register)):
+                    return True
+            if register in _general_writes(after) or register in _general_reads(after) or _transfers(after):
+                break
+    return False
+
+
+def _dead(words, index, register) -> bool:
+    """`register` is written again, or the function returns, before anything from `index` on reads it (in a straight line)."""
+    for at in range(index, len(words)):
+        if words[at] == JR_RA:
+            return at + 1 == len(words) or register not in _general_reads(words[at + 1])
+        call = words[at] >> 26 == 3 or (words[at] >> 26 == 0 and words[at] & 63 == 9)
+        if register in _general_reads(words[at]) or (call and 4 <= register <= 7):  # (a call may read its arguments)
+            return False
+        if register in _general_writes(words[at]):
+            return True
+    return True
+
+
+def builds_table_address(words) -> bool:
+    """One access to a table whose address was built in a register of its own though nothing else reads it: `lui $v1;
+    addiu $v1, $v1, %lo(T); addu $v0, $v0, $v1; sw $a0, 0($v0)`. A compiler that leaves addresses to the assembler folds
+    the symbol into the access (`sw $a0, T($v0)`), whatever the C says, unless the address is used again. 55 of 106,842
+    functions matched with KMC GCC 2.7.2 at -O2 have it, 1,336 of 34,262 matched with SN GCC 2.8.1, and 10,329 of the
+    161,468 then open on a KMC profile."""
+    for index, table in _symbol_highs(words):
+        built = next((at for at in range(index + 1, min(index + 6, len(words)))
+                      if words[at] >> 26 == 9 and (words[at] >> 21) & 31 == table == (words[at] >> 16) & 31), None)
+        if built is None or any(table in _general_writes(w) for w in words[index + 1:built]):
+            continue
+        added = next((at for at in range(built + 1, min(built + 5, len(words))) if table in _general_reads(words[at])), None)
+        if added is None or words[added] >> 26 or words[added] & 0x7FF != 0x21:  # addu
+            continue
+        operands, address = {(words[added] >> 21) & 31, (words[added] >> 16) & 31}, (words[added] >> 11) & 31
+        if 0 in operands or len(operands) < 2:
+            continue
+        for at in range(added + 1, min(added + 4, len(words))):
+            op, base, value = words[at] >> 26, (words[at] >> 21) & 31, (words[at] >> 16) & 31
+            load = op in (*GPR_LOADS, 0x31, 0x35)
+            if (load or op in (0x28, 0x29, 0x2B, 0x39, 0x3D)) and base == address and not words[at] & 0xFFFF:
+                again = op in GPR_LOADS and value == address  # (the address is read over: a jump table's `jr` is another shape)
+                if op in (0x28, 0x29, 0x2B) and value in (address, table) or again and any(
+                        w >> 26 == 0 and w & 63 == 8 and (w >> 21) & 31 == address for w in words[at + 1:at + 4]):
+                    break
+                if (again or _dead(words, at + 1, address)) and (table == address or _dead(words, added + 1, table)):
+                    return True
+                break
+            if address in _general_reads(words[at]) | _general_writes(words[at]):
+                break
+    return False
+
+
 DIVISIONS = (0x1A, 0x1B, 0x1E, 0x1F)  # SPECIAL functs: div, divu, ddiv, ddivu
 TRAPS = (0x0D, 0x34)  # SPECIAL functs: break, teq (the checks an assembler or a later GCC puts after a division)
 

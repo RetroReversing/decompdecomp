@@ -360,3 +360,52 @@ def test_luvdis_writes_a_bx_the_assembler_would_change_as_its_halfword():
         scope = {"value": value, "ins": "bx r10"}
         exec(luvdis_run.patched(luvdis_run.BX), scope)
         assert scope["emit"] == expected
+
+
+def test_a_start_luvdis_names_like_a_listed_function_gets_another_name(tmp_path):
+    """A function whose start moved keeps its old address as its name, which luvdis also gives what is left there."""
+    shutil.copyfile(Path(gba_export.__file__).with_name("export_build.py"), tmp_path / "build.py")
+    (tmp_path / "build.json").write_text(json.dumps({"functions": [
+        {"name": "sub_0801E12A", "addr": 0x0801E12C}, {"name": "sub_0801E160", "addr": 0x0801E160}]}))
+    spec = importlib.util.spec_from_file_location("gba_clash_build_under_test", tmp_path / "build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+
+    once = "\tthumb_func_start sub_0801E12A\n\tthumb_func_start sub_0801E160\n"
+    assert build.clashing_names(once) == ()
+    twice = "\tnon_word_aligned_thumb_func_start sub_0801E12A\n" + once
+    assert build.clashing_names(twice) == ("thumb_func 0x801E12A unlisted_0801E12A",)
+
+
+@needs_arm
+def test_an_object_with_more_functions_keeps_only_the_one_it_is_for(tmp_path):
+    """A restored C file holding its neighbours too linked them twice. The kept one still reaches the others, and its
+    own literal pool, by name."""
+    from elftools.elf.elffile import ELFFile
+
+    from decompnet.elfobj import _function_symbols
+
+    shutil.copyfile(Path(gba_export.__file__).with_name("export_build.py"), tmp_path / "build.py")
+    (tmp_path / "build.json").write_text("{}")
+    spec = importlib.util.spec_from_file_location("gba_keep_build_under_test", tmp_path / "build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    one = "\t.align 2\n\t.global {0}\n\t.thumb_func\n\t.type {0}, %function\n{0}:\n{1}\t.size {0}, .-{0}\n"
+    (tmp_path / "f.s").write_text(
+        HEAD + one.format("other", "\tbx lr\n\tnop\n")
+        + one.format("mine", "\tbl other\n\tldr r0, 1f\n\tbx lr\n\t.align 2\n1:\t.word 2f\n2:\tbx lr\n\t.align 2\n"))
+    tool = toolchains.ensure("arm-gnu", log=lambda *_: None) / "bin"
+    subprocess.run([str(tool / "arm-none-eabi-as"), "-mcpu=arm7tdmi", "-o", "f.o", "f.s"], cwd=tmp_path, check=True)
+
+    build.keep_only(tmp_path / "f.o", "mine")
+
+    with open(tmp_path / "f.o", "rb") as f:
+        elf = ELFFile(f)
+        assert list(_function_symbols(elf)) == ["mine"]
+        assert elf.get_section_by_name(".symtab").get_symbol_by_name("other")[0]["st_shndx"] == "SHN_UNDEF"
+    subprocess.run([str(tool / "arm-none-eabi-ld"), "-Ttext=0x08000000", "--defsym", "other=0x08000100", "-e", "0",
+                    "-o", "f.elf", "f.o"], cwd=tmp_path, check=True)
+    subprocess.run([str(tool / "arm-none-eabi-objcopy"), "-O", "binary", "-j", ".text", "f.elf", "f.bin"],
+                   cwd=tmp_path, check=True)
+    code = (tmp_path / "f.bin").read_bytes()
+    assert int.from_bytes(code[8:12], "little") == 0x0800000C  # the word points at the label behind it

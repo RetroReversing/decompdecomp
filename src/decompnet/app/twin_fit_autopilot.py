@@ -1,0 +1,105 @@
+"""The autopilot fits a matched look-alike's C to each open function that has one (twin_adapt.py does the fitting).
+
+Same shape as profile_probe_autopilot: the pass already holds the function, has its Stop and runs only while the project is
+being worked on. twin_drafts judges a close look-alike's C renamed and nothing else; most look-alikes also read other
+members, store other constants or have a statement more or less, and need the settings the donor was built with, which are
+often its own (a file built with `-g` among files built without).
+
+DONORS look-alikes at least FLOOR similar, each fitted under its donor's settings: at most DONORS * twin_adapt.BUDGET compiles
+and a few to record. A function whose look-alikes, target and settings are those of an earlier try is skipped from its
+durable record. An exact result is recorded with the donor's settings for this one function, never a range; any other is an
+ordinary attempt under the function's own settings, saved only when it beats what is saved.
+
+ROM mode, MIPS, as twin_drafts (ROADMAP).
+"""
+import hashlib
+import logging
+
+from .. import scoring, toolchains
+from ..network import NetworkError
+from ..project import compiler_for
+from ..repair_feedback import trial as repair_trial
+from . import lookalike_profiles, twin_adapt, twin_drafts, twin_evidence
+
+FLOOR = .7      # below this the donors measured shared a compiler's habits, not C
+RATIO = .6      # sizes at most this far apart
+DONORS = 2      # a third added one match in 200 for a fifth more compiles
+REVISION = 1    # bump when the fit learns something: functions tried before get it too
+RECORD = 'twin-fit:'
+
+
+def _settings(net, proj, fn):
+    own = compiler_for(net.cfg(proj), fn['vram'], fn)
+    return None if own.get('cmd') else {'toolchain': own.get('toolchain'), 'flags': list(own.get('flags') or ())}
+
+
+def _key(fn, own, donors):
+    parts = (REVISION, fn['target'], fn['relocs'], own, [(d['name'], d['matched_source'], s) for d, s in donors])
+    return hashlib.sha256(repr(parts).encode()).hexdigest()
+
+
+def run(net, agent, proj, fn) -> bool:
+    """True when `fn` was matched. The caller holds its claim."""
+    if not twin_drafts.enabled(net.cfg(proj)):
+        return False
+    context = net._context(proj['id'], fn['unit'])
+    found = twin_drafts.look_alikes(net, proj, fn, context['header'], FLOOR, RATIO, DONORS, partial=True)
+    if not found:
+        return False
+    own = _settings(net, proj, fn)
+    profiles = [_settings(net, proj, donor) for donor, *_ in found]
+    store = net.project_store(proj['id'])
+    key, name = _key(fn, own, [(donor, s) for (donor, *_), s in zip(found, profiles)]), RECORD + str(fn['id'])
+    row = store.one('SELECT value FROM settings WHERE key=?', name)
+    if row is not None and row['value'] == key:
+        return False
+    stop = net.autopilots.get(proj['slug'], {}).get('stop')
+    for (donor, similarity, sources, raw), settings in zip(found, profiles):
+        if settings == own or settings is None or not toolchains.installed(settings['toolchain'] or ''):
+            settings = None
+        fit = twin_adapt.Fit(net, proj, fn, context['header'], settings, stop=stop)
+        try:
+            body = fit.run([twin_evidence.undescribed(source, fn['name']) for source in sources],
+                           twin_evidence.undescribed(raw, fn['name']))
+        except (ValueError, IndexError, KeyError):  # C its readers can't take apart costs only this look-alike
+            logging.getLogger('decompdecomp').warning('twin fit: %s from %s', fn['name'], donor['name'], exc_info=True)
+            continue
+        if stop is not None and stop.is_set():
+            return False
+        if body is None:
+            continue
+        logging.getLogger('decompdecomp').info('autopilot twin fit: %s from %s: %s in %s compiles', fn['name'], donor['name'],
+                                               body.score, fit.spent)
+        note = f'/* fitted from the matched look-alike {donor["name"]} ({similarity:.0%} similar) by autopilot'
+        if settings and not body.exact:
+            note += f'; {body.score} with the settings that one is built with: {settings["toolchain"]} {" ".join(settings["flags"])}'
+        if _save(net, agent, proj, fn, context, note + ' */\n' + body.source, settings if body.exact else None):
+            return True
+    from .trial_bookkeeping import count
+    count(store, 'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (name, key), 1,
+          immediate=True)
+    return False
+
+
+def _save(net, agent, proj, fn, context, source, settings) -> bool:
+    """Judged again and recorded: an exact result with its settings, another only when it is this function's best."""
+    if settings:
+        try:
+            return bool(net.try_quietly(agent, lookalike_profiles.private(proj, fn, settings), fn, source,
+                                        exact_only=True, synchronize=False)['matched'])
+        except NetworkError:
+            return False  # (matched meanwhile, or its boundary is under review)
+    result = net._compile(proj, context['header'], source, fn)
+    candidate, verdict, _ = net._evaluate(fn, proj, result.obj) if result.ok else (None, None, None)
+    if candidate is None:
+        return False
+    diff = scoring.diff(net._target_obj(fn, proj), candidate)
+    exact = bool(verdict if verdict is not None else diff.bytes_match)
+    score = 0 if exact else max(1, diff.score)
+    now = net.project_store(proj['id']).one('SELECT status, best_score FROM functions WHERE id=?', fn['id'])
+    if now is None or now['status'] != 'open' or now['best_score'] is not None and score >= now['best_score']:
+        return False
+    with repair_trial({'kind': 'machine draft', 'family': 'twin_fit'}):
+        net._record(fn, agent, score, source, context['version'], matched=exact,
+                    effective_settings=getattr(result, 'effective_settings', None))
+    return exact

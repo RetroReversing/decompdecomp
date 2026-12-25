@@ -271,6 +271,7 @@ def arrange(monkeypatch, scores, plan=None, limit=20):
     monkeypatch.setattr(profile_probe, 'gather', lambda *a: facts(own={'toolchain': 'o', 'flags': ['-o']}))
     monkeypatch.setattr(profile_probe, 'plan', lambda console, f: items)
     monkeypatch.setattr(profile_probe, 'level_probes', lambda f: [])  # (the -O levels: their own tests below)
+    monkeypatch.setattr(profile_probe, 'other_compiler_levels', lambda *a: [])  # (and another compiler's)
     monkeypatch.setattr(profile_probe, 'finished', lambda *a: None)
     monkeypatch.setattr(profile_probe, 'marker_key', lambda *a: 'marker')
     monkeypatch.setattr(consoles, 'of', lambda cfg: N64)
@@ -671,7 +672,8 @@ def test_a_function_moved_off_ido_is_judged_under_the_projects_g3_too():
     """A 7-instruction setter kept a GCC profile at 10 while IDO's `-g3`, exact as it stood, was never judged."""
     got = profile_probe.plan(N64, facts(own=KMC, default=IDO_PROJECT))
     twins = [p for p in got if p['family'] == 'project_default']
-    assert [(p['toolchain'], p['flags']) for p in twins] == [('ido-7.1', ['-g3', '-O2', '-mips2']),
+    assert [(p['toolchain'], p['flags']) for p in twins] == [('ido-7.1', IDO_PROJECT['flags']),
+                                                             ('ido-7.1', ['-g3', '-O2', '-mips2']),
                                                              ('ido-7.1', ['-g3', '-O1', '-mips2'])]
     # an IDO function has them among its own levels, and only an IDO project has any
     for own, default in ((IDO_PROJECT, IDO_PROJECT), ({'toolchain': 'ido-5.3', 'flags': ['-O1']}, IDO_PROJECT),
@@ -683,7 +685,8 @@ def test_only_a_function_moved_off_ido_is_probed_again_for_it(monkeypatch):
     net = SimpleNamespace(cfg=lambda proj: {'compiler': IDO_PROJECT})
     monkeypatch.setattr(profile_probe, 'neighbour_lead', lambda *a: ('ido-7.1', ('-O1',)))
     assert profile_probe.marker_lead(net, PROJ, FN, IDO_PROJECT) == ('ido-7.1', ('-O1',))
-    assert profile_probe.marker_lead(net, PROJ, FN, KMC) == (('ido-7.1', ('-O1',)), 'project -g3')
+    assert profile_probe.marker_lead(net, PROJ, FN, KMC) == ((('ido-7.1', ('-O1',)), 'project -g3'),
+                                                                    'project default')
 
 
 LW_V0, LW_T0, JR_SLOT = 0x8FA20004, 0x8D080000, 0x27BD0008  # lw $v0, 4($sp); lw $t0, 0($t0); addiu $sp, $sp, 8
@@ -738,8 +741,8 @@ def test_an_ido_function_is_judged_under_the_instruction_set_its_loads_show():
     assert opt_levels.ido_isa('gcc-2.7.2-kmc', ['-O2', '-mips2'], [LW_T0, NOP, USE_T0]) is None
     assert opt_levels.ido_isa('ido-7.1', ['-O2', '-mips3'], [LW_T0, NOP, USE_T0]) is None
     # a function moved to another compiler: the project's flags get it too
-    moved = profile_probe.project_default(facts(own=KMC, default=IDO_PROJECT, words=[LW_T0, NOP, USE_T0]))
-    assert [p['flags'] for p in moved] == [['-g3', '-O2', '-mips1'], ['-g3', '-O1', '-mips1']]
+    moved = profile_probe.project_default(N64, facts(own=KMC, default=IDO_PROJECT, words=[LW_T0, NOP, USE_T0]))
+    assert [p['flags'] for p in moved] == [['-O2', '-mips1'], ['-g3', '-O2', '-mips1'], ['-g3', '-O1', '-mips1']]
 
 
 def test_only_a_function_with_the_other_instruction_set_is_probed_again_and_may_be_searched(monkeypatch):
@@ -1373,7 +1376,7 @@ def test_a_function_moved_to_a_gcc_is_searched_under_its_projects_g3():
     # a 10-instruction getter of an IDO game kept a GCC profile at 415; its draft was 110 under the project's -g3 -O1 and
     # exact one repair later, but that profile was only noted
     ido = {'toolchain': 'ido-7.1', 'flags': ['-O2', '-mips1']}
-    planned = profile_probe.project_default(facts(own=KMC, default=ido))
+    planned = profile_probe.project_default(N64, facts(own=KMC, default=ido))
     o1 = next(p for p in planned if '-g3' in p['flags'] and '-O1' in p['flags'])
     keys = profile_probe.climb_keys(planned, [])
     assert profile_probe.key(o1) in keys
@@ -1455,3 +1458,123 @@ def test_a_level_far_closer_than_the_saved_best_is_adopted_for_the_saved_c():
     assert profile_probe.adoption(scores, 23873) == scores[0]
     assert profile_probe.adoption([{**level, 'score': 17952}], 23873) is None  # not far enough closer
     assert profile_probe.adoption([{**level, 'score': 30000}, scores[1]], 23873) is None  # the saved C is no better
+
+
+# --- symbol addresses the compiler builds itself ----------------------------------------------------------------------
+
+LUI_V1, LUI_V0 = 0x3C038001, 0x3C028001  # lui $v1, %hi(X); lui $v0, %hi(X)
+END = [JR, NOP]
+SPLIT_ADDRESS = [LUI_V1, 0x24700010, *END]  # addiu $s0, $v1, %lo(X)
+SPLIT_STORE = [LUI_V0, 0xAC440010, *END]  # sw $a0, %lo(X)($v0)
+TABLE = [LUI_V1, 0x24630010, 0x00431021, 0xAC440000]  # addiu $v1, $v1, %lo(T); addu $v0, $v0, $v1; sw $a0, 0($v0)
+
+
+@pytest.mark.parametrize('words, split', [
+    (SPLIT_ADDRESS, True),
+    (SPLIT_STORE, True),
+    ([LUI_V1, 0x8C640010, *END], True),  # lw $a0, %lo(X)($v1)
+    ([LUI_V0, 0x24420010, *END], False),  # la $v0, X
+    ([LUI_V0, 0x8C420010, *END], False),  # lw $v0, X
+    ([0x3C018001, 0xAC240010, *END], False),  # sw $a0, X: through $at
+    ([0x3C028000, 0x24440010, *END], True),
+    ([0x3C028000, 0x8C440010, *END], False),  # 0x80000000 in a register is a constant, read at an offset
+    ([0x3C024000, 0xAC440010, *END], False),  # no address in the console's RAM
+    ([LUI_V0, 0x00021021, 0xAC440010, *END], False),  # the register was read and written again before the store
+])
+def test_an_address_whose_halves_the_compiler_wrote_is_told_from_the_assemblers(words, split):
+    assert evidence.splits_symbol_addresses(words) is split
+
+
+def test_a_table_address_in_a_register_of_its_own_for_one_access():
+    assert evidence.builds_table_address([*TABLE, *END])
+    assert not evidence.builds_table_address([*TABLE, 0x24650004, *END])  # addiu $a1, $v1, 4: the address is used again
+    assert not evidence.builds_table_address([LUI_V1, 0x24630010, 0xAC640000, *END])  # sw $a0, 0($v1): no index
+    # an argument register that a call may read is not dead
+    through_a1 = [0x3C058001, 0x24A50010, 0x00451021, 0xAC440000, 0x0C000100, NOP, *END]
+    assert not evidence.builds_table_address(through_a1)
+
+
+def test_a_compiler_that_leaves_addresses_to_the_assembler_is_refuted_by_a_split_one():
+    planned = profile_probe.plan(N64, facts(own=KMC, words=SPLIT_STORE))
+    assert [(p['toolchain'], p['family'], p['refuted']) for p in planned[:2]] == [
+        ('sn-n64-281', 'split_addresses', True), ('sn-n64-272-0006', 'split_addresses', True)]
+    assert planned[1]['flags'] == KMC['flags']
+    # at the function's own level, and never for a pack that splits addresses itself
+    assert '-O1' in n64_probes.compiler_addresses(facts(own=KMC_O1, words=SPLIT_STORE))[0]['flags']
+    assert n64_probes.compiler_addresses(facts(own=SN, words=SPLIT_STORE)) == []
+    table = n64_probes.compiler_addresses(facts(own=KMC, words=[*TABLE, *END]))
+    assert [(p['toolchain'], p['family']) for p in table] == [('sn-n64-281', 'table_address'), ('sn-n64-272-0004', 'table_address')]
+    assert n64_probes.compiler_addresses(facts(own=KMC_O1, words=[*TABLE, *END])) == []
+
+
+def test_a_refuted_compiler_is_said_in_the_brief():
+    code = struct.pack(f'>{len(SPLIT_STORE)}I', *SPLIT_STORE)
+    hint = profile_probe.refuted_hint(N64, 'mips', KMC, code)
+    assert hint.startswith('Compiler check') and 'sn-n64-281' in hint and 'gcc-2.7.2-kmc' in hint
+    assert profile_probe.refuted_hint(N64, 'mips', SN, code) == ''
+    assert profile_probe.refuted_hint(N64, 'mips', {'cmd': ['cc']}, code) == ''
+
+
+def test_only_a_function_the_new_tells_read_is_probed_again(monkeypatch):
+    monkeypatch.setattr(profile_probe, 'neighbour_lead', lambda *a: None)
+    net = SimpleNamespace(cfg=lambda proj: {'platform': 'n64', 'compiler': KMC})
+    row = lambda words: {**FN, 'target': struct.pack(f'>{len(words)}I', *words)}  # noqa: E731
+    plain = profile_probe.marker_lead(net, PROJ, row([LUI_V0, 0x24420010, *END]), KMC)
+    assert 'refuted' not in str(plain) and 'double pairs' not in str(plain)
+    assert 'refuted' in str(profile_probe.marker_lead(net, PROJ, row(SPLIT_STORE), KMC))
+    pair = [0x44800000, 0x44800800, 0xF4800000, *END]  # mtc1 $zero, $f0; mtc1 $zero, $f1; sdc1 $f0, 0($a0)
+    assert 'double pairs' in str(profile_probe.marker_lead(net, PROJ, row(pair), SN))
+
+
+def test_a_refuted_compiler_is_searched_under_the_hinted_ones_though_no_closer(monkeypatch):
+    plan = [{'toolchain': 'sn', 'flags': ['-g'], 'family': 'split_addresses', 'why': 'w', 'refuted': True},
+            {'toolchain': 'sn2', 'flags': ['-b'], 'family': 'split_addresses', 'why': 'w', 'refuted': True}]
+    search, applied = adopting(monkeypatch, {'-g': 420, '-b': 390}, plan=plan)
+    assert profile_probe.run(search, None, PROJ, FN, 'C') is False
+    assert not applied  # nothing in the project changes for it
+    assert [(p['toolchain'], score) for p, _, score in search.climbed] == [('sn2', 390), ('sn', 420)]
+
+
+# --- the project's own compiler, and the levels of another one that came closer ---------------------------------------
+
+def test_a_function_moved_off_the_projects_compiler_is_judged_under_it_again():
+    got = profile_probe.project_default(N64, facts(own=KMC, default=SN))
+    assert keys(got) == [('sn-n64-281', ' '.join(SN['flags']), 'project_default')]
+    assert profile_probe.project_default(N64, facts(own=SN, default=SN)) == []
+    assert profile_probe.project_default(N64, facts(own=SN, default=None)) == []
+    assert profile_probe.project_default(N64, facts(own=SN, default={'cmd': ['cc']})) == []
+    # not where the target shows that the default cannot have built it
+    assert profile_probe.project_default(N64, facts(own=SN, default=KMC, words=SPLIT_STORE)) == []
+    assert profile_probe.project_default(N64, facts(own=SN, default=KMC, words=[NOP, *END]))
+
+
+def test_the_levels_of_another_compiler_are_planned_only_where_it_came_closer():
+    f = facts(own=SN)
+    near = {**KMC, 'family': 'project', 'why': 'w', 'score': 200}
+    planned = [near]
+    levels = profile_probe.other_compiler_levels(f, planned, [near], 380)
+    assert levels and all(p['toolchain'] == KMC['toolchain'] and p['family'] == 'other_level' for p in levels)
+    assert any('-O1' in p['flags'] for p in levels) and all(p['flags'] != KMC['flags'] for p in levels)
+    assert profile_probe.other_compiler_levels(f, planned, [near], 200) == []  # no closer
+    assert profile_probe.other_compiler_levels(f, planned, [near], None) == []
+    assert profile_probe.other_compiler_levels(f, planned, [{**near, 'refuted': True}], 100)  # the own one is refuted
+    assert profile_probe.other_compiler_levels(f, planned, [{**near, **SN}], 380) == []  # its own compiler: level_probes
+    ido = {**IDO_PROJECT, 'family': 'project', 'why': 'w', 'score': 200}
+    assert 2 * len(profile_probe.other_compiler_levels(f, [ido], [ido], 380)) <= profile_probe.OTHER_LEVELS
+
+
+def test_an_exact_other_level_of_the_closer_compiler_ends_the_pass(monkeypatch):
+    real = profile_probe.other_compiler_levels
+    plan = [{'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-O2'], 'family': 'project', 'why': 'w'}]
+    search, seen = arrange(monkeypatch, {'-O2': 200, '-O0': 900, '-O1': 0, '-O3': 200, '-Os': 200}, plan)
+    monkeypatch.setattr(profile_probe, 'other_compiler_levels', real)
+    assert profile_probe.run(search, None, PROJ, FN, 'C') is True
+    assert [flag for flag, _ in seen][-1] == '-O1' and len(seen) <= 1 + profile_probe.OTHER_LEVELS
+
+
+def test_a_pass_from_before_the_other_levels_is_made_again_only_where_another_compiler_was_closer():
+    closer = {'own_score': 380, 'probes': [{**KMC, 'score': 200}]}
+    assert profile_probe._lacks_other_levels(closer, SN)
+    assert not profile_probe._lacks_other_levels({**closer, 'other_levels': True}, SN)
+    assert not profile_probe._lacks_other_levels({**closer, 'own_score': 150}, SN)
+    assert not profile_probe._lacks_other_levels(closer, KMC)

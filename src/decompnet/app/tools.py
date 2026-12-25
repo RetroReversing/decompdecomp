@@ -891,8 +891,9 @@ HANDLERS: dict[str, Callable[..., str]] = {
         net.needs_inline_asm(agent, function, evidence, notes, slug),
     "report_boundary": lambda net, agent, slug, function, end, reason:
         net.request_boundary(agent, slug, function, end, reason),
-    "read_data": lambda net, agent, slug, what, length=64: (net.forks.read_data(agent, slug, what, length)
-                                                            if net.fork_slug(slug) else net.read_data(slug, what, length)),
+    "read_data": lambda net, agent, slug, what, length=64, function="": (
+        net.forks.read_data(agent, slug, what, length) if net.fork_slug(slug)
+        else net.read_data(slug, what, length, agent, function)),
     "get_class": lambda net, agent, slug, what="": net.get_class(slug, what),
     "get_data_unit": lambda net, agent, slug, name: _data_unit(net, slug, name),
     "compile_data": lambda net, agent, slug, name, source: _compile_data(net, slug, name, source, agent),
@@ -975,6 +976,8 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "propose_doc": lambda net, agent, slug, text="", basis="", evidence="", page="", fact=0:
         doc_facts.propose(net, agent, slug, text, basis, evidence, page, int(fact or 0)),
     "facts_to_write": lambda net, agent, slug, limit=20: _docs_writer().facts_to_write(net, slug, limit),
+    "pages_to_check": lambda net, agent, slug: _docs_writer().pages_to_check(net, slug),
+    "page_checked": lambda net, agent, slug, page, why: written_docs.agent_checked(net, agent, slug, page, why),
     "leave_facts_off": lambda net, agent, slug, facts, why: doc_facts.leave_off(net, agent, slug, facts, why),
     "write_doc": lambda net, agent, slug, title, text, topic="other", page="", revision=0, facts="":
         written_docs.agent_write(net, agent, slug, title, text, topic, page, int(revision or 0), facts),
@@ -1488,7 +1491,7 @@ ALWAYS_LOAD = agents.TOOL_META
 # Tools that read, claim or note without compiling: they share a lane no compile can fill.
 QUICK_TOOLS = frozenset({
     'guide', 'project_info', 'get_claims', 'list_functions', 'get_function', 'get_assembly', 'get_context',
-    'last_diff', 'search_notes', 'docs', 'search_docs', 'write_doc', 'propose_doc', 'facts_to_write', 'leave_facts_off', 'search_learnings', 'search_rom', 'read_file', 'search_code', 'file_status', 'get_class', 'get_callers', 'compiler_map',
+    'last_diff', 'search_notes', 'docs', 'search_docs', 'write_doc', 'propose_doc', 'facts_to_write', 'leave_facts_off', 'pages_to_check', 'page_checked', 'search_learnings', 'search_rom', 'read_file', 'search_code', 'file_status', 'get_class', 'get_callers', 'compiler_map',
     'get_candidate', 'get_compiler_trial', 'get_search_brief', 'family_targets', 'get_boundary_evidence',
     'resolve_addresses', 'read_data', 'standins_for', 'claim_function', 'claim_readable', 'release_function', automatic_assignment.RELEASE,
     'search_repair_examples', 'get_repair_examples', 'upvote_repair_example', 'add_repair_rule',
@@ -2025,10 +2028,11 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
         return await run(ctx, "resolve_addresses", queries=queries, context_function=context_function)
 
     @tool
-    async def read_data(ctx: Context, what: str, length: int = 64) -> str:
+    async def read_data(ctx: Context, what: str, length: int = 64, function: str = "") -> str:
         """Hex dump of the original's data: an address or symbol (ROM projects), a data symbol such as
-        lbl_1_data_10 (forks); text, pointers and floats decoded."""
-        return await run(ctx, "read_data", what=what, length=length)
+        lbl_1_data_10 (forks); text, pointers and floats decoded. In an overlay, `function` says whose data (default:
+        the function you hold)."""
+        return await run(ctx, "read_data", what=what, length=length, **({"function": function} if function else {}))
 
     @tool
     async def get_data_unit(ctx: Context, name: str) -> str:
@@ -2529,6 +2533,17 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
         """The Docs writer: a batch of facts the user kept that are on no page yet, with what each rests on, and the
         pages there are."""
         return await run(ctx, "facts_to_write", limit=limit)
+
+    @tool
+    async def pages_to_check(ctx: Context) -> str:
+        """The Docs writer: pages marked for another look, with the code that changed since each was written."""
+        return await run(ctx, "pages_to_check")
+
+    @tool
+    async def page_checked(ctx: Context, page: str, why: str) -> str:
+        """Clear a page's mark once it is right about today's code (write_doc the corrections first). why says what each
+        changed [[function]] does now, and whether the page had to change. The user reads it."""
+        return await run(ctx, "page_checked", page=page, why=why)
 
     @tool
     async def leave_facts_off(ctx: Context, facts: str, why: str) -> str:

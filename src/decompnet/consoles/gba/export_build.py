@@ -64,13 +64,13 @@ def setup() -> None:
         disassemble()
 
 
-def boundaries(work: Path) -> Path:
+def boundaries(work: Path, extra: tuple[str, ...] = ()) -> Path:
     """functions.cfg as luvdis can use it. It only reads Thumb and skips `arm_func` lines, so each ARM function's
     start and end go in as Thumb ones: that puts a label there to split the assembly at (arm_piece then writes the
-    ARM function's own)."""
-    cfg = (ROOT / "functions.cfg").read_text(encoding="utf-8")
+    ARM function's own). `extra`: more lines (clashing_names)."""
+    cfg = (ROOT / "functions.cfg").read_text(encoding="utf-8") + "".join(f"{line}\n" for line in extra)
     arm_only = [f for f in B["functions"] if not f["thumb"]]
-    if not arm_only:
+    if not arm_only and not extra:
         return ROOT / "functions.cfg"
     taken = {f["addr"] for f in B["functions"] if f["thumb"]}
     end = B["base"] + (ROOT / B["image"]).stat().st_size
@@ -278,6 +278,19 @@ def unassemblable(body: str) -> str:
     return _CMP_PC.sub(halfword, body)
 
 
+def clashing_names(text: str) -> tuple[str, ...]:
+    """luvdis names a start nobody listed `sub_<its address>`. A listed function whose start moved keeps that name, so
+    the assembly then defines it twice (a Castlevania export: sub_0801E12A at 0x0801E12C, after two bytes luvdis
+    took for a function). Lines for functions.cfg that give each such start a name of its own."""
+    seen = [m.group(1) for line in text.splitlines() if (m := _START.match(line))]
+    listed = {f["name"]: f["addr"] for f in B["functions"]}
+    out = []
+    for name in sorted({n for n in seen if n in listed and seen.count(n) > 1}):
+        if (m := _ADDRESS_LABEL.fullmatch(name)) and (at := int(m.group(1), 16)) != listed[name]:
+            out.append(f"thumb_func 0x{at:X} unlisted_{at:08X}")
+    return tuple(out)
+
+
 def disassemble() -> None:
     """luvdis's assembly of your copy, with the names in functions.cfg, split into one file per function."""
     from decompnet.consoles.gba.split import _luvdis
@@ -286,6 +299,8 @@ def disassemble() -> None:
     work = ROOT / "build" / "luvdis"
     work.mkdir(parents=True, exist_ok=True)
     text, _ = _luvdis(ROOT / B["image"], work, boundaries(work))
+    if extra := clashing_names(text):
+        text, _ = _luvdis(ROOT / B["image"], work, boundaries(work, extra))
     end = text.index("@ End embedded Luvdis macros")
     end = text.index("\n", end) + 1
     asm = ROOT / "asm"
@@ -582,6 +597,60 @@ def targets() -> None:
         print(f"{agree} of {len(built)} functions built from C link to the original's bytes")
 
 
+def keep_only(path: Path, name: str) -> None:
+    """Cut a compiled object down to one function, where its C defines others too (a helper, or neighbours an agent
+    wrote beside it): the app judges only this one, and the rest would be linked twice. The others become names the
+    linker finds where the game has them. Bytes stay where they are; the section header is moved over them."""
+    import struct
+    from io import BytesIO
+
+    from elftools.elf.elffile import ELFFile
+
+    from decompnet.elfobj import _function_symbols
+
+    data = bytearray(path.read_bytes())
+    elf = ELFFile(BytesIO(bytes(data)))
+    functions = _function_symbols(elf)
+    if name not in functions or len(functions) == 1:
+        return
+    text, start, size = functions[name]
+    start &= ~1
+    end = start + size
+    symtab = next(s for s in elf.iter_sections() if s["sh_type"] == "SHT_SYMTAB")
+    symbols = list(symtab.iter_symbols())
+    for i, sym in enumerate(symbols):
+        if sym["st_shndx"] != text or sym["st_info"]["type"] == "STT_SECTION":
+            continue
+        at = symtab["sh_offset"] + i * symtab["sh_entsize"]
+        value = sym["st_value"]
+        if start <= value & ~1 < end:
+            struct.pack_into("<I", data, at + 4, value - start)
+        elif sym["st_info"]["bind"] == "STB_LOCAL":  # a label of code that is gone
+            struct.pack_into("<IIBBH", data, at + 4, 0, 0, data[at + 12], data[at + 13], 0xFFF1)
+        else:
+            struct.pack_into("<IIBBH", data, at + 4, 0, 0, data[at + 12], data[at + 13], 0)
+    shoff, shentsize = struct.unpack_from("<I", data, 0x20)[0], struct.unpack_from("<H", data, 0x2E)[0]
+    header = shoff + text * shentsize
+    offset = elf.get_section(text)["sh_offset"]
+    struct.pack_into("<II", data, header + 16, offset + start, size)
+    for rels in elf.iter_sections():
+        if rels["sh_type"] != "SHT_REL" or rels["sh_info"] != text:
+            continue
+        for i, rel in enumerate(rels.iter_relocations()):
+            at = rels["sh_offset"] + i * rels["sh_entsize"]
+            where = rel["r_offset"]
+            if not start <= where < end:
+                struct.pack_into("<II", data, at, 0, 0)  # R_ARM_NONE
+                continue
+            struct.pack_into("<I", data, at, where - start)
+            sym = symbols[rel["r_info_sym"]]
+            if (sym["st_shndx"] == text and sym["st_info"]["type"] == "STT_SECTION"
+                    and rel["r_info_type"] == 2):  # R_ARM_ABS32: its addend counts from the section's old start
+                word = offset + where
+                struct.pack_into("<I", data, word, (struct.unpack_from("<I", data, word)[0] - start) & 0xFFFFFFFF)
+    path.write_bytes(bytes(data))
+
+
 def trim(path: Path) -> None:
     """Shrink a compiled object's .text to where its function ends. The assembler pads Thumb code to a whole word
     with `nop`; in the game the next function's alignment supplied those bytes (and they may differ)."""
@@ -735,6 +804,7 @@ def build_objects() -> tuple[list[dict], dict[str, str]]:
         res = run_in(cfg, ROOT, argv, inputs=[src, "include"], outputs=[obj])
         if res.returncode != 0 or not (ROOT / obj).exists():
             fail(f"compiling {src} failed:\n{(res.stdout + res.stderr)[-3000:]}")
+        keep_only(ROOT / obj, fn["name"])
         trim(ROOT / obj)
         listed_name(obj, fn)
         call_own_thunks(obj, fn)

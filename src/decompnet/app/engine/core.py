@@ -291,9 +291,13 @@ class Core(Network):
             if wrong := self._recheck_constants(self.project_row(slug), log):
                 done.append(_wrong_constants(wrong))
             # A start or end the bytes prove wrong, in a project imported before the importer fixed them.
-            from ..boundary_repairs import apply_entry_fixes
+            from ..boundary_repairs import _changed, apply_entry_fixes
+            since = self.twins.newest(row)
             try:
-                fixed = len(apply_entry_fixes(self, slug, log)["fixed"])
+                fixes = apply_entry_fixes(self, slug, log)["fixed"]
+                fixed = len(fixes)
+                if fixed:
+                    self.twins.after_new(row, since, _changed(self, row, fixes))
             except NetworkError as e:
                 fixed = 0
                 log(f"function boundaries were not fixed automatically: {e}")
@@ -580,7 +584,8 @@ class Core(Network):
         m = _ADDRESS.match(name.strip()) if name else None
         if m:
             proj = self._project(project)
-            row = self.project_store(proj["id"]).one("SELECT * FROM functions WHERE project_id=? AND vram=?", proj["id"], int(m.group(1), 16))
+            row = self.project_store(proj["id"]).one("SELECT * FROM functions WHERE project_id=? AND vram=? ORDER BY gone_mark IS NOT NULL",
+                                                    proj["id"], int(m.group(1), 16))  # (an archived row only when no function starts there)
             if row is not None:
                 return row
         try:

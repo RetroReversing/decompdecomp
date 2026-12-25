@@ -465,6 +465,7 @@ class GuiMixin:
             # (the code-coverage scan whose candidates it can include reads MIPS)
             "missed_functions_called": self.is_rom(proj) and type(console).missed_functions is not consoles.Console.missed_functions,
             **console.project_facts(),
+            "repo_url": cfg.get("repo_url"),  # the repository it was forked from, where its progress was restored
             "compilers": [c.id for c in console.compilers_for(cfg)],
             "rom": {k: cfg["rom"].get(k) for k in ("title", "game_code", "region", "size", "sha1", "byte_order", "compiler_guess")}
                    | {"title": console.display_title(cfg["rom"].get("title", ""), cfg["rom"])},
