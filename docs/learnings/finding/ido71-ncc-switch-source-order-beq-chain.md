@@ -63,3 +63,32 @@ in ascending order, ended by `b`, all four are `ido-7.1-ncc`. Two unsorted tests
 
 A draft that says `p = NULL;` does not compile under the C++ profile ("a value of type "void *" cannot be assigned"), so
 no score there is not evidence against it: write `p = 0;`.
+
+Third case: a three-case state handler that is C++ throughout (2026-12-25)
+
+A 121-instruction state handler of the same game (`func_802C8444`, cases tested 5, 2, 7, then `b`) stood at 3415 under
+`ido-7.1` after 20 sessions. Written as C++ with the cases in the order of the tests, judged with `fast_judge.py`
+(`ido-7.1-ncc`, flags above), each line one more edit on the same source:
+
+- typed records, plain member reads, virtual calls by hand through the table: **460** at the first compile. The members past
+  0x7FFF come out as `addiu $v0, $a0, 0x7FFF; lh 0x15B7($v0)` at each use by themselves;
+- the fade field read by an inline method, `f(p->getA()); p->part.set(p->getB() - p->getA());`: the fields' rows are exact;
+- real virtual calls. A method called on a member object, `(&p->obj)->v11(m)`, is bound at compile time (a `jal`); through an
+  inline getter or a cast address it goes through the table: **8**, the frame 8 bytes short;
+- the setter called through the owner's own, `void setPart(f32 v) { part.set(v); }`: **0**. Each inlined method gives its `this`
+  and its value a frame word, so the number of nested methods is the frame's size.
+
+`ido-5.3-ncc` gives 0 on the same source: nothing in the function tells the two back ends apart.
+
+What did not close the last 8 bytes: unused locals (`s32 a, b;`, `f64 t;`, `s32 pad[2];`: NCC drops them all), getters for the
+state, the owner, the byte blocks and the matrix elements (no change or worse: the matrix as a class 895), a setter for the time
+(8 bytes too large).
+Free inline functions in place of the methods stop at 318 to 337: only a method's `this` is loaded in a register of its own.
+
+From m2c's untouched draft (two casts from `s32` to a pointer argument put in by hand, else NCC refuses it):
+`beq_chain_return_ladder_source_order_switch` 11033 -> 5960, `m2c_field_record_view` 2409, `m2c_unset_words_inside_float_matrix`
+1060, `void_callee_zero_argument_every_call` 460, `cpp_field_difference_nested_setter_methods` 42,
+`cpp_vtable_slot_calls_as_virtual` 0. `if_tree_switch`, which orders the arms otherwise, leaves that first step at 8035.
+
+A six-case one of the game (`func_802F1444`, 4, 2, 1, 8, 0x10, 0x20) with block copies through `$at` scores 130 under
+`ido-7.1-ncc` and **0** under `ido-5.3-ncc`, now judged and linked (the C of its notes, unchanged).
