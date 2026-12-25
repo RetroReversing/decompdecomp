@@ -59,7 +59,7 @@ The same rule takes the draft of the game's ten-case craft model lookup from 348
 
 How far the sign can be trusted: of the game's matched functions whose target has three or more tests on one register, not
 in ascending order, ended by `b`, all four are `ido-7.1-ncc`. Two unsorted tests say nothing (two `if`s under `ido-7.1` or
-`ido-5.3` give them), nor does a sorted chain.
+`ido-5.3` give them), nor does a short sorted chain. A long one does, see the fourth case.
 
 A draft that says `p = NULL;` does not compile under the C++ profile ("a value of type "void *" cannot be assigned"), so
 no score there is not evidence against it: write `p = 0;`.
@@ -92,3 +92,24 @@ From m2c's untouched draft (two casts from `s32` to a pointer argument put in by
 
 A six-case one of the game (`func_802F1444`, 4, 2, 1, 8, 0x10, 0x20) with block copies through `$at` scores 130 under
 `ido-7.1-ncc` and **0** under `ido-5.3-ncc`, now judged and linked (the C of its notes, unchanged).
+
+Fourth case: eighteen sorted cases (2026-12-25)
+
+A 229-instruction stage event handler of the same game (`func_802909F4`, cases 1, 2, 4 to 6, 8 to 0x13 and 0x2A, tested in
+ascending order, then `b`) stood at 7060 under `ido-7.1`. The order says nothing here, the length does. A nine-case probe
+(`-O2 -mips2 -G 0 -non_shared`):
+
+- labels 1 to 11: `ido-7.1` a jump table (`sltiu $at, $t6, 0xb; beqz; jr`), `ido-7.1-ncc` nine `beq` in a row;
+- labels 1 to 3000: `ido-7.1` a compare tree (`slti $at, $a0, 0xc9; bnez`), `ido-7.1-ncc` nine `beq` in a row.
+
+So nine or more tests of one register in a row are C++ whatever their order. The typed source written from the target, judged
+with `fast_judge.py`: **8** at the first compile under `ido-7.1-ncc` and `ido-5.3-ncc`, **6273** under both C profiles. The 8
+were one frame word: `obj = slot->obj; copy(obj->mtx, m); obj->active = 1; reset(slot->obj);` with the last call written as
+an inline method, `slot->obj->resetHook()`, whose `this` takes the word: **0** (both `-ncc` profiles). Both statements as
+methods leave the object in `$a2` for `$v0`: 25.
+
+From m2c's untouched draft by library steps (decomp-repair #5832): `ido_unit_as_ncc_unfolded_double` 13239 (the C draft does
+not compile as C++), `embedded_if_tree_switch` 2415, `ido_byte_flag_one_store_unsigned` 373 (a `u8` store's 1 is another
+constant than a halfword's, which shares the compared 1 in `$v0`), `switch_chain_empty_case_between` 13 (`case 2: break;`,
+which m2c shows only as a test with no arm), then `m2c_slot_copy_temp_reads` with `m2c_address_only_frame_matrix_slots` 0
+(21 and 19 alone). That exact source has no inline method: the frame word is the one pointer local both matrix arms share.
