@@ -20,7 +20,7 @@ function setup(answer){
   return {ctx,$,posts,toasts,form};
 }
 const press=(t,box,dataset)=>{const b={dataset,textContent:'x',disabled:false};t.$(box).on.click({target:{closest:q=>q==='button'||dataset[q.slice(6,-1).replace(/-(.)/g,(_,c)=>c.toUpperCase())]!==undefined?b:null}});return b;};
-const page={id:'laps',title:'Laps',topic:'mechanics',author:'opus',revision:3,updated_at:1,open_to_agents:true,
+const page={id:'laps',title:'Laps',topic:'mechanics',author:'opus',changed:[],facts:[],revision:3,updated_at:1,open_to_agents:true,
   body:'# <img>\n[[func_a]] and [[gone]], [[page:tyres]], [[page:code]]',cites:{func_a:{kind:'function'},'page:tyres':{kind:'page',title:'Ty<res'}}};
 async function main(){
   let result=()=>Promise.reject(new Error('disk <full>'));
@@ -52,6 +52,23 @@ async function main(){
   press(t,'docsBody',{docAct:'undelete'});await tick();
   assert.deepEqual({...t.posts.at(-1)},{action:'restore',page:'laps',revision:0});assert(t.$('docsBody').innerHTML.includes('docs-written'));
 
-  answer.written=[];await t.ctx.loadDocs('game');assert.equal(t.ctx.D.page,'code','a page that went away gives way to one that is there');
+  // a page whose code changed says so until it is looked at again
+  result=async b=>({...page,changed:[]});t.ctx.D.doc.changed=["func_a's code changed"];t.ctx.renderDocs();
+  assert(t.$('docsBody').innerHTML.includes('func_a\'s code changed'));
+  press(t,'docsBody',{docAct:'checked'});await tick();assert(!t.$('docsBody').innerHTML.includes('code changed'));
+
+  // facts: what each rests on, escaped; one click, one request; the list that comes back is what shows
+  const fact={id:7,text:'[[func_a]] <b>counts</b>',evidence:'its loop',cites:{func_a:{kind:'function'}},basis_title:'Matched C',status:'proposed',author:'opus',updated_at:1,page:'',changed:[]};
+  t.ctx.D.facts=[fact,{...fact,id:8,status:'kept',text:'Other',changed:['func_a is gone']}];t.ctx.D.page='facts';t.ctx.renderDocs();
+  html=t.$('docsBody').innerHTML;
+  assert(html.includes('Matched C')&&html.includes('data-fn="func_a"')&&!html.includes('<b>counts')&&html.includes('func_a is gone')&&html.includes('To review (1)'));
+  t.$('docsBody').on.change({target:{id:'docFactsShown',value:'proposed'}});assert(!t.$('docsBody').innerHTML.includes('Other'));
+  const at=t.posts.length,b7={dataset:{fact:'7',factAct:'keep'},textContent:'Keep',disabled:false};b7.closest=q=>q==='button'?b7:q==='.doc-fact'?{querySelectorAll:()=>[b7]}:null;
+  let fail=true;result=async()=>{if(fail)throw new Error('busy');return {facts:[{...fact,status:'kept'}]};};
+  t.$('docsBody').on.click({target:b7});assert(b7.disabled);await tick();assert(!b7.disabled&&b7.textContent==='Keep'&&t.toasts.at(-1).includes('busy'));
+  fail=false;t.$('docsBody').on.click({target:b7});await tick();assert.equal(t.posts.length,at+2);
+  assert(t.$('docsBody').innerHTML.includes('No fact matches')&&t.ctx.D.factsWaiting===0);
+
+  t.ctx.D.page='doc:laps';answer.written=[];await t.ctx.loadDocs('game');assert.equal(t.ctx.D.page,'code','a page that went away gives way to one that is there');
 }
 main().catch(e=>{console.error(e);process.exit(1);});

@@ -30,6 +30,7 @@ from . import (
     compiler_experiments,
     compiler_passes,
     compiler_source,
+    doc_facts,
     focused_agents,
     learnings_search,
     local_experiments,
@@ -136,6 +137,7 @@ one claim; one function back is normal.)
 4. Score 0 = matched and saved. Before moving on, share what you learned: edit_context for prototypes and
    structs you worked out, rename_symbol for functions/data whose purpose is now clear, and share_knowledge
    for a convention every agent on this game should know (it reaches them once a model other than yours agrees).
+   Learned how a part of the game works (a unit, a file layout, a rule of play)? propose_doc(text, basis, evidence).
    Right C that can't match because the project's compiler or flags look wrong? search_flags(function) tries
    its compiler's flags at once (flags="..." only the ones you name), try_compiler(...) other compilers; then
    suggest(...) what matches to the user.
@@ -246,7 +248,8 @@ neighbours may come along in one claim; one function back is normal.)
    in with edit_file (a header or the top of the source file), never inside compile_and_diff's source
    (it refuses them); an edit that breaks any match is undone. Found a
    project convention every agent should know? share_knowledge(text): it reaches them once a model other
-   than yours agrees.
+   than yours agrees. Learned how a part of the game works (a unit, a file layout, a rule of play)?
+   propose_doc(text, basis, evidence).
 5. The goal is linked files: the game built from the C, byte for byte. When a match finishes a file's
    functions, you're shown its data next to the original's: fix what differs (order, const, statics,
    values) with edit_file until file_status says it matches; decompdecomp then links the file.
@@ -964,6 +967,8 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "search_notes": lambda net, agent, slug, query: net.search_notes(slug, query),
     "docs": lambda net, agent, slug, page="", query="": written_docs.agent_read(net, slug, page, query),
     "search_docs": lambda net, agent, slug, query: written_docs.agent_search(net, slug, query),
+    "propose_doc": lambda net, agent, slug, text="", basis="", evidence="", page="", fact=0:
+        doc_facts.propose(net, agent, slug, text, basis, evidence, page, int(fact or 0)),
     "write_doc": lambda net, agent, slug, title, text, topic="other", page="", revision=0:
         written_docs.agent_write(net, agent, slug, title, text, topic, page, int(revision or 0)),
     "find_similar": lambda net, agent, slug, function, limit=5: net.find_similar(slug, function, limit),
@@ -1475,7 +1480,7 @@ ALWAYS_LOAD = agents.TOOL_META
 # Tools that read, claim or note without compiling: they share a lane no compile can fill.
 QUICK_TOOLS = frozenset({
     'guide', 'project_info', 'get_claims', 'list_functions', 'get_function', 'get_assembly', 'get_context',
-    'last_diff', 'search_notes', 'docs', 'search_docs', 'write_doc', 'search_learnings', 'search_rom', 'read_file', 'search_code', 'file_status', 'get_class', 'get_callers', 'compiler_map',
+    'last_diff', 'search_notes', 'docs', 'search_docs', 'write_doc', 'propose_doc', 'search_learnings', 'search_rom', 'read_file', 'search_code', 'file_status', 'get_class', 'get_callers', 'compiler_map',
     'get_candidate', 'get_compiler_trial', 'get_search_brief', 'family_targets', 'get_boundary_evidence',
     'resolve_addresses', 'read_data', 'standins_for', 'claim_function', 'claim_readable', 'release_function', automatic_assignment.RELEASE,
     'search_repair_examples', 'get_repair_examples', 'upvote_repair_example', 'add_repair_rule',
@@ -2475,6 +2480,22 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
     async def search_docs(ctx: Context, query: str) -> str:
         """Search the game's Docs pages for a few words (a mechanic, a format, a struct)."""
         return await run(ctx, "search_docs", query=query)
+
+    @tool
+    async def propose_doc(ctx: Context, text: str = "", basis: str = "", evidence: str = "", page: str = "",
+                          fact: int = 0) -> str:
+        """Record one fact about how the game works that you learned from its code: what a value means, a unit, a file
+        layout, who calls whom and why. Not matching tips (share_knowledge) or what one function does (its description).
+        Cite the code as [[function_or_global]] in text or evidence. The user keeps or dismisses it.
+
+        Args:
+            text: the fact, in a sentence or two
+            basis: matched (every cited function is matched) | emulator (seen running) | assembly | guess
+            evidence: what shows it, and where
+            page: a written page it belongs to (docs() lists them)
+            fact: instead of text, the number of a fact to check again with this basis and evidence
+        """
+        return await run(ctx, "propose_doc", text=text, basis=basis, evidence=evidence, page=page, fact=fact)
 
     @tool
     async def write_doc(ctx: Context, title: str, text: str, topic: str = "other", page: str = "",

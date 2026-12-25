@@ -1051,6 +1051,12 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
         "docs": ("How this game works: its Docs pages. No page: the list. query filters the rows of a page made from the "
                  "project's records.", s(page=st("page name"), query=st("words to filter by"))),
         "search_docs": ("Search the game's Docs pages.", s(query=st("a few words", True))),
+        "propose_doc": ("Record one fact about how the game works, learned from its code (a unit, a file layout, a rule of play). "
+                        "Not matching tips or what one function does. Cite code as [[function_or_global]].",
+                        s(text=st("the fact, in a sentence or two"),
+                          basis=st("matched (every cited function is) | emulator | assembly | guess", True),
+                          evidence=st("what shows it, and where", True), page=st("written page it belongs to"),
+                          fact=it("instead of text: a fact to check again"))),
         "write_doc": ("Write a Docs page on how a part of the game works (a mechanic, a file format, a system), from the "
                       "code you read; mark a guess as one. Not for one function or matching tips.",
                       s(title=st("what the page explains", True),

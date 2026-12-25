@@ -6,7 +6,8 @@ database, with every earlier version kept, so nothing anyone writes over is lost
 
 A page names what it rests on: `[[func_80012340]]` for a function or a global, `[[page:track-files]]` for another page.
 What a link points at is remembered (`doc_cites`: the function's row, the global's address), so a page follows a rename
-instead of naming something that is gone. An agent's page needs at least one such link: a claim about the game
+instead of naming something that is gone, and so is the code it had (`stamp`): when that changes, the page is flagged
+for another look (`changes`). An agent's page needs at least one such link: a claim about the game
 that points at no code can't be checked by the next reader.
 
 Agents don't change a page the user keeps to themselves (`open_to_agents` off, which is how the user's own pages
@@ -18,6 +19,8 @@ project's progress as Markdown files of their own (docs_saves.py).
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import time
 import unicodedata
@@ -36,7 +39,7 @@ SCHEMA = (
       created_at REAL NOT NULL, PRIMARY KEY(page_id, revision))""",
     """CREATE TABLE IF NOT EXISTS doc_cites(
       page_id INTEGER NOT NULL REFERENCES doc_pages(id) ON DELETE CASCADE, name TEXT NOT NULL,
-      function_id INTEGER, address INTEGER, PRIMARY KEY(page_id, name))""",
+      function_id INTEGER, address INTEGER, code TEXT, matched INTEGER, PRIMARY KEY(page_id, name))""",
     "CREATE INDEX IF NOT EXISTS idx_doc_cites_function ON doc_cites(function_id)",
 )
 TOPICS = {"mechanics": "Game mechanics", "formats": "Assets and file formats", "build": "How it was built",
@@ -46,6 +49,7 @@ MAX_BODY = 40_000  # characters: about fifteen printed pages, past which a page 
 MAX_SLUG = 60
 BRIEF_PAGES = 3  # pages a function's brief names
 SNIPPET = 160
+FACTS = "facts"  # the page of agents' facts (doc_facts.py)
 LINK = re.compile(r"\[\[(page:)?([\w.$@?:~-]+)\]\]")
 
 
@@ -55,10 +59,15 @@ def _ready(store) -> bool:
 
 
 def _prepare(store) -> None:
-    if not _ready(store):
-        with store.tx() as db:
-            for sql in SCHEMA:
-                db.execute(sql)
+    has = {row["name"] for row in store.all("PRAGMA table_info(doc_cites)")}
+    if "code" in has:
+        return
+    with store.tx() as db:
+        for sql in SCHEMA:
+            db.execute(sql)
+        if has:  # made before cites remembered the code
+            db.execute("ALTER TABLE doc_cites ADD COLUMN code TEXT")
+            db.execute("ALTER TABLE doc_cites ADD COLUMN matched INTEGER")
 
 
 def slug_of(title: str) -> str:
@@ -66,48 +75,133 @@ def slug_of(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:MAX_SLUG].strip("-")
 
 
+def _new_slug(title: str) -> str:
+    """A new page's name. The generated pages' names are taken: agents ask for both with docs(page=...)."""
+    from . import docs_view
+    slug = slug_of(title)
+    if slug in docs_view.PAGES or slug == FACTS:
+        raise NetworkError(f"{title!r} is the name of a page decompdecomp makes itself. Choose another title.")
+    return slug
+
+
 # ---------------------------------------------------------------------------------------------- links
 
-def _resolve(store, pid: int, names) -> dict[str, tuple[int | None, int | None]]:
-    """{name: (function row, address)} of the names that are a function or a global of this project."""
+def stamp(row) -> str:
+    """A function's code as one short digest: its bytes. A project that builds from a public decomp keeps no bytes here:
+    there it is the order of the instructions, without the names and addresses a rename or a relink changes."""
+    if row["target"]:
+        code = bytes(row["target"])
+    else:
+        lines = (re.sub(r"/\*.*?\*/", "", said).split() for said in (row["asm"] or "").splitlines())
+        code = " ".join(words[0] for words in lines if words and not words[0].endswith(":")
+                        and words[0][0] not in ".#" and words[0] != "glabel").encode()
+    return hashlib.sha256(code).hexdigest()[:16] if code else ""
+
+
+def _function(store, pid: int, where: str, value):
+    return store.one(f"SELECT id, name, vram, status, target, asm, meta FROM functions WHERE project_id=? AND {where}=?", pid, value)
+
+
+def _gone(row) -> bool:
+    """Archived: a piece joined to another function, or padding. The project keeps its row, the game's code lost it."""
+    return bool(json.loads(row["meta"] or "{}").get("gone"))
+
+
+def resolve(store, pid: int, names) -> dict[str, dict]:
+    """{name: what it is now} of the names that are a function or a global of this project: a cite's columns."""
     found = {}
     for name in names:
-        if row := store.one("SELECT id, vram FROM functions WHERE project_id=? AND name=?", pid, name):
-            found[name] = row["id"], row["vram"]
+        if (row := _function(store, pid, "name", name)) and not _gone(row):
+            found[name] = {"function_id": row["id"], "address": row["vram"], "code": stamp(row),
+                           "matched": int(row["status"] == "matched")}
         elif row := store.one("SELECT address FROM symbols WHERE project_id=? AND name=? AND kind<>'func'", pid, name):
-            found[name] = None, row["address"]
+            found[name] = {"function_id": None, "address": row["address"], "code": None, "matched": None}
     return found
 
 
-def _links(body: str) -> tuple[list[str], list[str]]:
+def links(text: str) -> tuple[list[str], list[str]]:
     """(functions and globals, pages) a text links to, each once, in order."""
     names, pages = {}, {}
-    for page, name in LINK.findall(body):
+    for page, name in LINK.findall(text):
         (pages if page else names)[name] = None
     return list(names), list(pages)
 
 
-def _current(store, page) -> tuple[str, dict[str, dict]]:
-    """A page's text with today's names, and {name: what it is} for its links."""
-    pid, renamed, cites = page["project_id"], {}, {}
-    for cite in store.all("SELECT * FROM doc_cites WHERE page_id=?", page["id"]):
+def _global(store, pid: int, cite):
+    return (store.one("SELECT name FROM symbols WHERE project_id=? AND name=? AND address=?", pid, cite["name"], cite["address"])
+            or store.one("SELECT name FROM symbols WHERE project_id=? AND address=? AND kind<>'func' ORDER BY name",
+                         pid, cite["address"]))
+
+
+def _names(store, pid: int, cites) -> dict[str, tuple[str, str]]:
+    """{name as written: (name now, what it is)} of the cites that are still there."""
+    now = {}
+    for cite in cites:
         if cite["function_id"] is not None:
-            row = store.one("SELECT name FROM functions WHERE project_id=? AND id=?", pid, cite["function_id"])
-            kind = "function"
+            row, kind = store.one("SELECT name FROM functions WHERE project_id=? AND id=?", pid, cite["function_id"]), "function"
         else:
-            row = (store.one("SELECT name FROM symbols WHERE project_id=? AND name=? AND address=?",
-                             pid, cite["name"], cite["address"])
-                   or store.one("SELECT name FROM symbols WHERE project_id=? AND address=? AND kind<>'func' ORDER BY name",
-                                pid, cite["address"]))
-            kind = "global"
+            row, kind = _global(store, pid, cite), "global"
         if row is not None:
-            renamed[cite["name"]] = row["name"]
-            cites[row["name"]] = {"kind": kind}
-    body = LINK.sub(lambda m: m[0] if m[1] else f"[[{renamed.get(m[2], m[2])}]]", page["body"])
-    for other in _links(body)[1]:
-        if row := store.one("SELECT title FROM doc_pages WHERE project_id=? AND slug=? AND deleted=0", pid, other):
-            cites["page:" + other] = {"kind": "page", "title": row["title"]}
-    return body, cites
+            now[cite["name"]] = row["name"], kind
+    return now
+
+
+def current(store, pid: int, text: str, cites) -> tuple[str, dict[str, dict]]:
+    """A text with today's names, and {name: what it is} for its links."""
+    now = _names(store, pid, cites)
+    text = LINK.sub(lambda m: m[0] if m[1] else f"[[{now[m[2]][0] if m[2] in now else m[2]}]]", text)
+    names, pages = links(text)
+    known = {name: {"kind": kind} for name, kind in now.values() if name in names}
+    for other in pages:
+        if _ready(store) and (row := store.one("SELECT title FROM doc_pages WHERE project_id=? AND slug=? AND deleted=0", pid, other)):
+            known["page:" + other] = {"kind": "page", "title": row["title"]}
+    return text, known
+
+
+def changes(store, pid: int, cites) -> list[str]:
+    """Why a text needs another look: what happened since to the code it cites. A rename, or C written differently that
+    still matches, is no reason: the game does the same."""
+    out = []
+    for cite in cites:
+        if cite["function_id"] is None:
+            if _global(store, pid, cite) is None:
+                out.append(f"{cite['name']} is gone")
+            continue
+        row = _function(store, pid, "id", cite["function_id"])
+        if row is None or _gone(row):
+            out.append(f"{row['name'] if row is not None else cite['name']} is gone")
+        elif "code" not in cite.keys() or cite["code"] is None:
+            continue  # written before cites remembered the code
+        elif cite["code"] != stamp(row):
+            out.append(f"{row['name']}'s code changed")
+        elif cite["matched"] and row["status"] != "matched":
+            out.append(f"{row['name']} isn't matched any more")
+    return out
+
+
+def saved_cites(store, pid: int, cites) -> dict[str, dict]:
+    """The cites' code for a save, by today's names: another computer then flags the same changes."""
+    now = _names(store, pid, cites)
+    return {now[c["name"]][0]: {"code": c["code"], "matched": bool(c["matched"])} for c in cites
+            if c["name"] in now and "code" in c.keys() and c["code"] is not None}
+
+
+def restored(store, pid: int, names, saved) -> dict[str, dict]:
+    """`resolve`, with the code as a save remembers it."""
+    cites, saved = resolve(store, pid, names), saved if isinstance(saved, dict) else {}
+    for name, cite in cites.items():
+        was = saved.get(name)
+        if cite["function_id"] is not None and isinstance(was, dict) and isinstance(was.get("code"), str):
+            cite.update(code=was["code"], matched=int(bool(was.get("matched"))))
+    return cites
+
+
+def _cites(store, page) -> list:
+    return store.all("SELECT * FROM doc_cites WHERE page_id=?", page["id"])
+
+
+def _current(store, page) -> tuple[str, dict[str, dict]]:
+    return current(store, page["project_id"], page["body"], _cites(store, page))
 
 
 # ---------------------------------------------------------------------------------------------- reading
@@ -122,8 +216,10 @@ def _pages(net, slug: str, where: str = "deleted=0", *args) -> list:
 
 
 def listing(net, slug: str) -> list[dict]:
-    return [{"id": p["slug"], "title": p["title"], "topic": p["topic"], "author": p["author"],
-             "updated_at": p["updated_at"]} for p in _pages(net, slug)]
+    pages = _pages(net, slug)
+    store = net.project_store(pages[0]["project_id"]) if pages else None
+    return [{"id": p["slug"], "title": p["title"], "topic": p["topic"], "author": p["author"], "updated_at": p["updated_at"],
+             "changed": bool(changes(store, p["project_id"], _cites(store, p)))} for p in pages]
 
 
 def _find(net, slug: str, page: str, deleted: bool = False):
@@ -135,8 +231,11 @@ def _find(net, slug: str, page: str, deleted: bool = False):
 
 def read(net, slug: str, page: str) -> dict:
     row = _find(net, slug, page)
-    body, cites = _current(net.project_store(row["project_id"]), row)
-    return {"id": row["slug"], "title": row["title"], "topic": row["topic"], "body": body, "cites": cites,
+    from . import doc_facts
+    store = net.project_store(row["project_id"])
+    body, cites = _current(store, row)
+    return {"changed": changes(store, row["project_id"], _cites(store, row)), "facts": doc_facts.of_page(net, slug, page),
+            "id": row["slug"], "title": row["title"], "topic": row["topic"], "body": body, "cites": cites,
             "revision": row["revision"], "author": row["author"], "updated_at": row["updated_at"],
             "open_to_agents": bool(row["open_to_agents"])}
 
@@ -172,10 +271,11 @@ def citing(net, slug: str, function_id: int) -> list[dict]:
 
 def brief(net, proj, fn) -> list[str]:
     """A function's brief names the pages about it, and only names them: most work on it needs none of their text."""
-    pages = citing(net, proj["slug"], fn["id"])
+    from . import doc_facts
+    pages, facts = citing(net, proj["slug"], fn["id"]), doc_facts.brief(net, proj, fn)
     if not pages:
-        return []
-    return ["", "Written about this function: " + "; ".join(f'"{p["title"]}" (docs(page="{p["id"]}"))'
+        return facts
+    return facts + ["", "Written about this function: " + "; ".join(f'"{p["title"]}" (docs(page="{p["id"]}"))'
                                                             for p in pages[:BRIEF_PAGES])]
 
 
@@ -198,10 +298,11 @@ def _checked(title: str, topic: str, body: str) -> tuple[str, str, str]:
 
 
 def _put(net, proj, row, slug: str, title: str, topic: str, body: str, author: str, open_to_agents: bool,
-         at: float | None = None) -> str:
+         at: float | None = None, stamps: dict | None = None) -> str:
     """Save a new version, in one transaction that checks nobody saved another since `row` was read."""
     store = net.project_store(proj["id"])
-    cites = _resolve(store, proj["id"], _links(body)[0])
+    _prepare(store)
+    cites = restored(store, proj["id"], links(body)[0], stamps)
     now = time.time() if at is None else at
     with store.tx() as db:
         if row is None:
@@ -223,12 +324,12 @@ def _put(net, proj, row, slug: str, title: str, topic: str, body: str, author: s
         db.execute("INSERT INTO doc_revisions(page_id,revision,title,topic,body,author,created_at) VALUES(?,?,?,?,?,?,?)",
                    (page, revision, title, topic, body, author, now))
         db.execute("DELETE FROM doc_cites WHERE page_id=?", (page,))
-        db.executemany("INSERT INTO doc_cites(page_id,name,function_id,address) VALUES(?,?,?,?)",
-                       [(page, name, *where) for name, where in cites.items()])
+        db.executemany("INSERT INTO doc_cites(page_id,name,function_id,address,code,matched) VALUES(?,?,?,?,?,?)",
+                       [(page, name, c["function_id"], c["address"], c["code"], c["matched"]) for name, c in cites.items()])
     return slug
 
 
-def _saved(net, slug: str) -> None:
+def saved(net, slug: str) -> None:
     from . import docs_saves
     docs_saves.saved(net, slug)
 
@@ -238,18 +339,17 @@ def save(net, slug: str, title: str, body: str, topic: str = "other", page: str 
     """The user writes a page, or changes one (`page`, and the `revision` their text started from)."""
     proj = net.project_row(slug)
     title, topic, body = _checked(title, topic, body)
-    _prepare(net.project_store(proj["id"]))
     row = _find(net, slug, page) if page else None
     if row is not None and row["revision"] != revision:
         raise NetworkError(f"{row['author'] or 'You'} saved another version of this page while you were editing. Your text "
                            "is still here: copy what you need, then cancel to see the new version.")
-    name = page or slug_of(title)
+    name = page or _new_slug(title)
     if row is None and (taken := _pages(net, slug, "slug=?", name)):
         if not taken[0]["deleted"]:
             raise NetworkError(f"There is already a page called \"{taken[0]['title']}\". Open it to add to it, or choose another title.")
         row = taken[0]  # a deleted page's name used again: its old versions stay in the history
     _put(net, proj, row, name, title, topic, body, "", open_to_agents)
-    _saved(net, slug)
+    saved(net, slug)
     return read(net, slug, name)
 
 
@@ -261,7 +361,25 @@ def restore(net, slug: str, page: str, revision: int = 0) -> dict:
     if old is None:
         raise NetworkError("That version isn't in the page's history.")
     _put(net, net.project_row(slug), row, page, old["title"], old["topic"], old["body"], "", bool(row["open_to_agents"]))
-    _saved(net, slug)
+    saved(net, slug)
+    return read(net, slug, page)
+
+
+def checked(net, slug: str, page: str) -> dict:
+    """The user looked at a flagged page again and it still holds: its cites remember today's code."""
+    row = _find(net, slug, page)
+    store = net.project_store(row["project_id"])
+    _prepare(store)
+    with store.tx() as db:
+        for cite in _cites(store, row):
+            now = _function(store, row["project_id"], "id", cite["function_id"]) if cite["function_id"] is not None else None
+            if now is not None and not _gone(now):
+                db.execute("UPDATE doc_cites SET code=?,matched=? WHERE page_id=? AND name=?",
+                           (stamp(now), int(now["status"] == "matched"), row["id"], cite["name"]))
+            elif cite["function_id"] is not None or _global(store, row["project_id"], cite) is None:
+                db.execute("DELETE FROM doc_cites WHERE page_id=? AND name=?", (row["id"], cite["name"]))
+        db.execute("UPDATE doc_pages SET updated_at=? WHERE id=?", (time.time(), row["id"]))
+    saved(net, slug)
     return read(net, slug, page)
 
 
@@ -269,40 +387,47 @@ def delete(net, slug: str, page: str) -> dict:
     row = _find(net, slug, page)
     with net.project_store(row["project_id"]).tx() as db:
         db.execute("UPDATE doc_pages SET deleted=1, updated_at=? WHERE id=?", (time.time(), row["id"]))
-    _saved(net, slug)
+    saved(net, slug)
     return {"deleted": page, "title": row["title"]}
 
 
 # ---------------------------------------------------------------------------------------------- the agents' tools
 
 def agent_list(net, slug: str) -> str:
-    from . import docs_view
+    from . import doc_facts, docs_view
     pages = listing(net, slug)
-    lines = [f"- {p['id']}: {p['title']} ({TOPICS.get(p['topic'], p['topic'])})" for p in pages]
+    lines = [f"- {p['id']}: {p['title']} ({TOPICS.get(p['topic'], p['topic'])})" + (", needs another look" if p["changed"] else "")
+             for p in pages]
     made = [f"- {key}: {title}. {about}" for key, (title, about, _) in docs_view.PAGES.items()]
-    return "\n".join(["Written pages:" if lines else "No page has been written about this game yet.", *lines, "",
+    return "\n".join(["Written pages:" if lines else "No page has been written about this game yet.", *lines,
+                      f"- {FACTS}: Facts agents found ({doc_facts.count(net, slug)})", "",
                       "Made from the project's records (docs(page=..., query=...) filters their rows):", *made])
 
 
 def agent_read(net, slug: str, page: str = "", query: str = "") -> str:
     """The `docs` tool: the pages there are, or one of them."""
-    from . import docs_view
+    from . import doc_facts, docs_view
     if not page:
         return agent_list(net, slug)
+    if page == FACTS:
+        return doc_facts.as_text(net, slug, query)
     if page in docs_view.PAGES:
         return docs_view.as_text(net, slug, page, query)
     found = read(net, slug, page)
     lock = "" if found["open_to_agents"] else " Only the user changes this page."
     return (f"# {found['title']}\npage {found['id']}, revision {found['revision']}, last written by "
-            f"{found['author'] or 'the user'}.{lock}\n\n{found['body']}")
+            f"{found['author'] or 'the user'}.{lock}\n"
+            + (f"Needs another look: {'; '.join(found['changed'])}.\n" if found["changed"] else "") + f"\n{found['body']}"
+            + ("\n\nFacts about it:\n" + "\n".join(map(doc_facts.line, found["facts"])) if found["facts"] else ""))
 
 
 def agent_search(net, slug: str, query: str) -> str:
-    """The `search_docs` tool: written pages, then rows of the generated pages that were already built."""
-    from . import docs_view
+    """The `search_docs` tool: written pages, then facts, then rows of the generated pages that were already built."""
+    from . import doc_facts, docs_view
     if not query.strip():
         raise NetworkError('search_docs needs a few words, e.g. search_docs("lap timer")')
     lines = [f"- {hit['id']}: {hit['title']}: {hit['line']}" for hit in search(net, slug, query)]
+    lines += doc_facts.search(net, slug, query.lower().split())
     lines += docs_view.search_built(net, slug, query)
     return "\n".join(lines) or f"Nothing in the Docs mentions {query!r}. docs() lists the pages there are."
 
@@ -312,20 +437,19 @@ def agent_write(net, agent, slug: str, title: str, text: str, topic: str = "othe
     from . import docs_view
     proj = net.project_row(slug)
     title, topic, body = _checked(title, topic, text)
-    names, pages = _links(body)
+    names, pages = links(body)
     store = net.project_store(proj["id"])
-    known = _resolve(store, proj["id"], names)
+    known = resolve(store, proj["id"], names)
     if unknown := [name for name in names if name not in known]:
         raise NetworkError(f"Not saved: {', '.join(unknown[:5])} is no function or global of this project. Link what "
                            "exists, by its current name.")
     if not known:
         raise NetworkError("Not saved: link the functions or globals the page rests on, like [[func_80012340]], so the "
                            "next reader can check it.")
-    _prepare(store)
     here = {p["id"] for p in listing(net, slug)} | set(docs_view.PAGES)
     if unknown := [name for name in pages if name not in here]:
         raise NetworkError(f"Not saved: there is no page {unknown[0]!r} to link to. docs() lists the pages.")
-    name = page or slug_of(title)
+    name = page or _new_slug(title)
     row = next(iter(_pages(net, slug, "slug=?", name)), None)
     if page and (row is None or row["deleted"]):
         raise NetworkError(f"There is no page {page!r}. Leave page out to write a new one; docs() lists them.")
@@ -339,5 +463,5 @@ def agent_write(net, agent, slug: str, title: str, text: str, topic: str = "othe
             raise NetworkError(f"The page {name!r} exists, at revision {row['revision']}. Read it with docs(page=\"{name}\"), "
                                f"then send its whole new text with page=\"{name}\" and revision={row['revision']}.")
     _put(net, proj, row, name, title, topic, body, agent.name, True)
-    _saved(net, slug)
+    saved(net, slug)
     return f"Saved \"{title}\" as docs(page=\"{name}\"), revision {row['revision'] + 1 if row is not None else 1}."

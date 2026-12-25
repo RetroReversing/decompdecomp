@@ -17,14 +17,14 @@ _counting = threading.Lock()
 
 MATCHING = REQUIRED | {'get_search_brief','get_claims','get_candidate','compile_patch','compile_variants','compiler_passes','compiler_source','score_permutations','prove_chain','get_assembly','last_diff',
     'try_local_repairs','compile_family','family_targets','get_context','edit_context','redraft',
-    'report_candidate_issue','propose_change','needs_inline_asm','add_note','search_notes','docs','search_docs','share_knowledge','find_similar','get_callers','search_learnings','add_repair_rule','guide',
+    'report_candidate_issue','propose_change','needs_inline_asm','add_note','search_notes','docs','search_docs','propose_doc','share_knowledge','find_similar','get_callers','search_learnings','add_repair_rule','guide',
     'read_file','search_code','edit_file','file_status','standins_for'}
 PRESETS = {'full': ('All tools', None), 'matching': ('Matching essentials', MATCHING),
            'investigation': ('Compiler and data investigation', MATCHING | {'read_data','search_rom','resolve_addresses','get_class','guess_struct',
                'compiler_map','try_compiler','search_flags','compiler_experiments','get_compiler_trial','review_search_seed','suggest','report_boundary','report_data_region',
                'get_boundary_evidence','suggest_boundary','get_data_unit','compile_data','set_global_type','watch_in_emulator','get_function_trace','get_call_hints','compare_behaviour','compare_candidate_behaviour'}),
            'polishing': ('Polishing and names', REQUIRED | {'claim_readable','make_readable','polish_function','set_source_folder','tidy_file','read_data','tidy_done','rename_symbol','set_global_type',
-               'get_claims','guide','get_context','edit_context','read_file','edit_file','file_status','search_code','add_note','docs','search_docs','write_doc','find_similar',
+               'get_claims','guide','get_context','edit_context','read_file','edit_file','file_status','search_code','add_note','docs','search_docs','propose_doc','write_doc','find_similar',
                'port_readiness','check_for_pc'})}
 # Tools whose work queue belongs to another kind of helper the app starts: asset discovery, boundary review, data,
 # PC port fixes and polishing. A matching helper's tool definitions carried all of them on every turn, about a

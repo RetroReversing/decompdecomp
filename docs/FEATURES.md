@@ -47,6 +47,14 @@ helpers and your own MCP clients can also write pages (`write_doc`), which must 
 helpers only read them. A ROM project saves its pages as Markdown in `progress/docs/`, so they are on GitHub with the
 rest and open on another computer. Saving first takes in newer pages and hand edits from that folder.
 
+**Facts from agents** lists what matching helpers learned about the game along the way (`propose_doc`). Each fact cites
+its code and says what it rests on: matched C (decompdecomp checks that the functions are matched), seen running,
+assembly, or a guess. **Keep** a fact and agents see it in the brief of every function it cites; **Dismiss** it and it
+isn't proposed again. Until you decide, agents only find it by searching, marked as not reviewed.
+
+A fact or page is marked for another look when a function it cites loses its match, has different code, or is gone.
+Renaming a function, or rewriting C that still matches, doesn't mark anything. **It's still true** clears the mark.
+
 ## Polish matched code for porting
 
 In a game’s **Agents → Polishing checklist**, set the checks helpers see on their next polishing claim.
