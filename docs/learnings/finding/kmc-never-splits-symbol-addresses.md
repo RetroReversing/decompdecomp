@@ -27,8 +27,8 @@ index as an array made it exact. Equal scores: comparing them never points to th
 
 What did not hold up:
 
-- `-fno-rerun-cse-after-loop` for a target that keeps one more register copy, or loads a value again, than our code: 25 of
-  25 such SN GCC 2.8.1 near-misses scored the same with it. No sign for that flag was found.
+- `-fno-rerun-cse-after-loop` for a target that keeps one more register copy, or loads a value again, than our code: 24 of
+  24 such SN GCC 2.8.1 near-misses scored the same with it. No sign for that flag was found.
 - An IDO function standing in a C++ class table beside one matched as C++ (NCC): in the one game with such tables 493 of
   their 529 matched functions are plain IDO C, so the table says nothing about the front end.
 
