@@ -74,6 +74,63 @@ async function stopScreenshotSheet() {
 }
 
 let activePlaythroughId = "default";
+let playthroughCheckJob = null;
+
+/* Check this playthrough's checkpoints against the matched C (app/playthrough_check.py): the last result, and the job
+   found again after navigating away. */
+function renderPlaythroughCheck(report, pt) {
+  const button = $("portPlaythroughCheck"), stop = $("portPlaythroughCheckStop"), box = $("portPlaythroughCheckResult");
+  if (!button || !box) return;
+  const offered = !!report?.playthrough_check_available, done = pt.c_check;
+  button.hidden = !offered || !(pt.milestones || []).some((m) => m.checks?.length);
+  box.hidden = !offered || !done;
+  if (done) {
+    const mark = {passed: "reached", failed: "fails", undecided: "can't be judged"};
+    box.replaceChildren(Object.assign(document.createElement("p"), {className: "small", textContent: done.sentence}));
+    const list = document.createElement("ul"); list.className = "small";
+    for (const r of done.results) {
+      const read = r.checks.filter((c) => !c.passed).map((c) => `${c.symbol} is ${c.actual}, not ${c.op} ${c.expected}`).join("; ");
+      list.append(Object.assign(document.createElement("li"), {textContent:
+        `Frame ${r.vi} · ${r.name}: ${mark[r.status]}${r.why ? `. ${r.why}` : ""}${r.status !== "passed" && read ? ` In your C, ${read}.` : ""}`}));
+    }
+    box.append(list);
+  }
+  const running = report?.play?.playthrough_check_job;
+  if (running && !playthroughCheckJob) checkPlaythrough(running);
+  else if (!playthroughCheckJob && stop) stop.hidden = true;
+}
+
+async function checkPlaythrough(existing = null) {
+  if (playthroughCheckJob) return;
+  const slug = S.slug, log = $("portPlaythroughCheckLog"), stop = $("portPlaythroughCheckStop");
+  playthroughCheckJob = existing ? existing.id : "starting";
+  log.hidden = false; log._showJobProgress = true;
+  showJobError(log, "");
+  stop.hidden = false; stop.disabled = false; stop.textContent = "Stop checking";
+  const finish = beginWork(log, "Running the playthrough with your C", [$("portPlaythroughCheck")], "Checked.");
+  if (existing?.progress) updateWorkProgress(log, existing.progress);
+  try {
+    const result = existing ? { job: existing.id }
+      : await api("/api/playthrough-check", { method: "POST", body: { slug, id: activePlaythroughId || "default" } });
+    if (result.job) { playthroughCheckJob = result.job; await followJob(result.job, log, null, () => S.slug === slug); }
+  } catch (error) {
+    showJobError(log, error.message);
+  } finally {
+    playthroughCheckJob = null; finish(); stop.hidden = true;
+    if (S.slug === slug) loadPortReadiness();
+  }
+}
+
+async function stopPlaythroughCheck() {
+  const stop = $("portPlaythroughCheckStop");
+  stop.disabled = true; stop.textContent = "Stopping…";
+  try {
+    if (playthroughCheckJob && playthroughCheckJob !== "starting") await api("/api/job/cancel", { method: "POST", body: { id: playthroughCheckJob } });
+  } catch (error) {
+    showJobError($("portPlaythroughCheckLog"), error.message);
+    stop.disabled = false; stop.textContent = "Stop checking";
+  }
+}
 let playthroughNameMode = null;  // "rename" | "create" | null
 
 function renderPlaythrough(report) {
@@ -139,11 +196,14 @@ function renderPlaythrough(report) {
   const recBtn = $("portPlaythroughRecordBtn"), recStop = $("portPlaythroughRecordStop");
   const repBtn = $("portPlaythroughReplayBtn"), repStop = $("portPlaythroughReplayStop");
   const recActive = $("portPlaythroughRecordActive"), recForm = $("portPlaythroughRecordForm");
-  // recording and replaying run the port: a console without one is scripted by its agents, in the emulator
-  const port = report?.playthrough_port !== false;
+  // recording and replaying run the port: a console without one is scripted by its agents, in the emulator. A console
+  // whose game has a window of its own (GBA) records there, but that window takes no script to replay or extend
+  const port = report?.playthrough_port !== false, record = port || !!report?.playthrough_record;
   const intro = $("portPlaythroughIntro");
-  if (intro && !port) intro.textContent = "AI agents can script controller inputs through menus and levels, running them in the reference emulator, so later agents continue from there.";
-  if (recBtn) recBtn.hidden = !port || !!activeRec || !!activeRep;
+  if (intro && !port) intro.textContent = "AI agents can script controller inputs through menus and levels, running them in the reference emulator, so later agents continue from there."
+    + (record ? " You can also record your own play from a new game; choose a Play build above that has a window of its own." : "");
+  renderPlaythroughCheck(report, pt);
+  if (recBtn) recBtn.hidden = !record || !!activeRec || !!activeRep;
   if (recStop) recStop.hidden = !activeRec;
   if (repBtn) repBtn.hidden = !port || !hasScript || !!activeRec || !!activeRep;
   if (repStop) repStop.hidden = !activeRep;
@@ -224,10 +284,15 @@ function updatePlaythroughRecordForm(preserveStart = false) {
 function openPlaythroughRecordForm() {
   const form = $("portPlaythroughRecordForm"), modeSel = $("portPlaythroughRecordMode"), nameIn = $("portPlaythroughRecordName");
   if (!form || !modeSel || !nameIn) return;
+  // without a port there is no replaying the script so far, so there is nothing to add to
+  const port = lastPortReport?.playthrough_port !== false;
   const all = lastPortReport?.playthrough?.playthroughs || [];
-  const opts = all.map((p) => `<option value="${esc(p.id)}" ${p.id === activePlaythroughId ? "selected" : ""}>Add to: ${esc(p.name)}</option>`);
+  const opts = (port ? all : []).map((p) => `<option value="${esc(p.id)}" ${p.id === activePlaythroughId ? "selected" : ""}>Add to: ${esc(p.name)}</option>`);
+  const startIn = $("portPlaythroughRecordStartVi");
+  if (startIn?.closest?.("label")) startIn.closest("label").hidden = !port;
   opts.push(`<option value="create"${all.length ? "" : " selected"}>+ Create new playthrough…</option>`);
   modeSel.innerHTML = opts.join("");
+  if (!port) modeSel.value = "create";
   nameIn.value = all.length ? "" : "Main playthrough";
   form.hidden = false;
   updatePlaythroughRecordForm(false);
@@ -313,10 +378,17 @@ function applyPlaythroughScript() {
   const script = ($("portPlaythroughScript")?.value || "").trim();
   if (!script) return;
   const targets = ["portSheetInput", "portScanInput", "portBehaviourInput", "portByteOrderInput", "traceInput"];
+  // where Check pictures, state and sound run by frames a script can be timed in (the server gives that copy)
+  const all = lastPortReport?.playthrough?.playthroughs || [];
+  const checks = (all.find((p) => p.id === activePlaythroughId) || all[0])?.check_inputs;
   let filled = 0;
   for (const id of targets) {
     const el = $(id);
     if (el) { el.value = script; filled++; }
+  }
+  for (const id of checks ? ["portPicturesInput", "portStateInput", "portSoundInput"] : []) {
+    const el = $(id);
+    if (el) { el.value = checks; filled++; }
   }
   toast(`Copied verified playthrough script into ${filled} porting check inputs.`, "match");
 }

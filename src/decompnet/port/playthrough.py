@@ -394,10 +394,11 @@ def save_recording(
     playthrough_id: str = DEFAULT_ID,
     extend: bool = False,
     start_vi: int = 0,
+    parse=None,
 ) -> dict:
     """Save a finished human play recording into a playthrough JSON (preserving prior milestones when extending)."""
     pid = _clean_id(playthrough_id)
-    parsed = parse_recording(path)
+    parsed = (parse or parse_recording)(path)
     saved = read(net, slug, pid)
     if parsed["live_events"] == 0:
         return {

@@ -22,3 +22,7 @@ What gave the match, with the app's judge:
 
 Failed: `*(s16 *)(ADDR + i * 2)`, `(*(s16 (*)[])ADDR)[i]` and struct views of the tables all compile alike (index
 first). Controlled evidence: one function; the rule's refusals were checked on homemade snippets.
+
+The m2c draft itself (2430) needs no hand edit: `goto_paths_written_out`, `fixed_address_indexed_array`,
+`branch_value_loop_test` (1000), then rule `thumb_ternary_bound_and_literal_pointer_symbol` (decomp-repair PR 5553:
+the ternary bound as two arms plus the literal address as `D_...`, each worse alone) reaches 0.

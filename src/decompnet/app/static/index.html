@@ -754,8 +754,12 @@
           <ul class="small" id="portPlaythroughIssues"></ul>
         </div>
         <label class="field" id="portPlaythroughScriptWrap" hidden><span>Verified controller script</span><textarea id="portPlaythroughScript" rows="2" readonly spellcheck="false"></textarea></label>
+        <div id="portPlaythroughCheckResult" hidden></div>
+        <pre id="portPlaythroughCheckLog" class="joblog" hidden></pre>
         <div class="row port-actions">
           <button class="primary small-btn" id="portPlaythroughStart" type="button">Start playthrough agent</button>
+          <button class="ghost small-btn" id="portPlaythroughCheck" type="button" hidden title="Run this playthrough with your matched C and check the memory its checkpoints expect. A failure names the checkpoint and the function to suspect. Local CPU, no AI tokens.">Check against your C</button>
+          <button class="ghost small-btn" id="portPlaythroughCheckStop" type="button" hidden>Stop checking</button>
           <button class="ghost small-btn" id="portPlaythroughReplayBtn" type="button" hidden title="Watch this playthrough play back at normal 1× speed (read-only)">Watch / Replay</button>
           <button class="primary small-btn" id="portPlaythroughReplayStop" type="button" hidden>Stop replay</button>
           <button class="ghost small-btn" id="portPlaythroughRecordBtn" type="button">Play &amp; record</button>

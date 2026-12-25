@@ -105,6 +105,9 @@ u32 doubled(u32 v);
 u32 tripled(u32 v);
 void run_overlays(u32 v);
 void extras(void);
+extern u32 g_memo[4];
+void copy_words(u32 *to, const u32 *from, s32 count);
+void remember(u32 v);
 int main(void);
 
 #ifdef SCENE_TABLES /* build.py --tables: records that hold pointers, reached through a pointer a struct holds */

@@ -34,26 +34,39 @@ def _word(rom: bytes, off: int) -> int:
     return int.from_bytes(rom[off:off + 4], "little")
 
 
-def extent(rom: bytes, address: int, thumb: bool, limit: int) -> int | None:
+def extent(rom: bytes, address: int, thumb: bool, limit: int, called: bool = False,
+           known=lambda _: False) -> int | None:
     """How many bytes the function at `address` takes, its literal pool included, ending at or before `limit` (an
-    address); None when the code there doesn't prove it is one."""
+    address); None when the code there doesn't prove it is one. `called`: known code calls it, so it is code: it may
+    never return (a game's main loop), take its arguments in any register (hand-written ARM) or hold dead code, but
+    still has to read as whole. ARM code is hand-written more often than not: a routine shares its constants with its
+    neighbours, and may end in a jump into one of them (`known`: whether an address is in a known function)."""
     off = address - BASE
     code = rom[off:min(limit - BASE, off + MAX_BYTES)]
-    flow = arm_flow.read(code, address, thumb)
+    flow = arm_flow.read(code, address, thumb, image=rom, base=BASE)
     if flow.unresolved or address not in flow.reached:
         return None
+    leaves = False
     for ins in flow.reached.values():
         if not ins.ends and ins.address + ins.size not in flow.reached:
             return None  # runs on into data, the next function, or a call that may never return
         if ins.target is not None and not ins.call and ins.target not in flow.reached:
-            return None  # leaves for code that isn't part of this: a tail call reads like a cut function
-    if not any(ins.returns for ins in flow.reached.values()):
+            if thumb or not known(ins.target):
+                return None  # leaves for code that isn't part of this: a tail call reads like a cut function
+            leaves = True
+    if not called and not leaves and not any(ins.returns for ins in flow.reached.values()):
         return None
     end = max([ins.address + ins.size for ins in flow.reached.values()] + [word + 4 for word in flow.pool])
     if min(flow.pool, default=address) < address or end > address + len(code):
         return None
+    if thumb and any(ins.literal is not None and address + len(code) - 4 < ins.literal for ins in flow.reached.values()):
+        return None
     size = end - address
-    return None if arm_flow.boundary_facts(code[:size], address, False, thumb)["notes"] else size
+    if called:
+        return size
+    if not thumb:
+        return size if arm_flow.entry_note(flow) is None and size >= 8 else None
+    return None if arm_flow.boundary_facts(code[:size], address, False, thumb, rom, BASE)["notes"] else size
 
 
 def _refers(rom: bytes, start: int, size: int, thumb: bool) -> tuple[list[tuple[int, int, bool]], set[int]]:
