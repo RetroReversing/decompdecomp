@@ -176,6 +176,10 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   the literal `k` plus the place of member `f` in the record type `t` (a `typedef struct` of the file or its header):
   `*(f32 *)(o + 0xF0)` is the `x` of the record at `o + 0xC0`. With `"type": "g"` the type `g` captured must also be the
   member's own (`rules/biased_record_view_member_update.json` uses both keys).
+- `{"size_of": {"group": "sym", "as": "n"}}` lends the bytes of the record or scalar the variable the group names is,
+  points at or is an array of, as the number `n` for `{=...}`: `-0x{=n:X}` in `asm_matches` asks that the target steps
+  one record back (`rules/global_record_after_one_element.json`). False for a record it cannot size (no word member, a
+  bit-field, a nested record). Library releases before it refuse a rule that has it.
 - `{"member_declared_as": {"base": "p", "member": "m", "type": "u8 \\[[^\\]]*\\]"}}` is `declared_as` for a member: the
   record the local or global `p` is or points at declares `m` with that type. It is false when the record's definition is
   in neither the file nor its header. (Library releases before `nearest`, `member_offset` or `member_declared_as` refuse a
