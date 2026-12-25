@@ -333,6 +333,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   test and ends in a dead `addiu $v0, $v0, 4`:** the function is `void` and every arm is alike, in `va_arg`'s comma form; under `s32` as1 can't
   lift the rounding and no spelling of the arm closes it (120 -> 0; decomp-repair `ido_vararg_out_pointer_reader`, `valueless_return_void`,
   docs/learnings/function/ido-o2-variadic-out-pointer-reader.md).
+- **IDO `-O2`, `bnez $t6, L; nop; jal` for the second test of an `if (A && B)` where ours has `bnel`, or one virtual call's vtable pointer in `$sN` that nothing reads
+  after the call:** C++, whatever the recorded profile: `ido-7.1-ncc`, same flags. Nested ifs, inline member accessors for a float read again after a test, every local
+  in the block that uses it (ncc lays homes out by scope and drops unused pads), the virtuals in a base class of the member's (2871 -> 0; decomp-repair #5772's rules,
+  docs/learnings/function/ido71-ncc-stage-update-inline-accessors-and-block-scopes.md).
 - **IDO `-O2`, a counter masked into a temporary and moved back (`andi $t2, $s1, 0xff; slt ..; move $s1, $t2`):** it is `ido-5.3` (70 matched functions of
   one game have it, none on ido-7.1) and a plain `u8 i` in a `for`, the element read as `list[i]` at every use, no local for it. The right C scores worse than the
   best under 7.1 (4250 against 2300; 0 under 5.3; decomp-repair `masked_step_copy_fold_start_before_guard`, `m2c_element_object_virtual_call_reread`,
