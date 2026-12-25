@@ -9,7 +9,8 @@ right but won't match, `search_flags` tries -O1/-O3/-Os, thumb interwork on or o
 (`-fno-schedule-insns2`) other GCCs take.
 
 A game built with Camelot's GCC 2.96 (`camelot-gcc`) takes the advice below too, with these differences: it has the
-scheduling switches, r4 is caller-saved, and it multiplies by constants with shifts and adds more often.
+scheduling switches, r4 is caller-saved, and it multiplies by constants with shifts and adds more often. GCC 3.0
+(`gcc-3.0-gba`) takes it too, with the scheduling switches and the standard calling convention.
 
 A game built with SN Systems' ProDG (`prodg-gba-...`, GCC 2.95.2, installed in Compilers & tools) takes it
 too: the code is close to agbcc's, it has no `-fprologue-bugfix`, the bytes before a literal pool are zeros, and the

@@ -17,6 +17,10 @@ the autopilot's saved-source pass and the Deep Permuter).
 - GCC 2.96 for ARM code set to agbcc_arm, in a game that builds with 2.96 elsewhere (its project's compiler, or that of
   functions already moved to it) or when only registers and order differ: 2.96 makes both kinds of code, by `-mthumb`.
   A game's run of ARM functions stayed at 1145 and 1545 under agbcc_arm, and was 80 and 25 with no C change under 2.96.
+- GCC 3.0 (gcc-3.0-gba), which some later games were built with: after GCC 2.96 for the same rows, for every function
+  set to 2.96 (a game without its compiler here is decompiled with 2.96, the closest), and for ARM functions of a game
+  that builds with 3.0. A function already built with 3.0 is judged without its global CSE pass too: in one game most
+  functions were exact at -O2 and a few only with -fno-gcse.
 - The other of agbcc and old_agbcc, for a near miss: a game mixes them, and C fitted to one can be exact under the other.
 """
 from __future__ import annotations
@@ -25,6 +29,10 @@ GCC_296 = 'camelot-gcc'
 GCC_296_FLAGS = ['-O2', '-mthumb', '-mthumb-interwork', '-mcpu=arm7tdmi']
 GCC_296_ARM_FLAGS = [f for f in GCC_296_FLAGS if f != '-mthumb']
 REORDER = '-freorder-blocks'
+GCC_30 = 'gcc-3.0-gba'
+GCC_30_FLAGS = list(GCC_296_FLAGS)
+GCC_30_ARM_FLAGS = list(GCC_296_ARM_FLAGS)
+NO_GCSE = '-fno-gcse'
 GCC_296_REORDER = ['-O2', '-mthumb', '-mthumb-interwork', REORDER]
 # what toplev.c turns on at -O2, for code that is -O2's but for the arm ifcvt.c moved above its compare
 O2_PASSES = ('-foptimize-sibling-calls -fcse-follow-jumps -fcse-skip-blocks -fgcse -fexpensive-optimizations '
@@ -106,23 +114,32 @@ def only_registers_and_order(rows) -> bool:
     return bool(markers) and markers <= {'r', 'o'}
 
 
-def builds_with_296(facts) -> bool:
-    """Whether the game is known to use GCC 2.96: its own compiler, or functions moved to it."""
-    return ((facts.default or {}).get('toolchain') == GCC_296
-            or any(toolchain == GCC_296 for toolchain, _flags in [*facts.common, *facts.votes]))
+def builds_with(facts, wanted: str) -> bool:
+    """Whether the game is known to use this compiler: its own compiler, or functions moved to it."""
+    return ((facts.default or {}).get('toolchain') == wanted
+            or any(toolchain == wanted for toolchain, _flags in [*facts.common, *facts.votes]))
 
 
 def arm_probes(facts) -> list[dict]:
-    """An ARM function set to agbcc_arm, under GCC 2.96 without -mthumb."""
-    if builds_with_296(facts):
+    """An ARM function set to agbcc_arm, under GCC 2.96 and GCC 3.0 without -mthumb."""
+    newer = []
+    if builds_with(facts, GCC_30):
+        newer = [{'toolchain': GCC_30, 'flags': list(GCC_30_ARM_FLAGS), 'family': 'gcc_30_arm', 'lead': True,
+                  'why': 'the game builds with GCC 3.0 elsewhere, which makes ARM code too'}]
+    elif only_registers_and_order(facts.rows):
+        newer = [{'toolchain': GCC_30, 'flags': list(GCC_30_ARM_FLAGS), 'family': 'gcc_30_arm',
+                  'why': 'every instruction is right and only registers or their order differ: GCC 3.0 allocates '
+                         'them another way'}]
+    if builds_with(facts, GCC_296):
         why = 'the game builds with GCC 2.96 elsewhere, which makes ARM code too'
     elif only_registers_and_order(facts.rows):
         why = 'every instruction is right and only registers or their order differ, as between agbcc_arm and GCC 2.96'
     else:
-        return []
+        return newer
     return [{'toolchain': GCC_296, 'flags': [*GCC_296_ARM_FLAGS, REORDER], 'family': 'gcc_296_arm', 'lead': True,
              'children': CHILDREN, 'why': why + ', with its blocks reordered'},
-            {'toolchain': GCC_296, 'flags': list(GCC_296_ARM_FLAGS), 'family': 'gcc_296_arm', 'lead': True, 'why': why}]
+            {'toolchain': GCC_296, 'flags': list(GCC_296_ARM_FLAGS), 'family': 'gcc_296_arm', 'lead': True, 'why': why},
+            *newer]
 
 
 def o2_passes(base, family: str, why: str) -> list[dict]:
@@ -145,6 +162,11 @@ def probes(facts) -> list[dict]:
     flags = flags.split() if isinstance(flags, str) else list(flags)
     if toolchain == 'agbcc_arm':
         return arm_probes(facts)
+    if toolchain == GCC_30:
+        if NO_GCSE in flags:
+            return []
+        return [{'toolchain': GCC_30, 'flags': [*flags, NO_GCSE], 'family': 'gcc_30_gcse', 'lead': True,
+                 'why': 'some functions of a GCC 3.0 game are exact only without its global CSE pass'}]
     if toolchain != GCC_296 and toolchain not in OTHER:
         return []
     out = []
@@ -162,6 +184,10 @@ def probes(facts) -> list[dict]:
         if REORDER not in flags:
             out.append({'toolchain': GCC_296, 'flags': [*flags, REORDER], 'family': 'gcc_296_reorder',
                         'why': 'GCC 2.96 lays basic blocks out another way with it, and -O2 leaves it off'})
+        why = 'a later game may be built with GCC 3.0, which GCC 2.96 only stands in for'
+        out += [{'toolchain': GCC_30, 'flags': list(GCC_30_FLAGS), 'family': 'gcc_30', 'lead': True,
+                 'children': CHILDREN, 'why': why},
+                {'toolchain': GCC_30, 'flags': [*GCC_30_FLAGS, NO_GCSE], 'family': 'gcc_30_gcse', 'why': why}]
         if zero_after_stack(facts.code) and '-mno-sched-prolog' not in flags:
             out.append({'toolchain': GCC_296, 'flags': [*(flags or GCC_296_REORDER), '-mno-sched-prolog'],
                         'family': 'gcc_296_prolog', 'lead': True, 'children': CHILDREN,
@@ -183,6 +209,11 @@ def probes(facts) -> list[dict]:
                     'children': CHILDREN, 'why': why})
         out.append({'toolchain': GCC_296, 'flags': list(GCC_296_REORDER), 'family': 'gcc_296_reorder', 'lead': True,
                     'why': why + ', with its blocks reordered'})
+    if only_registers_and_order(facts.rows) or builds_with(facts, GCC_30):
+        out.append({'toolchain': GCC_30, 'flags': list(GCC_30_FLAGS), 'family': 'gcc_30', 'lead': True,
+                    'why': 'the game builds with GCC 3.0 elsewhere' if builds_with(facts, GCC_30) else
+                           'every instruction is right and only registers or their order differ: GCC 3.0 '
+                           'allocates them another way'})
     if facts.score is not None and 0 < facts.score <= NEAR:
         # (old_agbcc refuses agbcc's own -fprologue-bugfix)
         out.append({'toolchain': OTHER[toolchain], 'flags': [f for f in flags if f != '-fprologue-bugfix'],

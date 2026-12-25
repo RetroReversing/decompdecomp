@@ -892,7 +892,8 @@ def test_old_agbcc_is_agbccs_older_build_from_the_same_install():
     assert old.runtime_from == "agbcc" and old.parts == new.parts and old.supported == new.supported
     assert toolchains.path("old_agbcc") == toolchains.path("agbcc")
     assert "{tc}/bin/old_agbcc" in old.cmd[2] and "{tc}/bin/agbcc" not in old.cmd[2]
-    assert [c.id for c in GBA.compilers] == ["agbcc", "old_agbcc", "agbcc_arm", "camelot-gcc", "agbcc-fe8j",
+    assert [c.id for c in GBA.compilers] == ["agbcc", "old_agbcc", "agbcc_arm", "camelot-gcc", "gcc-3.0-gba",
+                                              "agbcc-fe8j",
                                              "prodg-gba-2.95.2", "prodg-gba-2.95.2-arm", "gcc-arm-000512",
                                              "alchemy-gcc", "alchemy-gcc-arm",
                                              "agbcc-2003", "agbcc_arm_patched", "agbcp-patched", "old_agbcp",
@@ -1058,6 +1059,64 @@ def test_camelot_gcc_is_built_from_pinned_source_on_both_systems():
     assert all(part["build"] == "camelot-gcc" and part["sha256"] for part in pack.parts)
     assert toolchains.get("camelot-gcc-source").parts[0]["sha256"] == pack.parts[0]["sha256"]
     assert {"-mthumb", "-fcall-used-r4"} <= set(pack.flags)
+
+
+def test_gcc_3_0_is_built_from_the_camelot_snapshots_gcc_3_0_tree():
+    pack = toolchains.get("gcc-3.0-gba")
+    assert pack.native_only and {p for part in pack.parts for p in part["platforms"]} == {"macos-arm64", "linux-x86_64"}
+    source = toolchains.get("camelot-gcc-source").parts[0]
+    for part in pack.parts:
+        assert part["build"] == "gcc-3.0-gba" and part["sha256"] == source["sha256"]
+        assert part["subdir"] == source["subdir"] + "/gcc-3.0"
+    assert pack.compiler_source == "gcc-3.0-gba-source"
+    read = toolchains.get(pack.compiler_source).parts[0]
+    assert (read["sha256"], read["subdir"]) == (source["sha256"], source["subdir"] + "/gcc-3.0")
+    assert "-mthumb" in pack.flags and "-fcall-used-r4" not in pack.flags
+
+
+def test_gcc_3_0s_arm_functions_are_its_own_without_mthumb():
+    functions = [gba_split.GbaFunction("f", 0x100, 0, bytes(8), "", 2, False)]
+    ranges = GBA.initial_compiler_ranges(functions, {"toolchain": "gcc-3.0-gba", "flags": ["-O2", "-mthumb"]})
+    assert ranges == [{"start": 0x100, "end": 0x108, "toolchain": "gcc-3.0-gba", "flags": ["-O2"]}]
+
+
+def test_flag_search_tries_gcc_3_0_without_its_global_cse(tmp_path):
+    net = RomNetwork(tmp_path / "app.db", tmp_path)
+    flags = list(toolchains.get("gcc-3.0-gba").flags)
+    variants = net.flag_variants("gcc-3.0-gba", flags)
+    for flag in ("-fno-gcse", "-fcall-used-r4", "-ffixed-r7"):
+        assert [*flags, flag] in variants
+    assert [f for f in flags if f != "-mthumb-interwork"] in variants
+    assert [*flags, "-fno-delayed-branch"] not in variants  # (the MIPS GCCs' switch)
+
+
+@pytest.mark.skipif(toolchains.installed("gcc-3.0-gba") is None or toolchains.installed("arm-gnu") is None,
+                    reason="needs GCC 3.0 (arm-agb) and the Arm GNU toolchain")
+def test_gcc_3_0_compiles_thumb_and_arm_and_the_judge_matches_it(tmp_path):
+    """Pooled floats are the IEEE words (built for a 64-bit host it wrote padding, 1.5 as 0), ARM code comes from the
+    same compiler without -mthumb, and a mistake is reported."""
+    from decompnet.arch import arm
+    from decompnet.rom.symbols import SymbolTable
+
+    flags = list(toolchains.get("gcc-3.0-gba").flags)
+    source = ("int add(int a, int b, int c) { return a * 10 + b + c; }\n"
+              "double big(double x) { return x * 1e300; }\ndouble half(void) { return 1.5; }\n")
+    for thumb in (True, False):
+        use = flags if thumb else [f for f in flags if f != "-mthumb"]
+        cfg = compiler_config(tmp_path, {"compiler": {"toolchain": "gcc-3.0-gba", "flags": use}})
+        built = compile_source(cfg, "", source, trusted=True)
+        assert built.ok, built.log
+        elf = ELFFile(BytesIO(built.obj))
+        text = elf.get_section_by_name(".text").data()
+        for word in ("3ce4377e", "9c750088", "0000f83f"):
+            assert bytes.fromhex(word) in text
+        shndx, offset, size = _function_symbols(elf)["add"]
+        code = text[offset & ~1:(offset & ~1) + size]
+        target = arm.ArmTarget("add", header.BASE, code, thumb=thumb)
+        result = arm.link(built.obj, "add", target, SymbolTable(), lambda *_: None)
+        assert result.exact, result.problems
+    broken = compile_source(cfg, "", "int f(void) { return nothing; }\n", trusted=True)
+    assert not broken.ok and "nothing" in broken.log
 
 
 def test_camelot_gccs_arm_functions_are_its_own_without_mthumb():

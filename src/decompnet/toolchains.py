@@ -1006,6 +1006,8 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 _build_agbcc(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "camelot-gcc":
                 _build_camelot_gcc(archive, dest, part.get("subdir"), log)
+            elif part.get("build") == "gcc-3.0-gba":
+                _build_gcc_3_0_gba(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "gcc-arm-000512":
                 _build_gcc_arm_000512(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "alchemy-gcc":
@@ -1958,6 +1960,44 @@ _CAMELOT_EDITS = {
          f"union real_extract u;\n{indent}decomp_cd_get (operands[0], (char *) &u, sizeof u);")
         for indent in ("        ", "          ")),
 }
+# GCC 3.0 for the GBA is GCC 2.96's case twice over (_CAMELOT_EDITS): built for x86-64 it takes HOST_WIDE_INT for 32
+# bits while an operand slot is 8 bytes, so every float constant came out as padding (1.5 pooled as 0, 0). And cse hashed
+# symbols and labels by their host addresses, so where a heap landed could choose the code; 2.96's snapshot was fixed
+# to hash names and label numbers, and 3.0 gets the same.
+_GCC30_EDITS = {
+    "rtl.h": _CAMELOT_EDITS["rtl.h"],
+    "real.h": (("memcpy (&u, &CONST_DOUBLE_LOW ((from)), sizeof u);", "decomp_cd_get ((from), (char *) &u, sizeof u);"),),
+    "emit-rtl.c": (("memcpy (&CONST_DOUBLE_LOW (tem), &u, sizeof u);", "decomp_cd_put (tem, (char *) &u, sizeof u);"),),
+    "varasm.c": (
+        ("! memcmp ((char *) &CONST_DOUBLE_LOW (r), (char *) &u, sizeof u)",
+         "! decomp_cd_cmp (r, (char *) &u, sizeof u)"),
+        ("memcpy ((char *) &CONST_DOUBLE_LOW (r), (char *) &u, sizeof u);",
+         "decomp_cd_put (r, (char *) &u, sizeof u);"),
+        ("memcpy ((char *) &value->un.du,\n\t\t  (char *) &CONST_DOUBLE_LOW (x), sizeof value->un.du);",
+         "decomp_cd_get (x, (char *) &value->un.du, sizeof value->un.du);"),
+        ("memcpy ((char *) &u, (char *) &CONST_DOUBLE_LOW (x), sizeof u);",
+         "decomp_cd_get (x, (char *) &u, sizeof u);"),
+    ),
+    "config/arm/arm.c": (("memcpy (&u, &CONST_DOUBLE_LOW (operands[1]), sizeof (u));",
+                          "decomp_cd_get (operands[1], (char *) &u, sizeof (u));"),),
+    "config/arm/arm.md": tuple(
+        (f"union real_extract u;\n{indent}memcpy (&u, &CONST_DOUBLE_LOW (operands[0]), sizeof u);",
+         f"union real_extract u;\n{indent}decomp_cd_get (operands[0], (char *) &u, sizeof u);")
+        for indent in ("        ", "          ")),
+    "cse.c": (
+        ("((unsigned) LABEL_REF << 7) + (unsigned long) XEXP (x, 0);",
+         "((unsigned) LABEL_REF << 7) + CODE_LABEL_NUMBER (XEXP (x, 0));"),
+        ("((unsigned) SYMBOL_REF << 7) + (unsigned long) XSTR (x, 0);",
+         "((unsigned) SYMBOL_REF << 7) + canon_hash_string (XSTR (x, 0));"),
+    ),
+    "simplify-rtx.c": (
+        ("((unsigned) LABEL_REF << 7) + (unsigned long) XEXP (x, 0);",
+         "((unsigned) LABEL_REF << 7) + CODE_LABEL_NUMBER (XEXP (x, 0));"),
+        ("((unsigned) SYMBOL_REF << 7) + (unsigned long) XSTR (x, 0);",
+         "((unsigned) SYMBOL_REF << 7);\n      {\n\tconst unsigned char *p = (const unsigned char *) XSTR (x, 0);\n"
+         "\twhile (p && *p)\n\t  hash += *p++;\n      }"),
+    ),
+}
 # The old compilers are K&R C that Apple's clang rejects by default; these only turn those errors off. agbcc's own
 # Makefile keeps -Werror-implicit-function-declaration: on arm64 a variadic function called undeclared reads garbage.
 _AGBCC_QUIET = ("-g -std=gnu11 -Werror-implicit-function-declaration -Wno-error=incompatible-pointer-types "
@@ -2046,7 +2086,7 @@ _ARM_000512_EDITS = {
 }
 
 
-def _x86_clang(tmp: Path, what: str) -> str:
+def _x86_clang(tmp: Path, what: str, mac_flags: str = "") -> str:
     """A clang that makes Intel programs and accepts 1999's C. These GCC trees crash when built for Arm (their C++
     front end fails on every class), so Apple Silicon runs them through Rosetta; x86-64 Linux needs neither."""
     _need_build_tools(what)
@@ -2055,7 +2095,7 @@ def _x86_clang(tmp: Path, what: str) -> str:
         raise ToolchainError(f"{what} is built as an Intel program and needs Rosetta: run "
                              "`softwareupdate --install-rosetta`, then try again.")
     cc = tmp / "cc-x86_64"
-    arch = '-arch x86_64 ' if mac else ''
+    arch = f'-arch x86_64 {mac_flags}' if mac else ''
     cc.write_text(f'#!/bin/sh\nexec /usr/bin/clang {arch}-std=gnu89 -w -fcommon -fno-strict-aliasing -fwrapv '
                   '-Wno-implicit-function-declaration -Wno-implicit-int -Wno-int-conversion '
                   '-Wno-incompatible-function-pointer-types -Wno-return-mismatch "$@"\n', encoding="utf-8")
@@ -2130,6 +2170,39 @@ def _build_alchemy_gcc(archive: Path, dest: Path, subdir: str | None, log) -> No
             (dest / "bin" / name).chmod(0o755)
         shutil.copytree(source / "gcc" / "ginclude", dest / "include", dirs_exist_ok=True)
         _check_camelot_gcc(dest, Path(tmp))
+
+
+def _build_gcc_3_0_gba(archive: Path, dest: Path, subdir: str | None, log) -> None:
+    """Build GCC 3.0's C compiler for the Game Boy Advance from the gcc-3.0 tree of the camelot-gcc snapshot (that
+    repository builds it too, but nothing there uses it). Only libiberty and gcc/ are configured: the top level wants
+    files the pruned tree doesn't ship. An Intel program on both systems, like the other trees of its age
+    (_x86_clang); xgcc and the programs it runs go in bin/, with the compiler's headers."""
+    what = "GCC 3.0 (arm-agb)"
+    with tempfile.TemporaryDirectory(prefix="decomp-gcc30-") as tmp:
+        source, build = Path(tmp) / "source", Path(tmp) / "build"
+        source.mkdir()
+        _extract(archive, source, subdir)
+        _edit_exactly(source / "gcc", {}, _GCC30_EDITS, what)
+        # GCC's i386 configuration defines __i386__, and macOS's headers then name symbols like `fputs$UNIX2003`
+        # that an x86-64 program can't link: reading sys/cdefs.h first settles that choice before GCC's define
+        cc = _x86_clang(Path(tmp), what, "-include sys/cdefs.h ")
+        # the archive gives every file one time: the shipped parsers must look newer than their grammars
+        _date_generated(source / "gcc", ("configure", "config.in", "cstamp-h.in", "c-parse.y", "c-parse.c"), what)
+        host = ["--host=x86_64-unknown-linux-gnu", "--build=x86_64-unknown-linux-gnu", "--target=arm-agb-elf"]
+        _configure_make(build / "libiberty", [str(source / "libiberty" / "configure"),
+                                              f"--srcdir={source / 'libiberty'}", *host,
+                                              "--disable-shared", "--disable-nls"], [], cc, what, log)
+        _configure_make(build / "gcc", [str(source / "gcc" / "configure"), f"--srcdir={source / 'gcc'}", *host,
+                                        "--with-cpu=arm7tdmi", "--enable-multilib", "--enable-interwork",
+                                        "--enable-languages=c", "--without-headers", "--disable-shared",
+                                        "--disable-threads", "--disable-nls", "--with-gnu-as", "--with-gnu-ld"],
+                        ["cc1", "xgcc", "cpp0", "tradcpp0"], cc, what, log)
+        (dest / "bin").mkdir(parents=True, exist_ok=True)
+        for name in ("xgcc", "cc1", "cpp0", "tradcpp0"):
+            shutil.copy2(build / "gcc" / name, dest / "bin" / name)
+            (dest / "bin" / name).chmod(0o755)
+        shutil.copytree(source / "gcc" / "ginclude", dest / "include", dirs_exist_ok=True)
+        _check_camelot_gcc(dest, Path(tmp), "GCC 3.0")
 
 
 def _build_agbcp(archive: Path, dest: Path, subdir: str | None, log) -> None:
@@ -2266,7 +2339,7 @@ def _build_egcs_gba_cpp(archive: Path, dest: Path, part: dict, log) -> None:
         shutil.copytree(source / "ginclude", dest / "include", dirs_exist_ok=True)
 
 
-def _check_camelot_gcc(dest: Path, tmp: Path) -> None:
+def _check_camelot_gcc(dest: Path, tmp: Path, version: str = "GCC 2.96") -> None:
     """A build that compiles Thumb, writes the IEEE words of floating-point constants (_CAMELOT_EDITS) and reports
     a compile error."""
     good, broken = tmp / "good.c", tmp / "broken.c"
@@ -2280,13 +2353,13 @@ def _check_camelot_gcc(dest: Path, tmp: Path) -> None:
                 [str(dest / "bin" / "xgcc"), f"-B{dest / 'bin'}/", "-O2", "-mthumb", "-S", str(src), "-o",
                  str(src.with_suffix(".s"))], capture_output=True, text=True, errors="replace", timeout=30)
         except (OSError, subprocess.TimeoutExpired) as error:
-            raise ToolchainError(f"The built GCC 2.96 failed its check: {error}") from error
+            raise ToolchainError(f"The built {version} failed its check: {error}") from error
     asm = good.with_suffix(".s").read_text(errors="replace") if good.with_suffix(".s").is_file() else ""
     if runs[good].returncode or "0x7e37e43c, 0x8800759c" not in asm or "0x7f61b1e6" not in asm:
-        raise ToolchainError("The built GCC 2.96 doesn't compile correctly; not installing it.\n"
+        raise ToolchainError(f"The built {version} doesn't compile correctly; not installing it.\n"
                              + runs[good].stderr[-2000:])
     if runs[broken].returncode <= 0 or "undeclared" not in runs[broken].stderr:
-        raise ToolchainError("The built GCC 2.96 doesn't report compile errors; not installing it.\n"
+        raise ToolchainError(f"The built {version} doesn't report compile errors; not installing it.\n"
                              + runs[broken].stderr[-2000:])
 
 
