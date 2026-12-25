@@ -2163,6 +2163,11 @@ def test_a_trial_is_noted_while_it_is_in_the_file_and_dropped_after(fork, monkey
     assert not res["matched"]
     assert noted and noted[0].name == "game.c"
     assert not list((net.workspace / ".decomp" / "trials").glob("*.json")), "the note is dropped when the call ends"
+    # evidence checks and diagnostics come in past attempt: they are noted and drop their own notes too
+    noted.clear()
+    net.forks.evidence_candidate(net.project_row(slug), net._function(name, slug), f"int {name}(void) {{ return 54321; }}")
+    assert noted, "a process stopped during this build could put the file back"
+    assert not list((net.workspace / ".decomp" / "trials").glob("*.json"))
 
 
 @needs_tools

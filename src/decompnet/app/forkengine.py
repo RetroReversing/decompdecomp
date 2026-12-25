@@ -4595,6 +4595,7 @@ class ForkEngine:
             return {**evidence, "text": f"{percent_text(pct)} match (score {score}); not kept in {unit.source}",
                     "score": score, "matched": False, "percent": pct}
 
+    @trial_journal.journaled  # (here, not only on attempt: diagnostics and evidence checks come straight in)
     def _attempt(self, agent: Agent, slug: str, function: str, source: str, keep: bool = True, prelude: str = "",
                  quiet: int | None = None, comment: bool = False, diagnostic: bool = False, *,
                  background: bool = False, exact_only: bool = False, built: list | None = None) -> dict:
