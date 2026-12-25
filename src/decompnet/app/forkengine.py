@@ -5259,8 +5259,15 @@ class ForkEngine:
         from decomprepair import m2c_field_record_view
         for _, source in m2c_field_record_view.variants(original, meta.get('symbol') or fn['name'])[:1]:
             yield "", source
+        from .. import seeds
+        if seeds.may_be_a_switch(text):
+            # the switch m2c printed, where the draft has it as gotos (as in ROM mode's drafts)
+            kept = drafts.draft(fp.root, cfg.get("platform") or "", unit.name, meta.get("symbol") or fn["name"], unit.source,
+                                compiler_hint=hint, valid=True, keep_switches=True)
+            _, kept_span = self._find(kept, self._names(meta, fn)) if kept and kept != text else (None, None)
+            if kept_span:
+                yield "", "/* machine draft (m2c), tried by autopilot */\n" + drafts.self_contained(kept, kept_span, current)
         if report is not None and not report.get('compiled'):
-            from .. import seeds
             from . import initial_draft_repairs
             path = drafts.find_asm(fp.root, unit.name, meta.get('symbol') or fn['name'], current)
             if path is None or path.stat().st_size > drafts.MAX_ASM:

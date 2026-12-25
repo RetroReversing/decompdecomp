@@ -88,3 +88,10 @@ def test_the_function_takes_its_parameters_from_its_matched_callers():
     assert line == 'void update(void *, float, float);'
     assert callee_prototypes.own_prototype(Net(), {'id': 1}, fn, 'sw $a2, 0x40($sp)\n', HEADER) == ''
     assert callee_prototypes.own_prototype(Net(), {'id': 1}, fn, asm, HEADER + 'void update(void);\n') == ''
+
+
+def test_a_variadic_callee_keeps_its_ellipsis():
+    # o32 passes a variadic function's floats in $a0-$a3: a prototype without the `...` can't give the caller's code
+    assert callee_prototypes.prototype('s32 printTo(u8 *out, char *format, ...) {\n    return 0;\n}\n', 'printTo', HEADER) == (
+        's32 printTo(u8 *, char *, ...);', {'s32', 'u8'})
+    assert callee_prototypes.prototype('void log(...) {\n    D = 1;\n}\n', 'log', HEADER) is None

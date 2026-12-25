@@ -150,3 +150,18 @@ def test_real_m2c_drafts_scheduled_reference(tmp_path):
     _project(tmp_path)
     result = drafts.draft(tmp_path, 'n64', 'unit', 'wait', 'source.c', compiler_hint='gcc', valid=True)
     assert result and 'wait(' in result and 'while' in result
+
+
+def test_the_switch_m2c_printed_is_tried_beside_the_draft_with_gotos(tmp_path, monkeypatch):
+    net, proj, fp, cfg, unit = _registered_project(tmp_path, monkeypatch)
+    fn = net._function('wait', 'p')
+    asked = []
+
+    def draft(*args, keep_switches=False, **kwargs):
+        asked.append(keep_switches)
+        if keep_switches:
+            return 'void wait(int a) {\n    switch (a) {\n    case 1:\n        g();\n        break;\n    }\n}\n'
+        return 'void wait(int a) {\n    if (a == 1) {\n        g();\n    } else if (a == 2) {\n        return;\n    }\n}\n'
+    monkeypatch.setattr(drafts, 'draft', draft)
+    made = [source for _, source in net.forks._autopilot_drafts(proj, fp, cfg, fn, unit)]
+    assert asked == [False, True] and 'switch' not in made[0] and sum('switch (a)' in source for source in made) == 1

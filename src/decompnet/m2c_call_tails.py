@@ -4,7 +4,9 @@ GCC merges the common end of calls: each arm of a switch stores the first stack 
 rest and shares one `jal`. m2c reads the shared call once, so the stores made before each jump belong to no call and
 vanish from the draft: on one N64 function with nine such arms the draft called an 18-argument function with ten
 wrong ones, and each case lost its callback. Written out per arm (the delay slot first, then the tail through the
-call, then a jump past it) every arm's call has all its arguments, and the compiler merges the tails again. The module
+call, then a jump past it) every arm's call has all its arguments, and the compiler merges the tails again. Arms
+that store every stack argument and share only the `jal` are written out too when m2c, given the callee's prototype, found
+no value for one ("Unable to find stack arg 0x10 in block") and the function had no draft at all (seeds._run_m2c). The module
 reads assembly text only and changes nothing m2c's input does not already say.
 """
 import re
@@ -60,8 +62,9 @@ def _arm_stores_argument(lines: list[str], jump: int) -> bool:
     return False
 
 
-def write_out(asm_text: str) -> str:
-    """`asm_text` with each jump into a shared call tail replaced by that tail, when both halves store arguments."""
+def write_out(asm_text: str, whole: bool = False) -> str:
+    """`asm_text` with each jump into a shared call tail replaced by that tail, when both halves store arguments, or
+    (`whole`) when the block that jumps stores them all."""
     lines = asm_text.splitlines()
     labels = {found[1]: index for index, line in enumerate(lines) if (found := _LABEL.match(line))}
     replace, new_labels = {}, {}
@@ -74,7 +77,7 @@ def write_out(asm_text: str) -> str:
         if slot is None or tail is None:
             continue
         body, after = tail
-        if not any(map(_stores_argument, body)) or not (
+        if not whole and not any(map(_stores_argument, body)) or not (
                 _arm_stores_argument(lines, index) or _stores_argument(lines[slot])):
             continue
         # where the tail goes on: the label already there, or one made for it

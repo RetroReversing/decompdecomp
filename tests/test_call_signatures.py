@@ -315,3 +315,44 @@ def test_a_callee_called_by_its_old_address_name_is_read_by_address(tmp_path):
         db.execute("UPDATE functions SET status='matched', matched_source='void f2(void) {\n}\n' WHERE name='f2'")
     reply = hosted_judge.signatures_report(net, {"slug": "game", "name": "f1"})
     assert ("extra-argument", f"func_{vram:08X}") in kinds(reply["findings"]) and "drop `0`" in reply["text"]
+
+
+WIDE_ASM = """glabel f
+/* 0 80000000 27BDFFE8 */  addiu      $sp, $sp, -0x18
+/* 4 80000004 8C840050 */  lw         $a0, 0x50($a0)
+/* 8 80000008 8C460000 */  lw         $a2, 0x0($v0)
+/* C 8000000C 0C000100 */  jal        send
+/* 10 80000010 8C470004 */  lw         $a3, 0x4($v0)
+/* 14 80000014 0C000200 */  jal        now
+/* 18 80000018 00000000 */  nop
+/* 1C 8000001C 00651823 */  subu       $v1, $v1, $a1
+/* 20 80000020 3C020001 */  lui        $v0, 0x1
+"""
+
+
+def test_the_halves_of_a_64_bit_argument_are_one_value_not_an_extra_argument():
+    callees = {"send": "s32 send(void *p, u64 size) {\n    return 0;\n}\n", "now": "typedef unsigned long long Ticks;\nTicks now(void) {\n    return D;\n}\n"}
+
+    def found(call):
+        return cs.check("f", f"void f(s32 *arg0, s32 *w) {{\n    s32 t;\n    {call};\n    t = now();\n}}\n", "", callees, {}, WIDE_ASM)
+    split = [f for f in found("send(arg0[20], w[0], w[1])") if f["callee"] == "send"]
+    assert [f["kind"] for f in split] == ["split-64bit-argument"] and "Pass `*(u64 *)w`" in split[0]["text"]
+    split = found("send(arg0[20], M2C_FIELD(w, s32 *, 8), M2C_FIELD(w, s32 *, 0xC))")
+    assert "Pass `*(u64 *)((char *)w + 0x8)`" in split[0]["text"]
+    assert "the one `u64` value they come from" in found("send(arg0[20], w[0], w[3])")[0]["text"]  # not neighbours: no edit named
+    # the 64-bit result is read through $v1: `now()` is used, though $v0 is overwritten
+    assert not [f for f in found("send(arg0[20], *(u64 *)w)") if f["kind"] in ("result-unread", "extra-argument")]
+    word = {**callees, "now": "s32 now(void) {\n    return D;\n}\n"}
+    source = "void f(s32 *arg0, s32 *w) {\n    s32 t;\n    send(arg0[20], *(u64 *)w);\n    t = now();\n}\n"
+    assert [f["kind"] for f in cs.check("f", source, "", word, {}, WIDE_ASM)] == ["result-unread"]  # a 32-bit result's $v0 is still judged
+
+
+def test_a_float_parameter_declared_as_a_word_is_named_when_the_target_moves_a_float():
+    callees = {"move": "void move(s32 id, f32 x) {\n    D = x;\n}\n"}
+    source = "void move(s32, s32);\nvoid f(void) {\n    move(1, 0);\n}\n"
+    asm = ("glabel f\nmtc1       $zero, $f0\naddiu      $a0, $zero, 0x1\nmfc1       $a1, $f0\njal        move\nnop\njr         $ra\nnop\n")
+    found = cs.check("f", source, "", callees, {}, asm)
+    assert [f["kind"] for f in found] == ["parameter-type"] and "argument 2 `s32` where its matched C has `f32`" in found[0]["text"]
+    # a value that never was in a float register: callers are exact with either type
+    assert not cs.check("f", source, "", callees, {}, asm.replace("mfc1       $a1, $f0", "lw         $a1, 0x4($v0)"))
+    assert not cs.check("f", source.replace("s32, s32", "s32, f32"), "", callees, {}, asm)

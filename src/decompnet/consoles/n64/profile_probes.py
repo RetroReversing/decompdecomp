@@ -16,6 +16,15 @@ game needed a profile of its own, and each had a tell in the target:
   2.7.2: its GNU as 2.6 writes addu under `-mgp32`, gcc-2.8.1-pm's assembler writes daddu, so `gcc-2.8.1-pm` with the
   function's own flags (two KMC games had 9,047 such open functions and no match among them; 585 of one game's 2,615
   open functions were exact that way with their saved C);
+- a symbol's address whose halves the compiler wrote itself (`splits_symbol_addresses`), on a function whose own pack
+  always leaves addresses to the assembler (KMC GCC 2.7.2, gcc-2.8.1-pm, SN 2.7.2's 0001 build): SN GCC 2.8.1, then
+  SN 2.7.2's 0006 build. Hardly any C under the function's own pack can be exact (5 of 113,057 matched ones), so these
+  are `refuted` probes: the search goes on under them even where the saved C, tuned to the wrong compiler, scores no
+  better (of 50 such near-misses of KMC games, 36 were closer as they stood under one of the two);
+- one access to a table whose address sits in a register of its own (`builds_table_address`), on a KMC function at
+  -O2: SN GCC 2.8.1, then SN 2.7.2's 0004 build with `-G8 -mips2` (37 of 40 such near-misses were closer under an SN
+  compiler, against 19 of 40 KMC near-misses without it; one queue function went 200 -> 0 with one array rewrite
+  under the second, while KMC folds the symbol whatever the C says);
 - an epilogue `addiu $sp, $sp, N; jr $ra; nop` on a function whose own pack is KMC GCC 2.7.2 at -O2 (or -O2 -g, which
   only imitates it by leaving the slot empty): KMC fills the slot, SN 2.7.2 does not, so its builds, 0006 first, with
   the function's own flags less `-g` (one KMC-default game: 41 saved sources exact under 0006 unchanged, after 323
@@ -41,6 +50,7 @@ SN_281 = 'sn-n64-281'
 KMC = 'gcc-2.7.2-kmc'
 SN_272 = ('sn-n64-272-0001', 'sn-n64-272-0004', 'sn-n64-272-0006')
 SN_272_FLAGS = (['-G8', '-mips2', '-O2'], ['-G0', '-mips3', '-O2', '-mgas', '-meb', '-mhard-float'])
+SN_281_FLAGS = ['-G0', '-mips3', '-O2', '-mgas', '-meb', '-mcpu=VR4300', '-mhard-float', '-mfp64']
 KMC_LIBRARY_FLAGS = ['-G0', '-mips3', '-O2', '-mgp32', '-mfp32']
 AS0004 = 'sn-n64-272-0001-as0004'  # 0001's compiler, 0004's assembler: the one that writes `ldc1`
 # the pack's flag sets, in the order to judge them: the game's own, then the two older SN 2.7.2 ones
@@ -48,6 +58,8 @@ SN_AS_281 = 'gcc-2.8.1-pm-sn-as'
 PM_281 = 'gcc-2.8.1-pm'  # GCC 2.8.1 with its own GNU as, which writes `move` as daddu
 # the packs that assemble with GNU as, and the SN-assembler packs to try for each, nearest compiler first
 GNU_AS = {KMC: (AS0004, SN_AS_281), 'gcc-2.8.1-pm': (SN_AS_281, AS0004)}
+# the packs whose compiler never writes a symbol address's halves itself (no -msplit-addresses)
+ASSEMBLER_ADDRESSES = (KMC, PM_281, SN_AS_281, SN_272[0], AS0004)
 # the packs the SN driver runs cc1n64 and asn64 for (sn64.py's compile_source), where `-mno-check-zero-division` works
 SN_ORIGINAL = (SN_281, *SN_272, AS0004)
 IDO_LIBRARY_FLAGS = ['-G', '0', '-non_shared', '-Xcpluscomm']
@@ -79,9 +91,41 @@ def library(own_toolchain, words) -> list[dict]:
             for toolchain, flags in (o1 + mips1 if _locals_on_stack(words) else mips1 + o1)]
 
 
+def _at_level(flags, own_flags) -> list[str]:
+    """`flags` at the -O level the function's own flags name."""
+    level = next((f for f in reversed(list(own_flags)) if f.startswith('-O')), None)
+    return [level if level and f.startswith('-O') else f for f in flags]
+
+
+def compiler_addresses(facts) -> list[dict]:
+    """The SN packs whose compiler builds symbol addresses itself, for a target that shows it on a function whose own
+    pack never does (the module's docstring). Two profiles at most."""
+    from ...app import fp_fingerprints
+    own, flags = facts.own['toolchain'], list(facts.own.get('flags') or ())
+    if own not in ASSEMBLER_ADDRESSES:
+        return []
+    if rules.splits_symbol_addresses(facts.words):
+        other = (SN_272[2], [f for f in flags if f != '-g'])
+        family, why = 'split_addresses', "the compiler wrote its symbol addresses' halves itself, which " \
+            f'{own} always leaves to the assembler'
+    elif own == KMC and '-O2' in flags and rules.builds_table_address(facts.words):
+        other = (SN_272[1], list(SN_272_FLAGS[0]))
+        family, why = 'table_address', 'it builds a table\'s address in a register for a single access, where ' \
+            "KMC GCC 2.7.2 folds the symbol into the access"
+    else:
+        return []
+    first = _at_level(SN_281_FLAGS, flags)
+    code = b''.join(w.to_bytes(4, 'big' if facts.big_endian else 'little') for w in facts.words)
+    if fp_fingerprints.why(first, code, (), facts.big_endian):
+        first = fp_fingerprints.flipped(first)
+    return [{'toolchain': toolchain, 'flags': chosen, 'family': family, 'lead': True, 'refuted': True, 'why': why}
+            for toolchain, chosen in ((SN_281, first), other)]
+
+
 def probes(facts) -> list[dict]:
     own = facts.own['toolchain']
     out = library(own, facts.words) if facts.sdk else []
+    out += compiler_addresses(facts)
     if rules.uses_ldc1(facts.words):
         # A double loaded with `ldc1` (2.7.2's 0001 assembler splits it into two `lwc1`): the 0004 assembler writes it,
         # and 0001's compiler is the one games used with it. This holds on any profile and with any epilogue: a delay slot

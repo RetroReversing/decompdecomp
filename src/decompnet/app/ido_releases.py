@@ -28,6 +28,13 @@ linked verdict decides a match, and the usual recheck any change of a function's
 keeps in the order written and `cfe` does not) is worth `ido-7.1-ncc` too. Two more need what the judge compiled or
 the C says (`draft_cxx_why`): an argument plus a constant kept in the argument register where C takes a saved one, and
 a product by a loaded 2.0f that the C writes `2.0f *` (`cfe` folds it to an add).
+
+`tabled_cxx`: a virtual call beside a jump table of four entries (`sltiu $at, r, 4`). IDO's own front ends table a switch
+from five cases, so the C++ one there was MIPSpro 7.2.1's, over IDO 5.3's or 7.1's back end. An N64 flight game's update
+method had 79 attempts under `ido-7.1`, where no spelling makes that table: 10,518 there, 5,696 at its first C++ compile
+under MIPSpro, then exact. The one other open function with both signs, of all the MIPS games of one collection, went
+from 350 to 165 with its saved C as it stood (3,335 under `ido-7.1-ncc`). Of two matched ones, one is MIPSpro's and one
+`ido-6.0-tables4`'s (jump_table_profiles), so it is a probe and never a verdict.
 """
 from __future__ import annotations
 
@@ -38,6 +45,7 @@ OLD = 'ido-5.3'
 NEW = 'ido-7.1'
 NCC = 'ido-7.1-ncc'
 OLD_NCC = 'ido-5.3-ncc'
+TABLING_NCC = ('mipspro-7.2.1-ido5.3-ncc', 'mipspro-7.2.1-ncc')  # NCC front ends that table a switch of four cases
 
 SAVED = range(16, 24)
 ARGUMENTS = range(4, 8)
@@ -157,6 +165,28 @@ def virtual_call(words: list[int]) -> bool:
     return False
 
 
+def four_case_table(words: list[int]) -> bool:
+    """A jump through a table of four entries: `sltiu $at, r, 4` and, a few instructions later, a `jr` through a register
+    other than `$ra` (jump_table_profiles.four_case_table, on the target's words)."""
+    for k, w in enumerate(words):
+        if w >> 26 == 0xB and (w >> 16) & 31 == 1 and w & 0xFFFF == 4:
+            if any(x >> 26 == 0 and x & 63 == 8 and (x >> 21) & 31 != 31 for x in words[k + 1:k + 9]):
+                return True
+    return False
+
+
+def tabled_cxx(own, code: bytes, big_endian: bool = True) -> list[dict]:
+    """`own`'s flags under each of TABLING_NCC, for an IDO function that calls through a vtable and tables four cases."""
+    toolchain = (own or {}).get('toolchain') or ''
+    if own is None or own.get('cmd') or not toolchain.startswith('ido-'):
+        return []
+    words = _words(bytes(code or b''), big_endian)
+    if not (four_case_table(words) and virtual_call(words)):
+        return []
+    flags = own['flags']
+    return [{'toolchain': tid, 'flags': flags.split() if isinstance(flags, str) else list(flags)} for tid in TABLING_NCC]
+
+
 def source_order_switch(words: list[int]) -> bool:
     """Three or more `beq $r, $at` tests of one register, closed by `b`, their constants not ascending: `edgcpfe` tests
     a switch's cases in the order written, while `cfe` sorts them and makes a compare tree of many. Four of four such
@@ -252,6 +282,10 @@ def cxx_profile(own, code: bytes, ncc_in_project: bool, big_endian: bool = True)
     return {'toolchain': NCC, 'flags': flags.split() if isinstance(flags, str) else list(flags)}
 
 
+TABLED_WHY = ('it calls through a C++ class table and has a jump table of four entries, which IDO\'s own front ends make from '
+              'five cases only')
+
+
 def project_uses(cfg: dict, toolchain: str) -> bool:
     """Whether anything of the project builds with `toolchain`."""
     used = [cfg.get('compiler') or {}, *(cfg.get('compiler_ranges') or []), *(cfg.get('function_compilers') or {}).values()]
@@ -260,7 +294,7 @@ def project_uses(cfg: dict, toolchain: str) -> bool:
 
 def candidates(cfg: dict, own, code: bytes, big_endian: bool = True) -> list[tuple[dict, str]]:
     """[(profile, why)] the target's own code points to, best first; [] when it points nowhere."""
-    out = []
+    out = [(profile, TABLED_WHY) for profile in tabled_cxx(own, code, big_endian)]
     if other := other_release(own, code, big_endian):
         out.append((other, why(code, big_endian)))
     ncc = project_uses(cfg, NCC) or project_uses(cfg, OLD_NCC)

@@ -483,7 +483,7 @@ class AutopilotMixin:
     def _autopilot_one_work(self, agent, proj, fid: int, *, repair_only=False, retry_draft=False) -> str:
         now = time.time()
         store = self.project_store(proj['id'])
-        from .. import autopilot_claims, draft_reports
+        from .. import autopilot_claims, draft_reports, matched_types
         if _draft_pipeline.get() and not repair_only and not retry_draft:
             previous = draft_reports.read(self, fid, project_id=proj['id'])
             if previous.get('complete'):
@@ -491,9 +491,9 @@ class AutopilotMixin:
                 if fn is None or fn['status'] != 'open':
                     return 'skip'
                 ctx = self._context(proj['id'], fn['unit'])
-                plan, _, _ = self._draft_plan(fn, proj, ctx=ctx)
+                plan, _, known = self._draft_plan(fn, proj, ctx=ctx)
                 data_asm = '\n'.join(self._jtbl_asm(proj, fn))
-                inputs = draft_reports.key(plan, ctx['header'], data_asm, fn)
+                inputs = draft_reports.key(matched_types.marked(plan, self, proj, fn, ctx['header'], known), ctx['header'], data_asm, fn)
                 if draft_reports.reusable(previous, inputs, compiler_for(self.cfg(proj), fn['vram'], fn)):
                     return 'skip'  # No candidate to judge, so there is no claim to acquire or release.
         identities = autopilot_claims.identities(self,store)
@@ -521,7 +521,7 @@ class AutopilotMixin:
             own = compiler_for(self.cfg(proj), fn["vram"], fn)
             data_asm = "\n".join(self._jtbl_asm(proj, fn))
             from .. import initial_draft_repairs
-            input_key = draft_reports.key(plan, ctx['header'], data_asm, fn)
+            input_key = draft_reports.key(matched_types.marked(plan, self, proj, fn, ctx['header'], context), ctx['header'], data_asm, fn)
             previous = draft_reports.read(self, fid, project_id=proj['id'])
             if not retry_draft and draft_reports.reusable(previous, input_key, own):
                 return 'skip'
@@ -562,7 +562,26 @@ class AutopilotMixin:
             def draft_candidates():
                 yield 'raw_m2c', f"{note}{seeds.with_m2c_macros(draft)}\n"
                 candidates = []
+                if seeds.may_be_a_switch(draft):
+                    # where m2c couldn't structure a compare tree for certain, `draft` has it as gotos: the switch m2c printed
+                    # was closer on 112 of 160 such drafts of six N64 games and further on 45 (one more m2c run, and one
+                    # compile only when it differs)
+                    kept = seeds.generate_from_asm(target_asm, fn['name'], toolchain, context, data_asm, valid=True, strict=False,
+                                                   timeout=20, options=(seeds.KEEP_SWITCHES,),
+                                                   resolve=lambda symbol: self.symbols(proj['id']).resolve(symbol))
+                    if kept and kept != draft:
+                        candidates.append(('m2c_kept_switch', f"{note}{seeds.with_m2c_macros(kept)}\n"))
                 from .. import draft_return_type, twin_drafts
+                if matched_types.enabled(self.cfg(proj)):
+                    # the same assembly read with the types matched functions give its globals, callees and parameters
+                    # (app/matched_types.py: one more m2c run, at most two compiles)
+                    for family, source in matched_types.candidates(self, proj, fn, target_asm, ctx['header'], context,
+                                                                   lambda typed_asm, typed: seeds.generate_from_asm(
+                                                                       typed_asm, fn['name'], toolchain, typed, data_asm,
+                                                                       valid=True, strict=True, timeout=20,
+                                                                       resolve=lambda symbol: self.symbols(proj['id']).resolve(symbol)),
+                                                                   draft):
+                        candidates.append((family, f"{note}{seeds.with_m2c_macros(source)}\n"))
                 if twin_drafts.enabled(self.cfg(proj)):
                     # a close matched look-alike's C with this function's names (app/twin_drafts.py)
                     candidates += twin_drafts.candidates(self, proj, fn, ctx['header'])

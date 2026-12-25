@@ -282,11 +282,44 @@ def _stray_labels(source: str) -> str:
     return "\n".join(lines)
 
 
+_EMPTY_SWITCH = re.compile(r"^(?P<indent>[ \t]*)switch \((?P<value>.*)\);[ \t]*/\*[ \t]*switch (?P<number>\d+);[^\n]*\*/[ \t]*$", re.M)
+_TABLE_READ = re.compile(r"\*\((?:(\w+) \+ &jtbl_\w+|&jtbl_\w+ \+ (\w+))\)")
+
+
+def _dispatched_switches(source: str) -> str:
+    """A switch m2c printed without its arms (`switch (x);  /* switch 1; jump table: jtbl_80001000 */`) because another
+    switch has the same arms, or because it is inside a loop: its labels stand among the other's (`case 6: /* switch 2 */
+    case 6: /* switch 1 */`, "duplicate case value") or in no switch at all, where the arms became dead code. The switch
+    says where it goes instead: `case 6: goto switch1_6;`, and each arm has that label. When its index was moved out of
+    the loop already scaled (`*(sp20 + &jtbl_...)`), the index is that word over 4."""
+    for found in reversed(list(_EMPTY_SWITCH.finditer(source))):
+        number, value = found["number"], found["value"]
+        if table := _TABLE_READ.fullmatch(value):
+            value = f"(s32) {table[1] or table[2]} / 4"
+        elif "jtbl_" in value:
+            continue
+        label = re.compile(rf"^([ \t]*)(?:case (-?\w+)|(default)):[ \t]*/\* switch {number} \*/[ \t]*$", re.M)
+        cases = [m[2] or m[3] for m in label.finditer(source)]
+        if not cases or len(set(cases)) != len(cases):
+            continue
+
+        def name(case, number=number):
+            return f"switch{number}_{case.replace('-', 'm')}"
+        arms = "".join(f"{found['indent']}{'default' if case == 'default' else 'case ' + case}: goto {name(case)};\n" for case in cases)
+        head = source[:found.start()] + f"{found['indent']}switch ({value}) {{\n{arms}{found['indent']}}}" + source[found.end():]
+        source = label.sub(lambda m: f"{m[1]}{name(m[2] or m[3])}:;", head)
+        # the address of its table entry, computed before the loop for the dispatch alone: nothing after it reads it
+        for entry in reversed(list(re.finditer(r"^[ \t]*(\w+) = [^;\n]*&jtbl_\w+[^;\n]*;[ \t]*\n", source, flags=re.M))):
+            if not re.search(rf"\b{entry[1]}\b", source[entry.end():]):
+                source = source[:entry.start()] + source[entry.end():]
+    return source
+
+
 def repair(source: str) -> str:
     """`source` with the spellings above made compilable; unchanged when it has none."""
     if not source:
         return source
-    for step in (_void_dereferences, _integer_dereferences, _scalar_dereferences, _table_calls, _literal_calls,
+    for step in (_dispatched_switches, _void_dereferences, _integer_dereferences, _scalar_dereferences, _table_calls, _literal_calls,
                  _address_sums, _library_calls, _pointer_calls, _unknown_pointer_words, _missing_halves, _array_pointers,
                  _default_in_else, _stray_labels, _call_prototypes):
         source = step(source)
