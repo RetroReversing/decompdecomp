@@ -130,11 +130,11 @@ def test_one_compiler_map_build_at_a_time_and_the_last_one_answers_meanwhile(tmp
     builds, release = [], threading.Event()
     real = compilermap.build
 
-    def slow_build(functions, big_endian):
+    def slow_build(functions, big_endian, **options):
         builds.append(1)
         if len(builds) > 1:
             release.wait(5)
-        return real(functions, big_endian)
+        return real(functions, big_endian, **options)
     monkeypatch.setattr(compilermap, "build", slow_build)
     first = net.compiler_map(proj)
     with net.store.tx() as db:  # a match
