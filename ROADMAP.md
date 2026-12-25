@@ -3327,10 +3327,10 @@ functions as C. What's left:
   (docs/PORTING.md, "GBA: a native port"; `consoles/gba/native`). Done: the report of what doesn't compile and what's missing,
   and play in a window, on the homemade demo; a game that isn't all C plays as far as it goes (saved C that doesn't match or
   the machine draft, compared with the original where it can be; stubs that name what stopped it; silent stand-ins for the sound libraries and
-  EEPROM saves; the interrupt handler read from the start-up code). Not yet: a whole real game, sound, flash-save library
-  stand-ins, linking on Windows and Linux, functions reached only through untyped tables in the missing
-  list, unions that hold pointers, assignments to a cast between a pointer and a 32-bit integer, static variables at the
-  console's addresses, an export, and the accuracy checks through its
+  EEPROM saves; the interrupt handler read from the start-up code); a finished game's hand-written assembly translated from the ROM, its pointers kept
+  in four bytes in memory, and one real game played through its menus and first fights with its music. Not yet: a real game to its end, flash-save library
+  stand-ins, linking on Windows and Linux, functions reached only through computed addresses in the missing list, whole structs with
+  pointers copied at once, timing closer than an estimate, an export (it would need the assembly left out), and the accuracy checks through its
   windowless program.
 - **Size changes.** The export writes as names the words the code shows are addresses and the ones a run of the game
   uses as addresses (docs/PORTING.md, "Survives size changes"), so a real 4 MiB game passes Check shiftability with

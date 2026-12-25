@@ -1587,9 +1587,10 @@ buttons pressed; the file's reading and saving are tested with a stand-in (`test
 
 ## GBA: a native port
 
-The build mode **Direct 64-bit C port** compiles a GBA project's C for this computer itself, with its 64-bit pointers
-(`consoles/gba/native`, the connector's `Console.native_port` part; `app/native_port.py`). No processor is emulated and none of the
-ROM's code runs. The ROM is read, from the user's own file, for its data. A game that isn't all C **plays as far as its C goes**:
+The build mode **Direct 64-bit C port** compiles a GBA project's C for this computer itself, as 64-bit code
+(`consoles/gba/native`, the connector's `Console.native_port` part; `app/native_port.py`). No processor is emulated. The ROM is
+read, from the user's own file, for its data and for the assembly the game's makers wrote by hand, which is translated to C as the port is
+built. A game that isn't all C **plays as far as its C goes**:
 a function with none for this computer is a stub that stops the game with a sentence naming it and its caller. **Compile for PC**
 says which functions don't compile for 64-bit, lists what is still missing by kind, and then runs the program once with no
 window to say which of them the game reaches, in order.
@@ -1599,8 +1600,8 @@ window to say which of them the game reaches, in order.
 - **Saved C that doesn't match.** A function without a match may run from a saved attempt that compiles (the best score first,
   up to four tried, then the app's machine draft of it). A function with no saved C at all gets that draft made, as the
   background drafter makes it. Nothing about the function changes: it stays unmatched, the judge isn't involved, and the report
-  counts it apart. An attempt that disagrees with the matched C about a datum's pointers, or names something the project doesn't
-  have, is left out and the next one tried. SDK library functions never use one.
+  counts it apart. An attempt that names something the project doesn't have is left out and the next one tried. SDK library functions
+  never use one.
 - **Address labels.** Drafts name what they read by where it is (`_0801XXXX` for a literal pool's word, `D_`, `gUnk_`); the
   project has no symbol for most, so the address in the name places it, for this port and its comparison only. A call to
   such a name where no function starts is a jump into the middle of code, which no C symbol can be: refused.
@@ -1610,12 +1611,18 @@ window to say which of them the game reaches, in order.
   those calls, and from **unproven** C (not called in that minute, or not comparable). An attempt that **behaved differently** is
   never used; the next one is compared instead. "Behaved the same" is evidence from a few calls, not a match. Verdicts are kept in
   `build/gba-native/proof.json` until the C or its header changes.
+- **Assembly.** A game's own hand-written code (a sprite engine, a mixer, a memory pool) never gets C from matching, since no compiler made it.
+  `translate.py` reads such a function's instructions from the ROM and writes what each does as C: ARM and Thumb, all registers and flags passed
+  between them, jumps into each other's middles, shared stack frames, tables of places to jump to. This is only for functions the project has **set aside as
+  assembly**, and matched ones whose C has `asm` statements or doesn't compile here. One that is merely **not matched yet stays a stub**, so the port still
+  shows how far the game's C goes. The result (`build/gba-native/o/assembly.c`) is made from the ROM: like the rest of the build it stays on the user's computer. C in
+  `port/native` comes before it.
 - **Stubs.** Everything else the game could need is a stub: `the game reached X, which has no C in this port (called by Y, frame
   N)`. A crash in the game's C names the function too (unproven C can be wrong).
 - **The run with no window** goes on past each stub (returning 0) for a minute, to list what else is reached. Only its first stop
   is what a player meets: after it the program isn't doing what the original does, so the rest of the order is a guide. The list is
   in Port readiness and in the drawer's **Reached** column.
-- **Stand-ins** (`standins.py`), for library functions proven by their bytes (`sdk_library.identify`) that no project has C for:
+- **Stand-ins** (`standins.py`), for library functions proven by their bytes (`sdk_library.identify`) that no project has C or assembly for:
   the SDK's music player and GAX are **silent** (nothing is mixed; a game that waits for a tune to end waits for ever), and the
   EEPROM library's read, write and verify ask mGBA's chip, whose save file Play keeps. They are written from GBATEK and from what the callers
   pass, not from any library's source.
@@ -1632,17 +1639,17 @@ On an Apple Silicon Mac (macOS 27):
   program must keep unmapped: `mmap` and `vm_allocate` refuse them, and a program linked with a smaller `__PAGEZERO` is killed as it starts. An Intel
   one starts under Rosetta, but macOS places its own code and stack among those addresses. So the C's reads and writes are changed as it is compiled, on its LLVM IR (`lower.py`): an
   address above 4 GB is the program's own and is used directly, one below is the console's and goes to the hardware layer. Literal addresses and `REG_X` macros need no edits.
-- **Pointers kept in 32 bits** (`(u32)ptr`, a DMA register, a table in the ROM): the game's own data and its stack are in one segment of the program,
+- **Pointers in memory are the console's four bytes**, in registers 64 bits. The game's stack and what only its C has (a string) are in one segment of the program,
   linked at 0x142000000. In 60 starts macOS moved it by at most 80 MB, so the low half of an address in it is never a console address, and is enough to find the whole
-  one again. The program checks this at each start.
-- **Data with pointers in it** is bigger here. Data without any stays at its console address, in the console's memory or the ROM. Data with pointers becomes a variable
-  of the program, filled at start from where the console has it, each pointer made this computer's. Its `sizeof` is this computer's too, so a checksum over its raw bytes
-  gives another number than on the console (the demo's `g_sum`). A field's place comes from the C's own types, with agbcc's rules: structs rounded to four bytes, eight-byte numbers aligned to four.
+  one again when it is loaded. The program checks this at each start. So every struct, `sizeof` and offset is the console's: clang reads the C for a 32-bit target, as the matched build's does,
+  and only the code that comes out is this computer's.
+- **Data stays at its console address**, in the console's memory or the ROM. The port first gave data with pointers in it a 64-bit layout, in variables of its own. That broke on the first
+  finished game: its assembly, its memory blocks, its save structs and its casts all know where a field is on the console. A game needs no edit for either.
 - **Function pointers** are the console's addresses (bit 0 set for Thumb), as the C compares and stores them. A call through one looks the function up. Code the game copies to RAM is known by its bytes.
 - **Register side effects and DMA**: every register access goes to the hardware model at once, so a DMA starts when its control register is written. Its source and destination may be the program's own memory, the stack included.
 - **Interrupts and waiting with no processor**: each basic block says how many cycles the original spends in it (the matched build's counts). When the hardware's next event is
   due, it happens there, and the game's handler is called as a function. A loop that waits for an interrupt's flag ends; `VBlankIntrWait` moves straight to the next event.
-- **The sound mixer and the interrupt handler** of Nintendo's SDK are ARM assembly. Nothing here translates assembly, and no SDK code is in the app: the mixer has a silent stand-in and the handler the port's own dispatcher (above).
+- **The sound mixer and the interrupt handler** of Nintendo's SDK are ARM assembly, and no SDK code is in the app. Where the project has the function set aside as assembly it is translated; where it doesn't, the mixer has a silent stand-in. The handler is the port's own dispatcher (above).
 - **What serves both consoles**: the two reports have the N64's shapes (`port/pc_compile.py`, `port/pc_link.py`), so the same steps, lists and **Compile for PC** show them. The GBA's port isn't a `PortKit`: that part describes a library that replaces the SDK and an extractor, and this has neither.
 
 ### What it stands on
@@ -1657,27 +1664,30 @@ arithmetic and decompression. Its processor never runs. `runtime.c` is ours: add
 
 ### How a check and a build go
 
-1. Each matched function's C is preprocessed with `PORT` defined, and made 32-bit where agbcc's was (`long`). The pinned Zig's clang compiles it to LLVM IR for a 64-bit Mac.
+1. Each matched function's C is preprocessed with `PORT` defined, and the pinned Zig's clang compiles it to LLVM IR with the console's layouts (the matched build's flags).
 2. `place.py` places what it names, and follows calls, addresses, the interrupt handler's table and typed tables from the game's start (`AgbMain`, `main`, or where the start-up code jumps). A function with no C is followed by its instructions, so the
-   list goes on past it. Listed: assembly, library code, C that doesn't compile, functions not matched, unions that hide where their pointers are, declarations that disagree, names with no address. Not listed: what is reached only through a table the C doesn't type as pointers; the game then stops at that call and names the function.
-3. Each file is lowered and compiled at `-O2` and linked, with a stub for what is missing. The start-up code isn't run: the reference emulator runs it once up to `main`, and what it left in RAM is
+   list goes on past it. Listed: assembly that couldn't be translated, library code, functions not matched, names with no address. Not listed: what is reached only through an address the C works out; the game then stops at that call and names the function.
+3. The assembly is translated, and each file is lowered to this computer's code (`lower.py`), compiled at `-O2` and linked, with a stub for what is missing. The start-up code isn't run: the reference emulator runs it once up to `main`, and what it left in RAM is
    kept as copies from the ROM. BIOS call stubs are read from their bytes, and the compiler's division and memory functions are supplied.
 
 **C only the port needs** goes in `port/native/*.c` in the project's folder, which a reimport keeps. It is compiled with the game's shared header, and a function there stands in for the project's own. The demo's interrupt handler is one (`projects/demo-gba-play/port/native`).
 
-`build/gba-native/game ROM --frames N [--input "30:RIGHT,60:A,61:"] [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--save FILE] [--survey 1]` plays without a window; Compile for PC makes it beside the window's program, `game-window`. Dumps and pictures are the reference emulator's kind, with moved data written back in the console's layout. A `finding` line
-names a function that reads moved data by its console address.
+`build/gba-native/game ROM --frames N [--input "30:RIGHT,60:A,61:"] [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--save FILE] [--survey 1]` plays without a window; Compile for PC makes it beside the window's program, `game-window`. Dumps and pictures are the reference emulator's kind.
 
-**Checked** on the homemade game (`tests/test_gba_native.py`): at frames 30, 300 and 600 of a scripted run the picture is mGBA's pixel for pixel, and all RAM, registers and video memory agree outside the stack, but for a checksum over data with pointers in it and one
+**Checked** on the homemade game (`tests/test_gba_native.py`): at frames 30, 300 and 600 of a scripted run the picture is mGBA's pixel for pixel, and all RAM, registers and video memory agree outside the stack, but for one
 variable that depends on a few cycles. Frame 2, while the game still sets up, differed by 690 pixels: the cycle counts are estimates. At five frames the picture is also the matched build's. Sound is not sample for sample the same, as notes start some cycles apart. A
 function made wrong on purpose shows. In a window it held 60 frames a second.
 
-**Measured** on a real, unfinished 1,158-function game: 339 of its 342 matched functions compile for 64-bit (the other three assign to a cast, which GCC 2.9 allowed), and all 339 also lower and compile to
-this computer's code. It can't link: from its start it reaches 221 functions with no usable C, 210 not matched, 9 library functions (its sound engine's and
-the SDK's save code) and 2 of the three above.
+Translated assembly is checked against mGBA too: 200 random ARM and Thumb functions leave the same registers, flags and memory (`tests/test_gba_native_assembly.py`).
 
-**Limits**: links and plays on macOS only (the check works elsewhere, untested). Memory a game hands out itself in fixed-size blocks may be too small for a struct whose pointers grew. A game
-that depends on exact cycles inside a frame may draw differently. No real game has been played this way.
+**Measured** on a real 1,286-function game, with 1,051 functions matched, one open and 234 in assembly: nothing it reaches is missing. 1,043 functions run from matched C and 236 from translated
+assembly (eight are matched with `asm` in their C). It goes through its intro, title, story, menus and fights. In 22 sessions of random buttons, 24,000 frames each, it
+never stopped. In two scripted runs compared with mGBA (a minute, and 80 seconds) menus, title and story pages are the same pixel for pixel. Fades and moving scenes are a few frames
+apart, with the same events. Its music and effects agree in 127 of 130 quarter seconds by loudness and spectrum; the other three are quieter. A rebuild after one change takes seconds, the first build about four minutes on a busy computer.
+
+**Limits**: links and plays on macOS only (the check works elsewhere, untested). Time is an estimate, so moving scenes drift some frames from the console and a game that depends on exact cycles inside a
+frame may draw differently. C that reads or writes a whole struct with a pointer in it at once isn't lowered and is a stub. Code a game writes itself, rather than copies, can't run. One real game has been played this
+way, and not to its end.
 
 ## Which functions run in each scene (Function trace)
 

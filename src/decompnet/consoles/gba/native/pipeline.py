@@ -1,9 +1,9 @@
 """Compile a GBA project's C for this computer and link it with the hardware layer (consoles/gba/native).
 
 1. Each function's C with its header, preprocessed as agbcc's builds do with PORT defined, made ready for clang
-   (matched/source.py), and compiled by the pinned Zig's clang to LLVM IR for a 64-bit Mac: "does the C compile for 64-bit".
-2. Everything it names is placed (place.py): "what's missing to link".
-3. Each file's IR is lowered (lower.py) and compiled, the tables the hardware layer reads are written, what the game's
+   (matched/source.py), and compiled by the pinned Zig's clang to LLVM IR with the console's layouts: "does the C compile".
+2. Everything it names is placed (place.py): "what's missing to link". The game's hand-written assembly becomes C (translate.py).
+3. Each file's IR is lowered to this 64-bit computer's code (lower.py) and compiled, the tables the hardware layer reads are written, what the game's
    start-up code leaves in RAM is recorded, and this computer's compiler links them with runtime.c and the pinned mGBA's core
    into one program. A function with no C for this computer is a stub that stops the game naming it, so the program plays as
    far as the C goes.
@@ -58,10 +58,6 @@ TRIAL_SECONDS = 240
 PROOF_FRAMES = TRIAL  # and of the console's run that records the calls saved attempts are compared on
 # a button now and then, to get past a title screen
 TRIAL_INPUT = ",".join(f"{at}:{button},{at + 8}:" for at, button in zip(range(240, TRIAL, 90), ["START", "A"] * TRIAL))
-_LONG_LONG = re.compile(r"\blong\s+(?:int\s+)?long\b|\blong\s+(unsigned|signed)\s+long\b")
-_SUFFIX = re.compile(r"\b(0[xX][0-9a-fA-F]+|\d+)([uU]?)[lL]([uU]?)\b")
-_TOKENS = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'")
-
 
 def target() -> str:
     """What the C is compiled for: a Mac like this one, and an Apple Silicon Mac when this isn't one (the check is the same)."""
@@ -71,23 +67,6 @@ def target() -> str:
 def refusal() -> str | None:
     """Why this computer can't run the port (None: it can)."""
     return None if sys.platform == "darwin" else "The native port runs on macOS only so far. Its checks work here."
-
-
-def words(text: str) -> str:
-    """The preprocessed C with `long` the 32 bits it is on the console."""
-    kept: list[str] = []
-    text = _TOKENS.sub(lambda m: kept.append(m[0]) or f"\x01{len(kept) - 1}\x02", text)
-    text = _LONG_LONG.sub(lambda m: f"{m[1]} __port_wide" if m[1] else "__port_wide", text)
-    text = re.sub(r"\blong\s+double\b", "double", text)
-    text = re.sub(r"\blong\s+int\b|\bint\s+long\b", "int", text)
-    text = re.sub(r"\blong\s+(unsigned|signed)(\s+int\b)?", r"\1 int", text)
-    text = re.sub(r"\blong\b", "int", text).replace("__port_wide int", "__port_wide").replace("__port_wide", "long long")
-    text = _SUFFIX.sub(r"\1\2\3", text)
-    return re.sub("\x01(\\d+)\x02", lambda m: kept[int(m[1])], text)
-
-
-def flags() -> list[str]:
-    return ["-target", target(), *shared.IR_FLAGS[2:], "-fcommon", "-fno-stack-protector"]
 
 
 def tools(log=print) -> dict:
@@ -115,17 +94,20 @@ def compile_file(file: dict, folder: Path, use: dict, env: dict) -> dict:
         if why := source.refusal(done.stdout):
             out["kind"] = "assembly"
             raise lower.Refused(why)
-        text = words(source.portable(done.stdout))
+        text = source.portable(done.stdout)
         for name in file["own"] or ():
             if re.search(rf"\bstatic\b[^;{{}}()]*\b{re.escape(name)}\s*\(", text):  # or clang leaves it out
                 text += f"\nstatic __typeof__({name}) {name} __attribute__((used));\n"
         src.write_text(text, encoding="utf-8")
-        done = shared.clang([use["zig"], "cc", *flags(), src, "-o", ir], src, folder, env)
-        if done.returncode:
-            message = shared.clang_error(done)
-            out["kind"] = pc_compile.kind("error", message, None, False)
-            raise lower.Refused("a current compiler refuses its C: " + message)
-        module = lower.Module(ir.read_text(encoding="utf-8"), set(file["own"]) if file["own"] else None)
+        for packed in ([], ["-fpack-struct=4"]):  # agbcc aligns eight bytes to four (matched/pipeline.py says more)
+            done = shared.clang([use["zig"], "cc", *shared.IR_FLAGS, "-fcommon", *packed, src, "-o", ir], src, folder, env)
+            if done.returncode:
+                message = shared.clang_error(done)
+                out["kind"] = pc_compile.kind("error", message, None, False)
+                raise lower.Refused("a current compiler refuses its C: " + message)
+            module = lower.Module(ir.read_text(encoding="utf-8"), set(file["own"]) if file["own"] else None)
+            if not any(re.search(r"\b(?:i64|double)\b", body) for body in module.types.named.values()):
+                break
         if file["own"] and set(file["own"]) - module.own:
             raise lower.Refused("its C doesn't define it under its own name")
         out["facts"] = module.facts()
@@ -244,10 +226,11 @@ def check(project: Project, out: Path, *, log=print, stop=lambda: False, step=la
     functions = [{**f, "why": failed[f["name"]]["why"]} if f["name"] in failed else f for f in project.functions]
     if broken := [n for n in project.extra if n in failed]:
         raise BuildError(f"{OWN_C}/{broken[0]} doesn't compile: {failed[broken[0]]['why']}")
+    written = {f["stem"] for f in files if f["own"] is None}
     byvram = {f"{f['vram']:08x}": f["name"] for f in functions}
     while True:  # leave out the attempts that disagree with the matched C, then place again
         functions = [{**f, "guess_why": unusable[f["name"]]} if f["name"] in unusable else f for f in functions]
-        place = Placement(facts, functions, project.address, project.next_after, project.image, guesses=set(proven))
+        place = Placement(facts, functions, project.address, project.next_after, project.image, guesses=set(proven), written=written)
         if not place.rejected:
             break
         for stem, why in place.rejected.items():
@@ -288,7 +271,7 @@ def _sources(project: Project, found: dict, place: Placement) -> dict:
     guesses = [bool(proven[s]) for s in proven if s in place.files]
     return {"matched": sum(1 for f in found["files"] if f["own"] and "choices" not in f and f["stem"] in place.files),
             "proven": sum(guesses), "unproven": len(guesses) - sum(guesses),
-            "written": sum(1 for f in project.functions if f["name"] in found["own"]),
+            "translated": len(place.translation.translated), "written": sum(1 for f in project.functions if f["name"] in found["own"]),
             "wrong": sum(1 for f in project.functions if f.get("wrong"))}
 
 
@@ -346,24 +329,66 @@ def report(project: Project, found: dict, place: Placement, needed: set[str]) ->
         link["missing"].insert(0, {"name": STARTS[0], "kind": "address", "users": 0, "example": "",
                                    "why": "where the game's C starts isn't known: name that function AgbMain or main"})
     return {"pc": pc, "link": link,
-            "data": {"console": sum(v.startswith("inttoptr") for v in place.values.values()), "moved": len(place.moved), "own": len(place.free)}}
+            "data": {"console": sum(v.startswith("inttoptr") for v in place.values.values()), "own": len(place.free)}}
 
 
 # ---- the tables the hardware layer reads ----
 
+_REGISTER = {"i8": "uint8_t", "i16": "uint16_t", "i32": "u32", "i64": "u64", "float": "float", "double": "double", "ptr": "u64"}
+
+
+def raw(name: str, signature: dict | None) -> str:
+    """What translated assembly calls for a function that isn't: its registers and stack words as the arguments the C declares, and r0
+    (and r1, for eight bytes) as it returns."""
+    head = f"static void raw__{name}(struct port_regs *g)"
+    if signature is None:  # a stub, or what the port supplies: four registers' words
+        return f"{head} {{ g->r[0] = (u32)game__{name}(g->r[0], g->r[1], g->r[2], g->r[3]); }}"
+    if any(p not in _REGISTER for p in signature["params"]) or signature["returns"] not in {*_REGISTER, "void"}:
+        return f"{head} {{ (void)g; port_unlike({json.dumps(name)}); }}"
+    out, passed, kinds, at = [], [], [], 0
+    word = lambda n: f"g->r[{n}]" if n < 4 else f"(u32)port_load(g->r[13] + {4 * (n - 4)}u, 4)"  # noqa: E731
+    for n, (kind, extension) in enumerate(zip(signature["params"], signature["extends"])):
+        c = _REGISTER[kind].removeprefix("u" if extension.startswith("signext") else "\0")
+        kinds.append(c)
+        if kind in ("i64", "double"):  # (agbcc keeps a double's high word first)
+            low, high = (word(at + 1), word(at)) if kind == "double" else (word(at), word(at + 1))
+            out.append(f"union {{ u64 bits; {c} v; }} a{n} = {{{low} | (u64){high} << 32}};")
+            passed.append(f"a{n}.v")
+        elif kind == "float":
+            out.append(f"union {{ u32 bits; float v; }} a{n} = {{{word(at)}}};")
+            passed.append(f"a{n}.v")
+        else:
+            passed.append(f"port_whole({word(at)})" if kind == "ptr" else f"({c}){word(at)}")
+        at += 2 if kind in ("i64", "double") else 1
+    returns = signature["returns"]
+    c = "void" if returns == "void" else _REGISTER[returns].removeprefix("u" if signature["returned"].startswith("signext") else "\0")
+    call = f"(({c} (*)({', '.join(kinds) or 'void'}))game__{name})({', '.join(passed)});"
+    if returns == "void":
+        out.append(call)
+    elif returns in ("i64", "double", "float"):
+        halves = "g->r[0] = (u32)(w.bits >> 32), g->r[1] = (u32)w.bits;" if returns == "double" else "g->r[0] = (u32)w.bits, g->r[1] = (u32)(w.bits >> 32);"
+        out.append(f"union {{ u64 bits; {c} v; }} w = {{0}}; w.v = {call} " + (halves if returns != "float" else "g->r[0] = (u32)w.bits;"))
+    else:
+        out.append(f"g->r[0] = (u32){call}")
+    return f"{head} {{ {' '.join(out)} }}"
+
+
 def tables(place: Placement, linked: set[str], project: Project, start: str, table: dispatch.Table | None = None) -> str:
-    """tables.c: the functions by address, the data the port moved, what it supplies itself, the stubs for what nothing does and
-    the interrupt handler's table."""
-    rows, supplied, stubs, declared = [], [], {}, []
+    """tables.c: the functions by address, how translated assembly calls each, what the port supplies itself, the stubs for what nothing
+    does, data only C that isn't linked defines, and the interrupt handler's table."""
+    rows, supplied, stubs, declared, raws = [], [], {}, [], {}
 
     def stub(name: str) -> None:
-        stubs[name] = f"u64 game__{name}(void) {{ port_missing({json.dumps(name)}, __builtin_return_address(0)); return 0; }}"
+        stubs[name] = f"u64 game__{name}(u64 a, u64 b, u64 c, u64 d) {{ (void)a, (void)b, (void)c, (void)d; port_missing({json.dumps(name)}, __builtin_return_address(0)); return 0; }}"
+        raws[name] = raw(name, None)
 
     for f in sorted(project.functions, key=lambda f: f["vram"]):
         name = f["name"]
         if place.at.get(f["vram"]) is not f and place.at[f["vram"]]["name"] != name:
             continue
-        if name in place.supplied:
+        if place.in_words(name):
+            declared.append(f"extern void game__{name}(void), raw__{name}(struct port_regs *);")
+        elif name in place.supplied:
             how = place.supplied[name]
             body, result = [], "r[0]"
             if how[0] == "bios":
@@ -377,17 +402,22 @@ def tables(place: Placement, linked: set[str], project: Project, start: str, tab
                 else:
                     result = "0"
             supplied.append(f"u64 game__{name}(u64 a, u64 b, u64 c, u64 d) {{ u64 r[4] = {{a, b, c, d}}; (void)r; {' '.join(body)} return {result}; }}")
+            raws[name] = raw(name, None) if how[0] != "bios" else (  # (a division leaves three results)
+                f"static void raw__{name}(struct port_regs *g) {{ u64 r[4] = {{g->r[0], g->r[1], g->r[2], g->r[3]}}; {' '.join(body)} "
+                f"for (int i = 0; i < 4; i++) g->r[i] = (u32)r[i]; }}")
         elif place.home.get(name) in linked:
             declared.append(f"extern void game__{name}(void);")
+            raws[name] = raw(name, place.signatures[name])
         else:
             stub(name)
         code = place.at[f["vram"]]["code"]
         offset = project.image.find(code) if not ROM <= f["vram"] < ROM + len(project.image) else f["vram"] - ROM
-        rows.append((f["vram"], f'{{0x{f["vram"]:08x}u, {len(code)}u, 0x{max(offset, 0):x}u, (void *)game__{name}, {json.dumps(name)}}},'))
+        rows.append((f["vram"], f'{{0x{f["vram"]:08x}u, {len(code)}u, 0x{max(offset, 0):x}u, (void *)game__{name}, raw__{name}, {json.dumps(name)}}},'))
     for name, at in place.synthetic.items():
         if place.home[name] in linked:
             declared.append(f"extern void game__{name}(void);")
-            rows.append((at, f'{{0x{at:08x}u, 0, 0, (void *)game__{name}, {json.dumps(name)}}},'))
+            raws[name] = raw(name, place.signatures[name])
+            rows.append((at, f'{{0x{at:08x}u, 0, 0, (void *)game__{name}, raw__{name}, {json.dumps(name)}}},'))
     # what linked C calls and nothing defines: a function left out, or a name with none
     for file in linked:
         for n in place.files[file]["calls"]:
@@ -399,25 +429,21 @@ def tables(place: Placement, linked: set[str], project: Project, start: str, tab
     irqs = "const struct port_irqs port_irqs = {0};"
     if table:
         rows = [r for r in rows if r[0] != table.address]
-        rows.append((table.address, f'{{0x{table.address:08x}u, {table.size}u, 0x{table.address - ROM:x}u, (void *)port_dispatch, '
+        rows.append((table.address, f'{{0x{table.address:08x}u, {table.size}u, 0x{table.address - ROM:x}u, (void *)port_dispatch, 0, '
                                     '"the start-up code\'s interrupt handler"},'))
         values = lambda items: "{" + ",".join(f"{v}u" for v in items) + "}"  # noqa: E731
         irqs = (f"const struct port_irqs port_irqs = {{{len(table.order)}u, {int(table.clears_all)}u, {values(table.slots)}, "
                 f"{values(table.notes)}, {values(table.order)}}};")
-    shapes, moved, room = [], [], []
-    for i, (name, m) in enumerate(sorted(place.moved.items(), key=lambda x: x[1]["at"])):
-        # a datum only a file that isn't linked defines is filled from where the console has it
-        defined = m["defined"] and any(place.files[f]["data"].get(name, {}).get("how") == "defines" for f in linked)
-        shapes.append(f"static const struct port_field fields_{i}[] = {{{','.join(f'{{{a},{b},{s},{int(p)}}}' for a, b, s, p in m['fields'])}}};")
-        size = m["count"] * m["size"]
-        room.append(f"extern unsigned char game__{name}[];" if defined else f'OWN unsigned char game__{name}[{size}] = {{0}};')
-        moved.append(f'{{0x{m["at"]:08x}u, {m["count"]}u, {m["size32"]}u, {m["size"]}u, {len(m["fields"])}u, fields_{i}, game__{name}, '
-                     f'{int(defined)}, {json.dumps(name)}}},')
+    made = {n for f in linked for n, d in place.files[f]["data"].items() if d["how"] != "needs"}
+    room = [f"OWN unsigned char game__{n}[{size}] = {{0}};" for n, size in sorted(place.free.items()) if n not in made]
+    # assembly names a function by the raw__ in this file or, for assembly, its own
+    called = {n for used in place.translation.uses.values() for n in used}
     return "\n".join([
-        '#include "runtime.h"', f'#define OWN __attribute__((section("{SECTION}"), aligned(8)))', *declared, *supplied, *stubs.values(),
+        '#include "runtime.h"', f'#define OWN __attribute__((section("{SECTION}"), aligned(8)))',
+        "static inline u64 port_whole(u32 a) { return a - port_low < port_size ? port_base + (a - port_low) : a; }", *declared, *supplied, *stubs.values(),
+        *(text.removeprefix("static ") if name in called else text for name, text in raws.items()),
         "const struct port_function port_functions[] = {", *(row for _, row in sorted(rows)), "{0}};",
-        f"const u32 port_function_count = {len(rows)};", irqs,
-        *shapes, *room, "const struct port_moved port_moved[] = {", *moved, "{0}};", f"const u32 port_moved_count = {len(moved)};",
+        f"const u32 port_function_count = {len(rows)};", irqs, *room,
         f"const u32 port_rom_crc = 0x{zlib.crc32(project.image):08x}u;",
         f"void port_main(void) {{ ((void (*)(u64, u64))game__{start})(0, 0); }}", ""])
 
@@ -551,19 +577,25 @@ def build(project: Project, out: Path, *, window: bool = False, log=print, stop=
     result["linked"] = False
     if refusal() or not found["start"] or emulator.installed() is None:
         return result
-    lacking = {n for n, m in place.missing.items() if m["kind"] in ("address", "union", "conflict") and n not in place.byname}
+    lacking = {n for n, m in place.missing.items() if m["kind"] == "address" and n not in place.byname}
     linked = {f for f, facts in place.files.items() if not lacking & {*facts["data"], *facts["calls"]}}
     # a needed file that names data nothing can place is left out too: its functions stop the game like the rest
     unplaced = {f: sorted(lacking & set(place.files[f]["data"])) for f in needed - linked}
     costs = {f["name"]: shared.original_cost(f["code"], f["thumb"]) for f in project.functions if f["name"] in place.home and f["code"]}
     objects = out / "o"
+    probe = objects / "computer.c"
+    probe.write_text("int computer;\n", encoding="utf-8")
+    done = _run([use["zig"], "cc", "-target", target(), "-S", "-emit-llvm", probe, "-o", probe.with_suffix(".ll")], objects, env)
+    if done.returncode:
+        raise BuildError(f"The compiler doesn't make code for this computer: {_first_error(done.stderr)}")
+    heads = [x for x in probe.with_suffix(".ll").read_text(encoding="utf-8").split("\n") if x.startswith(("target datalayout", "target triple"))]
 
     def compile_one(stem: str):
         ir, lowered, obj = objects / f"{stem}.ll", objects / f"{stem}.native.ll", objects / f"{stem}.o"
         module = lower.Module(ir.read_text(encoding="utf-8"), set(place.files[stem]["defines"]))
         cost = {n: (costs[n][0], -float(costs[n][1])) for n in place.files[stem]["defines"] if n in costs}
         try:
-            text = module.lower(place, cost, SECTION)
+            text = module.lower(place, cost, SECTION, heads)
         except lower.Refused as why:
             return stem, str(why)
         except (ValueError, KeyError, IndexError, AttributeError, TypeError) as error:
@@ -577,7 +609,20 @@ def build(project: Project, out: Path, *, window: bool = False, log=print, stop=
             wasm_build._stamp(obj, key)
         return stem, None
 
-    made = _each(sorted(linked), compile_one, step, STEPS[2], stop)
+    def compile_assembly(_):
+        src, obj = objects / "assembly.c", objects / "assembly.o"
+        text = place.translation.source()
+        key = wasm_build._digest(text, (HERE / "runtime.h").read_text(encoding="utf-8"), use["key"])
+        if not wasm_build._fresh(obj, key):
+            src.write_text(text, encoding="utf-8")
+            done = _run([use["zig"], "cc", "-target", target(), "-O2", "-fno-optimize-sibling-calls", "-fno-sanitize=all", "-fno-strict-aliasing",
+                         "-fwrapv", "-Wno-everything", "-I", HERE, "-c", src, "-o", obj], objects, env)
+            if done.returncode:
+                raise BuildError("The game's translated assembly doesn't compile: " + _first_error(done.stderr))
+            wasm_build._stamp(obj, key)
+        return "assembly", None
+
+    made = _each([*sorted(linked), None], lambda stem: compile_one(stem) if stem else compile_assembly(stem), step, STEPS[2], stop)
     bad = {stem: why for stem, why in made.values() if why}
     linked -= set(bad)
     bad |= {stem: f"it uses {names[0]}, which the port can't place" for stem, names in unplaced.items()}
@@ -599,7 +644,7 @@ def build(project: Project, out: Path, *, window: bool = False, log=print, stop=
     core = emulator.current(core, log)
     host = wasm_build.host_compiler(use["zig"])
     listed = out / "objects.txt"
-    listed.write_text("\n".join(f'"{objects / f"{s}.o"}"' for s in sorted(linked)), encoding="utf-8")
+    listed.write_text("\n".join(f'"{objects / f"{s}.o"}"' for s in sorted({*linked, "assembly"})), encoding="utf-8")
     for shown in (False, True) if window else (False,):
         sources, extra = [HERE / "runtime.c", out / "tables.c"], []
         if shown:

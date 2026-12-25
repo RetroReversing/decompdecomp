@@ -194,6 +194,8 @@ def _running(link: dict) -> str:
         return ""
     said = f"It runs {c['matched']:,} functions from matched C, {c['proven']:,} from C that doesn't match but behaved as the original did " \
            f"on its first calls, and {c['unproven']:,} from C that doesn't match and isn't proven."
+    if c.get("translated"):
+        said += f" {c['translated']:,} written in assembly run as C made from their instructions."
     if c.get("written"):
         said += f" {c['written']:,} run from C written for the port."
     if c["wrong"]:
@@ -211,18 +213,8 @@ def _reached(trial: dict | None) -> str:
         return f"Run here with no window, it got to frame {first['frame']:,} and stopped at {first['name']}, called by {first['caller']}."
     if trial["crash"]:
         return f"Run here with no window, it crashed in {trial['crash']} at frame {trial['frames']:,}."
-    return f"Run here with no window, it {trial['ended']}."
-
-
-def _turn(net, slug: str, log):
-    proj = net.project_row(slug, sync=False)
-    cancel = getattr(log, "cancel_event", None) or threading.Event()
-    folder = _kit(net, proj).folder(Path(proj["root"]))
-    return folder, cancel, build_turn(folder, log, cancel.is_set, resource="native port", slug=slug)
-
-
-def _missing(link: dict) -> str:
-    return "; ".join(f"{g['symbols']:,} {g['about']}" for g in link["groups"]) or link["missing"][0]["why"]
+    ended = trial["ended"]
+    return f"Run here with no window, {'' if ended.startswith(('the game ', 'it ')) else 'it '}{ended}."
 
 
 def check(net, slug: str, log=print) -> dict:

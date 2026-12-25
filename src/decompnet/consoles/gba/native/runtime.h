@@ -7,19 +7,27 @@
 typedef uint32_t u32;
 typedef uint64_t u64;
 
-struct port_function { u32 address, size, rom; void *code; const char *name; };
-struct port_field { u32 console, here, size, pointer; };
-struct port_moved { u32 address, count, console_size, size, fields; const struct port_field *field; unsigned char *here; u32 defined; const char *name; };
+/* the ARM's registers and flags, as they pass between translated assembly functions (translate.py) */
+struct port_regs { u32 r[16], n, z, c, v; };
 
+struct port_function { u32 address, size, rom; void *code; void (*raw)(struct port_regs *); const char *name; };
 extern const struct port_function port_functions[];
 extern const u32 port_function_count;
-extern const struct port_moved port_moved[];
-extern const u32 port_moved_count;
 struct port_irqs { u32 count, clears_all, slot[14], note[14]; unsigned char order[14]; };
 extern const struct port_irqs port_irqs; /* count 0: the game's own C handles its interrupts */
 void port_dispatch(void);
 extern const u32 port_rom_crc; /* the ROM the tables were made from */
 void port_main(void);
+
+extern u64 port_base;              /* the block with the game's stack and the data only its C has */
+extern u32 port_low, port_size;    /* the low half of where it is, and its size */
+extern int32_t port_left;          /* cycles until the hardware has something to do */
+u64 port_load(u32 a, u32 size);
+void port_store(u32 a, u64 v, u32 size);
+void port_run(void);
+int port_jump(u32 to, struct port_regs *g);
+void port_lost(u32 to, const char *name);
+void port_unlike(const char *name);
 
 void port_swi(int number, u64 *r);
 void port_missing(const char *name, void *from);
