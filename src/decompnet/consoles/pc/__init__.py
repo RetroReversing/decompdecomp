@@ -81,6 +81,9 @@ class WindowsPC(Console):
     kits = ("visualcpp",)  # the user's own Visual C++ copies: games built with a build the packs don't have
     guides = ("x86", "cpp")
     compiler_guide = "x86"
+    sdk_subjects = {
+        "audio": r"_*(?:DirectSound|waveOut|midi(?:Out|Stream)|mciSend|mixer(?:Open|Get|Set)|XAudio|X3DAudio)\w*|_*(?:AIL|BASS|FSOUND|FMUSIC|FMOD)_\w+",
+        "graphics": r"_*(?:Direct(?:Draw|3D)|D3D|IDirect(?:Draw|3D))\w*|_*(?:w?gl|gr)[A-Z]\w+"}
     ram = (0x00400000, 0x80000000)  # a 32-bit program's address space above its usual image base
     demo = "demo-pc"
     demo_tools = ("msvc", "objdiff-cli", "wibo", "ghidra", "java")  # Ghidra needs Java 21 or newer

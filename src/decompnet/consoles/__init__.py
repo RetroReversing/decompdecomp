@@ -202,6 +202,9 @@ class Console:
     # TOML catalog of the SDK's functions: library and plain-English description, given to each project function
     # named after one or proven to be one (app/sdk_functions.py)
     sdk_functions_table = ""
+    # {"audio" | "graphics": a regular expression for the whole name of the SDK's functions, and of its libraries, that
+    # are about it}, for the Docs pages about them (app/docs_subjects.py)
+    sdk_subjects: dict[str, str] = {}
     # optional TSV mapping SDK function (fingerprint, size) -> (reloc_index, addend, global_name)
     sdk_global_relocs_table = ""
     # PROJECT mode: choices the import asks about besides the compiler and scope, as (id, question, ((value, text), ...))

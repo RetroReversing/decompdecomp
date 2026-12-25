@@ -39,6 +39,9 @@ class NintendoDS(Console):
     packs = (("mwccarm", "CodeWarrior for DS, the compilers of DS games (proprietary)"),)
     guides = ("arm", "mwcc", "ds")
     compiler_guide = "ds"
+    sdk_subjects = {
+        "audio": r"_*(?:NNSi?_?)?S[Nn][Dd]i?_?\w+",
+        "graphics": r"_*G[23]X?S?_\w+|_*GXS?_\w+|_*NNSi?_G[2-3f]\w+"}
     compiler_family = "mwcc"
     m2c = "arm"
     ram = (0x01FF8000, 0x02800000)  # ITCM, main RAM and DTCM, as the ARM9 sees them

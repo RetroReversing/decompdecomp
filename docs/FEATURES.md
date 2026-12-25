@@ -29,13 +29,18 @@ to use the Python aligner while retaining the same search cache.
 
 ## Docs: how a game is made
 
-A project's **Docs** tab puts what decompdecomp has found out about the game on seven pages: how the code works (the
-functions' descriptions, by part of the game), the compilers and flags, the SDK and other libraries, how the code is
+A project's **Docs** tab puts what decompdecomp has found out about the game on ten pages: how the code works (the
+functions' descriptions, by part of the game), its audio, graphics and collision, the compilers and flags, the SDK and other libraries, how the code is
 laid out in memory, the file formats and assets, the classes and struct layouts, and what is assembly and why. A count
 of functions opens the list, and every function opens in its drawer, which says **Documented in** and links back.
 
 These pages are made from the project's own records when you open them, so nothing runs in the background and no agent
 is used. A page that needs something first, such as a ROM Explorer scan, says so.
+
+**Audio**, **Graphics** and **Collision** are there for every game. Audio lists the audio libraries, the formats of the
+samples and music with their codecs, and the functions for sound and music; Graphics has the same for images, models and
+drawing. Each of the game's functions says why it is listed: its name, folder or description, a library function it
+calls, or the data it uses. That is a lead rather than proof, and the pages fill in as functions get names.
 
 **New page** writes one of your own: a game mechanic, a file format, how the engine fits together. Pages are Markdown.
 `[[function_name]]` links a function or global and follows it when it is renamed; `[[page:name]]` links another page.

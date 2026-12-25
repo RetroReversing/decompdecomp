@@ -118,12 +118,15 @@ def page_text(page: dict) -> str:
 
 def generated(net, slug: str) -> list[dict]:
     """The pages made from the project's records, as last built: {"id", "title", "body", "built_at"}. One the game
-    has nothing for is left out."""
+    has nothing for is left out, but for the subjects every game has: their page says what would fill it. So is one
+    whose name a written page took before decompdecomp made a page called that."""
     from . import docs_view
     proj, out = net.project_row(slug, sync=False), []
+    taken = {row["slug"] for row in written_docs._pages(net, slug)}
     for name in docs_view.PAGES:
         page = view_cache.load(net, proj, f"docs-{name}")
-        if page and not page["unavailable"] and any(section["rows"] for section in page["sections"]):
+        if page and name not in taken and not page["unavailable"] and (
+                name in docs_view.SUBJECTS or any(section["rows"] for section in page["sections"])):
             out.append({"id": name, "title": page["title"], "body": page_text(page), "built_at": page["built_at"]})
     return out
 

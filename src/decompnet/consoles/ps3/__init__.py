@@ -44,6 +44,9 @@ class PlayStation3(Console):
     status = BETA  # its demo builds and judges; no real game has been split and matched yet
     arch = "ppc64"
     big_endian = True
+    sdk_subjects = {
+        "audio": r"_*cell(?:Audio|MSSystem|MS|Atrac|Adec)\w*",
+        "graphics": r"_*cell(?:Gcm|Resc|Video|Font|Vdec)\w*"}
     mode = ROM
     layout = "descriptor + prologues"
     compilers = (

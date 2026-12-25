@@ -49,6 +49,9 @@ class GameCube(Console):
     packs = (("mwcc", "CodeWarrior, the compilers of GameCube and Wii games (proprietary)"),)
     guides = ("ppc", "mwcc", "cpp")
     compiler_guide = "mwcc"  # CodeWarrior's register and stack rules decide most of what's left
+    sdk_subjects = {
+        "audio": r"_*(?:AX|DSP|MIX|SEQ|SYN|JAS|JAI)[A-Z]\w*|_*AI(?:Init|(?:Set|Get|Reset)(?:Stream|DSP|DMA)|InitDMA|StartDMA|StopDMA|RegisterDMA)\w*|snd[A-Z]\w*|MusyX",
+        "graphics": r"_*GX[A-Z_]\w*|_*VI(?:Init|Wait|Set|Get|Flush|Configure)\w*|(?:J3D|J2D|THP|G3D|TEX)[A-Z]\w*"}
     compiler_family = "mwcc"
     thunk_names = True  # MWCC names a class's this-adjust thunks @N@<mangled override> (#300); Wii inherits it
     m2c = "ppc-mwcc"
