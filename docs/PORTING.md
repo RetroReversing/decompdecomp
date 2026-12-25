@@ -1637,7 +1637,7 @@ arithmetic and decompression. Its processor never runs. `runtime.c` is ours: add
 3. Each file is lowered and compiled at `-O2` and linked, with a stub for what is missing. The start-up code isn't run: the reference emulator runs it once up to `main`, and what it left in RAM is
    kept as copies from the ROM. BIOS call stubs are read from their bytes, and the compiler's division and memory functions are supplied.
 
-**C only the port needs** goes in `port/native/*.c` in the project's folder. It is compiled with the game's shared header, and a function there stands in for the project's own. The demo's interrupt handler is one (`projects/demo-gba-play/port/native`).
+**C only the port needs** goes in `port/native/*.c` in the project's folder, which a reimport keeps. It is compiled with the game's shared header, and a function there stands in for the project's own. The demo's interrupt handler is one (`projects/demo-gba-play/port/native`).
 
 `build/gba-native/game ROM --frames N [--input "30:RIGHT,60:A,61:"] [--dump FRAME:FILE] [--picture FRAME:FILE] [--audio FILE] [--save FILE] [--survey 1]` plays without a window; Compile for PC makes it beside the window's program, `game-window`. Dumps and pictures are the reference emulator's kind, with moved data written back in the console's layout. A `finding` line
 names a function that reads moved data by its console address.
