@@ -42,8 +42,8 @@ decomp-repair rule `fn_table_call_record_cell`.
 
 ## Failed experiments
 
-- About 340 forms of a `static inline` helper (parameter order, the table as a parameter, a table pointer local, byte sums):
-  510 at best, the same rows each time. The record inside such a helper is 510 too: the call must be written in place.
+- 496 forms of a `static inline` helper (parameter order, the table as a parameter, a table pointer local, byte sums):
+  510 at best. The record inside such a helper is 510 too: the call must be written in place.
 - The table as a fourth argument. The target's `$a3` only holds the table's address, it is not an argument; with the record
   the extra argument costs 440.
 
