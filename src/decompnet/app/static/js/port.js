@@ -416,7 +416,7 @@ function portSteps(report) {
     { title: "The game's data as C", stage: "direct", eta: "~30s", pct: report.data.units != null && report.data.symbols ? pct(report.data.units, report.data.symbols) : null,
       detail: `${(report.data.units || 0).toLocaleString()} data units in C, for ${report.data.symbols.toLocaleString()} symbols the code reaches`,
       buttons: ["portDrafts"], logs: ["portDraftLog"] }]),
-    { title: "Compiles for a PC", stage: "direct", eta: "~20s", pct: pc ? pct(pc.ok + pc.warned, pc.total) : 0,
+    { title: "Compiles for a PC", stage: "direct", eta: report.native_port ? "a few minutes" : "~20s", pct: pc ? pct(pc.ok + pc.warned, pc.total) : 0,
       detail: pc ? `${(pc.ok + pc.warned).toLocaleString()} of ${pc.total.toLocaleString()} functions compile, ${pc.failed} don't`
         : "not tried yet", drawer: pc?.failures?.length ? {label: `${pc.failures.length.toLocaleString()} don't`,
           title: "Show the functions that don't compile, with their first error", open: () => openPortFailures(pc.failures)} : null,
