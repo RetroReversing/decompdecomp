@@ -89,6 +89,7 @@ def test_a_search_tries_the_learnt_rules_first_and_stops_at_an_improvement(net):
     judged, lines = [], []
     search = SimpleNamespace(net=net, log=lines.append, check=lambda: None,
                              _score=lambda agent, proj, fn, source, best, fork: judged.append(source) or 4)
+    search._trial_proposals = deep_permuter.Search._trial_proposals.__get__(search)   # the app's own paging, not a copy
     fn = {'name': 'h', 'status': 'open', 'best_score': 10, 'best_source': 'int h(void) {\n    return *(s32 *)0x30;\n}\n'}
     assert deep_permuter.Search.mined_rule_pass(search, None, {'arch': 'mips'}, fn, 10, None) == 4
     assert len(judged) == 1 and 'volatile' in judged[0]
