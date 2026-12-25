@@ -510,7 +510,7 @@ def apply(net, slug, name, action, revision, image_hash, end=None, note='', log=
     if not isinstance(note,str) or not note.strip():raise NetworkError('Record the evidence for this boundary decision.')
     plan=preview(net,slug,name,action,end,entry=entry)
     if plan['revision']!=revision or plan['image']!=image_hash:raise NetworkError('The project or original image changed. Preview again.')
-    first=public(plan)
+    first=public(plan);since=net.twins.newest(proj)
     for attempt in range(COMMIT_TRIES):
         if attempt:
             # A worker matched or changed something while the check ran: the same decision, checked again on what
@@ -531,7 +531,17 @@ def apply(net, slug, name, action, revision, image_hash, end=None, note='', log=
             log('Project inputs changed while checking matches; checking again…');continue
         log('Boundary decision saved. Original records and attempt history retained.')
         judge_carried(net,slug,result,log)
+        net.twins.after_new(proj,since,_changed(net,proj,[result]))
         return result
+
+
+def _changed(net, proj, results):
+    """The ids of the functions these saved decisions added or recut (twins.after_new)."""
+    out=set()
+    for result in results:
+        row=net.project_store(proj['id']).one('SELECT value FROM settings WHERE key=?',result['key'])
+        if row:out|={int(fid) for fid in json.loads(row['value'])['after']}
+    return out
 
 
 def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic=False, preferred_entries=None):
@@ -937,8 +947,11 @@ def _lookups(net):
 
 def apply_safe(net, slug, log=print):
     """Publish retained fixes even after Stop or an error; no project lock spans the run."""
+    proj=net._project(slug);since=net.twins.newest(proj)
     try:
-        return _apply_safe(net,slug,log)
+        result=_apply_safe(net,slug,log)
+        net.twins.after_new(proj,since,_changed(net,proj,result['fixed']))
+        return result
     finally:
         progress=getattr(net,'progress',None)
         if progress is not None:progress.sync(slug,force=True)
