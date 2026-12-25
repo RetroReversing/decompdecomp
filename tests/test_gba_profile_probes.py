@@ -97,3 +97,17 @@ def test_block_reordering_is_tried_from_agbcc_and_from_gcc_296_itself():
     [own] = profile_probes.probes(facts([], 270, GCC_296))
     assert (own['toolchain'], own['flags']) == ('camelot-gcc', [*GCC_296['flags'], '-freorder-blocks'])
     assert profile_probes.probes(facts([], 270, {'toolchain': 'camelot-gcc', 'flags': reorder})) == []
+
+
+def test_code_after_the_epilogue_is_judged_reordered_at_o2_and_o1():
+    import struct
+    # push {r4, lr}; beq; pop {r4}; pop {r1}; bx r1; movs r0, #1; b (the first pop)
+    code = struct.pack('<7H', 0xB510, 0xD002, 0xBC10, 0xBC02, 0x4708, 0x2001, 0xE7FB)
+    plain = struct.pack('<4H', 0xB500, 0x2000, 0xBC02, 0x4708)
+    assert profile_probes.code_after_epilogue(code) and not profile_probes.code_after_epilogue(plain)
+    for own in (OWN, GCC_296):
+        f = facts([('|', 'a', 'b')], 850, own)
+        f.code = code
+        levels = [next(x for x in p['flags'] if x.startswith('-O')) for p in planned(f)
+                  if p['family'] == 'gcc_296_epilogue' and '-freorder-blocks' in p['flags']]
+        assert levels == ['-O2', '-O1']

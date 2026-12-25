@@ -127,6 +127,7 @@ class Facts:
     header: str = ''
     default: dict | None = None  # the project's own compiler, whatever this function is built with
     score: int | None = None  # the saved C's score under `own`
+    code: bytes = b''  # the target's bytes
 
 
 def key(profile) -> tuple:
@@ -481,7 +482,7 @@ def gather(net, proj, fn, source, own=None) -> Facts | None:
                  rows=profile_detection.saved_rows(net, proj, fn, own) if arch in ('mips', 'arm') else [],
                  name=row['name'], vram=row['vram'] or 0, sdk=sdk, votes=votes, read=read, common=common, ready=_ready,
                  asm=row.get('asm') or '', source=source, header=context['header'] if context else '',
-                 default=cfg.get('compiler'), score=row.get('best_score'))
+                 default=cfg.get('compiler'), score=row.get('best_score'), code=bytes(row.get('target') or b''))
 
 
 def neighbour_lead(net, proj, fn, own) -> tuple | None:
@@ -538,7 +539,7 @@ def marker_lead(net, proj, fn, own):
         unshown = None
     lead = (lead, 'other isa') if unshown and not own.get('cmd') else lead
     # (the GBA's sibling compilers, consoles/gba/profile_probes.py: passes finished before they were planned look again)
-    lead = (lead, 'gba siblings') if own.get('toolchain') in ('agbcc', 'old_agbcc', 'camelot-gcc') else lead
+    lead = (lead, 'gba siblings 2') if own.get('toolchain') in ('agbcc', 'old_agbcc', 'camelot-gcc') else lead
     return (lead, 'kept isa') if switched else lead
 
 
