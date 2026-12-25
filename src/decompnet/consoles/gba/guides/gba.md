@@ -41,6 +41,9 @@ Matching agbcc
   used as a scratch register: a function that writes r4 across no call without pushing it. Its flags include
   `-fcall-used-r4 -fno-strict-aliasing`; `search_flags` tries each off, as the game's library code (soft floats) is
   built without them. Its sound engine and flash code are still `old_agbcc`.
+- Scratch values in r3 first (`ldr r3, =G; ldr r3, [r3]; str r0, [r3, #0x78]` with r1 and r2 free) are GCC 2.96's
+  register order; agbcc takes r0 up. Try `camelot-gcc` with `-O2 -mthumb -mthumb-interwork -mcpu=arm7tdmi` (`-mthumb` is
+  required; no `-fcall-used-r4` when the function pushes r4) before changing the C.
 - A few early games were built with the Cygnus GCC 2.9 that agbcc is rebuilt from (`gcc-arm-000512`): try it on a
   near miss that neither `agbcc` nor `old_agbcc` closes. `alchemy-gcc` is Camelot's GCC 2.96 as the Alchemy
   decompilation builds it; `-mtune=gba` suits only one of its two games, and `search_flags` tries it off.
