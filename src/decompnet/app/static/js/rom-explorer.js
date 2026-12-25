@@ -201,7 +201,8 @@ function romMapTypes(rows) {
   return types;
 }
 function drawRomLegend(view,types) {
-  $('romGroupAssets').checked=view.groupAssets!==false;$('romGroupCount').textContent=`(${(view.report.asset_groups || []).length} groups)`;
+  const groups=(view.report.asset_groups || []).length;
+  $('romGroupField').hidden=!groups;$('romGroupAssets').checked=view.groupAssets!==false;$('romGroupCount').textContent=`(${groups} groups)`;
   $('romTypeLegend').innerHTML=[...types.values()].map(({label,count,color})=>`<span><i class="sw" data-rom-color="${color}"></i>${label} (${count})</span>`).join('');
   $('romTypeLegend').querySelectorAll('[data-rom-color]').forEach(node=>{node.style.background=`var(${node.dataset.romColor})`;});
   $('romMapKey').hidden=false;

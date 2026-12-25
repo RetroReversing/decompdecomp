@@ -614,7 +614,7 @@
         <canvas id="romMap" class="rom-image-map" role="img" aria-label="ROM byte map. Use the region table below for keyboard access."></canvas>
         <div class="row"><span class="small muted" id="romMapRange"></span><button id="romResetZoom" type="button" class="ghost small-btn">Whole image</button></div>
         <div id="romMapKey" hidden>
-          <label class="small"><input id="romGroupAssets" type="checkbox" checked> Group regions with shared boundaries (ungroup to see individual types) <span id="romGroupCount"></span></label>
+          <label class="small" id="romGroupField" hidden><input id="romGroupAssets" type="checkbox" checked> Group regions with shared boundaries (ungroup to see individual types) <span id="romGroupCount"></span></label>
           <div id="romTypeLegend" class="rom-type-legend small"></div>
         </div>
         <div id="romTypeMapPanel" class="map-tip-host" hidden>

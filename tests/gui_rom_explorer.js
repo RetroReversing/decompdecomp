@@ -295,6 +295,12 @@ function setup(){
     assert.match(legend.innerHTML,/Image \(1\)/);
     assert.match(legend.innerHTML,/Other data \(1\)/);
     assert.doesNotMatch(legend.innerHTML,/Audio|Music sequence|\(0\)/);
+    // With nothing to group, the checkbox does nothing, so it is not offered.
+    assert.equal(t.context.$('romGroupField').hidden,false);
+    const groups=t.context.report.asset_groups;t.context.report.asset_groups=[];t.run('drawRomMap()');
+    assert.equal(t.context.$('romGroupField').hidden,true);
+    t.context.report.asset_groups=groups;t.run('drawRomMap()');
+    assert.equal(t.context.$('romGroupField').hidden,false);
 
     strip.length=0;grid.length=0;t.context.$('romGroupAssets').checked=false;t.context.$('romGroupAssets').onchange();
     assert.deepEqual(strip,['--cc-1','--cc-3','--cc-4','--cc-2','--cc-2','--cc-7']);
