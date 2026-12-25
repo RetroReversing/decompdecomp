@@ -12,6 +12,7 @@ does it where the permuter and the autopilot already are, with no model:
    pointing anywhere is not tried. `Console.profile_probes` adds the console's own (consoles/n64/profile_probes.py:
    SN 2.7.2 builds and KMC for libultra); the MIPS GCC ones that depend only on flags (`-mfp32`, `-G`, and both) and the
    neighbours' vote are here, and so is `-fforce-addr` for a target that reads offsets off a held symbol address.
+   A register copy only the target has points to GCC without its second CSE pass (`second_cse`).
    The -O levels need no evidence (opt_levels.py): every function's own flags at each other
    level of its compiler, on any processor.
    A function that left the project's compiler is judged under it again (`project_default`), and under an IDO project's
@@ -181,6 +182,31 @@ def mips_gcc(facts) -> list[dict]:
             out.append(probe({'toolchain': own['toolchain'], 'flags': both}, 'small_data_fp',
                              'the target reads its float pool through $at (small data) and uses the other FP register file'))
     out += force_addr(facts, flags)
+    out += second_cse(own, facts.rows)
+    return out
+
+
+def second_cse(own, rows) -> list[dict]:
+    """`own` without GCC's second CSE pass, when the diff `rows` point to it (profile_hypotheses.second_cse_probe)."""
+    from . import profile_hypotheses
+    flags = profile_hypotheses.second_cse_probe(own, rows)
+    return [probe({'toolchain': own['toolchain'], 'flags': flags}, 'second_cse',
+                  "the target keeps a register copy that GCC's second CSE pass removes")] if flags else []
+
+
+def second_cse_after_fp(net, proj, fn, planned, scores, own_score) -> list[dict]:
+    """The same under the other floating-point register file, when the saved C is closer there: its rows under the
+    function's own flags are full of FP registers and hide the copy. The collision routine above was 3119 as its project
+    builds, 255 with `-mfp32` alone, and exact with both flags. One compile for the rows, one for the profile."""
+    from . import profile_detection
+    judged = {key(item) for item in planned}
+    out = []
+    for entry in scores:
+        if entry.get('family') != 'fp' or entry['score'] is None or entry.get('draft') or entry.get('source') \
+                or own_score is None or entry['score'] >= own_score:
+            continue
+        rows = profile_detection.profile_rows(net, proj, fn, entry)
+        out += [item for item in second_cse(entry, rows) if key(item) not in judged]
     return out
 
 
@@ -528,6 +554,11 @@ def neighbour_lead_unadopted(scores, own_score, draft_own) -> list[dict]:
     return closer_level(scores, keys, own_score, draft_own) if keys else []
 
 
+def _closer_default(entry, own_score) -> bool:
+    return (entry.get('family') == 'project_default' and not entry.get('draft') and not entry.get('source')
+            and entry.get('score') is not None and entry['score'] < own_score)
+
+
 def closer_level(scores, level_keys, own_score, draft_own) -> list[dict]:
     """The entries of `scores` worth searching under: those of the one level that is clearly closer, lowest score first,
     or []. Closer means at most NOTE_AT of the same text's score under the own settings (`own_score` for the saved C,
@@ -537,7 +568,9 @@ def closer_level(scores, level_keys, own_score, draft_own) -> list[dict]:
         if entry['score'] is None or key(entry) not in level_keys or own_score is None:
             continue
         reference = draft_own if entry.get('draft') else own_score
-        below = entry['score'] <= own_score * NOTE_AT
+        # (the saved C was tuned under the compiler the function was moved to: any gain under the project's own counts. A
+        # thread starter was 875 under KMC, 825 under the default, and exact there with one rule that left KMC at 1050.)
+        below = entry['score'] <= own_score * NOTE_AT or _closer_default(entry, own_score)
         if not below and (reference is None or entry['score'] > reference * NOTE_AT):
             continue
         ranked.append(((not below, entry['score'] / max(1, reference or own_score), entry['score']), entry))
@@ -694,7 +727,17 @@ def finished(net, proj, fn, source, own) -> dict | None:
         record = json.loads(found['feedback']) if found else None
     except (TypeError, ValueError):
         return None
-    return None if record and _lacks_other_levels(record, own) else record
+    return None if record and (_lacks_other_levels(record, own) or _lacks_newer_leads(record)) else record
+
+
+def _lacks_newer_leads(record) -> bool:
+    """Whether a pass recorded before them would now go on: a floating-point flip that was closer (second_cse_after_fp),
+    or the project's own compiler closer by less than NOTE_AT (closer_level)."""
+    own_score = record.get('own_score')
+    if record.get('second_cse') or not isinstance(own_score, int):
+        return False
+    return any(entry.get('family') == 'fp' and entry.get('score') is not None and entry['score'] < own_score
+               or not record.get('lead') and _closer_default(entry, own_score) for entry in record.get('probes') or ())
 
 
 def _lacks_other_levels(record, own) -> bool:
@@ -1012,6 +1055,17 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
             if judge_children(search, agent, proj, fn, (draft, source), facts, planned, scores):
                 matched = True
                 return True
+            for item in second_cse_after_fp(net, proj, fn, planned, scores, fn['best_score']):
+                if search.limit - search.tested < RESERVE:
+                    break
+                search.check()
+                search.tested += 1  # (its rows)
+                score = deep_profiles.probe(search, agent, proj, fn, source, {k: item[k] for k in ('toolchain', 'flags')},
+                                            scored=True, review_variants=False)
+                if score == 0:
+                    matched = True
+                    return True
+                scores.append({**item, 'score': score})
             others = other_compiler_levels(facts, planned, scores, fn['best_score'])
             if others and judge_other_levels(search, agent, proj, fn, source, draft, others, scores):
                 matched = True
@@ -1271,7 +1325,7 @@ def diagnose(search, agent, proj, fn, source, own, scores, complete, *, lead=(),
     best = min(scored, key=lambda s: s['score'], default=None)
     stored_probes = [{k: v for k, v in s.items() if k != 'source'} for s in scores]
     record = {'own_score': fn['best_score'], 'draft_own_score': draft_own, 'probes': stored_probes, 'complete': complete,
-              'lead': bool(lead), 'searched': False, 'other_levels': True,
+              'lead': bool(lead), 'searched': False, 'other_levels': True, 'second_cse': True,
               'best': best and {**{k: best[k] for k in ('toolchain', 'flags', 'family', 'score')},
                                 **{k: True for k in ('draft', 'plain', 'kept') if best.get(k)}}}
     if complete and not any(s['score'] == 0 for s in scores):

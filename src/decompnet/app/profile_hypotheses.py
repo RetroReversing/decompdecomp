@@ -158,6 +158,30 @@ def kmc_strength_reduce_probe(own, rows):
     return [*flags, option] if stepped and copied else None
 
 
+SECOND_CSE = '-fno-rerun-cse-after-loop'
+_COPY = re.compile(r'(?:move|mov\.[sd])\s+\$\w+,\s*\$\w+|(?:d?addu|or)\s+\$\w+,\s*\$\w+,\s*\$(?:zero|0)')
+
+
+def second_cse_probe(own, rows):
+    """Try GCC without its second CSE pass when a register copy the target has is all the candidate lacks, apart from
+    registers and order.
+
+    Before that pass GCC counts register uses again, puts the copied value's longest-lived register in every read, and
+    the copy dies: no C keeps a copy whose reads share one extended block. An N64 collision routine (SN GCC 2.8.1) was 255
+    with its exact source, `mov.d $f14,$f8` missing and registers changed after it, and 0 with the flag; a marker draw
+    was the same with one `move`."""
+    flags = list(own['flags'])
+    if (own.get('cmd') or not own.get('toolchain') or own['toolchain'].startswith('ido-') or SECOND_CSE in flags
+            or not any(flag in flags for flag in ('-O2', '-O3'))):
+        return None
+    target, candidate = ([op.strip() for marker, *sides in rows if marker != ' ' and (op := sides[side]).strip()]
+                         for side in (0, 1))
+    copies = [sum(bool(_COPY.fullmatch(op)) for op in ops) for ops in (target, candidate)]
+    shapes = [Counter(re.sub(r'\$\w+', '$', op) for op in ops if op != 'nop' and not _COPY.fullmatch(op))
+              for ops in (target, candidate)]
+    return [*flags, SECOND_CSE] if copies[0] > copies[1] and shapes[0] == shapes[1] else None
+
+
 def kmc_priorities(own, assembly, rows):
     from .allocation_evidence import diagnose
 

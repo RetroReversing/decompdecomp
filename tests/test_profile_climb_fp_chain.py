@@ -113,6 +113,22 @@ def test_the_chain_is_bounded_by_half_the_climb_budget(monkeypatch):
     assert result == 45 and len(search.judged) <= 100
 
 
+def test_a_chain_under_a_profile_the_probe_chose_has_room_for_its_steps(monkeypatch):
+    # four steps, each with 150 children in as many families and the improving one near the end: half the climb's budget
+    # (200 compiles) was one step
+    steps = {parent: [(f'f{i}', f'{parent}{i}') for i in range(150)] for parent in 'ABCD'}
+    for parent, child in zip('ABCD', 'BCDE'):
+        steps[parent][140] = ('closing', child)
+    scores = {'A': 1320, 'B': 825, 'C': 610, 'D': 60, 'E': 0}
+    other = {'toolchain': 'other', 'flags': ['-O2']}
+    setup(monkeypatch, steps, options={})
+    search = Search({**{c: 2000 for options in steps.values() for _, c in options}, **scores}, limit=4000)
+    assert profile_climb.climb(search, None, PROJ, FN, 'A', other, 1320, chain=True) == 0
+    assert len(search.judged) <= profile_climb.CHAIN_LEAD_MAX
+    small = Search(search.scores, limit=400)  # (never more than its share of the pass's allowance, and the climb's half)
+    assert profile_climb.climb(small, None, PROJ, FN, 'A', other, 1320, chain=True) and len(small.judged) <= 150
+
+
 def test_another_profile_keeps_the_ordinary_climb(monkeypatch):
     given, probed = setup(monkeypatch, {'A': [('float_literal_global', 'C')]}, options={})
     monkeypatch.setattr(profile_climb, 'repair_chain', lambda *a, **k: (_ for _ in ()).throw(AssertionError('not FP')))
