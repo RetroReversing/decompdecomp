@@ -236,6 +236,11 @@ def ido_release_hint(arch, own, code, big_endian=True) -> str:
     under the wrong release looks right, so scores never point there: a counter loop was 0 under 5.3 and 4,250 under 7.1
     after 47 attempts."""
     from . import ido_releases
+    if arch == 'mips' and (tabled := ido_releases.tabled_cxx(own, code, big_endian)):
+        return (f"Compiler check (do this before rewriting source): the target was most likely built as C++, not with {own['toolchain']}: "
+                f"{ido_releases.TABLED_WHY}. Write it as a C++ method and judge it with compiler_experiments under "
+                f"{' or '.join(p['toolchain'] for p in tabled)} {' '.join(tabled[0]['flags'])}; an exact result there is "
+                f"applied for this function only.")
     if arch != 'mips' or (other := ido_releases.other_release(own, code, big_endian)) is None:
         return ''
     return (f"Compiler check (do this before rewriting source): the target was built with {other['toolchain']}, not "
@@ -655,20 +660,22 @@ def marker_lead(net, proj, fn, own):
 
 def _target_lead(net, proj, own, words, lead):
     """`lead` with what newer rules read in the target's code, so that passes finished before them are made again for
-    the functions they apply to and no others: a console hint that refutes the function's own compiler, and doubles in
-    register pairs under `-mfp64`."""
+    the functions they apply to and no others: a console hint that refutes the function's own compiler, doubles in
+    register pairs under `-mfp64`, and a C++ function with a four-entry jump table."""
     from .. import consoles
-    from . import fp_fingerprints
+    from . import fp_fingerprints, ido_releases
     try:
         big = bool(dict(proj).get('big_endian', True))
         profile = {'toolchain': own.get('toolchain') or '', 'flags': list(key(own)[1])}
         hints = consoles.of(net.cfg(proj)).profile_probes(Facts(own=profile, words=words, big_endian=big))
         refuted = sorted(key(hint) for hint in hints if hint.get('refuted'))
         code = b''.join(word.to_bytes(4, 'big' if big else 'little') for word in words)
+        tabled = bool(ido_releases.tabled_cxx(profile, code, big))
         pairs = fp_fingerprints.mode(profile['flags']) == '64' and fp_fingerprints.doubles_in_pairs(code, big)
     except Exception:  # noqa: BLE001 - it only decides whether to look again
         return lead
     lead = (lead, 'refuted', *refuted) if refuted else lead
+    lead = (lead, 'tabled c++') if tabled else lead
     return (lead, 'double pairs') if pairs else lead
 
 
