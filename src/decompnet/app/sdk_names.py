@@ -62,11 +62,14 @@ def _rename_functions(net, slug, job=None):
     discover_known(net,proj)
     from .shared_reuse import machine
     processor, big = machine(net, proj)  # (the N64's built-in table is no evidence for another processor's game)
+    fork = net.fork_slug(slug)
+    # A ROM's set-aside library functions have their proof in verified_assembly alone. Without it here, a GBA game whose
+    # library code was all set aside (no ARM signature is indexed) kept 111 proven SDK functions as sub_08021FC4.
     if (not net.store.one('SELECT 1 FROM sdk_signatures WHERE arch=? AND big_endian=? LIMIT 1', processor, big)
             and not net.project_store(proj['id']).one(
-            "SELECT 1 FROM functions WHERE project_id=? AND json_extract(meta,'$.sdk_identity') IS NOT NULL LIMIT 1", proj['id'])):
+            "SELECT 1 FROM functions WHERE project_id=? AND (json_extract(meta,'$.sdk_identity') IS NOT NULL"
+            + ("" if fork else " OR json_extract(meta,'$.verified_assembly.kind')='sdk'") + ") LIMIT 1", proj['id'])):
         return 0  # No evidence: do not synchronize imported projects or open their target objects.
-    fork = net.fork_slug(slug)
     if not fork and not net.is_rom(proj):
         return 0
     from . import sdk_assembly
