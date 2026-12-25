@@ -218,3 +218,32 @@ def test_a_brief_says_the_other_float_profile_before_any_c_is_written():
     assert float_profile_hint('mips', {'toolchain': 'ido-7.1', 'flags': ['-O2', '-mfp64']}, EVEN) == ''
     assert float_profile_hint('mips', {'toolchain': 'sn-n64-281', 'flags': ['-O2']}, EVEN) == ''
     assert float_profile_hint('mips', {**SN64, 'cmd': 'cc'}, EVEN) == ''
+
+
+def mtc1(rt, fs):
+    return 0x44800000 | rt << 16 | fs << 11
+
+
+def sdc1(ft, base=4):
+    return 0xF4000000 | base << 21 | ft << 16
+
+
+@pytest.mark.parametrize('words, pairs', [
+    ((mtc1(0, 0), mtc1(0, 1), sdc1(0)), True),  # 0.0
+    ((mtc1(0, 1), mtc1(0, 0)), True),
+    ((mtc1(7, 10), 0, mtc1(6, 11), fop(0, 4, 2, 10, fmt=17)), True),  # a parameter that came in $a2/$a3
+    ((mtc1(7, 10), mtc1(6, 11), swc1(10), swc1(11)), False),  # two singles in neighbouring registers
+    ((mtc1(7, 10), mtc1(6, 11)), False),  # nothing says what they are
+    ((mtc1(0, 0), mtc1(0, 1), swc1(1)), False),  # two zeros used as singles
+    ((mtc1(0, 1), mtc1(0, 2)), False),  # not one register pair
+])
+def test_a_double_written_as_two_halves_is_told_from_two_singles(words, pairs):
+    assert fp_fingerprints.doubles_in_pairs(code(*words)) is pairs
+
+
+def test_a_double_in_halves_refutes_mfp64_only():
+    built = code(mtc1(0, 0), mtc1(0, 1), sdc1(0))
+    assert 'two 32-bit halves' in fp_fingerprints.why(SN64['flags'], built, ())
+    assert not fp_fingerprints.why(SN32['flags'], built, ())
+    # odd single-precision registers are the 64-bit file's, whatever else the code has
+    assert not fp_fingerprints.why(SN64['flags'], ODD + built, ())
