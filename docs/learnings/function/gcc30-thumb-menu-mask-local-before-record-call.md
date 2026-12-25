@@ -12,7 +12,7 @@ menu's row and early `return`s. m2c's drafts stood at 4494 and 19840; the last s
 **First handler** (4875 at the first compile):
 - *Both arms end in the same call pair* (`movs r0, #0x75; b` to a shared `bl; adds r1, r0, #0; adds r0, r4, #0; movs r2, #1; movs r3, #1`,
   the constants after the copies): the second result has a local too, `a = text(1); b = text(2);` in each arm and
-  `show(a, b, 1, 1)` after them. With the call nested in the arguments the constants are loaded first.
+  `show(a, b, 1, 1)` after them. With the call nested in the arguments the constants are loaded first. 4025 -> 3615 (`thumb_picked_argument_call_result_in_arms`).
 - *`movs r5, #0xf; ands r3, r5; cmp r3, r5` where ours has `ands r3, r2; cmp r3, #0xf`, and every long-lived value one register
   lower (the work area's address in `r7`, not `r8`):* the mask is a local set **before** the call that fills the record, `mask = 0xF; read(i, &e);
   if ((e.flags & mask) != mask)`. 3615 -> 390. Set after the call it is kept in `r2` (3465); written as a literal or as a
