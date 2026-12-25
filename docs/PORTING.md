@@ -1611,6 +1611,23 @@ all switch on again, so a function is reported at its first call in each scene.
   (overlays) share a trace. Over 15,000 functions the first by address are watched (the core holds 16,384
   breakpoints).
 
+## Hardware values (cartridges with hardware of their own)
+
+Some cartridges wait for hardware no emulator has: Action Replay MAX for the GBA stops at its first screen until the
+switch on its case is on, which it reads from a register in the cartridge. **Hardware values** (Porting tab; N64 and
+GBA) holds words in the game's memory for the whole of every emulator run, one a line: address, 32-bit value, note.
+
+- Every run has them: the emulators' own `run` reads them (`held_values.for_run`), so watching, Function trace, call
+  hints, behaviour, the picture, state and sound checks, playthroughs and Play beside the console need no code for it.
+  A run's own patches (a dev boot) win at the same address.
+- They are kept in the project's folder, `hardware-values.json` (no game data), and survive a reimport. Saving an empty
+  list holds nothing. Without a saved list the console's own recognition fills them in
+  (`consoles/gba/cartridge_hardware.py`: Action Replay MAX's switch); **Use automatic values** goes back to that.
+- `watch_in_emulator` names the held values in its answer: what a game reads there is ours, not its cartridge's.
+- Only the emulator holds them. The port, the recompiled game and gba-recomp's player don't, so a check that compares
+  one of those with the emulator can differ where the game reads a held address.
+- On the command line: `python -m decompnet.consoles.gba.emulator ROM --vis 900 --hold 09FE01C0:6000`.
+
 ## Where it lives in the code
 
 - `src/decompnet/port/`: what every console shares (readiness report, data claims, the port-fix task and its

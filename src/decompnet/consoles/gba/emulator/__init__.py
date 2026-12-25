@@ -16,7 +16,7 @@ takes an address). A picture is the 240x160 screen in the console's own 15-bit c
 five bits (76,800 bytes). `vis` counts frames (vblanks) since reset, about 59.7 a second.
 
 usage: python -m decompnet.consoles.gba.emulator ROM --vis N [--input SCRIPT] [--dump VI:FILE] [--picture VI:FILE]
-       [--watch ADDR[:LEN]] [--break ADDR] [--from VI] [--saves FOLDER]
+       [--watch ADDR[:LEN]] [--break ADDR] [--from VI] [--saves FOLDER] [--hold ADDR:WORD]
 
 With `record=(folder, calls)` the run writes the state each breakpoint's first calls start from (`read_recording`):
 registers and memory, which app/behaviour.py and app/call_hints.py replay and read.
@@ -35,7 +35,8 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .... import limits
+from .... import held_values, limits
+from ..cartridge_hardware import automatic_values  # noqa: F401 - held_values asks this module for it
 
 HERE = Path(__file__).resolve().parent
 TOOL = "mgba"
@@ -48,6 +49,8 @@ WIDTH, HEIGHT = 240, 160
 REGIONS = ((0x02000000, 0x40000, 0), (0x03000000, 0x8000, 0x40000), (0x04000000, 0x400, 0x48000),
            (0x05000000, 0x400, 0x48400), (0x06000000, 0x18000, 0x48800), (0x07000000, 0x400, 0x60800))
 DUMP_SIZE = 0x60C00
+# what `patches` and the project's hardware values (held_values.py) can hold; a cartridge's registers are read like its ROM
+HELD_RANGES = ((0x02000000, 0x02040000, "EWRAM"), (0x03000000, 0x03008000, "IWRAM"), (0x08000000, 0x0E000000, "the cartridge"))
 RAM_BYTES = 0x48000  # EWRAM and IWRAM: the part of a dump that is the game's own memory
 OWN = ("frontend.c",)
 FRONTEND = "mgba-frontend"
@@ -347,7 +350,8 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
     """Run the user's ROM in the reference emulator for `vis` frames. `inputs`: "vi:BUTTON+BUTTON,vi:..." (BUTTONS);
     `dumps` and `pictures`: {vi: file}; `watches`: (address, length) write watchpoints; `breaks`: addresses to stop
     at. `saves`: a folder the game's save is read from and written to (<rom name>.sav); without one the run starts
-    with a blank save and leaves none. `patches`: {address: word} held from the first frame; `writes`: [(vi, address,
+    with a blank save and leaves none. `patches`: {address: word} held from the first frame, with the
+    project's hardware values (held_values.py), which every run has; `writes`: [(vi, address,
     size, value)] written once. `first_only`: each break is reported once and then switched off; `scenes`: frames at
     which every break is switched on again. `audio_log`: the sound, a record a frame, as port/sound_compare.read_log reads it (16-bit
     stereo at 65,536 Hz). `timeout` and `stop` end the run early, keeping what it reported.
@@ -386,6 +390,7 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
         env["EMU_AUDIO"] = str(Path(audio_log).resolve())
     if watches:
         env["EMU_WATCH"] = ",".join(f"{a & 0xFFFFFFFF:X}:{n:X}" for a, n in watches)
+    patches = {**held_values.for_run(rom, sys.modules[__name__]), **(patches or {})}
     if patches:
         env["EMU_PATCH"] = ",".join(f"{a & 0xFFFFFFFF:X}:{w & 0xFFFFFFFF:X}" for a, w in sorted(patches.items()))
     if writes:
@@ -470,6 +475,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--break", action="append", default=[], metavar="ADDR", dest="breaks")
     p.add_argument("--from", type=int, default=0, dest="report_from")
     p.add_argument("--saves", type=Path)
+    p.add_argument("--hold", action="append", default=[], metavar="ADDR:WORD", help="a word held in memory, in hex")
     args = p.parse_args(argv)
 
     def files(items):
@@ -479,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = run(args.rom, args.vis, inputs=args.input, dumps=files(args.dump), pictures=files(args.picture),
                      watches=watches, breaks=[int(a, 16) for a in args.breaks], report_from=args.report_from,
-                     saves=args.saves)
+                     saves=args.saves, patches={int(a, 16): int(w, 16) for a, _, w in (h.partition(":") for h in args.hold)})
     except EmulatorError as error:
         print(error, file=sys.stderr)
         return 1

@@ -308,6 +308,9 @@ if ($("portPanel")) {
   $("portCompile").onclick = () => compileForPc();
   $("portCompileStop").onclick = stopCompileForPc;
   $("portReload").onclick = loadPortReadiness;
+  $("hardwareSave").onclick = () => saveHardwareValues();
+  $("hardwareReset").onclick = () => saveHardwareValues(true);
+  $("hardwareValues").oninput = () => { hardwareEdited = true; };
   $("devBootFind").onclick = findDevBoot;
   $("devBootTest").onclick = () => testDevBoot();
   $("devBootStop").onclick = stopDevBoot;

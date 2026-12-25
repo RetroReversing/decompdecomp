@@ -36,10 +36,12 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .... import limits
+from .... import held_values, limits
 
 HERE = Path(__file__).resolve().parent
 TOOL = "mupenre"
+# what `patches` and the project\'s hardware values (held_values.py) can hold
+HELD_RANGES = ((0x80000000, 0x80800000, "RDRAM"),)
 MAX_BREAKS = 16384  # execution breakpoints one run takes (the pinned core's, checked in constant time)
 SO = "dylib" if sys.platform == "darwin" else "so"  # (not on Windows: the frontend uses dlopen)
 
@@ -435,7 +437,8 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
     {vi: file}; `frame_dumps`: {frame: file}; `vi_frame_dumps`: {vi: file}, the first task at or after the VI. Both task dumps capture RDRAM when the game submits it; `watches`: (physical address, length) write breakpoints; `breaks`: virtual
     addresses to stop at (breakpoints need the slower pure interpreter). `saves`: a folder the game's saves are read
     from and written to; without one the run has an empty folder of its own, removed after it. `patches`: {virtual address:
-    word} held in RDRAM from the first retrace (the pure interpreter runs it: slower, and never a stale cache).
+    word} held in RDRAM from the first retrace, with the project's hardware
+    values (held_values.py), which every run has (the pure interpreter runs it: slower, and never a stale cache).
     `first_only`: each break
     is reported once and then switched off, so thousands of them (every function of a game: app/function_trace.py) cost
     the run almost nothing; `scenes`: VIs at which every break is switched on again, to be reported once more in the
@@ -466,6 +469,7 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
         env["EMU_WATCH"] = ",".join(f"{a & 0x1FFFFFFF:X}:{n:X}" for a, n in watches)
     if breaks and not first_only:
         env["EMU_BREAK"] = ",".join(f"{a & 0xFFFFFFFF:X}" for a in breaks)
+    patches = {**held_values.for_run(rom, sys.modules[__name__]), **(patches or {})}
     if patches:
         env["EMU_PATCH"] = ",".join(f"{a & 0xFFFFFFFF:X}:{w & 0xFFFFFFFF:X}" for a, w in sorted(patches.items()))
     if writes:

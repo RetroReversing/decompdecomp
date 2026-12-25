@@ -17,7 +17,7 @@ from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
-from ... import consoles, scoring, seeds, toolchains
+from ... import consoles, held_values, scoring, seeds, toolchains
 from ...network import NetworkError
 from ...project import compiler_for, function_compiler_key
 from ...rom import DisassemblyTimeout, Picked, RomError, split
@@ -383,6 +383,8 @@ class ImportMixin:
             if workdir is None:
                 raise ValueError("reimport needs a temporary project folder")
         (workdir / picked.filename).write_bytes(rom)
+        if reimport is not None:
+            held_values.carry(Path(reimport["root"]), workdir)
         if console.emulator is not None:
             # Every import and reimport leaves the console's reversing emulator installed: only the N64's split runs
             # the game, so a GBA player had to find mGBA under Compilers & tools. Here, before anything is registered,

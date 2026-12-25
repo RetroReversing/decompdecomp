@@ -850,6 +850,7 @@ async function loadPortReadiness() {
   if (!$("portPanel") || S.tab !== "porting" || !S.slug) return;
   const slug = S.slug, epoch = ++portEpoch, log = $("portWork");
   loadDevBoot();
+  loadHardwareValues();
   loadInspectorEditor();
   loadSelftest();
   wirePictureOptions();
