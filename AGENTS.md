@@ -281,7 +281,7 @@ Windows have a tray icon; tests set `DECOMP_WINDOW=0` and
 MCP tools helpers may use), `app/manual_mcp.py` (project-scoped credentials for manual MCP clients), `app/edition.py` (release or development copy), `app/saves.py` (a ROM project's work as plain files, and a
 project restored from them), `app/readable.py` (polishing matched code), `app/knowledge.py` (what agents learn,
 shared once two models agree), `app/drafts.py` + `app/permute.py` (background drafts and the permuter),
-`structs.py` (struct layouts from loads and stores), `app/guide/*.md` and `consoles/<id>/guides/*.md` (know-how agents read through `guide(topic)`), `app/static/` (GUI: `index.html`, `app.css`, and `js/*.js`, plain scripts loaded in order; `js/base.js` says which is which).
+`mods/` + `app/mods.py` (the Modding tab: mods in N64Recomp's mod format, checked against the project and built into the decomp's own C or exported for the recompiler's loader through `Console.recomp_mods`; docs/MODDING.md), `structs.py` (struct layouts from loads and stores), `app/guide/*.md` and `consoles/<id>/guides/*.md` (know-how agents read through `guide(topic)`), `app/static/` (GUI: `index.html`, `app.css`, and `js/*.js`, plain scripts loaded in order; `js/base.js` says which is which).
 
 ## A reference for what the console does (N64, GBA)
 

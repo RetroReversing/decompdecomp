@@ -28,6 +28,7 @@ from ...network import NetworkError
 STARTING = "Starting the game"  # the progress bar's last step, after the build's
 _running: dict[str, tuple[subprocess.Popen, str]] = {}
 _native: set[str] = set()
+_modded: set[str] = set()  # the games running with the project's mods built in (the Modding tab's Play)
 _windows: dict[str, subprocess.Popen] = {}  # each game's own window, closed when the game stops
 _sessions: dict = {}  # each game played beside the console: its side-by-side viewer (side_by_side.Session)
 _recordings: dict[str, dict] = {}  # active human playthrough recordings keyed by project slug
@@ -69,6 +70,8 @@ def running_result(slug: str) -> dict | None:
             view = {"url": entry[1], "native": True} if slug in _native else {"url": entry[1]}
             if slug in _sessions:
                 view = {**view, "compare": True}
+            if slug in _modded:
+                view = {**view, "mods": True}
             if rec := _recordings.get(slug):
                 view = {**view, "recording": {"playthrough_id": rec["playthrough_id"], "name": rec["name"],
                                               "extend": rec["extend"]}}
@@ -77,6 +80,7 @@ def running_result(slug: str) -> dict | None:
             return view
         _running.pop(slug, None)
         _native.discard(slug)
+        _modded.discard(slug)
         rec_to_finish = _recordings.pop(slug, None)
         rep_to_clean = _replaying.pop(slug, None)
         _end_session(slug)
@@ -158,6 +162,7 @@ def stop_with_recording(slug: str) -> tuple[bool, dict | None]:
     with _lock:
         entry = _running.pop(slug, None)
         _native.discard(slug)
+        _modded.discard(slug)
         win = _windows.pop(slug, None)
         rec = _recordings.pop(slug, None)
         rep = _replaying.pop(slug, None)
@@ -462,16 +467,20 @@ def project_symbols(net, slug: str):
 
 
 def play(net, slug: str, log=print, *, adapter: Path | None = None, compare: bool = False, dev_boot: bool = False,
-         record_playthrough: dict | None = None, replay_playthrough: dict | None = None) -> dict:
+         record_playthrough: dict | None = None, replay_playthrough: dict | None = None, mods=None) -> dict:
     """Build the project's game for the PC if anything changed, start it with its live view, and return its address
     once it answers: {"url": ...}. `compare`: play it beside the console (side_by_side.py): the game and the reversing
     emulator run in lockstep in one page, one pad for both, and the RAM that differs is listed; the address is that page's.
     `dev_boot`: start the game with the project's dev boot recipe (port/dev_boot.py), straight into its state. The
-    console beside it (`compare`) is given the same start: the recipe's settings at the same retraces and its redirect as a code patch."""
+    console beside it (`compare`) is given the same start: the recipe's settings at the same retraces and its redirect as a code patch.
+    `mods`: the project's mods to build in (app/mods.build_plan), in a build of their own beside Play's."""
     from . import build
 
     if view := running_result(slug):
         return view
+    if mods is not None and (compare or adapter or record_playthrough or replay_playthrough):
+        # each of those compares with, or records for, the game as it was made
+        raise NetworkError("Playing with mods uses the standard browser/window port (not RT64, Play beside, or a playthrough).")
     if record_playthrough and (compare or adapter or replay_playthrough):
         raise NetworkError("Recording a playthrough uses the standard browser/window port (not RT64, Play beside, or Replay).")
     if replay_playthrough and (compare or adapter):
@@ -487,7 +496,7 @@ def play(net, slug: str, log=print, *, adapter: Path | None = None, compare: boo
     repo, cfg, rom = game(net, slug)
     steps = (*build.STEPS, STARTING)
     program = build.build(repo, console=cfg.get("platform", "n64"), log=log, steps=steps, runtime_image=rom,
-                          **inputs(net, slug, log))
+                          mods=mods, **inputs(net, slug, log))
     build.Progress(log, steps).start(STARTING)
     port = _free_port()
     out = program.parent
@@ -653,6 +662,8 @@ def play(net, slug: str, log=print, *, adapter: Path | None = None, compare: boo
         _running[slug] = (proc, url)
         if adapter:
             _native.add(slug)
+        if mods is not None:
+            _modded.add(slug)
         if rec_meta is not None:
             _recordings[slug] = rec_meta
         if rep_meta is not None:
@@ -665,7 +676,8 @@ def play(net, slug: str, log=print, *, adapter: Path | None = None, compare: boo
                               "extend": rec_meta["extend"]}} if rec_meta is not None else {}
     rep_view = {"replaying": {"playthrough_id": rep_meta["playthrough_id"], "name": rep_meta["name"]}} if rep_meta is not None else {}
     return {"url": url, "window": _open_window(slug, url, proc.pid, title),
-            **({"compare": True} if compare else {}), **rec_view, **rep_view}
+            **({"compare": True} if compare else {}), **({"mods": True} if mods is not None else {}),
+            **rec_view, **rep_view}
 
 
 def unlisted_entries(net, slug: str) -> list[int]:
