@@ -29,7 +29,8 @@ B = json.loads((ROOT / "build.json").read_text(encoding="utf-8"))
 AS_FLAGS = ["-mcpu=arm7tdmi", "-I", "asm"]
 _START = re.compile(r"^\s*(?:thumb|arm|non_word_aligned_thumb)_func_start\s+(\S+)")
 _LABEL = re.compile(r"\b(_[0-9A-F]{8})\b")
-_POOL_LOAD = re.compile(r"^(\s*ldr\s+\w+,\s*)([A-Za-z_]\w*)", re.M)
+_POOL_LOAD = re.compile(r"^(\s*ldr\s+\w+,\s*)((?:\.L)?[A-Za-z_]\w*)", re.M)
+_ADDRESS_LABEL = re.compile(r"(?:sub|(?:\.L)?pool)?_([0-9A-F]{8})")  # luvdis's own, and what far_pool_loads writes
 
 try:
     from decompnet import toolchains
@@ -240,23 +241,25 @@ def far_pool_loads(body: str, start: int, addr: dict[str, int]) -> str:
     its pool past the next function's start, and a function the split saw inside a pool names that word. Thumb's
     `ldr rX, label` can't be left to the linker (the assembler stops with "invalid offset, value too big"), so such a
     load gets a name of its own, at the word's distance from this piece's start. `addr` has the functions' addresses;
-    luvdis's other labels are named after theirs."""
+    luvdis's other labels are named after theirs. The names are the assembler's own (`.L`), which stay out of the
+    object: the word lies past its end, and objdiff refuses an object with a symbol there ("Symbol data out of
+    bounds"), which stopped a whole game's progress report over five small functions."""
     here = set(re.findall(r"^(\w+):", body, re.M))
     far: dict[str, int] = {}
 
     def local(m: re.Match) -> str:
         label = m.group(2)
-        auto = re.fullmatch(r"(?:sub)?_([0-9A-F]{8})", label)
+        auto = _ADDRESS_LABEL.fullmatch(label)
         target = addr.get(label, int(auto.group(1), 16) if auto else None)
         if label in here or target is None:
             return m.group(0)
-        far[f"pool_{target:08X}"] = target - start
-        return f"{m.group(1)}pool_{target:08X}"
+        far[f".Lpool_{target:08X}"] = target - start
+        return f"{m.group(1)}.Lpool_{target:08X}"
 
     body = _POOL_LOAD.sub(local, body)
     if not far:
         return body
-    return "".join(["piece_start:\n", *(f".set {name}, piece_start + 0x{off:X}\n" for name, off in sorted(far.items()))]) + body
+    return "".join([".Lpiece_start:\n", *(f".set {name}, .Lpiece_start + 0x{off:X}\n" for name, off in sorted(far.items()))]) + body
 
 
 def disassemble() -> None:
@@ -342,20 +345,164 @@ def raw_target(fn: dict, image: bytes) -> str:
             f"{fn['name']}:\n{body}    .size {fn['name']}, {fn['size']}\n")
 
 
+def name_addresses(thumb: set[str]):
+    """What a name is linked as (linker_script), Thumb bit included: a function of the name and the original's word where
+    it is used. None: no name of the project. `thumb`: the names of Thumb code that aren't listed functions (thumb_names)."""
+    from decompnet.rom.symbols import AUTO_NAME
+
+    named = {f["name"]: f["addr"] | (1 if f["thumb"] else 0) for f in B["functions"]}
+
+    def address(name: str, original: int) -> int | None:
+        if name in named:
+            return named[name]
+        if name in B["symbols"]:
+            return B["symbols"][name] | (1 if name in thumb else 0)
+        if not (m := AUTO_NAME.match(name)):
+            return None
+        at = int(m.group(1), 16)
+        return at | 1 if name in thumb or name.startswith(("sub_", "func_")) or original == at | 1 else at
+
+    return address
+
+
+def without_relocations(data: bytearray, elf, settled: set[int]) -> None:
+    """Take entries out of an object's .rel.text. Marking them R_ARM_NONE isn't enough: objdiff can't read that."""
+    import struct
+
+    rels = elf.get_section_by_name(".rel.text")
+    width, entries = rels["sh_entsize"], rels["sh_offset"]
+    kept = b"".join(bytes(data[entries + i * width:entries + (i + 1) * width]) for i in range(rels.num_relocations())
+                    if i not in settled)
+    data[entries:entries + len(kept)] = kept
+    shoff, shentsize = struct.unpack_from("<I", data, 0x20)[0], struct.unpack_from("<H", data, 0x2E)[0]
+    struct.pack_into("<I", data, shoff + elf.get_section_index(".rel.text") * shentsize + 20, len(kept))
+
+
+def linked_as_c(fn: dict, obj: str, image: bytes, address) -> tuple[str | None, str]:
+    """A function's original bytes as assembly, with its addresses written the way its C writes them: only for C whose
+    object (`obj`) links to exactly those bytes, else (None, the reference that gives another word, if nothing else is
+    different). `address`: what each name is linked as (name_addresses).
+
+    The disassembly has its own way to write a word (a RAM variable's name where the C has its number, `_08001234` for a
+    switch's case, a pool word taken for an instruction), and objdiff compares how two objects write a word, not what
+    they link to: in one identical build it called 227 of 1,051 functions unmatched. Nothing is taken from the C but the
+    spelling: each reference is worked out here and must give the original's word, and each byte below is the original's,
+    so one wrong name or constant leaves the function its disassembly, and objdiff the difference."""
+    from elftools.elf.elffile import ELFFile
+
+    from decompnet.arch import arm as processor
+    from decompnet.elfobj import _function_symbols
+
+    start, size = fn["addr"], fn["size"]
+    code = image[start - B["base"]:start - B["base"] + size]
+    with open(ROOT / obj, "rb") as f:
+        elf = ELFFile(f)
+        text, rels, symtab = (elf.get_section_by_name(n) for n in (".text", ".rel.text", ".symtab"))
+        found = _function_symbols(elf).get(fn["name"])
+        if not found or text is None or found[1] & ~1 or found[0] != elf.get_section_index(".text"):
+            return None, ""
+        data, words, wrong = text.data(), {}, ""
+        if len(data) != size:
+            return None, ""
+        for rel in rels.iter_relocations() if rels else ():
+            at, kind, sym = rel["r_offset"], rel["r_info_type"], symtab.get_symbol(rel["r_info_sym"])
+            if kind in (processor.R_ARM_V4BX, 0):  # (nothing to fill in; 0 is what an older build.py's object has)
+                continue
+            if at + 4 > size:
+                return None, ""
+            original = int.from_bytes(code[at:at + 4], "little")
+            if kind == processor.R_ARM_ABS32:
+                addend = int.from_bytes(data[at:at + 4], "little")
+                if sym["st_shndx"] == found[0]:  # into this function: a switch's cases
+                    inner = addend if sym["st_info"]["type"] == "STT_SECTION" else addend + sym["st_value"]
+                    if start + inner != original:
+                        wrong = wrong or f"the word at 0x{start + at:08X} is 0x{original:08X}, not 0x{start + inner:08X}"
+                    words[at] = f".4byte .Lstart + 0x{inner:X}"
+                    continue
+                where = address(sym.name, original) if sym["st_shndx"] == "SHN_UNDEF" else None
+                if where is None:
+                    return None, ""
+                if (value := (where + addend) & 0xFFFFFFFF | where & 1) != original:
+                    wrong = wrong or f"the word at 0x{start + at:08X} is 0x{original:08X}, and {sym.name} gives 0x{value:08X}"
+                words[at] = f".4byte {sym.name}" + (f" + 0x{addend:X}" if addend else "")
+                continue
+            if kind == processor.R_ARM_THM_CALL:
+                dest, mode, call = processor.thumb_bl_dest(code, at, start + at), 1, "bl"
+            elif kind in (processor.R_ARM_PC24, processor.R_ARM_CALL, processor.R_ARM_JUMP24):
+                conditions = "eq ne hs lo mi pl vs vc hi ls ge lt gt le".split() + ["", None]
+                condition = conditions[original >> 28]
+                if condition is None:
+                    return None, ""
+                dest, mode, call = processor.arm_b_dest(code, at, start + at), 0, ("bl" if original >> 24 & 1 else "b") + condition
+            else:
+                return None, ""
+            if dest is None or (where := address(sym.name, dest | mode)) is None:
+                return None, ""
+            if where != dest | mode:
+                wrong = wrong or f"the call at 0x{start + at:08X} goes to 0x{dest:08X}, and {sym.name} is 0x{where & ~1:08X}"
+            words[at] = f"{call} {sym.name}"
+        index = elf.get_section_index(".text")
+        marks = {s["st_value"]: s.name[1] for s in symtab.iter_symbols() if s["st_shndx"] == index and s.name[:2] in ("$a", "$t", "$d")}
+    out, at, width, mark = [], 0, 2 if fn["thumb"] else 4, "t" if fn["thumb"] else "a"
+    while at < size:
+        mark = marks.get(at, mark)
+        if at in words:
+            out.append(f"    {words[at]}\n")
+            at += 4
+            continue
+        step = 1 if mark == "d" else width
+        if at + step > size or data[at:at + step] != code[at:at + step]:
+            return None, ""
+        value = int.from_bytes(code[at:at + step], "little")
+        out.append(f"    .byte 0x{value:02X}\n" if mark == "d" else
+                   f"    .inst.n 0x{value:04X}\n" if fn["thumb"] else f"    .inst 0x{value:08X}\n")
+        at += step
+    if wrong:
+        return None, wrong
+    return (".syntax unified\n.text\n" + ("    .thumb\n    .thumb_func\n" if fn["thumb"] else "    .arm\n")
+            + f"    .global {fn['name']}\n    .type {fn['name']}, %function\n{fn['name']}:\n.Lstart:\n{''.join(out)}"
+            f"    .size {fn['name']}, {size}\n"), ""
+
+
 def targets() -> None:
     """Each function's original assembly as an object of its own, where objdiff.json says its target is. The build
     assembles pieces (a piece can hold several functions, and its symbols have no size), which objdiff can't compare a
     function with; these name the function, size it, and keep the original's names for what it calls. An ARM function,
-    or a Thumb one the assembler cannot take apart alone, is its original bytes instead."""
+    or a Thumb one the assembler cannot take apart alone, is its original bytes instead. One whose C the build made and
+    links to the original's bytes has its addresses written as that C writes them; one that differs only in what it
+    refers to is compared with the original's bytes (linked_as_c)."""
     setup()
     image = (ROOT / B["image"]).read_bytes()
+    built = {}
+    for fn in B["functions"]:
+        obj = f"build/{Path(src).with_suffix('.o').as_posix()}" if (src := c_source(fn)) else ""
+        # (an object older than its C is another version's: the disassembly's names stay until the next build)
+        if obj and (ROOT / obj).is_file() and (ROOT / obj).stat().st_mtime >= (ROOT / src).stat().st_mtime:
+            built[fn["name"]] = obj
+    try:
+        thumb, _ = thumb_names(built, image)
+    except SystemExit as error:  # (a name that is two things: the build stops there, but the rest can be compared)
+        thumb = second_names()
+        print(f"note: {error}")
+    address = name_addresses(thumb)
     addr = {f["name"]: f["addr"] for f in B["functions"]}
     slices = function_slices()
     out = ROOT / "build" / "asm" / "fn"
     out.mkdir(parents=True, exist_ok=True)
-    raw = 0
+    raw = agree = 0
     for fn in B["functions"]:
         source, obj = out / f"{fn['name']}.s", out / f"{fn['name']}.o"
+        text, wrong = linked_as_c(fn, built[fn["name"]], image, address) if fn["name"] in built else (None, "")
+        if wrong:
+            # (objdiff's report doesn't compare what a word or a call refers to: with names it would call this matched)
+            print(f"note: {fn['name']} isn't the original's code: {wrong}")
+            text = raw_target(fn, image)
+        elif text:
+            agree += 1
+        if text:
+            source.write_text(text, encoding="utf-8")
+            run([arm("as"), *AS_FLAGS, "-o", str(obj), str(source)])
+            continue
         found = slices.get(fn["name"]) if fn["thumb"] else None
         assembled = False
         if found:
@@ -363,11 +510,15 @@ def targets() -> None:
                               + f"\n    .size {fn['name']}, {fn['size']}\n", encoding="utf-8")
             assembled = subprocess.run([arm("as"), *AS_FLAGS, "-o", str(obj), str(source)], cwd=ROOT,
                                        capture_output=True).returncode == 0
+            # (a function the disassembly cut short, at a start it saw inside: the symbol would reach past the object)
+            assembled = assembled and _text_size(str(obj.relative_to(ROOT))) >= fn["size"]
         if not assembled:
             raw += 1
             source.write_text(raw_target(fn, image), encoding="utf-8")
             run([arm("as"), *AS_FLAGS, "-o", str(obj), str(source)])
     print(f"assembled {len(B['functions'])} functions' targets for objdiff ({raw} from their bytes)")
+    if built:
+        print(f"{agree} of {len(built)} functions built from C link to the original's bytes")
 
 
 def trim(path: Path) -> None:
@@ -453,7 +604,7 @@ def keep_copied_pointers(obj: str, fn: dict) -> None:
         return image[addr - B["base"]:addr - B["base"] + n] if addr >= B["base"] else b""
 
     text = elf.get_section(shndx)["sh_offset"]
-    changed = False
+    settled = set()
     for i, rel in enumerate(rels.iter_relocations()):
         at = rel["r_offset"] - start
         sym = symtab.get_symbol(rel["r_info_sym"])
@@ -465,9 +616,9 @@ def keep_copied_pointers(obj: str, fn: dict) -> None:
         original = struct.unpack_from("<I", target.code, at)[0]
         if original & ~1 != (fn["addr"] + inner) & ~1 and processor.runtime_copy(target, original, inner & ~1, read):
             struct.pack_into("<I", data, where, original)
-            data[rels["sh_offset"] + i * rels["sh_entsize"] + 4] = 0  # R_ARM_NONE: nothing left to relocate
-            changed = True
-    if changed:
+            settled.add(i)  # nothing left to relocate
+    if settled:
+        without_relocations(data, elf, settled)
         (ROOT / obj).write_bytes(bytes(data))
 
 
@@ -623,6 +774,135 @@ def _pointed(obj: str, code: bytes) -> dict[str, int]:
     return out
 
 
+def _reads_as_code(image: bytes, address: int) -> bool:
+    """Whether the original's bytes at `address` read as Thumb code: instructions up to a return or a jump, before the
+    next function and with no address or unknown opcode among them. A string or a table hardly ever does."""
+    import capstone
+
+    if address & 1 or not B["base"] <= address < last_code_end():
+        return False
+    stop = min([address + 0x1000, last_code_end(),
+                *(f["addr"] for f in B["functions"] if f["addr"] > address), *(a for a in B.get("pointers") or () if a >= address)])
+    decoder = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB)
+    for ins in decoder.disasm(image[address - B["base"]:stop - B["base"]], address):
+        if ins.mnemonic in ("b", "bx") or ins.mnemonic == "pop" and "pc" in ins.op_str or ins.op_str.startswith("pc,"):
+            return True
+    return False
+
+
+def _veneer_target(image: bytes, address: int) -> int | None:
+    """Where the ARM code is that a Thumb caller reaches through `address`, when the original has a linker's veneer
+    there (`bx pc`, then an ARM branch or a load of pc)."""
+    from decompnet.arch import arm as processor
+
+    code = image[address - B["base"]:address - B["base"] + 12] if address >= B["base"] else b""
+    if len(code) < 12 or code[:2] != b"\x78\x47":
+        return None
+    if code[4:8] == b"\x04\xf0\x1f\xe5":  # ldr pc, [pc, #-4]
+        return int.from_bytes(code[8:12], "little")
+    return processor.arm_b_dest(code, 4, address + 4)
+
+
+def second_names() -> set[str]:
+    """The project's other names for listed Thumb functions (`__divsi3` for the game's sub_08020D74)."""
+    starts = {fn["addr"] for fn in B["functions"] if fn["thumb"]}
+    return {name for name, at in B["symbols"].items() if at in starts}
+
+
+def unlisted_address(name: str) -> int:
+    """The address of a name thumb_names gives: the project's, or the one an automatic name says."""
+    from decompnet.rom.symbols import AUTO_NAME
+
+    return B["symbols"][name] if name in B["symbols"] else int(AUTO_NAME.match(name).group(1), 16)
+
+
+def thumb_names(c_objs: dict[str, str], image: bytes) -> tuple[set[str], list[str]]:
+    """(the project's names for Thumb code, besides the listed functions' own; what couldn't be told about others).
+
+    A name no listed function starts at says only an address, and the linker takes it for ARM code or data: a Thumb
+    `bl` to it went through a 12-byte veneer that pushed everything after it ("cannot move location counter
+    backwards", reported beside a function that had nothing to do with it), and a pointer to it lost its Thumb bit.
+    What it names is read from the original, where the C refers to it:
+      - a Thumb `bl` that lands on it: Thumb code, as this processor's `bl` can't change mode;
+      - an ARM branch that lands on it: ARM code;
+      - a word that is its address plus the Thumb bit: a pointer to Thumb code, if its bytes are code too. Else it may as
+        well be the byte after some data (`&table[1]` written as `table`), which only a person can tell;
+      - a word that is just its address: data, or ARM code.
+    A name with an odd address says it all already (a string at an odd address isn't Thumb code). Evidence for two
+    kinds can't be linked under one name, so the build stops and says where it is.
+
+    A second name for a listed Thumb function is Thumb code too, unless the original only ever has its plain address:
+    then it names where the function's bytes start (the end of what is copied to RAM before it).
+
+    A data name that is its address (`D_08004D18`) counts once a call reaches it (C drafted before the function was
+    known calls it so); linker_script reads its pointers by themselves."""
+    from elftools.elf.elffile import ELFFile
+
+    from decompnet.arch import arm as processor
+    from decompnet.rom.symbols import AUTO_NAME
+
+    listed = {fn["addr"] for fn in B["functions"] if not fn["thumb"]} | {fn["name"] for fn in B["functions"]}
+    unlisted = {name: at for name, at in B["symbols"].items() if at & ~1 not in listed and name not in listed}
+    seen: dict[str, dict[str, str]] = {}  # name -> kind of evidence -> the first place it is seen
+    notes = []
+    for fn in B["functions"]:
+        if fn["name"] not in c_objs:
+            continue
+        code = image[fn["addr"] - B["base"]:fn["addr"] - B["base"] + fn["size"]]
+        with open(ROOT / c_objs[fn["name"]], "rb") as f:
+            elf = ELFFile(f)
+            rels, symtab, text = (elf.get_section_by_name(n) for n in (".rel.text", ".symtab", ".text"))
+            for rel in rels.iter_relocations() if rels else ():
+                name, at, kind = symtab.get_symbol(rel["r_info_sym"]).name, rel["r_offset"], rel["r_info_type"]
+                if name not in unlisted and name not in listed and name not in B["symbols"] and \
+                        not name.startswith(("sub_", "func_")) and (m := AUTO_NAME.match(name)) and \
+                        int(m.group(1), 16) & ~1 not in listed:
+                    unlisted[name] = int(m.group(1), 16)
+                if name not in unlisted or at + 4 > len(code):
+                    continue
+                address, where = unlisted[name], f"0x{fn['addr'] + at:08X} in {fn['name']}"
+                if kind == processor.R_ARM_ABS32:
+                    addend = int.from_bytes(text.data()[at:at + 4], "little")
+                    meant, original = (address + addend) & 0xFFFFFFFF, int.from_bytes(code[at:at + 4], "little")
+                    if meant & 1 == 0 and original & ~1 == meant:
+                        seen.setdefault(name, {}).setdefault("odd" if original & 1 else "plain", where)
+                    continue
+                if kind == processor.R_ARM_THM_CALL:
+                    dest, found = processor.thumb_bl_dest(code, at, fn["addr"] + at), "thumb"
+                elif kind in (processor.R_ARM_PC24, processor.R_ARM_CALL, processor.R_ARM_JUMP24):
+                    dest, found = processor.arm_b_dest(code, at, fn["addr"] + at), "arm"
+                else:
+                    continue
+                if dest == address & ~1:
+                    seen.setdefault(name, {}).setdefault(found, where)
+                elif dest is not None and _veneer_target(image, dest) == address & ~1:
+                    notes.append(f"{name} (0x{address:08X}) is ARM code, which the call at {where} reaches through the "
+                                 f"original's veneer at 0x{dest:08X}: call that address by a name of its own instead")
+    for at, name in pointer_names(image).items():  # (the assembly names it where the original has its plain address)
+        if name in seen and word_at(image, at) == unlisted[name] & ~1:
+            seen[name].setdefault("plain", f"0x{at:08X}")
+    seen = {name: found for name, found in seen.items() if name in B["symbols"] or found.keys() & {"thumb", "arm"}}
+    second = second_names()
+    thumb = second - listed
+    what = {"thumb": "a Thumb call reaches it", "arm": "an ARM branch reaches it", "odd": "a pointer has the Thumb bit",
+            "plain": "a pointer is its plain address"}
+    for name, evidence in sorted(seen.items()):
+        address = unlisted[name]
+        places = "; ".join(f"{what[kind]} at {evidence[kind]}" for kind in what if kind in evidence)
+        if len(evidence) > 1 and evidence.keys() not in ({"thumb", "odd"}, {"arm", "plain"}):
+            fail(f"{name} (0x{address:08X}) can't be linked as one thing: {places}. Give the two uses names of their "
+                 "own, or add the function that starts there to the function list.")
+        if "thumb" in evidence or "odd" in evidence and (name in second or _reads_as_code(image, address)):
+            thumb.add(name)
+        elif "odd" in evidence:
+            notes.append(f"{name} (0x{address:08X}): {places}, but its bytes don't read as Thumb code. If it is code, "
+                         "add the function that starts there to the function list; if it is data, the C means the byte "
+                         "after it. It is linked as its plain address")
+        else:
+            thumb.discard(name)
+    return thumb, notes
+
+
 PADDING = "0xDEDEDEDE"
 SHIFT_SECTIONS = ("text", "rodata", "bss")  # the code, the read-only data after it, the game's RAM variables
 # The RAM whose variables can move: EWRAM's 256 KiB, and IWRAM below the stacks the start-up code sets up near its end.
@@ -768,12 +1048,13 @@ def linker_script(items: list[tuple[int, str, str]], c_objs: dict[str, str], *, 
 
     image = (ROOT / B["image"]).read_bytes()
     code = {fn["name"] for fn in B["functions"] if fn["thumb"]}  # names of Thumb code, for their symbols' type
-    # a second name for a Thumb function (`__divsi3` for the game's sub_08020D74) needs its bit and type as well
-    thumb_starts = {fn["addr"] for fn in B["functions"] if fn["thumb"]}
-    for name, addr in B["symbols"].items():
-        if addr in thumb_starts:
-            wanted[name] = addr | 1
-            code.add(name)
+    # the project's other names for Thumb code need its bit and type as well
+    others, unclear = thumb_names(c_objs, image)
+    for name in others:
+        wanted[name] = unlisted_address(name) | 1
+    code |= others
+    for note in unclear:
+        print(f"note: {note}")
     for at, name in pointer_names(image).items():
         if not name.startswith("bl "):
             wanted.setdefault(name, word_at(image, at))

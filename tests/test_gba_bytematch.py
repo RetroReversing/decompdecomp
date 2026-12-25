@@ -4,6 +4,9 @@ import json
 import subprocess
 import sys
 
+import pytest
+
+from decompnet import toolchains
 from decompnet.app import build_tools, bytematch
 from decompnet.consoles.gba import export as gba_export
 
@@ -33,6 +36,42 @@ def test_export_carries_what_a_sync_and_objdiff_read(gba_project, tmp_path):  # 
     run = subprocess.run([sys.executable, "build.py", "targets"], cwd=out, capture_output=True, text=True)
     assert run.returncode == 0, run.stdout + run.stderr
     assert all((out / "build/asm/fn" / f"{fn['name']}.o").is_file() for fn in manifest["functions"][:3])
+
+
+@pytest.mark.skipif(toolchains.installed("objdiff-cli") is None, reason="needs objdiff-cli")
+def test_the_report_agrees_with_the_build_and_shows_inline_assembly(gba_project, tmp_path):  # noqa: F811
+    """Every function whose C links to the game's bytes is matched in objdiff's own report. One whose C holds inline
+    assembly (marked here, as asm_type.py marks it) has a category of its own and isn't counted as C."""
+    net, slug = gba_project
+    out = tmp_path / "repo"
+    before = _matched_export(net, slug, out)
+    proj = net.project_row(slug)
+    marked = _game_function(net, slug, "checksum_save")[0]
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET inline_asm=2 WHERE project_id=? AND name=?", (proj["id"], marked))
+    try:
+        result = gba_export.export_gba(net, slug, out, log=lambda *_: None)
+        functions = bytematch.app_functions(net.store, proj)
+    finally:
+        with net.store.tx() as db:
+            db.execute("UPDATE functions SET inline_asm=0 WHERE project_id=? AND name=?", (proj["id"], marked))
+    assert result["identical"] and (result["matched"], result["inline_asm"]) == (before["matched"] - 1, 1)
+    assert "1 more are C with a few instructions of inline assembly" in (out / "README.md").read_text()
+
+    def command(stage, argv, log):
+        run = subprocess.run(argv, cwd=stage, capture_output=True, text=True)
+        return run.returncode, run.stdout + run.stderr
+
+    manifest = json.loads((out / "build.json").read_text())
+    raw = json.loads(bytematch.generate_report(out, command, lambda *_: None))
+    in_c = {f"game/{fn['name']}" for fn in manifest["functions"] if fn.get("c")}
+    scores = {unit["name"]: unit["functions"][0].get("fuzzy_match_percent") for unit in raw["units"] if unit["name"] in in_c}
+    assert len(scores) == before["matched"] and set(scores.values()) == {100.0}, scores
+    published = json.loads(bytematch.generate_report(out, command, lambda *_: None, verified_manifest=manifest,
+                                                     functions=functions))
+    for report in (raw, published):
+        category = next(c for c in report["categories"] if c["id"] == "inline_asm")
+        assert (category["measures"]["matched_functions"], category["measures"]["total_functions"]) == (1, 1)
 
 
 def test_an_older_export_is_migrated(gba_project, tmp_path):  # noqa: F811
