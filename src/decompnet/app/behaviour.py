@@ -268,6 +268,7 @@ def attempts(net, slug: str, sources: dict[str, str], vis: int, input: str, work
     at = {r["vram"]: r["name"] for r in rows if r["name"] in sources}
     if not at:
         return {}
+    console.emulator.ensure(log)
     side = side_of.prepare(net, slug, proj, console, log, stop.is_set, attempts=sources)
     found: dict[str, list[str]] = {name: [] for name in at.values()}
     lock = threading.Lock()
