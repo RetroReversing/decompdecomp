@@ -47,6 +47,10 @@ Matching agbcc
   When `-O2` is right but for that arm, name `-O2`'s passes at `-O1` (`-O1 -freorder-blocks -fgcse -fschedule-insns ...`,
   the list is in the learnings entry "gba-gcc296-o2-passes-at-o1-keep-the-constant-arm"): only the branch cost changes.
   If only a last `movs r0, r0` is missing, that halfword is alignment: `split_function` at its address.
+  A literal pool with `0x0000FFFF` right after the first `bx r1` of a short function, and no `lsls; lsrs` after its call: it returns
+  a halfword that C would widen. Give it and the callee a two-byte enum, `typedef enum { NONE = 0xFFFF }
+  __attribute__((packed)) Result;` (learnings entry "gba-gcc296-halfword-result-early-pool-is-not-widened"). A fifth
+  parameter loaded from the stack only where it is stored: declare it `volatile`.
 - Other games were built with a GCC that late too. The sign is r3: a small function loads its first literal into r3
   with r0-r2 free (`ldr r3, [pc, #4]; ldr r3, [r3]; ldr r0, [r3, #0x70]`), where agbcc takes r0. Try `camelot-gcc` with
   `-O2 -mthumb -mthumb-interwork` on the unchanged C in a `compiler_experiments` trial before any respelling.
