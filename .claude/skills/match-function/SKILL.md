@@ -1410,6 +1410,9 @@ says the fix and the library families it names; try those families with `prove_c
   no set-up at the `jal`: a compare's temporary already sat in `$a0`, 615 -> 0 by passing that local). Make
   those edits first: a stray m2c argument moved a display-list builder's cursor sums (55 -> 0 by dropping it) after
   twelve spellings of the code around it compiled identically.
+- **A sequence you can name: `prove_chain.py ... --families a,b,c --in-order`.** Each family in turn, worse steps kept (a
+  beam of 3, at most 18 compiles a family; name one twice to apply it twice): 570 -> 970 -> 940 -> 940 -> 60 -> 0 in 10
+  compiles on a loop where the greedy chain stopped at 480 after 400. The app's `prove_chain(in_order=true)` is the same.
 - **Edits that are each worse alone: `prove_chain.py ... --combine 8`.** A stalled step then ranks the non-improving
   children by differing rows, merges pairs and triples of different families (decomprepair `compose`), and judges the
   children of the best three (`--lookahead`). It only combines what the library offers: when it finds nothing, check

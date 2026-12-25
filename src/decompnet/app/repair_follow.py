@@ -1,0 +1,104 @@
+"""Repairs applied in the order an agent names them, kept when a step scores worse.
+
+`prove_chain` takes a step only when it improves, so a match whose repairs pay off together is out of its reach: a guard
+turned round for a cursor rewrite that only then exists, a bound read again from its global before the cursors can be
+folded. A 67-instruction N64 loop (KMC GCC 2.7.2) went 570 -> 970 -> 940 -> 940 -> 60 -> 0 by five library families,
+and the greedy chain from the same C stopped at 480 after 400 judged children. Matching sessions and the learnings name
+such families in order; this follows them.
+
+A small beam: for each named family in turn, that family's first `CHILDREN` children of each of the `WIDTH` best sources
+of the step before are judged, and the `WIDTH` best children go on, better or worse. A family with no child here is
+passed over with the sources unchanged; one that is needed twice is named twice. The best source seen anywhere is the
+answer, never the last one because it is last, and it is saved only when it beats the saved best (prove_chain.report).
+
+Bound: at most `WIDTH * CHILDREN` compiles a family named, `MAX_FAMILIES` families, and the call's own `max_judged` and
+seconds. It runs only when an agent asks. Three such orders tried blindly on 96 open functions of N64 games reached a
+lower score than the greedy chain over the same families on one of them, and a higher one on 27, so nothing runs orders by itself
+(docs/learnings/experiment/repair-orders-followed-blindly-against-the-greedy-chain.md)."""
+WIDTH = 3
+CHILDREN = 6
+MAX_FAMILIES = 24
+HEADING = ('Library families applied in the order given, worse steps kept, judged with the exact judge (nothing recorded '
+           'yet):')
+
+
+def follow(source, generate, score, order, check=lambda: None, max_judged=None):
+    """`generate(source, family) -> [child]`, `score([sources]) -> [int | None]` (None: didn't compile). Returns what
+    prove_chain.chain does: (best source, its score or None, [(family, score, scored, offered)], notes), the steps being
+    the families that led to the best source."""
+    best = score([source])[0]
+    if best is None:
+        return source, None, [], ["the revision doesn't compile with the judge"]
+    left = float('inf') if max_judged is None else max_judged
+    final, taken, notes = source, [], []
+    beam, seen = [(best, source, [])], {source}
+    for number, family in enumerate(order, 1):
+        children, offered, unjudged = [], 0, 0
+        try:
+            for _, parent, path in beam:
+                check()
+                fresh = [child for child in dict.fromkeys(generate(parent, family)) if child not in seen]
+                offered += len(fresh)
+                fresh = fresh[:CHILDREN]
+                batch = fresh[:int(min(len(fresh), left))]
+                unjudged += len(fresh) - len(batch)
+                left -= len(batch)
+                seen.update(batch)
+                if batch:
+                    children += [(value, child, path) for child, value in zip(batch, score(batch)) if value is not None]
+        except TimeoutError:
+            notes.append(f'stopped at step {number} ({family}): out of time')
+            break
+        if children:
+            children.sort(key=lambda item: item[0])  # stable: the family's own order among equals
+            beam = [(value, child, path + [(family, value, len(children), offered)])
+                    for value, child, path in children[:WIDTH]]
+            notes.append(f'{family}: {beam[0][0]}')
+            if beam[0][0] < best:
+                best, final, taken = beam[0][0], beam[0][1], beam[0][2]
+        elif not unjudged:
+            notes.append(f"{family}: {'no child compiled' if offered else 'no child here'}, passed over")
+        if unjudged:
+            notes.append(f'stopped at the cap of {max_judged} judged variants (max_judged): {unjudged} children of '
+                         f'{family} and {len(order) - number} later families left')
+            break
+        if best == 0:
+            break
+    return final, best, taken, notes
+
+
+def names(families):
+    """The families in the order given, a repeated name kept (a family may be needed twice)."""
+    from ..network import NetworkError
+    if isinstance(families, str):
+        families = families.replace(',', ' ').split()
+    order = [str(family).strip() for family in families or () if str(family).strip()]
+    if not order or order == ['all']:
+        raise NetworkError('in_order follows named families: give `families` in the order to apply them.')
+    if len(order) > MAX_FAMILIES:
+        raise NetworkError(f'in_order follows at most {MAX_FAMILIES} families a call; {len(order)} were named. Follow '
+                           'the first ones, then go on from what they reach.')
+    return order
+
+
+def generator(generate, name):
+    """`generate(source) -> [(family, child)]` (prove_chain.generator) asked for one family at a time, so the others'
+    children are not made only to be thrown away: all of them take minutes on some functions."""
+    import types
+
+    from . import repair_generation
+    holder = types.SimpleNamespace()  # one cache for the call: the beam's sources come back for every family
+
+    def of(source, family):
+        with repair_generation.session(holder, ('prove_chain in order', name, family), None, {family}):
+            return [child for found, child in generate(source) if found == family]
+    return of
+
+
+def chain(families, name):
+    """prove_chain.chain's signature over `follow`: what `prove_chain.run` calls when the order is to be kept."""
+    order = names(families)
+
+    def run(source, generate, score, _families, _steps, _children, check, max_judged):
+        return follow(source, generator(generate, name), score, order, check, max_judged)
+    return run

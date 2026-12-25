@@ -29,6 +29,8 @@ by score alone (the older search; docs/learnings/finding/row-coverage-combinatio
     prove_chain.py --slug SLUG --function FUNC [SOURCE.c] [--families a,b,c | all] [--steps 8] [--children 80]
                    [--max-judged 400] [--combine 10] [--out BEST.c] [--list] [--flags '...' | --fp-flip]
 
+`--in-order` applies the named families in the order given instead, worse steps kept (families that build on each other).
+
 `--flags` / `--fp-flip` judge and propose under another profile (the function's flags with the other `-mfp32`/`-mfp64`):
 the families' children are built and scored under it, as the Deep Permuter's profile climb does.
 
@@ -449,12 +451,29 @@ def generator(judge, name, families=None):
     return generate
 
 
+def follow(source, generate, score, order, name, max_judged=DEFAULT_MAX_JUDGED, log=print):
+    """--in-order: the final source of the named families applied in turn, worse steps kept (repair_follow)."""
+    from decompnet.app import repair_follow
+    final, best, taken, notes = repair_follow.follow(
+        source, repair_follow.generator(generate, name), lambda sources: [score(text) for text in sources],
+        repair_follow.names(order), max_judged=max_judged or None)
+    for note in notes:
+        log(note)
+    if best is None:
+        raise SystemExit("the starting source doesn't compile with the judge: fix that first")
+    log(("matched: score 0" if best == 0 else f"final score {best}") + (f" by {' > '.join(step[0] for step in taken)}" if taken else ""))
+    return final
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source", nargs="?", help="C file to start from (default: the app's saved best)")
     ap.add_argument("--slug", required=True)
     ap.add_argument("--function", required=True)
     ap.add_argument("--families", default="all", help="comma separated family names, or all")
+    ap.add_argument("--in-order", action="store_true",
+                    help="apply the named families in the order given and keep going when a step scores worse (a beam: "
+                         "decompnet.app.repair_follow), instead of the greedy chain; name one twice to apply it twice")
     ap.add_argument("--steps", type=int, default=DEFAULT_STEPS)
     ap.add_argument("--children", type=int, default=DEFAULT_CHILDREN,
                     help="children judged per batch of a step; not a cap (--max-judged)")
@@ -513,6 +532,13 @@ def main(argv=None):
                 counts[family] = counts.get(family, 0) + 1
             for family, n in sorted(counts.items(), key=lambda row: (-row[1], row[0])):
                 print(f"{n:5}  {family}")
+            return
+        if a.in_order:
+            order = [f.strip() for f in a.families.split(",") if f.strip()]
+            final = follow(source, generate, tolerant(judge.score, None), order, a.function, a.max_judged)
+            if a.out:
+                Path(a.out).write_text(final)
+                print(f"final source -> {a.out}")
             return
         # a refused start is still the end (prove says so, after the note naming the judge's error)
         final, _, _ = prove(source, generate, tolerant(judge.score, None), families,

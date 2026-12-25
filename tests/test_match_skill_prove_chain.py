@@ -455,3 +455,15 @@ def test_the_generator_asks_the_local_modules_that_read_rows_with_the_judges_row
     found = prove_chain.generator(judge, "f")("void f(void) { g(); }")
     assert asked == [("measured_x", {"rows": rows})]
     assert ("measured_x", "void f(void) {}") in found
+
+
+def test_in_order_follows_the_named_families_through_a_worse_step():
+    scores = {"start": 50, "worse": 90, "exact": 0}
+    children = {"start": [("opens", "worse"), ("other", "start2")], "worse": [("closes", "exact")]}
+    log = []
+    assert prove_chain.follow("start", lambda s: children.get(s, []), scores.get, ["opens", "closes"], "f",
+                              log=log.append) == "exact"
+    assert log == ["opens: 90", "closes: 0", "matched: score 0 by opens > closes"]
+    assert prove_chain.follow("start", lambda s: children.get(s, []), scores.get, ["opens"], "f", log=log.append) == "start"
+    with pytest.raises(SystemExit, match="doesn't compile"):
+        prove_chain.follow("broken", lambda s: [], scores.get, ["opens"], "f", log=log.append)
