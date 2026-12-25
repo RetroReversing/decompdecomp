@@ -532,6 +532,7 @@ def _compilable(source: str | None, name='', asm='', header='', toolchain=None, 
     source = pointer_bits_as_float(source, name)
     source = declare_written_arguments(source, name)
     source = own_call_arguments(source, name, asm)
+    source = known_call_arguments(source)
     # a local m2c typed as a function pointer (`M2C_UNK (*sp24)(M2C_UNK, M2C_UNK);`) that the code also steps (`sp24 += 0xC`):
     # the slot held an address that was both called and walked; the draft keeps the word
     for pointer in re.findall(r"^[ \t]+[A-Za-z_][\w \t\*]*\(\*(\w+)\)\([^;\n]*\);", source, flags=re.M):
@@ -603,6 +604,53 @@ def declare_written_arguments(source: str, name: str) -> str:
     if not missing:
         return source
     return source[:head.end()] + "".join(f"    s32 {a};\n" for a in missing) + source[head.end():]
+
+
+_WORD_PAIR = re.compile(r"/\* ([us]64)\+0x0 \*/ ")
+_FIELD_WORD = re.compile(r"M2C_FIELD\((.*), \w+ \*, (0x[0-9A-Fa-f]+|\d+)\)", re.S)
+
+
+def known_call_arguments(source: str) -> str:
+    """The arguments of a call whose prototype m2c was given, as that prototype takes them. m2c marks what doesn't fit it:
+    `/* extra? */ x` is a stack word it saw stored before the call and the callee doesn't take ("too many arguments"),
+    dropped here unless it calls something; `/* u64+0x0 */ a, /* u64+0x4 */ b` are the two words of one 64-bit
+    argument, joined here: a constant, one read of two neighbouring words, or a shift and an or."""
+    if "/* extra? */" not in source and not _WORD_PAIR.search(source):
+        return source
+    edits = []
+    for call in re.finditer(r"\b[A-Za-z_]\w*\(", source):
+        end = m2cfix._closing(source, call.end()) - 1
+        inner = source[call.end():end]
+        if "/* extra? */" not in inner and "+0x0 */" not in inner or any(a <= call.start() < b for a, b, _ in edits):
+            continue
+        given, kept = [a.strip() for a in m2cfix._split_top_level(inner)], []
+        while given:
+            argument = given.pop(0)
+            if argument.startswith("/* extra? */") and not re.search(r"\b(?!M2C_)\w+\(", argument):
+                continue
+            if (pair := _WORD_PAIR.match(argument)) and given and given[0].startswith(f"/* {pair[1]}+0x4 */ "):
+                argument = _joined_words(pair[1], argument[pair.end():], given.pop(0).split(" */ ", 1)[1])
+            kept.append(argument)
+        text = ", ".join(kept)
+        if text != inner and ("/* extra? */" not in text and not _WORD_PAIR.search(text) or len(kept) < len(m2cfix._split_top_level(inner))):
+            edits.append((call.end(), end, text))
+    for start, end, text in reversed(edits):
+        source = source[:start] + text + source[end:]
+    return source
+
+
+def _joined_words(kind: str, high: str, low: str) -> str:
+    """One 64-bit value from the C of its high and low words (big-endian, o32)."""
+    words = [re.fullmatch(r"(0x[0-9A-Fa-f]+|\d+)U?", w) for w in (high, low)]
+    if all(words):
+        value = int(words[0][1], 0) << 32 | int(words[1][1], 0) & 0xFFFFFFFF
+        return str(value) if value < 0x80000000 else f"0x{value:X}ULL" if value >> 32 else f"0x{value:X}U"
+    fields = [_FIELD_WORD.fullmatch(w) for w in (high, low)]
+    if all(fields) and fields[0][1] == fields[1][1] and int(fields[1][2], 0) == int(fields[0][2], 0) + 4:
+        return f"M2C_FIELD({fields[0][1]}, {kind} *, {fields[0][2]})"
+    if high.startswith("*") and (pair := _FIELD_WORD.fullmatch(low)) and pair[1] == high[1:] and int(pair[2], 0) == 4:
+        return f"*({kind} *){high[1:]}"
+    return f"(({kind}) (u32) ({high}) << 32) | (u32) ({low})"
 
 
 def own_call_arguments(source: str, name: str, asm: str) -> str:
@@ -1135,7 +1183,8 @@ def may_be_a_switch(draft: str) -> bool:
 
 
 def _run_m2c(asm_text: str, name: str, target: str, context_header: str = "", data_asm: str | None = None,
-             timeout: float = 20, valid: bool = False, strict: bool = False, options: tuple[str, ...] = ()) -> str | None:
+             timeout: float = 20, valid: bool = False, strict: bool = False, options: tuple[str, ...] = (),
+             whole_tails: bool = False) -> str | None:
     if any(option not in ('--no-switches', '--no-stack-spill', '--gotos-only', '--stack-structs', KEEP_SWITCHES) for option in options):
         raise ValueError('Unsupported machine-draft option.')
     keep_switches, options = KEEP_SWITCHES in options, tuple(option for option in options if option != KEEP_SWITCHES)
@@ -1152,7 +1201,7 @@ def _run_m2c(asm_text: str, name: str, target: str, context_header: str = "", da
             asm_text = m2c_jump_tables.inline_tables(asm_text, data_asm)
         if data_asm:
             asm_text = draft_asm(_mips_table_aliases(asm_text, data_asm), name, data_asm=data_asm)
-        asm_text = m2c_call_tails.write_out(asm_text)
+        asm_text = m2c_call_tails.write_out(asm_text, whole=whole_tails)
     elif target.startswith('mips'):  # PS1, PS2, PSP: no float register is half of a double there
         asm_text = m2c_shared_hi.split(asm_text, paired=False)
     if target.startswith("gba"):  # a public GBA decomp (pret style): function macros, pre-UAL load mnemonics
@@ -1200,6 +1249,12 @@ def _run_m2c(asm_text: str, name: str, target: str, context_header: str = "", da
                           if re.match(r"\s*(?://\s*Error:|Bad function call operand\b)", line)
                           or re.search(r"\bM2C_ERROR\s*\(", line)]
         reason = '\n'.join(errors)[-MAX_REASON_CHARS:]
+        if "Unable to find stack arg" in reason and not whole_tails and target.startswith('mips-'):
+            # arms that store all of a call's stack arguments and share only its `jal`: written out per arm. Only then,
+            # because m2c mostly reads such a call right, and a second call costs the draft its shape (20 of 1,406 drafts
+            # got worse, 3 better, when every shared call was written out)
+            return _run_m2c(original, name, target, context_header, data_asm, timeout, valid, strict,
+                            (*options, KEEP_SWITCHES) if keep_switches else options, whole_tails=True)
         if res.returncode != 0 or not out or errors:
             if strict:
                 raise DraftError(reason or (_failure(res) if out or res.stderr or res.returncode else 'm2c produced no C for this function.'))
@@ -1207,5 +1262,5 @@ def _run_m2c(asm_text: str, name: str, target: str, context_header: str = "", da
         if valid and "--no-switches" not in options and not keep_switches and _IRREGULAR_SWITCH.search(out):
             # a switch m2c could not structure leaves `case` labels outside any `switch`; as gotos it compiles
             return _run_m2c(original, name, target, context_header, data_asm, timeout, valid, strict,
-                            (*options, "--no-switches"))
+                            (*options, "--no-switches"), whole_tails=whole_tails)
         return m2c_types.repair(declare_unset_reads(drop_saved_register_reads(out), name)) if valid else out
