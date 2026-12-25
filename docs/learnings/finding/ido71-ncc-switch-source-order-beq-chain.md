@@ -43,3 +43,23 @@ What is controlled evidence and what is one function:
 The `ido-7.1-ncc` vs `ido-7.1` / `ido-5.3` / `ido-6.0` / `ido-5.2` switch dispatch difference is controlled: identical
 source and flags across five IDO drivers produce score **0** under `ido-7.1-ncc` and **830** under the four C `cfe`
 drivers.
+
+Second case: thirteen sparse cases (2026-12-25)
+
+A button-name label of the same game (83 instructions, `switch` on a button mask, cases `8, 4, 2, 1, 0x2000, 0x8000, 0x4000,
+0x10, 0x20, 0x800, 0x400, 0x200, 0x100`, each setting one text pointer) had 49 attempts under `ido-7.1` with a best of
+2880, all looking for `if` or `switch` spellings that keep the order. The plain `switch`, cases in the order of the tests:
+
+- `ido-7.1` and `ido-5.3`: **4070** (labels sorted into a compare tree, `slti $at, $a3, 0x401; bnez`)
+- `ido-7.1-ncc`: **0**
+- m2c's ladder (`if (v != 8) { if (v != 4) { ...`) under `ido-7.1-ncc`: **3690**; `embedded_if_tree_switch`, which sorts the
+  labels: **600**; decomp-repair's rule `beq_chain_ladder_source_order_switch` (#5768): **0** in one step
+
+The same rule takes the draft of the game's ten-case craft model lookup from 3485 to 0.
+
+How far the sign can be trusted: of the game's matched functions whose target has three or more tests on one register, not
+in ascending order, ended by `b`, all four are `ido-7.1-ncc`. Two unsorted tests say nothing (two `if`s under `ido-7.1` or
+`ido-5.3` give them), nor does a sorted chain.
+
+A draft that says `p = NULL;` does not compile under the C++ profile ("a value of type "void *" cannot be assigned"), so
+no score there is not evidence against it: write `p = 0;`.
