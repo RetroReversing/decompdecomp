@@ -67,7 +67,7 @@ def test_project_brief_receives_advice_before_mode_specific_rendering(monkeypatc
     proj = {'id': 7}
     net = SimpleNamespace(store=SimpleNamespace(one=lambda *_: proj, all=lambda *_: []),
                           cfg=lambda _: {'kind': 'fork'}, forks=SimpleNamespace(brief=lambda *_: 'project brief'),
-                          _lifetime_hints=lambda _: '')
+                          _lifetime_hints=lambda _: '', _learnings_brief=lambda *_: '')
     net.project_store = lambda _project: net.store
     fn = dict(id=1, project_id=7, status='matched', name='stub', matched_source=SOURCE,
               best_source=None, seed=None, meta='{}')

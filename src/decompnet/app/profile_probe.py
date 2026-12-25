@@ -225,6 +225,19 @@ def unoptimised_hint(arch, own, code, big_endian=True) -> str:
             f"{unoptimised}; an exact result there is applied for this function only.")
 
 
+def ido_release_hint(arch, own, code, big_endian=True) -> str:
+    """One line for an open function's brief when its target shows the other IDO release's habits, or ''. No C written
+    under the wrong release looks right, so scores never point there: a counter loop was 0 under 5.3 and 4,250 under 7.1
+    after 47 attempts."""
+    from . import ido_releases
+    if arch != 'mips' or (other := ido_releases.other_release(own, code, big_endian)) is None:
+        return ''
+    return (f"Compiler check (do this before rewriting source): the target was built with {other['toolchain']}, not "
+            f"{own['toolchain']}: {ido_releases.why(code, big_endian)}. Write plain C (no fences or padding tuned for the "
+            f"current compiler) and judge it with compiler_experiments under {other['toolchain']} "
+            f"{' '.join(other['flags'])}; an exact result there is applied for this function only.")
+
+
 def ido_isa_hint(arch, own, code, big_endian=True) -> str:
     """One line for an open function's brief when its target was built for the other MIPS instruction set than its IDO
     flags name, or ''. In a game whose default is `-O2 -mips2`, 565 of 852 open functions had `-mips1` code: no C written
@@ -337,6 +350,18 @@ def _shown_isa(profile, words):
     return {**profile, 'flags': flags} if flags else profile
 
 
+def target_signs(facts) -> list[dict]:
+    """The profiles the target's own code points to (ido_releases): the other IDO release when it shows that release's
+    habits, and NCC for C++-looking code. A `lead`: judged before anything that only the neighbours or the project
+    suggest, and searched when closer."""
+    from . import ido_releases
+    if facts.arch != 'mips' or facts.own.get('cmd'):
+        return []
+    cfg = {'compiler': facts.default, 'function_compilers': {str(i): {'toolchain': t} for i, (t, _) in enumerate(facts.common)}}
+    return [{**probe(profile, 'ido_release', why), 'lead': True}
+            for profile, why in ido_releases.candidates(cfg, facts.own, facts.code, facts.big_endian)]
+
+
 def plan(console, facts) -> list[dict]:
     """The profiles worth one judge compile each, in the order to judge them: [{toolchain, flags, family, why}]. Empty
     when nothing in the target points anywhere. Never the function's own profile, never one that isn't installed."""
@@ -345,7 +370,7 @@ def plan(console, facts) -> list[dict]:
     hints = console.profile_probes(facts)
     # a console's `lead` hint is a tell that settles the compiler's build outright (an `ldc1` and the assembler that
     # writes it): judged before the flag variants of the function's own compiler, which cannot fix a missing build
-    ordered = [*neighbour(facts), *project_default(facts), *(h for h in hints if h.get('lead')), *mips_gcc(facts), *(h for h in hints if not h.get('lead')),
+    ordered = [*target_signs(facts), *neighbour(facts), *project_default(facts), *(h for h in hints if h.get('lead')), *mips_gcc(facts), *(h for h in hints if not h.get('lead')),
                *project_common(facts)]
     for item in ordered:
         k = key(item)
@@ -394,7 +419,7 @@ def with_levels(planned, levels) -> list[dict]:
 
 
 # (a closer neighbours profile is adopted outright: adopt_neighbours)
-CLIMB_FAMILIES = ('project', 'project_default')
+CLIMB_FAMILIES = ('project', 'project_default', 'ido_release')
 
 
 def climb_keys(planned, levels) -> set:
