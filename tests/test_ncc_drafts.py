@@ -31,6 +31,13 @@ def test_linkage_and_null_are_adapted_for_the_cpp_front_end_only():
     assert cpp_adapt.adapted(NCC, already) == 'extern "C" void f(void) { p = 0; }'
 
 
+def test_records_defined_in_casts_are_named_at_the_top():
+    source = 'void f(u8 *a) {\n    ((struct { f32 f; } *)a)->f = ((struct { f32 f; } *)(a + 4))->f;\n}'
+    out = cpp_adapt.adapted(NCC, source)
+    assert out.startswith('typedef struct { f32 f; } CppRecord0;\n')
+    assert '((CppRecord0 *)a)->f = ((CppRecord0 *)(a + 4))->f;' in out
+
+
 def _error(source, number, at, message):
     line = source.split('\n')[number - 1]
     column = line.index(at) - (len(line) - len(line.lstrip()))
