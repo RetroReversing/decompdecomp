@@ -85,6 +85,19 @@ def _windows_alive(pid: int) -> bool:
         kernel.CloseHandle(handle)
 
 
+def held(gate) -> bool:
+    """Whether an app has this home open: a running one holds the home's instance gate (a WriterGate) all its life.
+
+    A copied `.decomp` folder brings the original's server.json, whose port answers and whose secret is right, so the
+    copy's `decomp stop` or a newer version's start would have quit the original's app. The copy's own lock file is a
+    new file that nobody holds. No lock file at all: an app from before it existed (November 2026), or a home never
+    opened."""
+    if gate.path is None or not gate.path.exists():
+        return True
+    with gate.hold(blocking=False) as admitted:
+        return not admitted
+
+
 def holders(lock: Path) -> list[int]:
     """The processes with the lock file open (lsof; none where it isn't available)."""
     lsof = shutil.which('lsof') or next((p for p in ('/usr/sbin/lsof', '/usr/bin/lsof') if os.path.exists(p)), None)

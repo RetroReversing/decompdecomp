@@ -9,6 +9,8 @@ import subprocess
 import threading
 from pathlib import Path
 
+from . import home_identity
+
 _folder: Path | None = None
 _lock = threading.Lock()
 _groups: dict[int, dict] = {}
@@ -32,7 +34,8 @@ def snapshot() -> dict[int, tuple[int, str]]:
 
 
 def cleanup(folder: Path) -> int:
-    """Only kill a recorded group whose previous owner is dead and a member's birth identity still matches."""
+    """Only kill a recorded group this home started, whose previous owner is dead and a member's birth identity still
+    matches. In a copied home the records are the original's: they are dropped here, their processes left alone."""
     if os.name == 'nt':
         return 0
     current = snapshot()
@@ -44,7 +47,8 @@ def cleanup(folder: Path) -> int:
             if owner in current and current[owner][1] == record.get('owner_birth'):
                 continue
             group = record['group']
-            if any(current.get(int(pid)) == (group, birth) for pid, birth in record['members'].items()):
+            if home_identity.owns(folder.parent, record.get('home')) and any(
+                    current.get(int(pid)) == (group, birth) for pid, birth in record['members'].items()):
                 os.killpg(group, signal.SIGKILL)
                 killed += 1
             file.unlink(missing_ok=True)
@@ -80,6 +84,7 @@ def _record():
             record['owner_birth'] = current.get(os.getpid(), (0, None))[1]
             record['members'] = {str(p): birth for p, (group, birth) in current.items() if group == pid}
             if _folder:
+                record['home'] = home_identity.of(_folder.parent)
                 temp = _folder / f'{pid}.tmp'
                 temp.write_text(json.dumps(record))
                 temp.replace(_folder / f'{pid}.json')

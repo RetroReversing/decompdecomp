@@ -102,11 +102,14 @@ def test_orphan_cleanup_checks_birth_and_owner(tmp_path, monkeypatch):
         {'owner':11,'owner_birth':'alive','group':30,'members':{'31':'other'}},
         {'owner':12,'owner_birth':'dead','group':40,'members':{'41':'old-birth'}},
     ]
-    for i, record in enumerate(records): (tmp_path / f'{i}.json').write_text(json.dumps(record))
+    place = tmp_path / 'compiler-processes'
+    place.mkdir()
+    home = tracking.home_identity.of(tmp_path)  # (whose records they are: tests/test_copied_home.py)
+    for i, record in enumerate(records): (place / f'{i}.json').write_text(json.dumps({**record, 'home': home}))
     monkeypatch.setattr(tracking, 'snapshot', lambda: {21:(20,'child-birth'),11:(1,'alive'),31:(30,'other'),41:(40,'reused-pid')})
     killed = []
     monkeypatch.setattr(tracking.os, 'killpg', lambda pid, sig: killed.append(pid))
-    assert tracking.cleanup(tmp_path) == 1
+    assert tracking.cleanup(place) == 1
     assert killed == [20]  # Neither another running app nor a reused PID is terminated.
 
 
