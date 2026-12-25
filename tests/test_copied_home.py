@@ -17,7 +17,7 @@ import threading
 import pytest
 
 from decompnet import compiler_processes, home_identity
-from decompnet.app import agents, cli
+from decompnet.app import agents, cli, folder_owner
 from decompnet.app.engine import RomNetwork
 from decompnet.writer_gate import WriterGate
 
@@ -72,7 +72,7 @@ def _backup(source, home):
 def _forget_owner(home):
     """The record as an app from before owners were kept wrote it."""
     with sqlite3.connect(home / "decomp.db") as db:
-        db.execute("UPDATE helpers SET pid_home=NULL")
+        db.execute("UPDATE helpers SET pid_home=NULL, home=NULL")
 
 
 @posix_only
@@ -83,7 +83,7 @@ def test_a_copied_home_leaves_the_originals_helper_running(tmp_path, stub):
     copied = _manager(tmp_path / "copy")
     assert proc.poll() is None
     (helper,) = copied.sessions.values()
-    assert helper.state == "stopped" and helper.stopped_by == agents.BY_QUIT
+    assert helper.state == "stopped" and helper.stopped_by == agents.BY_COPY
     copied.shutdown()  # quitting the copy leaves it too
     assert proc.poll() is None
 
@@ -137,13 +137,131 @@ def test_a_record_from_before_owners_is_nobodys(tmp_path, stub):
 
 def test_a_database_from_before_owners_gets_the_column(tmp_path):
     net = RomNetwork(tmp_path / "decomp.db", tmp_path)
-    before = next(s for s in agents.SCHEMA if "EXISTS helpers(" in s).replace("pid_home TEXT, ", "")
+    before = next(s for s in agents.SCHEMA if "EXISTS helpers(" in s).replace("pid_home TEXT, home TEXT, ", "")
     with net.store.tx() as db:
         db.execute(before)
-        assert "pid_home" not in {r[1] for r in db.execute("PRAGMA table_info(helpers)")}
+        assert not {"pid_home", "home"} & {r[1] for r in db.execute("PRAGMA table_info(helpers)")}
     manager = agents.Manager(net, tmp_path, URL)
     manager._save(manager._record("game", "opencode", "opencode-1", "opencode-1", {}))
-    assert manager.net.store.one("SELECT pid_home FROM helpers")["pid_home"] is None
+    row = manager.net.store.one("SELECT pid_home, home FROM helpers")
+    assert row["pid_home"] is None and row["home"] == home_identity.mark(tmp_path)
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """Homes whose helpers never run an agent: the names of those resume() or the user launched."""
+    names = []
+    monkeypatch.setattr(agents.Manager, "_prepare", lambda self, slug: None)
+    monkeypatch.setattr(agents.Manager, "_run", lambda self, s: names.append(s.agent_name))
+    return names
+
+
+def _with_helper(home, state="working"):
+    """A home with a project and one helper on it, its app gone without a word."""
+    manager = _manager(home)
+    with manager.net.store.tx() as db:
+        db.execute("INSERT INTO projects(slug,name,description,arch,big_endian,root,config) "
+                   "VALUES('game','Game','','mips',0,?,?)", (str(home), json.dumps({"kind": "rom"})))
+    helper = manager._record("game", "opencode", "opencode-1", "opencode-1", {})
+    helper.state = state
+    manager._save(helper)
+    return manager, helper
+
+
+def _left_alone(home, started):
+    """The copy resumes nothing, now or at its next start, says why, and the user can still start the helper."""
+    for _ in range(2):
+        copied = _manager(home)
+        assert copied.resume() == [] and started == []
+        (helper,) = copied.sessions.values()
+        assert (helper.state, helper.stopped_by, helper.why) == ("stopped", agents.BY_COPY, agents.COPIED_WHY)
+    copied.restart(helper.id)
+    helper.thread.join(ENDS_WITHIN)
+    assert started == ["opencode-1"]
+    assert _manager(home).resume() == [helper.id]  # it works here now, so this home carries it on
+
+
+@pytest.mark.parametrize("state", agents.LIVE)
+def test_a_copy_does_not_carry_on_the_originals_working_helpers(tmp_path, started, state):
+    """A scratch app on a copied database started two of the user's helpers within a minute."""
+    _with_helper(tmp_path / "home", state)
+    _backup(tmp_path / "home", tmp_path / "copy")
+    _left_alone(tmp_path / "copy", started)
+
+
+def test_a_copy_does_not_carry_on_helpers_the_original_quit_with(tmp_path, started):
+    manager, helper = _with_helper(tmp_path / "home")
+    manager.shutdown()
+    row = manager.net.store.one("SELECT pid_home, stopped_by FROM helpers")
+    assert row["pid_home"] is None and row["stopped_by"] == agents.BY_QUIT
+    _backup(tmp_path / "home", tmp_path / "copy")
+    _left_alone(tmp_path / "copy", started)
+    assert _manager(tmp_path / "home").resume() == [helper.id]  # the original still does
+
+
+def test_a_copy_does_not_retry_a_helper_paused_on_the_tool_connection(tmp_path, started):
+    manager, helper = _with_helper(tmp_path / "home", "paused")
+    helper.why = "The app's tool connection is unavailable."
+    manager._save(helper)
+    _backup(tmp_path / "home", tmp_path / "copy")
+    _left_alone(tmp_path / "copy", started)
+
+
+def test_a_copy_keeps_what_the_user_stopped_as_it_was(tmp_path, started):
+    manager, helper = _with_helper(tmp_path / "home")
+    manager.stop(helper.id)
+    _backup(tmp_path / "home", tmp_path / "copy")
+    copied = _manager(tmp_path / "copy")
+    assert copied.resume() == [] and copied.sessions[helper.id].stopped_by == agents.BY_YOU
+
+
+@pytest.mark.parametrize("quits", [False, True])
+@pytest.mark.parametrize("renamed", [False, True])
+def test_a_home_carries_on_its_own_helpers(tmp_path, started, quits, renamed):
+    manager, helper = _with_helper(tmp_path / "home")
+    if quits:
+        manager.shutdown()
+    home = tmp_path / "home"
+    if renamed:
+        home = home.rename(tmp_path / "renamed")
+    assert _manager(home).resume() == [helper.id]
+
+
+@pytest.mark.parametrize("quits", [False, True])
+def test_a_home_carries_on_helpers_from_before_records_named_it(tmp_path, started, quits):
+    manager, helper = _with_helper(tmp_path / "home")
+    if quits:
+        manager.shutdown()
+    _forget_owner(tmp_path / "home")
+    assert _manager(tmp_path / "home").resume() == [helper.id]
+
+
+def test_an_older_copys_project_still_names_the_original(tmp_path, started):
+    """A record from before helpers named their home: the owner of the project's folders tells the copy."""
+    _, helper = _with_helper(tmp_path / "home")
+    owner = {"home": str((tmp_path / "home/decomp.db").resolve()), "folders": []}
+    with sqlite3.connect(tmp_path / "home/decomp.db") as db:
+        db.execute("UPDATE projects SET config=?", (json.dumps({"kind": "rom", folder_owner.KEY: owner}),))
+    _forget_owner(tmp_path / "home")
+    _backup(tmp_path / "home", tmp_path / "copy")
+    copied = _manager(tmp_path / "copy")
+    assert copied.resume() == [] and copied.sessions[helper.id].stopped_by == agents.BY_COPY
+    assert _manager(tmp_path / "home").resume() == [helper.id]
+
+
+def test_a_home_mark_survives_a_new_device_number(tmp_path):
+    """A drive can be numbered differently after the computer starts again; a copy has another inode."""
+    home, copy = tmp_path / "home", tmp_path / "copy"
+    home.mkdir()
+    copy.mkdir()
+    identity, _, path = home_identity.mark(home).partition(" ")
+    device, _, inode = identity.partition("-")
+    assert not home_identity.foreign(home, f"{int(device) + 1}-{inode} {path}")
+    assert home_identity.foreign(home, f"{device}-{int(inode) + 1} {path}")  # a copy put in its place
+    assert home_identity.foreign(copy, home_identity.mark(home))
+    # what records kept before marks: the identity alone
+    assert not home_identity.foreign(home, f"{int(device) + 1}-{inode}") and home_identity.foreign(copy, identity)
+    assert not home_identity.foreign(home, None) and not home_identity.foreign(tmp_path / "gone", "1-2 /home")
 
 
 @posix_only

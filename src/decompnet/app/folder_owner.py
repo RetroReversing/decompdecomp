@@ -53,18 +53,29 @@ def _owner(cfg: dict) -> dict:
     return cfg.get(KEY) if isinstance(cfg.get(KEY), dict) else {}
 
 
+def _elsewhere(net, cfg: dict) -> str | None:
+    """The other home, still present, that these settings record as their folders' owner."""
+    mine, theirs = home(net), _owner(cfg).get("home")
+    return theirs if mine and theirs and theirs != mine and Path(theirs).exists() else None
+
+
+def copied(net, proj) -> bool:
+    """Whether this project's database came from another home that still exists, as far as its settings say (a copy
+    pointed at folders of its own becomes their owner at its first sync, and no longer says so)."""
+    return _elsewhere(net, net.cfg(proj)) is not None
+
+
 def refuse(net, proj, default: Path) -> None:
     """Raise when this home's copy of a project names folders another, still present, home writes.
 
     Every progress writer finds the folder through saves.default_folder, which calls this, so no write path (a full
     sync, an incremental publish, a draft promotion, a match commit) can reach the original's files."""
-    mine = home(net)
-    if mine is None:
+    if home(net) is None:
         return
     # (net.cfg parses a version of the settings once; a big project's are half a megabyte, read on every sync)
     cfg = net.cfg(proj) if hasattr(net, "cfg") else json.loads(proj["config"] or "{}")
-    theirs = _owner(cfg).get("home")
-    if not theirs or theirs == mine or not Path(theirs).exists():
+    theirs = _elsewhere(net, cfg)
+    if theirs is None:
         return
     shared = sorted(set(folders(cfg, default)) & set(_owner(cfg).get("folders") or ()))
     if shared:
