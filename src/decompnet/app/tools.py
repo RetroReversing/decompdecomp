@@ -1964,7 +1964,8 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
         action: set_aside (hand-written assembly no C makes), set_aside_sdk (SDK, driver or library code, not the
         game's own; also for a function already filed as plain assembly that is really library code), reopen (a
         set-aside function that C makes after all, with the exact C and profile in the evidence; not one the
-        project's library setting put aside), or a boundary change (mapped MIPS ROM projects): delay_slot, join_previous, adjust (end = new
+        project's library setting put aside), or a boundary change (mapped MIPS ROM projects; join_previous works on
+        every ROM project): delay_slot, join_previous, adjust (end = new
         exclusive end), padding, data, keep, trim_start (end = the real entry; the words before it are padding),
         split_end (end = where the next function starts), split_gap (end = where this function's last instruction
         ends, entry = where the next function starts; the stray words between stay out of any function),

@@ -16,7 +16,10 @@ boundary moved, someone set it aside), it is stale: approving says so, and the u
 
 Set aside works in every mode and console (the functions table is the same). Boundary changes are mapped MIPS ROM
 projects only, as Review function boundaries is (boundary_repairs._supported says so to the agent); a project-mode
-game's extents are its build's (ROADMAP.md, "Agents propose changes").
+game's extents are its build's (ROADMAP.md, "Agents propose changes"). One is wider: join_previous also works on a
+ROM of another processor, through Network.join_rom_functions. A GBA import had cut a dozen functions at the target
+of their own conditional branch, no C could match the pieces, and agents had no way to say so. That join has no undo
+(split_function cuts it again).
 """
 from __future__ import annotations
 
@@ -155,10 +158,14 @@ def propose(net, agent, slug, function, action, evidence, end='', entry='', appl
             raise NetworkError('extend_start needs `entry`: the real start, before the current one, a hex address.')
         # The same read-only preview an investigation uses: it says now whether the change is possible (MIPS ROM
         # projects only, mapped bytes, no overlap, nothing matched) without needing the agent's claim released.
-        plan = boundary_repairs.preview(net, slug, fn['name'], action, end_at, entry=entry_at, investigation=True)
         store = net.project_store(proj['id'])
-        prints = [_row_print(store.one('SELECT * FROM functions WHERE id=?', piece['id'])) for piece in plan['affected']]
-        extent = {k: plan[k] for k in ('owner', 'start', 'end', 'old_end', 'entry', 'new_size', 'old_size')}
+        if _joins_pieces(net, proj, action):
+            prints = [_row_print(piece) for piece in _pieces(net, proj, fn)]
+            extent = {'join': [saved['name'] for saved in prints]}
+        else:
+            plan = boundary_repairs.preview(net, slug, fn['name'], action, end_at, entry=entry_at, investigation=True)
+            prints = [_row_print(store.one('SELECT * FROM functions WHERE id=?', piece['id'])) for piece in plan['affected']]
+            extent = {k: plan[k] for k in ('owner', 'start', 'end', 'old_end', 'entry', 'new_size', 'old_size')}
     said = {'model': model_of(agent.name), 'evidence': evidence, 't': time.time()}
     for key, item in _items(net, proj):
         if (item['status'] == 'pending' and item['function'] == fn['name'] and item['action'] == action
@@ -181,6 +188,26 @@ def propose(net, agent, slug, function, action, evidence, end='', entry='', appl
             'approves or dismisses it under "Waiting for you". Release the function and work on another.')
 
 
+def _joins_pieces(net, proj, action) -> bool:
+    """Whether this change goes through join_rom_functions: join_previous on a ROM whose processor Review function
+    boundaries doesn't read. (A project-mode game has no ROM functions; boundary_repairs refuses it with its reason.)"""
+    return action == 'join_previous' and proj['arch'] != 'mips' and net.cfg(proj).get('kind') == 'rom'
+
+
+def _pieces(net, proj, fn) -> list:
+    """The function that ends where `fn` starts, and `fn`: what join_previous joins. Refused now for what the join
+    would refuse, so a proposal the user sees can be approved."""
+    store = net.project_store(proj['id'])
+    before = [row for row in store.all('SELECT * FROM functions WHERE project_id=? AND gone_mark IS NULL '
+                                       'AND rom_offset+size=? AND vram+size=?', proj['id'], fn['rom_offset'], fn['vram'])
+              if row['id'] != fn['id']]
+    if len(before) != 1:
+        raise NetworkError(f'No single function ends where {fn["name"]} starts, so there is nothing to join it to.')
+    if 'matched' in (before[0]['status'], fn['status']):
+        raise NetworkError('A matched function cannot be joined.')
+    return [before[0], fn]
+
+
 def _reopenable(fn):
     """A function filed as assembly by a verdict or a rule, not one the project's library setting put aside (that is the
     user's choice, not a wrong verdict) and not one library detection identified (library code is not C to match here)."""
@@ -190,6 +217,13 @@ def _reopenable(fn):
     if meta.get('set_aside') or meta.get('verified_assembly'):
         raise NetworkError(f'{fn["name"]} is set aside as library code by the project\'s setting or library detection: '
                            'that is the user\'s choice. To match it anyway, the user turns the setting off.')
+
+
+def _undo_hint(item) -> str:
+    if 'join' in (item['extent'] or {}):
+        return 'A join is not undone from the list: split_function cuts the two apart again.'
+    return 'It can be undone from this list' + (' or Repair history.' if item['action'] not in (*SET_ASIDE, REOPEN) else
+                                                ' or the function page (Give it back to the agents).')
 
 
 def _apply_now(net, slug, item, agent) -> str:
@@ -202,8 +236,8 @@ def _apply_now(net, slug, item, agent) -> str:
     proj = net._project(slug)
     with net.project_store(proj['id']).tx() as db:
         net._event(db, proj['id'], agent.id, 'proposal', f'{item["function"]}: {LABELS[item["action"]]} (applied by the agent)')
-    return (f'Applied: {LABELS[item["action"]]} for {item["function"]}. The user can undo it from the proposals list'
-            + (' or Repair history.' if item['action'] not in (*SET_ASIDE, REOPEN) else '.')
+    applied = _find(net, slug, item['id'])[2]
+    return (f'Applied: {LABELS[item["action"]]} for {item["function"]}. {_undo_hint(applied)}'
             + ' Claim the function(s) it opened and match them.')
 
 
@@ -281,6 +315,10 @@ def approve(net, slug, pid, log=print, by='') -> dict:
         before = json.loads(fn['meta'] or '{}')
         net.reopen(item['function'], slug)
         result = {'function': item['function'], 'meta': before}
+    elif 'join' in (item['extent'] or {}):
+        log(f'Joining {" and ".join(item["extent"]["join"])}…')
+        net.join_rom_functions(slug, item['extent']['join'], _why(item, by))
+        result = {}  # no undo: split_function cuts it again
     else:
         plan = boundary_repairs.preview(net, slug, item['function'], action, item['end'], entry=item['entry'])
         extent = {k: plan[k] for k in item['extent']}
@@ -291,8 +329,7 @@ def approve(net, slug, pid, log=print, by='') -> dict:
                                         item['end'], _why(item, by), log, entry=item['entry'])
     item.update(status='approved', decided=time.time(), result=result, by=by or 'you')
     _save(net, proj, key, item)
-    log('Approved. It can be undone from this list' + (' or Repair history.' if action not in (*SET_ASIDE, REOPEN) else
-                                                       ' or the function page (Give it back to the agents).'))
+    log('Approved. ' + _undo_hint(item))
     return {'approved': item['id'], 'result': result}
 
 
