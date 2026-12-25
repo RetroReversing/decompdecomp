@@ -2587,6 +2587,29 @@ class Manager:
 
     @agent_startup.current_projects
     def _run_cli(self, s: Session, token: str, workdir: Path) -> bool:
+        """One session of the helper's CLI, from its start to its end."""
+        try:
+            return self._cli_session(s, token, workdir)
+        finally:
+            self._end_left_over(s)
+
+    def _end_left_over(self, s: Session) -> None:
+        """End the CLI of a session that was abandoned: an error while reading its output (or saving its record)
+        left it running and spending, unread, while the helper went on to start another one. A session that ran to
+        its end has already cleared `s.proc`."""
+        proc = s.proc
+        if proc is None:
+            return
+        s.push('termination', 'App requested termination: the app failed while following this session')
+        _terminate(proc)  # the whole group, SIGKILL after STOP_GRACE
+        try:
+            proc.wait(timeout=STOP_GRACE + 5)  # gone before the next session starts
+        except subprocess.TimeoutExpired:
+            log.warning("helper %s: its CLI (pid %s) didn't end", s.agent_name, proc.pid)
+            return  # (kept, so Stop can still end it)
+        s.proc = None
+
+    def _cli_session(self, s: Session, token: str, workdir: Path) -> bool:
         try:
             k = agents.get(s.kind)
             if why := k.validate_model(s.model):
