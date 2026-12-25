@@ -1338,11 +1338,13 @@ def test_check_shiftability_runs_on_the_demo(gba_project, monkeypatch):
 
 
 def test_the_compilers_the_gba_forks_needed_are_pinned_for_any_project(tmp_path):
-    """Mario Kart's Cygnus cc1, Alchemy's GCC and a Mac build of agbcp: each pinned by checksum, and each takes the
+    """Mario Kart's Cygnus cc1, Alchemy's GCC and a source build of agbcp: each pinned by checksum, and each takes the
     flags of the compiler it comes from (a later GCC's switches would fail on the Cygnus one)."""
     for tid, build in (("gcc-arm-000512", "gcc-arm-000512"), ("alchemy-gcc", "alchemy-gcc"), ("agbcp", "agbcp")):
         part = next(p for p in toolchains.get(tid).parts if p.get("build") == build)
-        assert len(part["sha256"]) == 64 and part["platforms"] == ["macos-arm64"]
+        # agbcp's release ships a Linux build of its own, so only a Mac builds it from source
+        built_on = ["macos-arm64"] if tid == "agbcp" else ["macos-arm64", "linux-x86_64"]
+        assert len(part["sha256"]) == 64 and part["platforms"] == built_on
     assert toolchains.get("alchemy-gcc-arm").cc == ["{tc}/bin/gcc2952_arm"]
     assert "gcc2952_arm\" -quiet" in toolchains.get("alchemy-gcc-arm").cmd[2]
     net = RomNetwork(tmp_path / "app.db", tmp_path)
@@ -1359,6 +1361,14 @@ def test_arm_code_of_the_new_compilers_gets_an_arm_compiler():
         assert [r["toolchain"] for r in ranges] == [arm]
 
 
+def test_a_linux_install_is_told_which_build_tool_it_lacks(monkeypatch):
+    """A small Debian had clang and make but no git or patch, and the error asked for clang and make."""
+    monkeypatch.setattr(toolchains.sys, "platform", "linux")
+    monkeypatch.setattr(toolchains.shutil, "which", lambda t: None if t == "/usr/bin/patch" else t)
+    with pytest.raises(toolchains.ToolchainError, match="needs patch in /usr/bin: install with apt install patch"):
+        toolchains._need_build_tools("agbcc", "patch")
+
+
 def test_the_patched_compilers_are_pinned_and_their_switches_are_searched(tmp_path):
     """The variants some decompilations build with: each pinned, its patch shipped, and the switches it adds tried
     one by one; the C++ ones stay out of routine comparisons (they build C as C++)."""
@@ -1366,7 +1376,8 @@ def test_the_patched_compilers_are_pinned_and_their_switches_are_searched(tmp_pa
         assert Path(toolchains._gba_patch(name)).read_text(encoding="latin-1").count("\n+++ b/") >= 3
     for tid in ("agbcc-2003", "agbcc_arm_patched", "agbcp-patched", "old_agbcp", "agbcp_arm_patched", "egcs-gba-cpp"):
         pack = toolchains.get(tid)
-        assert all(len(p["sha256"]) == 64 for p in pack.parts) and "macos-arm64" in pack.parts[0]["platforms"]
+        assert all(len(p["sha256"]) == 64 for p in pack.parts)
+        assert {"macos-arm64", "linux-x86_64"} <= set(pack.parts[0]["platforms"])
     assert toolchains.get("old_agbcp").cc == ["{tc}/bin/old_agbcp"] and "bin/old_agbcp" in toolchains.get("old_agbcp").cmd[2]
     assert "-fhex-asm" not in toolchains.get("agbcp_arm_patched").flags  # its ARM compiler refuses it
     net = RomNetwork(tmp_path / "app.db", tmp_path)

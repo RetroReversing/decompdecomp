@@ -1703,7 +1703,7 @@ file = "arm-000512.tar.xz"
 sha256 = "ca415cefca9c079c5d4d7d75d671f3d6ffaab1479305dd174efd5a8ce884ce08"
 subdir = "arm-000512"
 build = "gcc-arm-000512"
-platforms = ["macos-arm64"]
+platforms = ["macos-arm64", "linux-x86_64"]
 
 [alchemy-gcc]
 compiler_source = "alchemy-gcc-source"
@@ -1726,7 +1726,7 @@ file = "alchemy-gcc-062e6b06b40f97a43cd70aa0eb70824958138958.tar.gz"
 sha256 = "9305f1a49999a496d2ccd835c491a0312410401b25142e728dd82cf1fe1620cd"
 subdir = "alchemy-gcc-062e6b06b40f97a43cd70aa0eb70824958138958"
 build = "alchemy-gcc"
-platforms = ["macos-arm64"]
+platforms = ["macos-arm64", "linux-x86_64"]
 
 [agbcc-2003]
 compiler_source = "agbcc-2003-source"
@@ -1750,7 +1750,7 @@ file = "agbcc-2003-59b966ed1b8f371856dcf99f1546c2fe89c678ca.tar.gz"
 sha256 = "7ad2e0e75061c45cd15bb6bb80877c4d71017c5a7339939f2995f7b1aeab7cc4"
 subdir = "agbcc-59b966ed1b8f371856dcf99f1546c2fe89c678ca"
 build = "agbcc"
-platforms = ["macos-arm64"]
+platforms = ["macos-arm64", "linux-x86_64"]
 
 [agbcc_arm_patched]
 compiler_source = "agbcc-source"
@@ -1774,7 +1774,7 @@ sha256 = "f69ae187a6133b1d353a01a86c1da92a9e38df06c6d3e08e2ae360ea051c1b60"
 file = "agbcc-da598c1d918402c42c0c0d7128ba14567f3175e9.tar.gz"
 subdir = "agbcc-da598c1d918402c42c0c0d7128ba14567f3175e9"
 build = "agbcc-arm-patched"
-platforms = ["macos-arm64"]
+platforms = ["macos-arm64", "linux-x86_64"]
 
 [egcs-gba-cpp]
 name = "EGCS C++ on agbcc"
@@ -1801,7 +1801,7 @@ subdir = "agbcc-da598c1d918402c42c0c0d7128ba14567f3175e9"
 egcs_url = "https://gcc.gnu.org/pub/gcc/old-releases/egcs/egcs-1.1.2.tar.bz2"
 egcs_sha256 = "9d1dca503780ca9e92d9e7146f7f9427ec42893a711dff486c86959621e8fa4a"
 build = "egcs-gba-cpp"
-platforms = ["macos-arm64"]
+platforms = ["macos-arm64", "linux-x86_64"]
 
 [agbcc-fe8j]
 compiler_source = "agbcc-fe8j-source"
