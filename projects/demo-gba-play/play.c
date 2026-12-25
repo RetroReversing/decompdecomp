@@ -443,6 +443,31 @@ void remember(u32 v) {
 }
 #endif
 
+#ifdef SCENE_TABLES
+static const u8 art_star[8] = {0x18, 0x18, 0xFF, 0x7E, 0x3C, 0x7E, 0x66, 0x42};
+static const u8 art_ring[8] = {0x3C, 0x66, 0xC3, 0x81, 0x81, 0xC3, 0x66, 0x3C};
+static const struct Art arts[2] = {{1, art_star}, {2, art_ring}};
+static const struct Scene scenes[1] = {{2, arts}};
+/* numbers that happen to read as places in the ROM: added up, never read through, so they stay numbers */
+static const u32 prices[2] = {0x08000400, 0x08000404};
+struct Stage g_stage, *g_current;
+u32 g_drawn;
+
+/* the scene a stage shows is put in its struct while the game runs */
+void open_stage(struct Stage *stage, const struct Scene *scene) {
+    stage->scene = scene;
+    g_current = stage;
+}
+
+/* ... and read back through another pointer, a record and a field at a time */
+void draw_stage(void) {
+    struct Stage *stage = g_current;
+    const struct Art *art = &stage->scene->arts[stage->frame++ & 1];
+
+    g_drawn += art->pixels[stage->frame & 7] + art->id + prices[stage->frame & 1];
+}
+#endif
+
 void setup_video(void) {
     u32 zero = 0;
     s32 i;
@@ -477,6 +502,9 @@ int main(void) {
 
     setup_video();
     make_balls();
+#ifdef SCENE_TABLES
+    open_stage(&g_stage, &scenes[0]);
+#endif
     g_player.x = 116;
     g_player.y = 76;
     for (;;) {
@@ -492,6 +520,9 @@ int main(void) {
         g_scroll++;
 #ifdef MATCHED_CASES
         extras();
+#endif
+#ifdef SCENE_TABLES
+        draw_stage();
 #endif
         g_sum = checksum((const u8 *)g_balls, sizeof(g_balls));
         g_fast_sum = ((u32 (*)(const u8 *, s32))(FAST_CHECKSUM | 1))((const u8 *)g_sprites, sizeof(g_sprites));

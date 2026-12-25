@@ -161,3 +161,36 @@ def test_region_descriptions_propagate_through_parse_diff_log_and_summary(tmp_pa
     assert enriched["list"][0]["description"] == "Current score"
     assert enriched["by_region"]["score"]["description"] == "Current score"
     assert "Current score" in enriched["sentence"]
+
+
+def test_an_empty_list_compares_the_structs_in_ram_most_functions_use():
+    from types import SimpleNamespace
+
+    from decompnet import structs
+    from decompnet.structs import FieldGuess, Layout
+
+    def layout(users: int, *offsets):
+        who = set(range(users))
+        return Layout(0, [FieldGuess(o, 4, "s", who, {}) for o in offsets], who, [], [])
+
+    known = {0x02000000: layout(1, 0, 4), 0x02000100: layout(5, 0, 4, 8), 0x08001000: layout(9, 0, 4),  # the last in the ROM
+             0x02000200: layout(7, 0), 0x02000300: layout(6, 0, 0x2000), 0x02000400: layout(2, 0, 4)}  # one word; an arena
+    found = SimpleNamespace(globals=lambda: sorted(known), type_of=lambda key: key[1] if key[0] == structs.GLOBAL else None,
+                            layout=known.get)
+    names = {0x02000000: ("gPlayer", 0), 0x02000100: ("gPlayer", 0), 0x02000400: ("gPlayer", 0x400)}
+    net = SimpleNamespace(structs=lambda proj: found, symbols=lambda pid: SimpleNamespace(name_at=names.get))
+    part = SimpleNamespace(in_ram=lambda address: address >> 24 == 2)
+    text = state_check.guessed_regions(net, {"id": 1}, part)
+    # most used first; a name taken, or one that is another symbol's plus an offset, goes by its address
+    assert text.splitlines() == ["gPlayer 0x02000100 -", "D_02000400 0x02000400 -", "D_02000000 0x02000000 -"]
+    regions = sl.parse_regions(text, layout_for=known.get)
+    assert [len(r.fields) for r in regions] == [3, 2, 2]
+    # no struct reader for this processor: the variables most functions use, by the word, up to the next one
+    net.structs = lambda proj: None
+    used = {0x02000000: {1}, 0x02000005: {1, 2}, 0x02000010: {1, 2, 3}, 0x02000400: {1}, 0x08001000: {1, 2, 3, 4}}
+    net.xrefs = lambda proj: {"used_by": used}
+    net.symbols = lambda pid: SimpleNamespace(name_at=lambda address: (None, 0))
+    assert state_check.guessed_regions(net, {"id": 1}, part).splitlines() == [
+        "D_02000010 0x02000010 0x80", "D_02000004 0x02000004 0xc", "D_02000000 0x02000000 0x4", "D_02000400 0x02000400 0x4"]
+    used.clear()
+    assert state_check.guessed_regions(net, {"id": 1}, part) == ""

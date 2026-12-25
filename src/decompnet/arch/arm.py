@@ -279,6 +279,18 @@ def arm_b_dest(code: bytes, at: int, pc: int) -> int | None:
     return (pc + 8 + (imm << 2)) & 0xFFFFFFFF
 
 
+# the calls a compiler writes by itself: through a pointer, and for `/` and `%`
+_OWN_CALLS = ("_call_via_", "__divsi3", "__udivsi3", "__modsi3", "__umodsi3")
+
+
+def second_thunk(name: str, dest: int, symbols) -> bool:
+    """Whether `dest` is another copy of the `_call_via_rN` thunk or libgcc division `name`. A ROM can hold a program
+    twice, each with its own libgcc; the later copies are also named `_call_via_r8_0808CCC0` or `__divsi3_0808CB40`, by
+    their bytes. The compiler writes the plain name for every call through a pointer and every `/`, and no C written
+    that way can name the copy, so a call to either is the same source."""
+    return name.startswith(_OWN_CALLS) and symbols.resolve(f"{name}_{dest:08X}") == dest
+
+
 def _sym_name(elf: ELFFile, symtab, idx: int):
     sym = symtab.get_symbol(idx)
     if sym["st_info"]["type"] == "STT_SECTION":
@@ -363,7 +375,7 @@ def link(obj: bytes, name: str, target: ArmTarget, symbols, read) -> LinkResult:
                     problem(f"`{sname}` is not a known function. Call it by the name the assembly shows (like "
                             f"sub_08001234), or give that address this name first with rename_symbol.")
                     continue
-                if dest is None or (dest & ~1) != (base & ~1):
+                if dest is None or (dest & ~1) != (base & ~1) and not second_thunk(sname, dest & ~1, symbols):
                     problem(f"you call {sname} where the original calls "
                             f"{symbols.label(dest) if dest is not None else 'something else'}")
                     continue

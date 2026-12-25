@@ -71,6 +71,18 @@ def test_the_symbol_table_gains_the_compilers_name_and_keeps_its_own(homemade, m
     assert named.resolve("__divsi3") == BASE + 0x80
 
 
+def test_a_second_copy_of_a_routine_is_named_by_its_address(homemade, monkeypatch):
+    """A ROM holding its program twice has two `__divsi3`; a `/` in the second program calls the second."""
+    monkeypatch.setattr(consoles.get("gba").__class__, "support_sizes", (8,))
+    body = _routine(_bl(BASE + 2, BASE + 0x100))
+    rows = [{"vram": at, "size": 8, "target": body} for at in (BASE + 0x40, BASE + 0x80040)]
+    table = SymbolTable([Symbol(f"sub_{row['vram']:08X}", row["vram"], 8, "func") for row in rows])
+    core.Core._add_support_names(_net(rows), 1, table)
+    assert table.resolve("__divsi3") == BASE + 0x40
+    assert arm.second_thunk("__divsi3", BASE + 0x80040, table)
+    assert not arm.second_thunk("__modsi3", BASE + 0x80040, table)
+
+
 def test_other_consoles_add_no_names():
     for name in ("ps1", "n64", "ps2"):
         assert consoles.get(name).support_sizes == ()
@@ -140,3 +152,41 @@ def test_the_export_names_a_thumb_functions_second_name_as_thumb_code(tmp_path):
     script, thumb = build.linker_script([], {})
     assert ".thumb_set __divsi3, 0x08000040" in thumb and "__divsi3 =" not in script
     assert "D_table = 0x08000080;" in script
+
+
+@pytest.mark.skipif(toolchains.installed("arm-gnu") is None, reason="needs arm-gnu")
+@pytest.mark.parametrize("plain", ["_call_via_r3", "__divsi3"])
+def test_a_call_through_a_pointer_links_to_the_programs_own_copy_of_the_thunk(tmp_path, plain):
+    """A ROM that holds its program twice has two `_call_via_r3`: the compiler only writes the plain name, so no C
+    could match the second program's calls through a pointer."""
+    (tmp_path / "f.s").write_text(".syntax unified\n.text\n.thumb\n.thumb_func\n.global f\n.type f, %function\nf:\n"
+                                  "    push {lr}\n    bl " + plain + "\n    pop {r0}\n    bx r0\n.size f, .-f\n")
+    gnu = toolchains.require("arm-gnu") / "bin"
+    subprocess.run([str(gnu / "arm-none-eabi-as"), "-mcpu=arm7tdmi", "-o", "f.o", "f.s"], cwd=tmp_path, check=True)
+    first, second, other = BASE + 0x100, BASE + 0x200, BASE + 0x300
+    copy = f"{plain}_{second:08X}"
+    names = {plain: first, copy: second, f"_call_via_r4_{other:08X}": other}
+
+    def code(dest):
+        return bytes.fromhex("00b5") + _bl(BASE + 2, dest) + bytes.fromhex("01bc0047")
+
+    table = SymbolTable([Symbol(name, at, 4, "func") for name, at in names.items()])
+    for dest, matches in ((first, True), (second, True), (other, False), (second + 4, False)):
+        result = arm.link((tmp_path / "f.o").read_bytes(), "f", arm.ArmTarget("f", BASE, code(dest)), table,
+                          lambda *_: None)
+        assert result.exact == matches, (hex(dest), result.problems)
+
+    # the export's linker takes the object's name as it is: the object must ask for the copy
+    functions = [{"name": n, "addr": at, "size": 4, "thumb": True} for n, at in names.items()]
+    me = {"name": "f", "addr": BASE, "size": 10, "thumb": True}
+    (tmp_path / "build.json").write_text(json.dumps({"image": "baserom.gba", "base": BASE, "symbols": {},
+                                                     "functions": [me, *functions]}))
+    shutil.copyfile(Path(gba_export.__file__).with_name("export_build.py"), tmp_path / "build.py")
+    spec = importlib.util.spec_from_file_location("gba_thunk_build_under_test", tmp_path / "build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    for dest, wanted in ((first, plain), (second, copy)):
+        (tmp_path / "baserom.gba").write_bytes(code(dest))
+        shutil.copyfile(tmp_path / "f.o", tmp_path / "g.o")
+        build.call_own_thunks("g.o", me)
+        assert build._undefined("g.o") == {wanted}

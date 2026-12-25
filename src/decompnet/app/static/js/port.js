@@ -198,6 +198,7 @@ function renderPortReadiness(report) {
   portRenderedSlug = S.slug;
   attachPlay(report.play);
   if (report.pictures_available && picturesOptionsSlug !== S.slug) { picturesOptionsSlug = S.slug; loadPictureOptions(S.slug); }
+  if (report.state_available && stateOptionsSlug !== S.slug) { stateOptionsSlug = S.slug; fillStateOptions(report.state?.settings); }
   renderTraceCard(report);
   const todo = $("portBlockers");
   todo.replaceChildren(...report.blockers.map((b) => { const li = document.createElement("li"); li.textContent = b; return li; }));
@@ -349,7 +350,7 @@ function portSteps(report) {
       logs: ["portBehaviourLog"] },
     { title: "Game state matches the console", stage: "verify", eta: "~1–3 min", pct: state ? pct(state.frames - state.differing_frames, state.frames) : null,
       detail: !stateChecked ? "not checked on this console yet"
-        : !state ? accuracy?.state || "not checked yet: Check state reads the structs you name from the console's memory and the port's at the same frames and names the first that differs"
+        : !state ? accuracy?.state || "not checked yet: Check state reads the game's structs from the console's memory and the port's at the same frames and names the first that differs"
         : (state.first ? state.sentence + ` (${state.differences.toLocaleString()} differences in ${state.differing_frames} of ${state.frames} frames)`
           : `the ${state.frames} frames read hold the same state`
             + (state.machine ? ` (${state.machine.toLocaleString()} fields not judged: they depend on the machine or its timing)` : ""))
@@ -415,7 +416,7 @@ function portSteps(report) {
     { title: "The game's data as C", stage: "direct", eta: "~30s", pct: report.data.units != null && report.data.symbols ? pct(report.data.units, report.data.symbols) : null,
       detail: `${(report.data.units || 0).toLocaleString()} data units in C, for ${report.data.symbols.toLocaleString()} symbols the code reaches`,
       buttons: ["portDrafts"], logs: ["portDraftLog"] }]),
-    { title: "Compiles for a PC", stage: "direct", eta: "~20s", pct: pc ? pct(pc.ok + pc.warned, pc.total) : 0,
+    { title: "Compiles for a PC", stage: "direct", eta: report.native_port ? "a few minutes" : "~20s", pct: pc ? pct(pc.ok + pc.warned, pc.total) : 0,
       detail: pc ? `${(pc.ok + pc.warned).toLocaleString()} of ${pc.total.toLocaleString()} functions compile, ${pc.failed} don't`
         : "not tried yet", drawer: pc?.failures?.length ? {label: `${pc.failures.length.toLocaleString()} don't`,
           title: "Show the functions that don't compile, with their first error", open: () => openPortFailures(pc.failures)} : null,

@@ -598,6 +598,12 @@ class Console:
         multiple of."""
         return 4
 
+    def other_processor_code(self, image: bytes, start: int, end: int) -> tuple[int, int, str] | None:
+        """Where [start, end) of the image, a stretch the split made no function of, holds code for another
+        processor than the one the static recompiler reads: (first, last, what it is, as a phrase for the user).
+        None: it holds none. A function the recompiler "found" in there is no function (N64: RSP microcode)."""
+        return None
+
     def discovered_function(self, image: bytes, offset: int, size: int, vram: int, name: str, segment: str,
                             entry: dict):
         """ROM mode: a function the static recompiler found, from the image's bytes, as the splitter's object.
@@ -1059,6 +1065,11 @@ class Console:
         pass `fn`; without it the console's default mode is used. A processor with no padding reader says no."""
         pad = arch.get(self.target_arch(fn) if fn is not None else self.arch).is_padding
         return bool(pad and pad(code, self.big_endian))
+
+    def split_note(self, fn) -> str:
+        """A line for an open function's brief when a stored extent holds bytes that are not its code, saying how to
+        cut them off ("" for nearly every function)."""
+        return ""
 
     def ends_in_delay_branch(self, code: bytes, fn=None) -> bool:
         """Whether `code`'s last instruction has a delay slot, so the word after it belongs to the function

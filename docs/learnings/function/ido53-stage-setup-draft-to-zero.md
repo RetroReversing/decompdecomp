@@ -52,4 +52,22 @@ same C under 5.3), from m2c's untouched draft under 5.3:
 
 A score of 1 with one row (`addiu $v0, $sp, 0x30` against `0x34`, the frame size right) is that hole: declare the word above the table.
 
-Two functions' evidence for the steps; a dozen matched functions of the game share the table-and-local ending.
+A third, with a three-case switch before the loader calls: `func_80294724` (now `createDeathmatch`, 199 instructions, best 3375 filed under
+7.1), from m2c's untouched draft under 5.3, a greedy chain of library rules:
+
+| step | score |
+|---|---|
+| draft | 5418 |
+| `symbol_block_copy` | 2588 |
+| `record_pointer_member_store_local`, on m2c's own `M2C_FIELD(M2C_FIELD(arg0, T **, 0x14), ..)` | 1753 |
+| `if (v != 1) { if (v != 2) { if (v != 3) { } else ..` as a `switch` in label order (`nested_ne_nonzero_three_case_switch`) | 1053 |
+| `block_copied_table_float_element_argument` | 568 |
+| the two float stores after the pointer's in the other order (`statement_slide`) | 158 |
+| `M2C_FIELD(arg0, M2C_UNK **, 0x14) + 0x6B8` stepped as bytes (`m2c_word_pointer_field_byte_argument`) | 8 |
+| the switch's local first, one unread word, the table last (`ido_sp_frame_gaps`) | 0 |
+
+- `struct_retype_raw_offsets` changes nothing here (2128 before and after): no field lies past 0x8000, so the record isn't needed, and a
+  greedy chain never takes it. The rules after it must read m2c's own fields too.
+- A `beq $v0, $at` for the last case too, then `b` to the end, is a switch without a default; m2c writes it as an empty `if` arm.
+
+Three functions' evidence for the steps; a dozen matched functions of the game share the table-and-local ending.

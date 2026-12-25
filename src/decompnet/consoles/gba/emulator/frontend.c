@@ -21,10 +21,12 @@
    EMU_WRITES   "vi:addr:size:value,...": written once, at that frame
    EMU_AUDIO    the sound, a record a frame: three little-endian words (frame, sample rate, bytes) and that many bytes
                 of 16-bit stereo, as port/sound_compare.py reads
+   EMU_ADDRESSES  report each word of the ROM the run used as an address (addresses.h)
    EMU_SAVE     the save file (created when missing); without it the save is in memory and lost
 
    Output: "watch|break vi pc lr r0 r1 r2 r3 r0 thumb via addr value w0 w1 w2 w3" (hex but vi; via 0 CPU, 1 DMA,
-   2 a BIOS routine, whose pc is the SWI that called it), "dumped vi path", "pictured vi path",
+   2 a BIOS routine, whose pc is the SWI that called it; a watch's last field is the bytes stored), "dumped vi path", "pictured vi path",
+   "address vi origin value used pc code", "copy vi source destination bytes",
    "recorded vi n path" (the two files at path.state and path.mem), "stopped vi",
    "frame vi" (every 60th, so a run cut short says how far it got), "error text". */
 #include <mgba/core/blip_buf.h>
@@ -118,16 +120,16 @@ static int readable(uint32_t a) {
     return region == 2 || region == 3 || (region >= 5 && region <= 13);
 }
 
-static void report(const char *kind, uint32_t pc, int thumb, int via, uint32_t address, uint32_t value) {
+static void report(const char *kind, uint32_t pc, int thumb, int via, uint32_t address, uint32_t value, int width) {
     if (frames < report_from || hits >= max_hits) return;
     hits++;
     uint32_t words[4] = {0, 0, 0, 0};
     uint32_t r0 = cpu->gprs[0];
     if (kind[0] == 'b' && readable(r0))
         for (int i = 0; i < 4; i++) words[i] = core->rawRead32(core, (r0 & ~3u) + 4 * i, -1);
-    printf("%s %u %X %X %X %X %X %X %X %d %d %X %X %X %X %X %X\n", kind, frames, pc, (uint32_t)cpu->gprs[14],
+    printf("%s %u %X %X %X %X %X %X %X %d %d %X %X %X %X %X %X %d\n", kind, frames, pc, (uint32_t)cpu->gprs[14],
            r0, (uint32_t)cpu->gprs[1], (uint32_t)cpu->gprs[2], (uint32_t)cpu->gprs[3], r0, thumb, via, address,
-           value, words[0], words[1], words[2], words[3]);
+           value, words[0], words[1], words[2], words[3], width);
 }
 
 /* ------------------------------------------------------------------ watchpoints */
@@ -153,14 +155,17 @@ static void watched(uint32_t address, uint32_t value, int width) {
                 pc = back - (thumb ? 2 : 4);
                 via = 2;
             }
-            report("watch", pc, thumb, via, address, value);
+            report("watch", pc, thumb, via, address, value, width);
             return;
         }
     }
 }
 
+#include "addresses.h"
+
 static void store32(struct ARMCore *c, uint32_t address, int32_t value, int *cycles) {
     watched(address, value, 4);
+    if (tracing) dma_store32(address, value);
     original.store32(c, address, value, cycles);
 }
 static void store16(struct ARMCore *c, uint32_t address, int16_t value, int *cycles) {
@@ -494,8 +499,14 @@ int main(int argc, char **argv) {
         n_watches++;
         value = *end == ',' ? end + 1 : NULL;
     }
-    if (n_watches) {
+    tracing = getenv("EMU_ADDRESSES") != NULL;
+    if (tracing) {
+        rom_end = ROM_BASE + (uint32_t)gba->memory.romSize;
+        reported = calloc(ROM_MOST >> 5, 1);
+    }
+    if (n_watches || tracing) {
         original = cpu->memory;
+        if (tracing) cpu->memory.load32 = dma_load32;
         cpu->memory.store32 = store32;
         cpu->memory.store16 = store16;
         cpu->memory.store8 = store8;
@@ -525,18 +536,22 @@ int main(int argc, char **argv) {
     begin();
 
     for (;;) {
-        if (!breaks) { /* the fast path: a block of instructions up to the next event */
+        if (!breaks && !tracing) { /* the fast path: a block of instructions up to the next event */
             core->runLoop(core);
             continue;
         }
         while (cpu->cycles >= cpu->nextEvent) cpu->irqh.processEvents(cpu);
         int thumb = cpu->executionMode == MODE_THUMB;
         uint32_t pc = (uint32_t)cpu->gprs[15] - (thumb ? 2 : 4); /* of the instruction about to run */
+        if (tracing) {
+            if (thumb) trace_thumb((uint16_t)cpu->prefetch[0], pc);
+            else trace_arm(cpu->prefetch[0], pc);
+        }
         uint32_t h;
         int m = map_of(canonical(pc), &h);
         if (m >= 0 && bits_on[m] && (bits_on[m][h >> 3] & (1 << (h & 7)))) {
             if (first_only) bits_on[m][h >> 3] &= ~(1 << (h & 7));
-            report("break", pc, thumb, 0, pc, 0);
+            report("break", pc, thumb, 0, pc, 0, 0);
             if (record_most && frames >= report_from && record(pc)) bits_on[m][h >> 3] &= ~(1 << (h & 7));
         }
         ARMRun(cpu);

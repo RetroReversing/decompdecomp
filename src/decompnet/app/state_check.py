@@ -11,6 +11,7 @@ from __future__ import annotations
 import bisect
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -104,6 +105,52 @@ def resolver(net, proj):
     return syms.resolve, layout_for
 
 
+GUESSED_REGIONS = 48  # structs or variables an empty list compares
+GUESSED_BYTES = 0x1000  # each at most: bigger is an arena or a guess gone wrong
+GUESSED_WORDS = 32  # of a variable whose end nothing shows
+
+
+def guessed_regions(net, proj, part) -> str:
+    """The lines an empty list stands for: the globals in the console's RAM that the game's code reads as structs, the
+    ones most functions use first; where nothing reads structs for this processor (ARM), the variables most functions
+    use, each up to the next one. Naming them by hand was the first thing a check asked for, before anyone knew which a
+    game has. "" when the code shows neither."""
+    found = net.structs(proj)
+    known = []  # (functions, address, size as written, fields read)
+    if found is not None:
+        for address in found.globals():
+            if not part.in_ram(address):
+                continue
+            layout = found.layout(found.type_of((structs.GLOBAL, address)))
+            fields = state_log.layout_fields(layout)
+            if len(fields) > 1 and layout.size_seen() <= GUESSED_BYTES:
+                known.append((len(layout.functions), address, "-", len(fields)))
+    else:
+        users: dict[int, set] = {}
+        for address, functions in net.xrefs(proj)["used_by"].items():
+            if part.in_ram(address):
+                users.setdefault(address & ~3, set()).update(functions)  # (read by the word)
+        starts = sorted(users)
+        for address, after in zip(starts, [*starts[1:], None]):
+            size = min(after - address, GUESSED_WORDS * 4) if after else 4
+            known.append((len(users[address]), address, hex(size), size // 4))
+    syms = net.symbols(proj["id"])
+    lines, names, read = [], set(), 0
+    for _, address, size, fields in sorted(known, key=lambda k: (-k[0], k[1])):
+        if len(lines) == GUESSED_REGIONS:
+            break
+        if read + fields > state_log.MAX_FIELDS // 2:
+            continue
+        label, offset = syms.name_at(address)
+        name = re.sub(r"\W", "_", label) if label and not offset else ""
+        if not re.match(r"[A-Za-z_]", name) or name in names:
+            name = f"D_{address:08X}"
+        names.add(name)
+        read += fields
+        lines.append(f"{name} 0x{address:08X} {size}")
+    return "\n".join(lines)
+
+
 def check(net, slug: str, tasks: int, inputs: str, regions_text: str, pointers: bool = False, dev_boot: bool = False, log=print) -> dict:
     """Run the comparison (a background job): the summary, saved in results_file."""
     with net.progress.view():
@@ -112,9 +159,14 @@ def check(net, slug: str, tasks: int, inputs: str, regions_text: str, pointers: 
         resolve, layout_for = resolver(net, proj)
         descriptions = symbol_descriptions(net, proj["id"])
     part = accuracy.part(net, proj, console, "state", "state", log)
+    guessed = not any(line.split("#", 1)[0].strip() for line in regions_text.splitlines())
+    if guessed:
+        regions_text = guessed_regions(net, proj, part)
+        if regions_text:
+            log(f"nothing named: comparing the {len(regions_text.splitlines())} structs or variables the game's code uses most")
     regions = state_log.parse_regions(regions_text, resolve, layout_for, descriptions.get)
     if not regions:
-        raise NetworkError("Name at least one region to read: a line `name symbol-or-address size [count]`, e.g. `player gPlayer 0x80 4`")
+        raise NetworkError("The code shows no variables to compare yet. Name at least one region to read: a line `name symbol-or-address size [count]`, e.g. `player gPlayer 0x80 4`")
     stop = getattr(log, "cancel_event", None) or threading.Event()
     report = getattr(log, "progress", None) or (lambda value: None)
     root = Path(proj["root"])
@@ -140,7 +192,7 @@ def check(net, slug: str, tasks: int, inputs: str, regions_text: str, pointers: 
     if stop.is_set():
         raise NetworkError("Stopped: no state was kept for this run.")
     saved = {"at": time.time(), "settings": {"tasks": int(tasks), "input": inputs.strip(), "regions": regions_text,
-                                             "pointers": bool(pointers)}, "side": part.OURS, "reference": part.REFERENCE, "located": located,
+                                             "pointers": bool(pointers), "guessed": guessed}, "side": part.OURS, "reference": part.REFERENCE, "located": located,
              "machine": read.get("machine", 0), "unfilled": read.get("unfilled", []), "result": result}
     tmp = results_file(root).with_suffix(".tmp")
     tmp.write_text(json.dumps(saved, indent=1), encoding="utf-8")

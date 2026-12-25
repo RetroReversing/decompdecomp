@@ -397,6 +397,35 @@ def trim(path: Path) -> None:
     path.write_bytes(bytes(data))
 
 
+def call_own_thunks(obj: str, fn: dict) -> None:
+    """Point a C object's `_call_via_rN` and division calls at the copy its original calls, when the game has several
+    (arm.second_thunk): the compiler writes the first copy's name, and the linker would call that one."""
+    from elftools.elf.elffile import ELFFile
+
+    from decompnet.arch import arm as processor
+
+    own = processor._OWN_CALLS
+    thunks = {name: at & ~1 for name, at in B["symbols"].items() if name.startswith(own)}
+    thunks |= {f["name"]: f["addr"] for f in B["functions"] if f["name"].startswith(own)}
+    with open(ROOT / obj, "rb") as f:
+        elf = ELFFile(f)
+        rels, symtab = elf.get_section_by_name(".rel.text"), elf.get_section_by_name(".symtab")
+        calls = [(r["r_offset"], symtab.get_symbol(r["r_info_sym"]).name) for r in (rels.iter_relocations() if rels else ())
+                 if r["r_info_type"] == processor.R_ARM_THM_CALL]
+    calls = [(at, name) for at, name in calls if name.startswith(own)]
+    if not calls:
+        return
+    start = fn["addr"] - B["base"]
+    code = (ROOT / B["image"]).read_bytes()[start:start + fn["size"]]
+    renamed = {}
+    for at, name in calls:
+        dest = processor.thumb_bl_dest(code, at, fn["addr"] + at) if at + 4 <= len(code) else None
+        if dest is not None and thunks.get(copy := f"{name}_{dest:08X}") == dest:
+            renamed[name] = copy
+    if renamed:
+        run([arm("objcopy"), *(f"--redefine-sym={old}={new}" for old, new in sorted(renamed.items())), obj])
+
+
 def own_config(fn: dict, configs: dict):
     """The compiler a function was matched with: its verified profile, its range's, or the game's (B's)."""
     compiler = compiler_for(B, fn["addr"], {"name": fn["name"], "vram": fn["addr"]})
@@ -435,6 +464,7 @@ def build_objects() -> tuple[list[dict], dict[str, str]]:
         if res.returncode != 0 or not (ROOT / obj).exists():
             fail(f"compiling {src} failed:\n{(res.stdout + res.stderr)[-3000:]}")
         trim(ROOT / obj)
+        call_own_thunks(obj, fn)
         c_objs[fn["name"]] = obj
     return pieces, c_objs
 
@@ -606,7 +636,7 @@ def startup_address(image: bytes) -> int:
 def can_part(address: int) -> bool:
     """Whether padding can go just before `address`: nothing before it falls into it or reaches across by a distance
     (build.json's "glued": a branch, a literal-pool load)."""
-    return not any(low < address <= high for low, high in B.get("glued") or ())
+    return not any(low < address <= high for low, high in [*(B.get("glued") or ()), *(B.get("copied") or ())])
 
 
 def numbers_in_c(c_objs: dict[str, str], image: bytes) -> dict[int, str]:
@@ -660,6 +690,10 @@ def plan_shift(spec: dict[str, int], items: list[tuple[int, str, str]], names: d
                 notes.append("the project names no RAM variable to move")
             continue
         floor = startup_address(image) + 1 if section == "text" else code_end
+        for low, high in B.get("copied") or ():
+            if section == "text" and high >= floor and any(low < a <= high for a in starts if a >= floor):
+                notes.append(f"code up to 0x{high:08X} stays: the game copies 0x{high - low + 1:X} bytes from "
+                             f"0x{low:08X} into RAM in one go")
         here = [a for a in starts if a >= floor and can_part(a)]
         candidates += here
         first = next((a for a in here if after is None or a >= after), None)

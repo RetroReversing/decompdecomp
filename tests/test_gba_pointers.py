@@ -163,3 +163,92 @@ def test_the_shifted_demo_runs_like_the_original(play, monkeypatch):
     text = probes["text"]
     assert not text["missing"] and not text["pinned_count"], text
     assert all(r["differ_pct"] == 0 and r["ram_differ"] == 1 for r in text["differing"]), text["differing"]
+
+
+def test_the_words_beside_a_proven_pointer_are_addresses_when_they_name_something_known():
+    rom = bytearray(0x400)
+
+    def word(address: int, value: int) -> None:
+        struct.pack_into("<I", rom, address, value)
+
+    functions = [(BASE + 0x100, 0x20, True), (BASE + 0x120, 0x10, True)]
+    # a table of records: an enter, a leave nothing has called yet, the next record, and a fill
+    for at, value in ((0x200, BASE + 0x101), (0x204, BASE + 0x121), (0x208, BASE + 0x300), (0x20C, 0x08080808),
+                      (0x210, BASE + 0x101)):
+        word(at, value)
+    word(0x380, BASE + 0x121)  # a function's address on its own, far from any pointer: graphics can spell that
+    word(0x1FC, BASE + 0x99)   # beside one, but naming nothing
+    word(0x110, BASE + 0x121)  # in a function's own code: the code's proofs speak for it
+    found = pointers.kin(bytes(rom), functions, {BASE + 0x200, BASE + 0x2F0} | {BASE + 0x208})
+    # 0x204 is a listed function; 0x208 was proven already; 0x20C is a fill, so the row stops there
+    assert found == {BASE + 0x204}
+    word(0x20C, BASE + 0x300)  # what the proven word beside it holds too: the same record again
+    assert pointers.kin(bytes(rom), functions, {BASE + 0x200, BASE + 0x208}) == {BASE + 0x204, BASE + 0x20C,
+                                                                              BASE + 0x210}
+
+
+@pytest.fixture(scope="module")
+def tables(tmp_path_factory):
+    """Demo Bounce with records that hold pointers and are only reached through a pointer a struct holds, exported
+    without and with the game watched."""
+    if missing := MISSING + (["mgba"] if toolchains.installed("mgba") is None else []):
+        pytest.skip("needs " + ", ".join(missing))
+    folder = tmp_path_factory.mktemp("tables")
+    subprocess.run([sys.executable, str(PLAY / "build.py"), str(folder / "demo"), "--tables"], check=True,
+                   capture_output=True, timeout=600)
+    net = RomNetwork(folder / "app.db", folder)
+    rom = folder / "demo" / "demobounce.gba"
+    slug = net.import_rom(rom, confirmed=True, log=lambda *_: None)
+    return net, slug, rom
+
+
+def _export(net, slug) -> tuple[Path, dict]:
+    result = net.export_rom(slug, log=lambda *_: None)
+    assert result["identical"], result.get("log")
+    tree = Path(result["path"])
+    return tree, json.loads((tree / "build.json").read_text())
+
+
+def _shift(tree: Path, section: str) -> tuple[Path, dict]:
+    out, told = tree / "build" / f"{section}.gba", tree / "build" / f"{section}.json"
+    subprocess.run([sys.executable, "build.py", "shift", f"{section}=0x1000", str(out), str(told)], cwd=tree,
+                   check=True, capture_output=True, timeout=600)
+    return out, json.loads(told.read_text())
+
+
+def test_words_only_a_run_shows_are_left_behind_and_named_first_offender_first(tables, monkeypatch, tmp_path):
+    from decompnet import consoles
+    from decompnet.app import shiftability_check
+
+    net, slug, rom = tables
+    monkeypatch.setenv("DECOMP_EMULATOR", "0")  # only what the code itself shows
+    tree, build = _export(net, slug)
+    shifted, info = _shift(tree, "rodata")
+    assert not build["watched"] and info["pinned_count"] >= 3, info["pinned"]
+    monkeypatch.delenv("DECOMP_EMULATOR")
+    console = consoles.get("gba")
+    session = console.shiftability.Session(console, tmp_path, inputs="", tolerance=3, stop=lambda: False,
+                                           log=lambda *_: None)
+    functions = [(f["addr"], f["size"], f["name"]) for f in build["functions"]]
+    first = session.offenders(shifted, rom, info, 120, functions)
+    frames = [int(p["kind"].split(" at frame ")[1].split(":")[0]) for p in first]
+    # (the built ROM has no symbols: the function that read it goes by its address)
+    names = {f["name"] for f in build["functions"]}
+    assert frames == sorted(frames) and first[0]["name"] in names, first
+    assert shiftability_check.annotate_pinned(first, names)[0]["is_function"]
+
+
+def test_watching_the_game_names_them_and_leaves_numbers_that_are_not_used(tables, monkeypatch):
+    net, slug, rom = tables
+    monkeypatch.delenv("DECOMP_EMULATOR", raising=False)
+    tree, build = _export(net, slug)
+    image = rom.read_bytes()
+    values = {struct.unpack_from("<I", image, a - BASE)[0] for a in build["pointers"]}
+    # the pictures, their records and the scene: named once the game has read through them
+    assert len(build["watched"]) >= 3
+    assert not values & {BASE + 0x400, BASE + 0x404}, "a number the game only adds up became an address"
+    look_alikes = {"0x08000400", "0x08000404"}
+    for section in ("rodata", "text"):
+        _, info = _shift(tree, section)
+        # (those two read as places in the code that moved, so they are listed; nothing else is left)
+        assert {p["address"] for p in info["pinned"]} <= look_alikes, (section, info["pinned"])

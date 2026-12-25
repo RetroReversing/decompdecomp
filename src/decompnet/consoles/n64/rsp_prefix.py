@@ -325,6 +325,24 @@ def _rsp_word(word):
             or op in (2, 3) and (0x400 <= target < 0x800 or 0x01000400 <= target < 0x01000800))
 
 
+def microcode_extent(image, start, end):
+    """Where RSP microcode lies in [start, end), a stretch the split made no CPU function of: (first, last) or None.
+
+    The CPU has no coprocessor 2, so a vector operation or a vector load or store is a word only RSP code has. A
+    stretch with enough of them (and dense with them: a table of floats near 2^21 has words that read as vector
+    operations) is microcode from its first such word to the delay slot after its last. N64Recomp read a rally
+    game's F3DEX and audio text as CPU code and reported eleven "functions" in it, which were added to the split
+    and came back as open targets with boundary warnings on every reimport.
+    """
+    start += -start % 4
+    marks = [at for at in range(start, min(end, len(image))-3, 4)
+             if _vector(word := int.from_bytes(image[at:at+4], 'big')) or word >> 26 in (0x32, 0x3a)]
+    vectors = sum(_vector(int.from_bytes(image[at:at+4], 'big')) for at in marks)
+    if vectors < _MIN_VECTORS or len(marks)*10 < (marks[-1]+4-marks[0])//4:
+        return None
+    return marks[0], min(marks[-1]+8, end)
+
+
 def linked_regions(image, functions=(), segments=()):
     """The RSP programs a game links into its CPU image: libultra's bootstrap, then each microcode's text.
 

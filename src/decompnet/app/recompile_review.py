@@ -19,6 +19,20 @@ def _report(net, proj) -> str:
     return net.console(proj).recompiler.NAME
 
 
+def _other_processor(console, image, segment, spans, lo, hi, seen):
+    """What the range is when it lies in another processor's code (the console's phrase), else "".
+
+    Looked for in the stretch around the range that the split made no function of, inside its segment: `spans` are
+    the split's own functions, without the discoveries added from a report (they would cut the stretch into
+    pieces too small to tell). `seen` remembers each stretch's answer: a report can list thousands of ranges."""
+    start = max([segment.rom_start, *(end for begin, end in spans if segment.rom_start <= end <= lo)])
+    end = min([segment.rom_end, *(begin for begin, end in spans if hi <= begin <= segment.rom_end)])
+    if (start, end) not in seen:
+        seen[start, end] = console.other_processor_code(image, start, end)
+    found = seen[start, end]
+    return found[2] if found and found[0] < hi and lo < found[1] else ""
+
+
 def findings(net, proj, summary):
     found = summary.get("found", [])
     if not found:
@@ -35,7 +49,15 @@ def findings(net, proj, summary):
     declares = config.is_file() or any(root.glob("*.yaml"))
     console = net.console(proj)
     rows = net.project_store(proj["id"]).all(
-        f"SELECT name, vram, rom_offset, size FROM functions WHERE project_id=? AND {IN_BUILD}", proj["id"])
+        f"SELECT name, vram, rom_offset, size, json_extract(meta, ?) IS NOT NULL AS reviewed FROM functions "
+        f"WHERE project_id=? AND {IN_BUILD}", f"$.{PROVENANCE}", proj["id"])
+    spans = [(row["rom_offset"], row["rom_offset"] + row["size"]) for row in rows
+             if row["rom_offset"] is not None and row["size"] and not row["reviewed"]]
+    try:
+        image = net._rom(proj)[0]
+    except (NetworkError, OSError):
+        image = None  # (no game copy here: nothing to read the stretch from, and adding needs the image anyway)
+    stretches = {}
     room = proj["slug"] in net.rooms or proj["slug"] in net.links
     expected = cfg["rom"].get("analysis_sha1") or cfg["rom"].get("sha1")
     result = []
@@ -65,6 +87,10 @@ def findings(net, proj, summary):
                  or (row["vram"] is not None and row["vram"] < vram + size
                      and vram < row["vram"] + row["size"]) for row in rows):
             reason = "Overlaps a function in the current split. Review its boundary separately."
+        elif image is not None and (what := _other_processor(console, image, owner, spans, offset, offset + size,
+                                                              stretches)):
+            # (decoded as the CPU's code by the recompiler's scan, which follows anything that looks like a call)
+            reason = f"Inside {what}: not a function to decompile."
         # Not a block (a user of a game whose code splat filed as data could never add what the scan found):
         # the range was found by decoding code at a real call site, and picking the function is the user's
         # confirmation that these bytes are code. The row says so, and the split keeps it on a reimport.
@@ -220,7 +246,9 @@ def keep_reviewed_on_reimport(net, proj, result, image, sha1, log):
         return
     names = {fn.name for fn in result.functions}
     functions = list(result.functions)
-    added = []
+    spans = [(fn.rom, fn.rom + fn.size) for fn in functions if fn.rom is not None]
+    console = net.console(proj)
+    added, left, stretches = [], {}, {}
     for row in rows:
         evidence = json.loads(row["meta"])[PROVENANCE]
         if evidence["image_sha1"] != sha1 or row["rom_offset"] is None or row["vram"] is None:
@@ -234,7 +262,11 @@ def keep_reviewed_on_reimport(net, proj, result, image, sha1, log):
         if any((fn.rom < hi and lo < fn.rom + fn.size)
                or (fn.vram < address + size and address < fn.vram + fn.size) for fn in functions):
             continue
-        fn = net.console(proj).discovered_function(image, lo, size, address, row["name"], owner.name,
+        if what := _other_processor(console, image, owner, spans, lo, hi, stretches):
+            # Reviewed before the app could tell: picking it confirmed bytes that only looked like the CPU's code.
+            left[what] = left.get(what, 0) + 1
+            continue
+        fn = console.discovered_function(image, lo, size, address, row["name"], owner.name,
                                                    json.loads(row["meta"]))
         names.add(fn.name)
         functions.append(fn)
@@ -242,3 +274,6 @@ def keep_reviewed_on_reimport(net, proj, result, image, sha1, log):
     if added:
         result.functions.extend(added)
         log(f"Kept {len(added)} previously reviewed recompiler discoveries in the new split.")
+    for what, count in left.items():
+        log(f"Left out {count} previously reviewed recompiler {'discovery' if count == 1 else 'discoveries'}: inside "
+            f"{what}.")

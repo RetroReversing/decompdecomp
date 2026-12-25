@@ -61,6 +61,9 @@ MIN_ASM = 16  # hand-written bodies, unless they call the BIOS: the call's numbe
 # bodies a release of the SDK this one isn't gives another function too (seen in games whose symbols are known), so
 # only their place tells them: its Flash library's VerifyFlashSector_Core is VerifySram_Core's code
 ELSEWHERE = ("VerifySram_Core",)
+# fp-bit.c is compiled twice, for double and for float, and calls this static function the same both times (its other
+# helpers have a name each): one game links both, and two functions can't share a name, so each gets its __pack's suffix
+FP_BIT = "_fpadd_parts"
 R_ARM_V4BX = 40  # a newer assembler's mark on each `bx`: the linker changes nothing there for this processor
 STT_ARM_TFUNC = "STT_LOPROC"  # the period tools' type for a Thumb function
 
@@ -70,6 +73,8 @@ def _functions(elf: ELFFile):
     functions run to the next one, or to the section's end."""
     table = elf.get_section_by_name(".symtab")
     entries = []
+    symbols = {sym.name for sym in table.iter_symbols()} if table is not None else set()
+    precision = "_d" if "__pack_d" in symbols else "_f" if "__pack_f" in symbols else ""
     for sym in table.iter_symbols() if table is not None else ():
         index, kind = sym["st_shndx"], sym["st_info"]["type"]
         if not isinstance(index, int) or not elf.get_section(index)["sh_flags"] & 4 or not sym.name:
@@ -83,7 +88,7 @@ def _functions(elf: ELFFile):
             continue
         end = start + size if size else min((s for _, i, s, _, _ in entries if i == index and s > start),
                                             default=elf.get_section(index)["sh_size"])
-        yield name, index, start, end, kind == STT_ARM_TFUNC, bool(size)
+        yield name + precision if name == FP_BIT else name, index, start, end, kind == STT_ARM_TFUNC, bool(size)
 
 
 def _pool(code: bytes, thumb: bool) -> set[int]:

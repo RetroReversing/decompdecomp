@@ -701,6 +701,40 @@ def _join(a: dict, b: dict) -> dict:
     return {key: _limit(a.get(key, frozenset()) | b.get(key, frozenset())) for key in a.keys() | b.keys()}
 
 
+def kin(image: bytes, functions: list[tuple[int, int, bool]], words) -> set[int]:
+    """The words beside a proven address that hold one too: the other fields of a table of records nothing has read
+    yet. A word outside every listed function's code, right before or after one that is proven, is an address when it
+    is a listed Thumb function's address with its bit, or exactly what some proven address holds (the next record of a
+    table of callbacks; the same list another scene points at). Repeated outwards, so a row of them is taken whole.
+    Both halves matter: graphics can spell either number by chance, but not where a pointer already stands."""
+    end = BASE + len(image)
+
+    def word(at: int) -> int:
+        return int.from_bytes(image[at - BASE:at - BASE + 4], "little")
+
+    spans = sorted((address, address + size) for address, size, _ in functions)
+    entries = {address | 1 for address, _, thumb in functions if thumb}
+    # (not a region's start, which code also compares with as a number)
+    targets = {value for at in words if BASE < (value := word(at)) < end}
+    proven, found = set(words), set()
+    todo = list(proven)
+    while todo:
+        at = todo.pop()
+        for near in (at - 4, at + 4):
+            if near in proven or not BASE <= near <= end - 4:
+                continue
+            inside = bisect.bisect_right(spans, (near, end)) - 1
+            if inside >= 0 and near < spans[inside][1]:
+                continue
+            value = word(near)
+            # (a byte four times over is a fill or a flat colour before it is a place)
+            if value in entries or value in targets and value != (value & 0xFF) * 0x01010101:
+                proven.add(near)
+                found.add(near)
+                todo.append(near)
+    return found
+
+
 def analyze(image: bytes, functions: list[tuple[int, int, bool]], check=lambda: None, named=()) -> Proof:
     """`functions`: (address, size, Thumb) of every function known; `named`: the addresses of the project's named
     data. The start-up code is read from the header's branch up to the first function."""

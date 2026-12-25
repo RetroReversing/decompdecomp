@@ -55,8 +55,8 @@ import os, sys, time
 e = os.environ
 (open(e["SEEN"], "w")).write(repr({{k: v for k, v in e.items() if k.startswith("EMU_") and k != "EMU_BREAK_FILE"}}))
 if "EMU_BREAK_FILE" in e:
-    print("break 3 0800072c 080003ab 1 2 3 4 1 1 0 0 0 5 6 7 8")
-print("watch 1 08000104 0 9 0 0 0 9 0 1 02000100 cafef00d 0 0 0 0")
+    print("break 3 0800072c 080003ab 1 2 3 4 1 1 0 0 0 5 6 7 8 0")
+print("watch 1 08000104 0 9 0 0 0 9 0 1 02000100 cafef00d 0 0 0 0 4")
 print("cut short 1 2")
 for item in e.get("EMU_DUMP", "").split(chr(10)):
     if item:

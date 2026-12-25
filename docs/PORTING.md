@@ -949,7 +949,10 @@ from the console's save and replays its pacing), takes both sides' RAM at forty 
 the regions you name from each (`port/state_log.py`). A region is a line `name symbol-or-address size [count]` (`player
 gPlayer 0x80 4`: four structs in a row); size `-` takes the recovered layout's. A global the code reads as a struct is read
 field by field with the project's own layout (`guess_struct`, `structs.py`: sign, float or pointer per field, named by
-offset), anything else as words. Values are compared as raw bits. Pointer fields are skipped unless asked for, because
+offset), anything else as words. With no region named, the check takes the globals in RAM that the game's code reads as
+structs, the ones most functions use first (at most 48); where nothing reads structs for the processor yet (GBA), the
+variables most functions use, word by word. The list, the script and the length of a project's last run come
+back with its panel. Values are compared as raw bits. Pointer fields are skipped unless asked for, because
 where the port allocates is not where the console does. The Porting tab shows the first difference as a sentence ("Frame
 601: enemy[1].+0x4 (0x8010000C) is 4 on the console and 9 in the port") and the count as a button opening the side drawer
 with every field that differs (sortable) and where each region first goes wrong. The logs (`console.json`, `port.json`) stay
@@ -1221,7 +1224,9 @@ chosen frames, and watches writes (CPU, DMA and BIOS) and calls (ARM and Thumb).
 emulator). From the command line: `python -m decompnet.consoles.gba.emulator ROM --vis N --picture VI:FILE
 --watch ADDR --break ADDR`. The homemade demo (33 KB) runs about 2,000 frames a second on an M-series Mac, with or
 without breakpoints; a full game is heavier and was not measured. It also logs the sound, a buffer a frame at 65,536 Hz
-(`audio_log`). Check shiftability, Check behaviour, the call hints and Check pictures, state and sound use it (below).
+(`audio_log`), and can report which words of the ROM a run used as addresses (`addresses`, `addresses.h`: each register
+and RAM word remembers the ROM word it came from) and what it copied out of the ROM in one go. Check shiftability, the
+export, Check behaviour, the call hints and Check pictures, state and sound use it (below).
 
 gba-recomp's own mode plays the ROM, not the project: matched or edited C isn't in it, so it says nothing about how the
 decompiled C behaves (the next section's build does), and it can't be exported: its translation is the game's own code. The
@@ -1261,6 +1266,12 @@ What is run and compared is the console's part (`Console.shiftability`; `app/shi
   read where it went. A screen that stays one flat colour says nothing, so RAM decides then. A section where nothing
   moved (no name refers to it) is reported as not tested, never as passed. There is no `.data` probe: the export can't
   tell the RAM data's ROM copy from the read-only data, and `rodata` moves both.
+- **GBA, two differences that are right**, each shown by running both games again and watching the words (at most 16;
+  with more, nothing is set aside): a RAM word whose differing bytes are what a moved pointer left there (a union stored
+  as a pointer, then partly overwritten), and a copy of code to RAM from a place that stayed, where the build itself
+  wrote other bytes (a `bl` to a function that moved).
+- **GBA, what was left behind**: when a section fails, the shifted game is run once more, watched, and the report lists
+  first the words it used that still point at the old place, earliest first, with the frame and the function.
 
 The GBA's padding is filled with an undefined instruction (0xDE), not zeros: zeros are a Thumb no-op, and a jump left
 pointing at a function's old place slid along them into the moved function and seemed to work.
@@ -1278,16 +1289,27 @@ is a name only when
 
 - code loads it and reads or writes through it, calls or branches to it, or hands it to a function, a BIOS call, a DMA
   register or the interrupt vector that does; or compares it with such an address (where a loop stops);
+- **the running game used it** (`consoles/gba/observed.py`): the export plays 2,000 frames (and Check shiftability its
+  own input and length too) in the reference emulator, following each number loaded from the ROM through registers, the
+  stack, RAM and DMA; one that is then read through, jumped to, or handed to DMA or the BIOS is an address. This is what
+  reaches a field read through a pointer that a struct holds. A number only added up or compared stays a number. What
+  runs have seen is kept in `build/addresses.json` (addresses only) and grows with every input. Without mGBA the export
+  says so and writes only what the code shows;
+- it is right beside a proven address in a table (not inside a function's code) and is a listed Thumb function's address
+  with its bit, or exactly what a proven address holds: the fields of a record no run has reached yet;
 - it sits in a table that code reads an entry of and then uses, including through a pointer kept in a RAM variable or a
   table in `.data` that the start-up code copies; it is a case of a switch; or it is one of a run of function addresses
   or strings where code takes an address;
 - code loads it and it is a Thumb function's address, an address proven elsewhere or named by the project, or where a
   string starts.
 
-The rest is listed as pinned, saying whether code loads it or no code was seen using it. The usual reason is a struct
-field filled at run time and read through another pointer: nothing follows that. Padding also only goes where nothing
-reaches across it by distance (a branch, a literal-pool load), and RAM at or below an address an instruction or the C
-spells out stays where it is (the check's note says which).
+The rest is listed as pinned, saying whether code loads it or no code was seen using it. The usual reason is that no
+run has reached it: a level, a menu or a sound the input never gets to. A check that passes speaks for what its run
+did, so give Check shiftability the input that reaches what you changed. A difference can also be the game's own: one
+real game fades to colours it reads from stack it never filled, where an old return address makes one shade depend on
+where code sits, so one moment's RAM differs with the code moved and nothing in the export is wrong. Padding also only goes where nothing reaches
+across it by distance (a branch, a literal-pool load, a block the game copies out of the ROM in one go), and RAM at or
+below an address an instruction or the C spells out stays where it is (the check's note says which).
 
 Measured (2026-12):
 
@@ -1295,10 +1317,10 @@ Measured (2026-12):
 | :-- | :-- | :-- | :-- |
 | `demo-gba` | passes (9 words pinned, unused by the run) | passes (7 pinned) | passes (8 pinned) |
 | `demo-gba-play` | same screen; 1 RAM word differs, the game's checksum of structs that hold function pointers | passes | passes |
-| a 4 MiB game, 342 of 1,158 functions in C | runs 1,800 frames with a wrong screen (before: stops at frame 0) | the same (before: stops at frame 3) | passes, screen and RAM exact (before: nothing moved) |
+| a 4 MiB game, 342 of 1,158 functions in C | passes: same screen at all 12 moments of 2,000 frames, RAM too (before: wrong screen from the first) | passes, screen and RAM (before: the same wrong screen) | passes, screen and RAM |
 
-That game has 2,803 words written as names. About 2,900 more in its data stay numbers: with every look-alike moved by
-hand its screen came out nearly right, so that is where the rest of the work is.
+That game has 3,429 words written as names (2,803 from the code, 421 more the run used, 205 beside those). About 2,800
+in its data still read as places in what moved and stay numbers: the run never used them.
 
 ## GBA: your matched C
 

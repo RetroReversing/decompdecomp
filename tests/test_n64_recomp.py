@@ -324,6 +324,71 @@ def test_review_adds_only_selected_original_bytes_and_retains_them_on_reimport(p
         recompile_review.add(net, "game", 1.0, [unselected], log)
 
 
+def test_a_discovery_inside_rsp_microcode_is_refused_and_left_out_of_a_reimport(project):
+    """A rally game links its F3DEX and audio text into `main`. N64Recomp read it as the CPU's code and reported
+    eleven "functions" there; added to the split, they were open targets with boundary warnings (no jr $ra to end
+    on), and every reimport carried them over as reviewed discoveries."""
+    from decompnet.app import recompile_review
+    from decompnet.consoles.n64 import rsp_prefix
+    from decompnet.rom import split
+
+    net, root = project
+    rom = bytearray(homemade_rom())
+    for at in range(0x1100, 0x1340, 8):
+        rom[at:at + 8] = bytes.fromhex("4a00002c" "c81f2018")  # vxor, lqv: words the CPU has no instruction for
+    inside, fragment = 0x80000580, bytes.fromhex("00042080" "8c850320" "00451020" "97010002")
+    rom[0x1180:0x1190] = fragment  # scalar RSP instructions: nothing in the fragment itself says whose they are
+    image = bytes(rom)
+    sha1 = hashlib.sha1(image).hexdigest()
+    segments = [{**SEGMENTS[0], "rom_end": 0x1400}]
+    (root / "game.z64").write_bytes(image)
+    (root / "splat.yaml").write_text(
+        "segments:\n  - {name: main, type: code, start: 0x1000, vram: 0x80000400}\n  - [0x1400]\n")
+    proj = net.project_row("game", sync=False)
+    cfg = {**json.loads(proj["config"]), "segments": segments}
+    cfg["rom"]["sha1"] = sha1
+    with net.store.tx() as db:
+        db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
+    proj = net.project_row("game", sync=False)
+
+    assert rsp_prefix.microcode_extent(image, 0x104C, 0x1400) == (0x1100, 0x1344)
+    assert rsp_prefix.microcode_extent(image, 0x1000, 0x1100) is None, "the CPU's own code"
+    floats = b"".join(bytes.fromhex("4a000000") + bytes(60) for _ in range(80))
+    assert rsp_prefix.microcode_extent(floats, 0, len(floats)) is None, "a table with words that read as vector ops"
+
+    found = recomp.discover(image, segments, SPLIT, 0x80000400)
+    assert [f["vram"] for f in found] == [0x80000440]
+    found.append({"name": "func_80000580", "vram": inside, "rom": 0x1180, "size": 16, "why": "called from listed"})
+    summary = {"at": 1.0, "found": found, "image_sha1": sha1}
+    out = recomp.folder(root)
+    out.mkdir(parents=True)
+    (out / "recomp.json").write_text(json.dumps(summary))
+    real, bogus = recompile_review.findings(net, proj, summary)
+    assert not real["blocked"] and "RSP microcode" in bogus["blocked"]
+    with pytest.raises(NetworkError, match="RSP microcode"):
+        recompile_review.add(net, "game", 1.0, [inside], _review_log())
+    assert recompile_review.add(net, "game", 1.0, [0x80000440], _review_log())["added"]
+
+    # One added before the app could tell: the fresh split of a reimport no longer takes it back.
+    store = net.project_store(proj["id"])
+    with store.tx() as db:
+        db.execute("INSERT INTO functions(project_id,name,size,n_insns,target,vram,rom_offset,unit,status,meta) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                   (proj["id"], "func_80000580", 16, 4, fragment, inside, 0x1180, "main", "open",
+                    json.dumps({recompile_review.PROVENANCE: {"image_sha1": sha1, "evidence": "called from listed"}})))
+    # (and it no longer hides the microcode around it from the next report's ranges)
+    assert "RSP microcode" in recompile_review.findings(net, proj, {**summary, "found": [
+        {"name": "func_800005C0", "vram": 0x800005C0, "rom": 0x11C0, "size": 8, "why": "called"}]})[0]["blocked"]
+    original = [split.function_from_bytes(f["name"], image[f["rom"]:f["rom"] + f["size"]], f["rom"],
+                                          f["vram"], "main") for f in SPLIT]
+    result = SimpleNamespace(functions=original[:], segments=[split.Segment(**segments[0])])
+    said = []
+    recompile_review.keep_reviewed_on_reimport(net, proj, result, image, sha1, said.append)
+    assert [f.vram for f in result.functions[len(original):]] == [0x80000440]
+    assert any("Left out 1 previously reviewed recompiler discovery" in line and "RSP microcode" in line
+               for line in said)
+
+
 def test_review_can_add_a_function_outside_the_declared_code_ranges(project):
     """A game whose code splat filed as data (the range check used to block every such function)."""
     from decompnet.app import recompile_review

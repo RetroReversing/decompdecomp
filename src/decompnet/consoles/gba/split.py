@@ -515,6 +515,8 @@ def split(rom_path: Path, workdir: Path, log=print) -> list[GbaFunction]:
         if (cut := thumb_end_before_arm(rom, off, end)) < end:
             end = cut
             text = _asm_upto(text, end - off)
+        if rom[end:end + 2] in (b"\0\0", b"\xc0\x46") and candidates.padding_after_branch(rom[off:end + 2], addr) == end - off:
+            text = _asm_upto(text, end - off)  # (the listing reads that alignment as an instruction too)
         code = rom[off:end]
         helper = call_via(code)
         name = helper or f"sub_{addr:08X}"
