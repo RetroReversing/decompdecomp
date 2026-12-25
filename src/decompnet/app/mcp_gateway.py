@@ -49,6 +49,11 @@ START_SECONDS = 10.0
 ROUTES_SECONDS = 1.0
 OLD_GATEWAY_EXIT = 2  # what a gateway without the window's options says to one (an older downloaded build)
 WINDOW_CHECK_SECONDS = 2.0
+# A gateway that ends again soon after it started waits twice as long before each restart, up to RESTART_PAUSE_MAX:
+# a crash on arrival was restarted every half second for as long as the app ran, with a crash report each time.
+RESTART_PAUSE = 0.5
+RESTART_PAUSE_MAX = 30.0  # under the clients' tool-call limits (60 s)
+STEADY_SECONDS = 60.0  # one that served this long wasn't in that loop: restart it at once
 
 
 def window_wanted() -> bool:
@@ -282,6 +287,7 @@ class Gateway:
         self.lock = threading.Lock()
         self.pipe = threading.Lock()  # held only to write routes: a helper starting never waits for a restart
         self.restarts = 0
+        self.launched_at = 0.0  # time.monotonic() of the last successful launch
         # The app's routes (app/tool_reader.py routes) for the tools the gateway answers itself (native.rs), and
         # what to do with its reports of those calls.
         self.routes = None
@@ -355,6 +361,7 @@ class Gateway:
         self.window_port = int(tokens["WINDOW"]) if self.window and "WINDOW" in tokens else None
         self.slots_port = int(tokens["SLOTS"]) if "SLOTS" in tokens else None
         self.process = process
+        self.launched_at = time.monotonic()
         self.guided = set()  # (a new process has none)
         threading.Thread(target=self._reports, args=(process,), daemon=True, name="gateway-reports").start()
         self._send_routes()
@@ -446,7 +453,7 @@ class Gateway:
             return []
 
     def _watch(self) -> None:
-        pause = 0.5
+        pause = RESTART_PAUSE
         while not self.stopping.is_set():
             process = self.process
             if process is None:
@@ -454,21 +461,21 @@ class Gateway:
             code = process.wait()
             if self.stopping.is_set():
                 return
-            log.warning("MCP gateway ended (exit %s); starting it again on port %s", code, self.port)
+            if time.monotonic() - self.launched_at >= STEADY_SECONDS:
+                pause = RESTART_PAUSE
+            log.warning("MCP gateway ended (exit %s); starting it again on port %s in %g s", code, self.port, pause)
             error_reports.rust_stopped("gateway", self._said(), code)
-            while not self.stopping.is_set():
-                time.sleep(pause)
+            while not self.stopping.wait(pause):
+                pause = min(pause * 2, RESTART_PAUSE_MAX)  # for the next one, whether this start fails or ends early
                 try:
                     with self.lock:
                         if self.stopping.is_set():
                             return
                         self._launch(self.port)  # (and the window's listener on its port)
                     self.restarts += 1
-                    pause = 0.5
                     break
                 except (OSError, RuntimeError, ValueError) as error:
                     log.warning("MCP gateway restart failed: %s", error)
-                    pause = min(pause * 2, 10.0)
 
     def window_url(self) -> str | None:
         """The window's address through the gateway while it answers there, else None (the app's own address).
