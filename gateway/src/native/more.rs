@@ -126,7 +126,7 @@ pub(super) fn search_notes(db: &Connection, catalog: &Connection, project: &Proj
 
 // ------------------------------------------------------------------------------------------ resolve_addresses
 
-const COLUMNS: &str = "id,name,unit,vram,rom_offset,size,status";
+const COLUMNS: &str = "id,name,unit,vram,rom_offset,size,status,gone_mark";
 const SCOPE: &str = "Project-local read-only ownership. No names, boundaries, claims or matching status changed.";
 
 /// address_lookup.image: the file a function came from and where its image starts relative to its address.
@@ -163,6 +163,19 @@ fn function_info(row: &Row, address: Option<i64>) -> Option<String> {
         raw(field(row, "status")?),
         offset
     ))
+}
+
+/// address_lookup._live: `found` without the rows a boundary repair archived (they own nothing any more). None when
+/// only archived ones are left: the app says what became of them.
+fn live(found: Vec<Row>) -> Option<Vec<Row>> {
+    let any = !found.is_empty();
+    let mut kept = Vec::new();
+    for row in found {
+        if matches!(field(&row, "gone_mark")?, Py::None) {
+            kept.push(row);
+        }
+    }
+    (!any || !kept.is_empty()).then_some(kept)
 }
 
 fn candidates(found: &[Row], address: Option<i64>) -> Option<String> {
@@ -263,7 +276,7 @@ pub(super) fn resolve_addresses(db: &Connection, agent_id: i64, project: &Projec
     let by_name = format!("SELECT {COLUMNS} FROM functions WHERE project_id=? AND name=?");
     let mut results = Vec::new();
     for query in &asked {
-        let exact = rows(db, &by_name, &[&project.id, query])?;
+        let exact = live(rows(db, &by_name, &[&project.id, query])?)?;
         if exact.is_empty() && !address_like.is_match(query).ok()? && !query.contains('+') && !nothing_looser(db, project, query)? {
             return None; // something the app's looser lookup (core.py _loose_functions) finds: it answers
         }
@@ -287,7 +300,7 @@ pub(super) fn resolve_addresses(db: &Connection, agent_id: i64, project: &Projec
             };
         }
         let mut symbols = rows(db, "SELECT name,address,size,kind FROM symbols WHERE project_id=? AND name=?", &[&project.id, &base])?;
-        let named = rows(db, &by_name, &[&project.id, &base])?;
+        let named = live(rows(db, &by_name, &[&project.id, &base])?)?;
         let digits = numeric
             .captures(&base)
             .ok()?
@@ -313,14 +326,14 @@ pub(super) fn resolve_addresses(db: &Connection, agent_id: i64, project: &Projec
             Some(Py::Int(address)) => address.checked_add(offset)?,
             _ => return None,
         };
-        let mut owners = rows(
+        let mut owners = live(rows(
             db,
             &format!(
                 "SELECT {COLUMNS} FROM functions WHERE project_id=? AND vram<=? AND vram+MAX(size,1)>? \
                  ORDER BY unit,rom_offset,name"
             ),
             &[&project.id, &address, &address],
-        )?;
+        )?)?;
         let owner_scopes: HashSet<Image> =
             if named.is_empty() { scopes.clone() } else { named.iter().map(image).collect::<Option<_>>()? };
         if owner_scopes.len() == 1 && owners.len() > 1 {
@@ -432,13 +445,16 @@ pub(super) fn get_function(db: &Connection, slug: &str, arguments: &Value, sidec
     let name = arguments.get("function")?.as_str()?;
     let found = rows(
         db,
-        "SELECT f.id,f.name,f.status,f.n_insns,f.best_score FROM functions f JOIN projects p ON p.id=f.project_id \
+        "SELECT f.id,f.name,f.status,f.n_insns,f.best_score,f.gone_mark FROM functions f JOIN projects p ON p.id=f.project_id \
          WHERE p.slug=? AND f.name=?",
         &[&slug, &name],
     )?;
     let function = found.first()?;
     let Py::Int(id) = field(function, "id")? else { return None };
     if section == "summary" {
+        if !matches!(field(function, "gone_mark")?, Py::None) {
+            return None; // (archived by a boundary repair: the app says what became of it)
+        }
         return super::summary::summary(db, slug, name, sidecar, levels);
     }
     if section == "history" {

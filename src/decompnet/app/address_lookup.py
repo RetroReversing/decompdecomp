@@ -4,7 +4,7 @@ import re
 
 from ..network import NetworkError
 
-COLUMNS = 'id,name,unit,vram,rom_offset,size,status'
+COLUMNS = 'id,project_id,name,unit,vram,rom_offset,size,status,gone_mark'
 
 
 def image(row):
@@ -13,8 +13,29 @@ def image(row):
 
 def function_info(row, address=None):
     return {'function':row['name'], 'unit':row['unit'], 'address':row['vram'], 'rom_offset':row['rom_offset'],
-            'size':row['size'], 'status':row['status'],
+            'size':row['size'], 'status':'archived' if row['gone_mark'] is not None else row['status'],
             'offset':address-row['vram'] if address is not None and row['vram'] is not None else 0}
+
+
+def _live(store, sql, *args):
+    """The functions `sql` finds, without the rows a boundary repair archived when others are there. An archived row
+    keeps its address so the repair can be undone, but it owns nothing any more: counted as a second owner, it made
+    every read of the function that absorbed it ambiguous. It is an answer only when it is the only one."""
+    found=store.all(sql,*args)
+    return [r for r in found if r['gone_mark'] is None] or found
+
+
+def archived(net, row):
+    """What an archived entry's name stands for now, as a sentence, or None for a live function."""
+    if dict(row).get('gone_mark') is None:return None
+    meta=net.project_store(row['project_id']).one('SELECT meta FROM functions WHERE id=?',row['id'])
+    meta=json.loads(meta['meta'] or '{}') if meta else {}
+    owner,kind=meta.get('boundary_absorbed_by'),meta.get('boundary_classification')
+    if owner:
+        return f"{row['name']} is archived: a boundary repair made it part of {owner}. Work on {owner} instead; {row['name']} cannot be claimed."
+    if kind:
+        return f"{row['name']} is archived: it was filed as {kind} and is kept only so the repair can be undone. It cannot be claimed."
+    return f"{row['name']} is archived: it is no function of this project any more. It cannot be claimed."
 
 
 def resolve(net, agent, slug, queries, context_function=''):
@@ -29,21 +50,22 @@ def resolve(net, agent, slug, queries, context_function=''):
     result=[]
     for query in queries:
         query=query.strip().strip('`')
-        exact=net.project_store(proj['id']).all(f'SELECT {COLUMNS} FROM functions WHERE project_id=? AND name=?',proj['id'],query)
+        exact=_live(net.project_store(proj['id']),f'SELECT {COLUMNS} FROM functions WHERE project_id=? AND name=?',proj['id'],query)
         if not exact and not re.fullmatch(r'(?:0[xX][0-9a-fA-F]+|(?:D_|func_)[0-9a-fA-F]{8,16})',query) and '+' not in query:
             exact=getattr(net,'_loose_functions',lambda *args:[])(query,slug)
             if len(exact)>1 and len(scopes)==1:
                 scoped=[r for r in exact if image(r) in scopes]
                 if scoped:exact=scoped
         if exact:
-            result.append({'query':query,'kind':'function_entry' if len(exact)==1 else 'ambiguous','candidate_count':len(exact),'candidates':[function_info(r) for r in exact[:12]]})
+            result.append({'query':query,'kind':'function_entry' if len(exact)==1 else 'ambiguous','candidate_count':len(exact),'candidates':[function_info(r) for r in exact[:12]],
+                           **({'next':why} if len(exact)==1 and (why:=archived(net,exact[0])) else {})})
             continue
         base, offset=query,0
         suffix=re.fullmatch(r'(.+)\+(0x[0-9a-fA-F]+|[0-9]+)',query)
         if suffix:
             base=suffix[1];offset=int(suffix[2],16 if suffix[2].startswith('0x') else 10)
         symbols=net.project_store(proj['id']).all('SELECT name,address,size,kind FROM symbols WHERE project_id=? AND name=?',proj['id'],base)
-        named=net.project_store(proj['id']).all(f'SELECT {COLUMNS} FROM functions WHERE project_id=? AND name=?',proj['id'],base)
+        named=_live(net.project_store(proj['id']),f'SELECT {COLUMNS} FROM functions WHERE project_id=? AND name=?',proj['id'],base)
         numeric=re.fullmatch(r'0[xX]([0-9a-fA-F]+)',base)
         generated=re.fullmatch(r'(?:D_|func_)([0-9a-fA-F]{8,16})',base)
         address=(symbols[0]['address'] if symbols else named[0]['vram'] if named else
@@ -53,7 +75,7 @@ def resolve(net, agent, slug, queries, context_function=''):
                            'next':'Use the exact stored symbol, or a hexadecimal address from read_data/get_assembly.'})
             continue
         address+=offset
-        owners=net.project_store(proj['id']).all(f'SELECT {COLUMNS} FROM functions WHERE project_id=? AND vram<=? AND vram+MAX(size,1)>? ORDER BY unit,rom_offset,name',proj['id'],address,address)
+        owners=_live(net.project_store(proj['id']),f'SELECT {COLUMNS} FROM functions WHERE project_id=? AND vram<=? AND vram+MAX(size,1)>? ORDER BY unit,rom_offset,name',proj['id'],address,address)
         owner_scopes={image(r) for r in named} if named else scopes
         if len(owner_scopes)==1 and len(owners)>1:
             scoped=[r for r in owners if image(r) in owner_scopes]
@@ -72,9 +94,10 @@ def resolve(net, agent, slug, queries, context_function=''):
             kind='function_entry' if owners[0]['vram']==address else 'function_interior'
         else:
             kind='data' if net.project_store(proj['id']).one('SELECT 1 FROM symbols WHERE project_id=? AND kind NOT IN (\'func\',\'function\') AND address<=? AND address+MAX(size,1)>?',proj['id'],address,address) else 'unknown'
+        why=archived(net,owners[0]) if len(owners)==1 and kind.startswith('function_') else None
         result.append({'query':query,'kind':kind,'address':address,'symbols':[dict(r) for r in symbols],
                        'candidates':[function_info(r,address) for r in owners[:12]],'candidate_count':len(owners),
-                       'next':'Choose a full function name or supply context_function to identify the overlay.' if kind=='ambiguous' else
+                       'next':why if why else 'Choose a full function name or supply context_function to identify the overlay.' if kind=='ambiguous' else
                               'Use read_data for bytes; listed function extents are ownership evidence, not proof this is code.' if kind=='data' else
                               'The address is inside the listed function; use its canonical name for reads. No entry was created.' if kind=='function_interior' else ''})
     return {'results':result,'scope':'Project-local read-only ownership. No names, boundaries, claims or matching status changed.'}

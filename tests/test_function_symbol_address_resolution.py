@@ -62,3 +62,32 @@ def test_function_kind_does_not_override_conflicting_data_symbol(tmp_path):
     assert all(r['kind']=='data' for r in rows)
     with pytest.raises(NetworkError,match='Cannot resolve'):
         address_lookup.read_function(net,agent,'game','D_80001000')
+
+
+def test_an_entry_a_boundary_repair_archived_owns_no_address(tmp_path):
+    """A start moved back leaves the old row at its address, archived. Counted as a second owner, it made every read of
+    the function that absorbed it ambiguous, and its own name read as an open function."""
+    import json
+    net,pid,agent=setup(tmp_path,'func')
+    with net.store.tx() as db:
+        db.execute("INSERT INTO functions(project_id,name,vram,rom_offset,size,status,unit,meta) VALUES(?,?,?,?,?,?,?,?)",
+                   (pid,'old_start',0x80001004,68,4,'open','code',json.dumps({'gone':'boundary','boundary_absorbed_by':'canonical'})))
+    inside,name=address_lookup.resolve(net,agent,'game',['0x80001004','old_start'])['results']
+    assert inside['kind']=='function_interior' and [c['function'] for c in inside['candidates']]==['canonical']
+    assert address_lookup.read_function(net,agent,'game','0x80001004')=='canonical'
+    assert name['candidates'][0]['status']=='archived' and 'part of canonical' in name['next']
+    from decompnet.app.agent_tokens import function_view
+    assert 'part of canonical' in function_view(net,agent,'game','old_start')
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET meta=? WHERE name='old_start'",(json.dumps({'gone':'boundary','boundary_classification':'padding'}),))
+    assert 'filed as padding' in function_view(net,agent,'game','old_start')
+
+
+def test_two_live_overlays_stay_ambiguous_beside_an_archived_row(tmp_path):
+    net,pid,agent=setup(tmp_path,'func')
+    with net.store.tx() as db:
+        for name,offset,gone in (('second',4096,None),('gone',8192,'{"gone":"boundary"}')):
+            db.execute("INSERT INTO functions(project_id,name,vram,rom_offset,size,status,unit,meta) VALUES(?,?,?,?,?,?,?,?)",
+                       (pid,name,0x80001000,offset,8,'open',name,gone))
+    row=address_lookup.resolve(net,agent,'game',['0x80001000'])['results'][0]
+    assert row['kind']=='ambiguous' and row['candidate_count']==2
