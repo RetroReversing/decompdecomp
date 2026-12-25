@@ -12,7 +12,7 @@ from decompnet import toolchains
 from decompnet.app import matched_play, native_port, window
 from decompnet.app.server import build as build_app
 from decompnet.consoles.gba import emulator, native
-from decompnet.consoles.gba.native import lower, pipeline
+from decompnet.consoles.gba.native import dispatch, lower, pipeline
 from decompnet.consoles.gba.native.place import Placement, bios_call
 from decompnet.network import NetworkError
 from decompnet.port.readiness import readiness
@@ -89,6 +89,51 @@ def test_data_stays_moves_or_is_missing_and_says_why():
     assert {n: m["kind"] for n, m in place.missing.items() if m["needed"]} == {"g_union": "union", "g_lost": "address", "helper": "asm"}
 
 
+# the demo's interrupt handler (projects/demo-gba-play/crt0.s, CC0) as it assembles, with its pool: irq_table at 0x08000D58
+HANDLER = bytes.fromhex(
+    "0133a0e3023c83e2002093e5221802e0b210c3e158209fe5b000d2e1010080e1b000c2e100004fe101402de91f00a0e300f021e100402de938209fe5"
+    "040011e3082092150200001a020011e304209215002092050fe0a0e112ff2fe10040bde89200a0e300f021e10140bde800f06fe11eff2fe1f87f0003"
+    "580d0008")
+
+
+def test_the_interrupt_handler_is_read_for_what_it_does():
+    at = 0x150
+    table = dispatch.analyse(bytes(at) + HANDLER, 0x08000000 + at)
+    assert table.slots[:3] == [0x08000D58, 0x08000D5C, 0x08000D60], "one C function for each of the three"
+    assert table.order[:3] == [2, 1, 0], "the line match before the horizontal blank before the vertical"
+    assert table.notes[0] == 1 and table.clears_all, "it notes the interrupt for IntrWait and acknowledges all pending"
+    assert dispatch.analyse(bytes.fromhex("1eff2fe1"), 0x08000000) is None, "it calls nothing"
+    assert dispatch.analyse(bytes.fromhex("feffffeb1eff2fe1"), 0x08000000) is None, "a call of its own isn't followed"
+
+
+def test_a_handler_that_counts_through_the_bits_is_read_too():
+    # the other common shape: test each bit in turn, the table's offset growing by four, and acknowledge the one found
+    words = [0xE3A03301, 0xE2833C02, 0xE5932000, 0xE0021822, 0xE3A02000, 0xE2110001, 0x1A000002, 0xE2822004, 0xE2110002,
+             0xE2822000, 0xE1C300B2, 0xE59F1008, 0xE0811002, 0xE5910000, 0xE12FFF10, 0x03003000]
+    table = dispatch.analyse(b"".join(w.to_bytes(4, "little") for w in words), 0x08000000)
+    assert table.slots[:2] == [0x03003000, 0x03003004] and table.order[:2] == [0, 1] and not any(table.notes)
+
+
+def test_saved_c_is_left_out_where_it_disagrees_with_the_matched():
+    pointers = datum(size=8, align=8, same=False, fields=[(0, 0, 4, True)])
+    facts = {name: {"data": data, "defines": [name], "signatures": {name: {}}, "calls": calls} for name, data, calls in (
+        ("matched", {"g_table": pointers}, ["other", "guess", "unknown"]), ("other", {"g_table": datum()}, []),
+        ("guess", {}, ["made_up"]), ("unknown", {"g_nowhere": datum()}, []))}
+    rows = [{"name": n, "vram": 0x08000000 + 4 * i, "size": 4, "thumb": True, "code": bytes(4), "status": "open"}
+            for i, n in enumerate(facts)]
+    place = Placement(facts, rows, {"g_table": 0x02000000}.get, lambda at: None, bytes(64), guesses={"other", "guess", "unknown"})
+    assert set(place.rejected) == {"other", "guess", "unknown"}, place.rejected
+    assert "g_table" in place.moved and "otherwise than the matched C" in place.rejected["other"]
+
+
+def test_a_library_function_with_a_stand_in_needs_no_c(monkeypatch):
+    for module in (sys.modules[Placement.__module__], pipeline):
+        monkeypatch.setattr(module, "identify", lambda code: {"name": "GAX_fx"})
+    rows = [{"name": "sub_1", "vram": 0x08000000, "size": 4, "thumb": True, "code": b"\1\2\3\4", "status": "open"}]
+    place = Placement({}, rows, {}.get, lambda at: None, bytes(64))
+    assert place.supplied == {"sub_1": ("standin", "GAX_fx")} and not pipeline.guessable(b"\1\2\3\4")
+
+
 # ---- the app's side ----
 
 ROWS = [{"name": "one", "vram": 0x08000000, "size": 4, "thumb": True, "c": "int one(void) { return 1; }"},
@@ -111,6 +156,20 @@ def small(tmp_path, monkeypatch):
     games.stop("game")
     if hasattr(net, "autosave"):
         net.autosave.close()
+
+
+def proofs_with(net, real):
+    """`_proofs` for a console that has a behaviour check, whatever the test's project has installed."""
+
+    def run(*args):
+        console = net.console(args[2])
+        checks, console.emulator_checks = console.emulator_checks, {*console.emulator_checks, "behaviour"}
+        try:
+            return real(*args)
+        finally:
+            console.emulator_checks = checks
+
+    return run
 
 
 def result(undefined=0, linked=True):
@@ -157,6 +216,33 @@ def test_the_mode_is_offered_once_nothing_is_missing(small, monkeypatch):
     seen["answer"] = (0, False)
     assert native_port.check(net, "game", quiet)["message"].endswith("Everything the game reaches is there. Only on macOS.")
     assert direct(net)[1]["missing"] == ["Only on macOS"]
+
+
+def test_saved_c_runs_but_is_never_matched(small, monkeypatch):
+    net, root = small
+    pid = net.project_row("game", sync=False)["id"]
+    with net.store.tx() as db:
+        [fid] = db.execute("SELECT id FROM functions WHERE name='two'").fetchone()
+        for score, source, compiled in ((5, "void two(void) { wrong(); }", 1), (7, "void two(void) { right(); }", 1),
+                                        (1, "void two(void) {", 0)):
+            db.execute("INSERT INTO attempts(function_id,score,compiled,source) VALUES(?,?,?,?)", (fid, score, compiled, source))
+    seen, compared = {}, []
+
+    def compare(net, slug, sources, vis, input, work, calls=3, log=print):
+        compared.append(dict(sources))
+        return {name: "differs" if "wrong" in text else "same" for name, text in sources.items()}
+
+    monkeypatch.setattr(native_port.behaviour, "attempts", compare)
+    monkeypatch.setattr(native_port, "_proofs", proofs_with(net, native_port._proofs))
+    monkeypatch.setattr(native, "_build", lambda project, out, **how: (seen.setdefault("project", project), result())[1])
+    native_port.check(net, "game", quiet)
+    [two] = [f for f in seen["project"].functions if f["name"] == "two"]
+    assert [c["proven"] for c in two["attempts"]] == [True] and "right" in two["attempts"][0]["c"], "the wrong one is never used"
+    assert [list(c.values())[0] for c in compared] == ["void two(void) { wrong(); }", "void two(void) { right(); }"]
+    assert net.project_store(pid).one("SELECT status, matched_source FROM functions WHERE name='two'")["status"] == "open"
+    seen.clear()
+    native_port.check(net, "game", quiet)
+    assert len(compared) == 2, "the verdicts are kept until the C changes"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a script")
@@ -261,8 +347,8 @@ def test_a_check_says_exactly_what_is_missing(demo):
     try:
         report = native_port._build(net, "game", quiet, lambda: False, False)
         assert [f["name"] for f in report["pc"]["failures"]] == ["read_keys"] and report["pc"]["failures"][0]["kinds"] == ["assembly"]
-        assert {m["name"]: m["kind"] for m in report["link"]["missing"]} == {"irq_handler": "asm", "read_keys": "refused", "rgb": "open"}
-        assert not report["linked"], "the handler too, which only the start-up code names"
+        assert {m["name"]: m["kind"] for m in report["link"]["missing"]} == {"read_keys": "refused", "rgb": "open"}
+        assert report["linked"] == (sys.platform == "darwin"), "what is missing stops the game there"
     finally:
         with net.store.tx() as db:
             db.execute("UPDATE functions SET status='matched' WHERE name='rgb'")
@@ -317,6 +403,39 @@ def test_wrong_c_shows(demo):
         change_c(net, "move_ball", "* 14 / 16", "* 15 / 16")
 
 
+@needs_tools
+@needs_mac
+def test_the_demo_plays_as_far_as_its_c_goes(demo):
+    """One function's match taken away: the game stops at it, naming it and its caller; with C saved for it that doesn't match,
+    it runs, counted apart. The interrupt handler is the port's own (the demo's is assembly in the start-up code)."""
+    net, root, folder = demo
+    (root / "port" / "native" / "interrupt.c").unlink(missing_ok=True)  # another test's C for the handler
+    text = net.project_store(net.project_row("game", sync=False)["id"]).one("SELECT matched_source AS c FROM functions WHERE name='move_ball'")["c"]
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET status='open', matched_source=NULL WHERE name='move_ball'")
+    try:
+        report = headless_build(net)
+        assert report["link"]["undefined"] == 1 and report["link"]["handler"]
+        [stop] = [s for s in report["trial"]["stops"] if s["name"] == "move_ball"]
+        assert stop == report["trial"]["stops"][0]
+        done = run_native(root, folder / "stopped", "--frames", 300, "--input", INPUT)
+        assert done.returncode == 3 and f"reached move_ball, which has no C in this port (called by {stop['caller']}" in done.stdout
+        with net.store.tx() as db:
+            db.execute("INSERT INTO attempts(function_id,score,compiled,source) "
+                       "SELECT id, 4, 1, ? FROM functions WHERE name='move_ball'", (text,))
+        report = headless_build(net)
+        assert report["link"]["undefined"] == 0 and report["link"]["c"]["unproven"] + report["link"]["c"]["proven"] == 1
+        out = folder / "saved"
+        done = run_native(root, out, "--frames", 300, "--input", INPUT, "--picture", f"300:{out / 'picture'}")
+        assert done.returncode == 0 and "error" not in done.stdout, done.stdout
+        emulator.run(root / "rom.gba", 300, inputs=INPUT, pictures={300: folder / "right"})
+        assert (out / "picture").read_bytes() == (folder / "right").read_bytes(), "the interrupts too"
+    finally:
+        with net.store.tx() as db:
+            db.execute("DELETE FROM attempts")
+            db.execute("UPDATE functions SET status='matched', matched_source=? WHERE name='move_ball'", (text,))
+
+
 TRICKS = """
 struct Node { struct Node *next; u8 tag; u32 value; };
 extern const struct Node rom_nodes[];
@@ -369,6 +488,63 @@ def test_pointers_and_the_save_work_as_on_the_console(demo):
         assert int.from_bytes(emulator.read(memory, 0x02030000, 4), "little") >> 24 == 8, "a dump has the console's own pointers"
     finally:
         (root / "port" / "native" / "tricks.c").unlink()
+
+
+EEPROM = """
+#define OUT ((volatile u32 *)0x02038000)
+#define READ ((u16 (*)(u16, u16 *))move_ball)      /* the test names these functions as the SDK's */
+#define WRITE ((u16 (*)(u16, const u16 *))draw_board)
+#define VERIFY ((u16 (*)(u16, const u16 *))beep)
+int main(void) {
+    u16 block[4], back[4]; s32 i, k; static const u16 at[3] = {2, 63, 700};
+    for (k = 0; k < 3; k++) {
+        READ(at[k], back); OUT[k] = back[0] | back[3] << 16;           /* what an earlier game saved */
+        for (i = 0; i < 4; i++) block[i] = 0x1200 + k * 16 + i;
+        WRITE(at[k], block); READ(at[k], back);
+        OUT[3 + k] = back[0] | back[3] << 16;
+        OUT[6 + k] = VERIFY(at[k], block); block[2]++;
+        OUT[9 + k] = VERIFY(at[k], block) != 0;
+    }
+    IE = 1; DISPSTAT = 8; IME = 1; for (;;) vblank_intr_wait();
+}
+"""
+
+
+@needs_tools
+@needs_mac
+def test_an_eeprom_save_keeps_every_block_past_the_small_chips_too(demo, monkeypatch):
+    """The stand-ins wrote straight into mGBA's data, of which a new save has only the small chip's 512 bytes: a block after
+    them never reached the file."""
+    net, root, folder = demo
+    own_c(root)
+    (root / "port" / "native" / "eeprom.c").write_text(EEPROM)
+    store = net.project_store(net.project_row("game", sync=False)["id"])
+    named = {"move_ball": "ReadEepromDword", "draw_board": "ProgramEepromDword", "beep": "VerifyEepromDword"}
+    image = (root / "rom.gba").read_bytes()
+    code = {image[(at := r["vram"] - 0x08000000):at + r["size"]]: named[r["name"]]
+            for r in store.all("SELECT name, vram, size FROM functions") if r["name"] in named}
+    with net.store.tx() as db:
+        kept = {n: db.execute("SELECT matched_source FROM functions WHERE name=?", (n,)).fetchone()[0] for n in named}
+        db.execute("UPDATE functions SET status='open', matched_source=NULL WHERE name IN ('move_ball','draw_board','beep')")
+    for module in (sys.modules[Placement.__module__], pipeline):
+        monkeypatch.setattr(module, "identify", lambda c: {"name": code[c]} if c in code else None)
+    try:
+        headless_build(net)
+        out, save = folder / "eeprom", folder / "eeprom.sav"
+        written = [0x12030000 + 0x1200 + k * 0x100010 for k in range(3)]
+        for before in ([0xFFFFFFFF] * 3, written):  # the second game reads the first one's save
+            done = run_native(root, out, "--frames", 5, "--dump", f"5:{out / 'ram'}", "--save", save)
+            assert done.returncode == 0, done.stdout
+            memory = (out / "ram").read_bytes()
+            values = [int.from_bytes(emulator.read(memory, 0x02038000 + 4 * i, 4), "little") for i in range(12)]
+            assert values == [*before, *written, 0, 0, 0, 1, 1, 1]
+        data = save.read_bytes()
+        assert len(data) == 0x2000 and data[700 * 8:701 * 8] == bytes.fromhex("1223122212211220")
+    finally:
+        (root / "port" / "native" / "eeprom.c").unlink()
+        with net.store.tx() as db:
+            for name, text in kept.items():
+                db.execute("UPDATE functions SET status='matched', matched_source=? WHERE name=?", (text, name))
 
 
 @needs_tools

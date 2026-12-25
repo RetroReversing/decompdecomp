@@ -47,8 +47,10 @@ class Side:
     takers: set[str] = field(default_factory=set)  # declared void, though a caller takes their result
 
 
-def prepare(net, slug: str, proj, console, log, stop=lambda: False) -> Side:
-    """Build the matched C (what changed since the last build) and the headless player."""
+def prepare(net, slug: str, proj, console, log, stop=lambda: False, attempts: dict[str, str] | None = None) -> Side:
+    """Build the matched C (what changed since the last build) and the headless player. `attempts`: {function: saved C that
+    doesn't match}, built with the matched C (whose calls say whose result is taken) in a folder of its own."""
+    from ... import toolchains
     from ...app import matched_play
     from ...app.analysis_image import original_path
     from ...app.recompile import build_turn
@@ -57,8 +59,19 @@ def prepare(net, slug: str, proj, console, log, stop=lambda: False) -> Side:
 
     kit = console.matched_build
     folder = kit.folder(Path(proj["root"]))
-    with build_turn(folder, log, stop, resource="matched build", slug=slug):
-        summary = matched_play.build(net, slug, log, stop)
+    if attempts is None:
+        with build_turn(folder, log, stop, resource="matched build", slug=slug):
+            summary = matched_play.build(net, slug, log, stop)
+    else:
+        folder = Path(proj["root"]) / "build" / "gba-native" / "proof"
+        with build_turn(folder, log, stop, resource="matched build", slug=slug):
+            with net.progress.view():
+                inputs = matched_play._inputs(net, proj, console, attempts)
+            try:
+                summary = kit.build(inputs["functions"], inputs["total"], inputs["address"], inputs["thumb"], inputs["image"], folder,
+                                    log, stop, every=matched_play._every(console, inputs))
+            except (kit.BuildError, toolchains.ToolchainError) as error:
+                raise NetworkError(str(error)) from None
     try:
         headless.program(log)  # (now, not beside each call)
     except headless.HeadlessError as error:

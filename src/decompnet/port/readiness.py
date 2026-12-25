@@ -518,11 +518,16 @@ def native_mode(kit, report: dict) -> list[dict]:
     if kit is None:
         return []
     link = report["link"]
-    missing = [] if link and not link["undefined"] else [STEPS["links"]] if link else [f"{STEPS['compiles']} (Compile for PC)"]
+    ready = link and (not link["undefined"] or link.get("linked"))  # missing functions stop the game where it needs one
+    missing = [] if ready else [STEPS["links"]] if link else [f"{STEPS['compiles']} (Compile for PC)"]
+    summary = kit.RUNTIME_SUMMARY
+    if ready and link["undefined"]:
+        summary = (f"Plays as far as it goes: {link['undefined']:,} things the game can reach are missing, and it stops at the first "
+                   f"it needs. {summary}")
     if why := kit.refusal():
         missing.append(why.rstrip("."))
     return [{"id": "direct", "name": "Direct 64-bit C port", "summary": kit.MODE_SUMMARY, "runtimes": [
-        {"id": kit.RUNTIME, "name": kit.RUNTIME_NAME, "summary": kit.RUNTIME_SUMMARY, "built": True, "missing": missing,
+        {"id": kit.RUNTIME, "name": kit.RUNTIME_NAME, "summary": summary, "built": True, "missing": missing,
          "playable": not missing, "exportable": False}]}]
 
 
@@ -607,7 +612,12 @@ def blockers(report: dict) -> list[str]:
             out.append(f"{sizes['functions']} functions cast pointers to and from 32-bit integers: they build for a "
                        "32-bit PC, but a 64-bit one (macOS) loses half of each pointer.")
     link = report.get("link")
-    if link and (link["undefined"] or link["duplicates"]):  # what the kit provides isn't in the way
+    if link and native and link.get("linked") and link["undefined"]:
+        out.append(f"The native port plays as far as it goes: {link['undefined']} things the game can reach are missing, and it "
+                   "stops at the first it needs. " + (f"A run got to frame {link['trial']['stops'][0]['frame']} and stopped at "
+                   f"{link['trial']['stops'][0]['name']}. " if (link.get("trial") or {}).get("stops") else "")
+                   + "Match those functions, or write C for them in the project's port/native folder.")
+    elif link and (link["undefined"] or link["duplicates"]):  # what the kit provides isn't in the way
         parts = [f"{g['symbols']} {g['about'] if native else g['kind']}" for g in link["groups"] if g["kind"] != "kit"]
         if link["duplicates"]:
             parts.append(f"{len(link['duplicates'])} defined twice")
@@ -692,6 +702,17 @@ def describe(report: dict) -> str:
                         if link.get("zeroed") else "") + ".")
         lines += [f"- {g['kind']} ({g['symbols']}, needed by {g['users']} functions): {g['about']}. "
                   + ", ".join(g["examples"]) for g in link["groups"]]
+        if c := link.get("c"):
+            lines.append(f"Native port: {c['matched']} functions run from matched C, {c['proven']} from C that doesn't match but "
+                         f"behaved as the original on its first calls, {c['unproven']} from C that doesn't match and isn't proven"
+                         f"; {c['wrong']} have saved C that behaved differently, which isn't used.")
+        if stand_ins := link.get("stand_ins"):
+            lines.append("Stand-ins: " + "; ".join(f"{s['name']} ({s['what']})" for s in stand_ins))
+        if stops := (link.get("trial") or {}).get("stops"):
+            lines.append("Reached and missing, in order (after the first the run isn't doing what the original does): "
+                         + ", ".join(f"{s['name']} (from {s['caller']}, frame {s['frame']})" for s in stops[:30]))
+        if link.get("stopped"):
+            lines.append(f"Last played: {link['stopped']}")
         if link["duplicates"]:
             lines.append("- defined twice: " + ", ".join(f"{d['name']} ({', '.join(d['in'])})"
                                                         for d in link["duplicates"][:12]))

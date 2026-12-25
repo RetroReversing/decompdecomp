@@ -49,8 +49,9 @@ def set_original(net, slug: str, name: str, on: bool) -> dict:
     return {"function": name, "original": on}
 
 
-def _inputs(net, proj, console) -> dict:
-    """What the build is made from: each matched function with the header it compiles with, and the project's names."""
+def _inputs(net, proj, console, attempts: dict[str, str] | None = None) -> dict:
+    """What the build is made from: each matched function with the header it compiles with, and the project's names.
+    `attempts`: {function: saved C that doesn't match} to put beside them (the native port checks each against the console)."""
     cfg, pid, kit = net.cfg(proj), proj["id"], console.matched_build
     rom = Path(proj["root"]) / cfg["rom"]["file"]
     if not rom.is_file():
@@ -75,7 +76,9 @@ def _inputs(net, proj, console) -> dict:
 
     functions, placed = [], {}
     for row in rows:
-        if row["status"] != "matched" or not row["matched_source"]:
+        matched = row["status"] == "matched" and row["matched_source"]
+        source = row["matched_source"] if matched else (attempts or {}).get(row["name"])
+        if not source:
             continue
         at, size = row["rom_offset"], row["size"] or len(row["target"] or b"")
         header = headers[net._effective_unit(row, units)]
@@ -83,9 +86,10 @@ def _inputs(net, proj, console) -> dict:
         compiler = compiler_for(cfg, row["vram"], row)
         fn = {"name": row["name"], "vram": row["vram"], "size": size, "thumb": bool(console.function_meta(row).get("thumb")),
               "code": image[at:at + size] if at is not None else bytes(row["target"] or b""),
-              "c": f"{text}\n{canonical_source(row, row['matched_source'])}\n",
-              "convention": kit.abi.rule(compiler["toolchain"], compiler.get("flags") or []),
-              "matched": partial(compiled, text, row)}
+              "c": f"{text}\n{canonical_source(row, source)}\n",
+              "convention": kit.abi.rule(compiler["toolchain"], compiler.get("flags") or [])}
+        if matched:  # (an attempt's object doesn't match, so it says nothing about where the game keeps data)
+            fn["matched"] = partial(compiled, text, row)
         others = placed.setdefault(row["vram"], [])
         if toolchains.get(compiler["toolchain"]).cplusplus:
             fn["why"] = "it is C++, which this build doesn't compile yet"

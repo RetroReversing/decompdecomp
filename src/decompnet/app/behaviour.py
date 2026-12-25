@@ -253,6 +253,62 @@ def batch(net, slug: str, vis: int = 3600, input: str = "", expansion_pak: bool 
     return summary(root)
 
 
+def attempts(net, slug: str, sources: dict[str, str], vis: int, input: str, work: Path, calls: int = 3, log=print) -> dict[str, str]:
+    """{function: verdict} for saved C that doesn't match (`sources`), each compared as Check behaviour compares matched C, on the
+    function's first `calls` calls in the first `vis` VIs: "differs" when any call does, "same" when one can be told and none
+    differs, else "inconclusive", "error" or "not reached". Nothing is saved in the project's database."""
+    proj, console, symbols = _project(net, slug)
+    side_of = console.behaviour
+    stop = getattr(log, "cancel_event", None) or threading.Event()
+    report = getattr(log, "progress", None) or (lambda value: None)
+    from .analysis_image import original_path
+    rom = original_path(proj, net.cfg(proj))
+    with net.progress.view():
+        rows = net.project_store(proj["id"]).all(f"SELECT name, vram FROM functions WHERE project_id=? AND {IN_BUILD} AND vram IS NOT NULL", proj["id"])
+    at = {r["vram"]: r["name"] for r in rows if r["name"] in sources}
+    if not at:
+        return {}
+    console.emulator.ensure(log)
+    side = side_of.prepare(net, slug, proj, console, log, stop.is_set, attempts=sources)
+    found: dict[str, list[str]] = {name: [] for name in at.values()}
+    lock = threading.Lock()
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    done = 0
+
+    def compare_one(base: Path) -> None:
+        nonlocal done
+        try:
+            vram = int(base.name.split("_")[0], 16)
+            if (name := at.get(vram)) is None or stop.is_set():
+                return
+            verdict = side_of.check(side, name, vram, base, symbols.label)[0] if "differs" not in found[name] else "differs"
+            with lock:
+                found[name].append(verdict)
+                done += 1
+                report({"phase": "Comparing saved C with the original", "done": done, "total": len(at) * calls})
+        finally:
+            for f in base.parent.glob(base.name + ".*"):
+                f.unlink(missing_ok=True)
+
+    log(f"running the game to record calls of {len(at):,} functions whose saved C doesn't match")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        try:
+            _emulate(console, rom, vis, inputs=input, breaks=sorted(at), record=(work, calls), timeout=3600, stop=stop.is_set,
+                     pending=3 * WORKERS, on_record=lambda base: pool.submit(compare_one, base))
+        except Exception:
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
+    shutil.rmtree(work, ignore_errors=True)
+    if stop.is_set():
+        raise NetworkError("Stopped.")
+
+    def verdict(all_of: list[str]) -> str:
+        return next((v for v in ("differs", "same", "inconclusive", "error") if v in all_of), "not reached")
+
+    return {name: verdict(all_of) for name, all_of in found.items()}
+
+
 def summary(root: Path) -> dict | None:
     """The last Check behaviour's results, counted (Port readiness): None before one ran."""
     import json

@@ -15,12 +15,16 @@ extern const struct port_function port_functions[];
 extern const u32 port_function_count;
 extern const struct port_moved port_moved[];
 extern const u32 port_moved_count;
+struct port_irqs { u32 count, clears_all, slot[14], note[14]; unsigned char order[14]; };
+extern const struct port_irqs port_irqs; /* count 0: the game's own C handles its interrupts */
+void port_dispatch(void);
 extern const u32 port_rom_crc; /* the ROM the tables were made from */
 void port_main(void);
 
 void port_swi(int number, u64 *r);
-void port_missing(const char *name);
+void port_missing(const char *name, void *from);
 u64 port_rt___divsi3(u64 *r), port_rt___udivsi3(u64 *r), port_rt___modsi3(u64 *r), port_rt___umodsi3(u64 *r);
+u64 port_rt_eeprom_read(u64 *r), port_rt_eeprom_write(u64 *r), port_rt_eeprom_verify(u64 *r);
 u64 port_rt_memcpy(u64 *r), port_rt_memmove(u64 *r), port_rt_memset(u64 *r), port_rt_memcmp(u64 *r);
 u64 port_rt_strcpy(u64 *r), port_rt_strcmp(u64 *r), port_rt_strlen(u64 *r), port_rt_strcat(u64 *r);
 

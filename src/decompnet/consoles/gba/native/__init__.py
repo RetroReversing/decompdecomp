@@ -4,8 +4,9 @@ No processor is emulated and none of the ROM's code runs. The project's C is com
 pointers, and the console around it is a hardware layer: mGBA's picture, sound, DMA, timers and saves (MPL-2.0), called as a library,
 and runtime.c for interrupts and BIOS calls. The user's ROM is read for its data when the game plays; no file built here holds any of it.
 
-A program can only be linked when everything the game's code reaches has C, so the check comes first and is useful alone:
-which C doesn't compile for 64-bit, and what is still missing, by kind (pipeline.py, place.py).
+The program plays as far as the C goes: a function with none is a stub that stops the game and says which. The check comes first
+and is useful alone: which C doesn't compile for 64-bit, what is still missing, by kind, and what a run reaches first
+(pipeline.py, place.py).
 """
 from __future__ import annotations
 
@@ -14,16 +15,16 @@ import shutil
 import time
 from pathlib import Path
 
-from .pipeline import OWN_C, STEPS, BuildError, Project, program, refusal
+from .pipeline import OWN_C, PROOF_FRAMES, STEPS, TRIAL_INPUT, BuildError, Project, guessable, program, refusal
 from .pipeline import build as _build
 
 RUNTIME = "gba-native"
 RUNTIME_NAME = "Native window"
 RUNTIME_SUMMARY = "Graphics, sound, saves and controllers in a window of its own, with mGBA's hardware model. No BIOS file needed."
-MODE_SUMMARY = ("Compiles your C for this computer's processor, with nothing emulating the console's. Everything the game's code reaches "
-                "needs C first.")
+MODE_SUMMARY = ("Compiles your C for this computer's processor, with nothing emulating the console's. It plays as far as your C goes "
+                "and stops at the first function it needs that has none.")
 
-__all__ = ["OWN_C", "STEPS", "BuildError", "Project", "build", "folder", "load", "play_command", "program", "refusal", "save"]
+__all__ = ["OWN_C", "PROOF_FRAMES", "STEPS", "TRIAL_INPUT", "BuildError", "guessable", "Project", "build", "folder", "load", "play_command", "program", "refusal", "save"]
 
 
 def folder(root: Path) -> Path:
@@ -42,8 +43,14 @@ def build(project: Project, out: Path, **how) -> dict:
     """Check the project and, when nothing is missing, link its program: the report, also kept in native.json."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    try:
+        before = json.loads((out / "native.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        before = {}
     (out / "native.json").unlink(missing_ok=True)  # an interrupted check leaves no report
     result = {"checked_at": time.time(), **_build(project, out, **how)}
+    if not how.get("tried", True) and "trial" in before:  # Play doesn't run it again: keep what the last check found
+        result["trial"] = before["trial"]
     pending = out / "native.json.pending"
     pending.write_text(json.dumps(result, indent=1), encoding="utf-8")
     pending.replace(out / "native.json")
