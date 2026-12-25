@@ -2,7 +2,7 @@
 title: The mode of a map bounds test decides which register agbcc multiplies by the width
 kind: finding
 compiler: agbcc -mthumb-interwork -O2
-evidence: verified
+evidence: controlled
 date: 2026-12-25
 ---
 
@@ -24,4 +24,5 @@ What made it exact, from 1375 on the last step:
 - `tx >= M.width` is a halfword compare too, but it loses one of the copies (1375). The repeated `(u16)(arg0 >> 3)`
   keeps both.
 
-The modes were read in the RTL dumps (`-da`). One function; a second lookup of the same shape was exact with it too.
+The modes were read in the RTL dumps (`-da`). Checked on a second lookup of the
+same shape: its draft with the u32 compare was 1155, and changing only that compare to `(u16)(arg0 >> 3)` made it 0.
