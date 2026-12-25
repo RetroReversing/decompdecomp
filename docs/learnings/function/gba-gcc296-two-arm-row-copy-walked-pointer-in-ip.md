@@ -37,7 +37,7 @@ Failed experiments that would otherwise be repeated (all under 2.96):
   takes r7 from the mask), 400 in the second arm alone (r7 is free there, so the constant is loaded).
 - `do { } while (0)` around the entry add, the copy or the step: 2585 at best. `x++; x--;` on the mask, pointers or counts: no better.
 - The first parameter reused as the byte local, for its r0: 105.
-- Without `-fno-strength-reduce`: 4635 at best. `-fno-gcse` is not needed: the final C is 0 without it too.
+- Without `-fno-strength-reduce`: 4635 at best in 192 spellings. `-fno-gcse` is not needed: the final C is 0 without it too.
 
 decomp-repair #5774: `thumb_loop_row_pointer_own_local`, `thumb_countdown_in_spare_value_local` and
 `thumb_byte_local_lives_past_counter_step` make the new steps; with `thumb_record_size_in_multiplier_local`, `loop_step_slide` and
