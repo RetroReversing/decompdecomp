@@ -14,6 +14,7 @@ from decompnet.consoles.gba import cartridge_hardware
 from decompnet.consoles.gba import emulator as mgba
 from decompnet.consoles.n64 import emulator as mupenre
 from decompnet.network import NetworkError
+from tests.test_function_trace import game  # noqa: F401 - a fixture: a project with a stand-in emulator
 
 SWITCH = {0x09FE01C0: 0x6000}
 
@@ -123,3 +124,27 @@ def test_a_damaged_file_is_reported_not_ignored(tmp_path):
 def test_the_panel_saves_once_keeps_typed_lines_and_shows_errors():
     done = subprocess.run(["node", str(Path(__file__).parent / "gui_hardware_values.js")], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
+
+
+def test_the_route_serves_saves_and_refuses_with_a_reason(game, tmp_path):  # noqa: F811
+    from starlette.testclient import TestClient
+
+    from decompnet.app import window
+    from decompnet.app.server import build
+    net, fake = game
+    fake.HELD_RANGES = mupenre.HELD_RANGES
+    mcp, manager, security, _ = build(net, tmp_path / "api", 6498, "held-test")
+    client = TestClient(mcp.streamable_http_app(transport_security=security, host="127.0.0.1"),
+                        base_url="http://127.0.0.1:6498", headers={"User-Agent": window.TOKEN_AGENT + "held-test"})
+
+    def post(**body):
+        return client.post("/api/hardware-values", headers={"X-Decomp": "1"}, json={"slug": "game", **body})
+    try:
+        assert client.get("/api/hardware-values?slug=game").json()["source"] == "none"
+        assert post(values=[{"address": "80000010", "value": "1"}]).json()["values"][0]["address"] == "0x80000010"
+        bad = post(values=[{"address": "80000011", "value": "1"}])
+        assert bad.status_code == 400 and "multiple of 4" in bad.json()["error"]
+        assert client.get("/api/hardware-values?slug=game").json()["source"] == "yours"
+        assert post(reset=True).json()["source"] == "none"
+    finally:
+        manager.shutdown()
