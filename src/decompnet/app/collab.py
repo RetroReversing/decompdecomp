@@ -440,12 +440,49 @@ class Room:
         return out
 
 
+# Anyone holding an invite may join, and a public room's invite is public: each join takes the database's writer.
+JOINS_PER_CALLER = 30  # a minute, whatever the invite (a class or a house can share one address)
+JOINS_PER_ROOM = 60  # a minute, with a good invite, from however many addresses
+
+
+class Rate:
+    """How often each key was let through in the last minute."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.seen: dict = {}
+
+    def allow(self, key, most: int) -> bool:
+        now = time.monotonic()
+        with self.lock:
+            if len(self.seen) > 1000:  # (addresses come and go: forget the quiet ones)
+                self.seen = {k: v for k, v in self.seen.items() if now - v[-1] < 60}
+            recent = self.seen.setdefault(key, deque())
+            while recent and now - recent[0] >= 60:
+                recent.popleft()
+            if len(recent) >= most:
+                return False
+            recent.append(now)
+            return True
+
+
+def caller(request: Request) -> str:
+    """Who is asking. The tunnel reaches us from this computer and says whom it speaks for; anyone else is the
+    address they connect from, whatever their headers claim."""
+    host = request.client.host if request.client else ""
+    if host in ("127.0.0.1", "::1"):
+        return request.headers.get("cf-connecting-ip", host)
+    return host
+
+
 def host_app(net, rooms: dict[str, Room], own_computers: bool = False, everything=None, share_room=None) -> Starlette:
     """The public side of a shared project, served through the tunnel. `own_computers`: also answer
     /collab/mine for computers signed in to this computer's own Tailscale account (only the server that listens
     on the network sets it: behind a tunnel every caller looks local, so a tunnel never lists anything).
     `everything()`: whether those computers may also see every project of this one, not only its open rooms;
     `share_room(slug)` opens a project's room for them and returns its link (a click on a project that isn't shared yet)."""
+
+    joins = Rate()
 
     def room_for(request: Request) -> Room:
         if getattr(net, "shutting_down", False):
@@ -505,6 +542,8 @@ def host_app(net, rooms: dict[str, Room], own_computers: bool = False, everythin
     def join(room, member, d):
         if not room.invite_ok(str(d.get("invite", ""))):
             raise NetworkError("this invite link is no longer valid")
+        if not joins.allow(("room", room.slug), JOINS_PER_ROOM):
+            raise NetworkError("too many people are joining this room right now: try again in a minute")
         token, name = room.join(str(d.get("name", "")), str(d.get("sha1", "")))
         return {"token": token, "room": room.slug, "name": name, "waiting": room.settings["approve"]}
 
@@ -705,12 +744,20 @@ def host_app(net, rooms: dict[str, Room], own_computers: bool = False, everythin
     async def mine_endpoint(request: Request):
         return await anyio.to_thread.run_sync(mine, request)
 
+    join_handler = endpoint(join, auth=False)
+
+    async def join_endpoint(request: Request):
+        if not joins.allow(("caller", caller(request)), JOINS_PER_CALLER):
+            return JSONResponse({"error": "too many joins from your address: try again in a minute"},
+                                status_code=429, headers={"Retry-After": "60"})
+        return await join_handler(request)
+
     routes = [
         Route("/collab/mine", mine_endpoint),
         Route("/collab/game", game_endpoint),
         Route("/collab/share", share_endpoint, methods=["POST"]),
         Route("/collab/hello", endpoint(hello, auth=False)),
-        Route("/collab/join", endpoint(join, auth=False), methods=["POST"]),
+        Route("/collab/join", join_endpoint, methods=["POST"]),
         Route("/collab/state", endpoint(state)),
         Route("/collab/whoami", endpoint(whoami)),
         Route("/collab/reconcile", endpoint(reconcile), methods=["POST"]),

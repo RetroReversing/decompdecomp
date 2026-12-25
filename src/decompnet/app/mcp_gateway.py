@@ -49,6 +49,7 @@ START_SECONDS = 10.0
 ROUTES_SECONDS = 1.0
 OLD_GATEWAY_EXIT = 2  # what a gateway without the window's options says to one (an older downloaded build)
 WINDOW_CHECK_SECONDS = 2.0
+WRITE_SECRET_FILE = "mcp-gateway.secret"  # beside mcp-gateway.port
 # A gateway that ends again soon after it started waits twice as long before each restart, up to RESTART_PAUSE_MAX:
 # a crash on arrival was restarted every half second for as long as the app ran, with a crash report each time.
 RESTART_PAUSE = 0.5
@@ -275,6 +276,8 @@ class Gateway:
         self.window = window
         self.window_port: int | None = None
         self.slots_secret: str | None = secrets.token_urlsafe(24) if compile_slots_client.enabled() else None
+        # What /internal/db-write and db-flush ask for (gateway/src/main.rs, `write_allowed`).
+        self.write_secret = secrets.token_urlsafe(24)
         self.slots_port: int | None = None
         # The tool lists the gateway gave, kept across restarts: a helper connecting while the app is busy or
         # starting gets its project's tools from there instead of "busy or starting" (gateway/src/main.rs).
@@ -333,6 +336,7 @@ class Gateway:
         env.pop("DECOMP_GATEWAY_WINDOW_SECRET", None)
         env.pop("DECOMP_GATEWAY_STATIC_DIR", None)
         env.pop("DECOMP_GATEWAY_SLOTS_SECRET", None)
+        env["DECOMP_GATEWAY_WRITE_SECRET"] = self.write_secret
         if self.window and self.window.get("secret"):
             env["DECOMP_GATEWAY_WINDOW_SECRET"] = str(self.window["secret"])
         if self.window and self.window.get("static_dir"):
@@ -507,6 +511,13 @@ class Gateway:
             process.kill()
 
 
+def _write_private(path: Path, text: str) -> None:
+    """`text` in a file only this account can read, for the app's other processes (app/cross_fanout.py)."""
+    path.unlink(missing_ok=True)  # (never written into a file someone else made readable)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as stream:
+        stream.write(text)
+
+
 def _saved_port(path: Path | None, *taken: int) -> int:
     try:
         port = int(path.read_text().strip()) if path and path.is_file() else 0
@@ -542,6 +553,8 @@ def start(app_port: int, log_path: Path | None = None, port_file: Path | None = 
     try:
         gateway.start(preferred, _saved_port(window_file, app_port, preferred) if window_spec else 0)
         if port_file:
+            # Before the port: a process that reads the port finds the secret that goes with it.
+            _write_private(port_file.with_name(WRITE_SECRET_FILE), gateway.write_secret)
             port_file.write_text(str(gateway.port), encoding="utf-8")
         if window_file and gateway.window_port:
             window_file.write_text(str(gateway.window_port), encoding="utf-8")

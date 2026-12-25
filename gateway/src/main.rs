@@ -78,7 +78,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::middleware::{self, Next};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -281,6 +282,7 @@ impl Journal {
 }
 
 /// The headers a call goes to the app with, kept in the journal so a replay after a restart sends the same.
+const WRITE_SECRET_HEADER: &str = "x-decomp-write-secret";
 const FORWARDED: [&str; 4] = ["authorization", "mcp-protocol-version", "user-agent", "x-decomp-connection-check"];
 
 fn saved_headers(headers: &HeaderMap) -> Value {
@@ -1110,6 +1112,27 @@ async fn mcp_other() -> Response {
     response
 }
 
+/// The database write routes are the app's alone: its processes send the secret of this launch
+/// (app/mcp_gateway.py, `write_secret`), so no other account, program or web page can queue rows. Without one set,
+/// nobody may; the app then writes its database itself.
+fn write_allowed(expected: Option<&str>, headers: &HeaderMap) -> bool {
+    let sent = headers.get(WRITE_SECRET_HEADER).map(|v| v.as_bytes()).unwrap_or_default();
+    match expected {
+        Some(secret) if !secret.is_empty() && secret.len() == sent.len() => {
+            // every byte compared, so the time taken says nothing of where a guess went wrong
+            secret.bytes().zip(sent).fold(0, |wrong, (a, b)| wrong | (a ^ b)) == 0
+        }
+        _ => false,
+    }
+}
+
+async fn db_auth(State(secret): State<Arc<Option<String>>>, request: Request, next: Next) -> Response {
+    if !write_allowed(secret.as_deref(), request.headers()) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    next.run(request).await
+}
+
 async fn db_write(
     State(gateway): State<Arc<Gateway>>,
     axum::Json(batch): axum::Json<write_queue::WriteBatch>,
@@ -1317,8 +1340,15 @@ async fn gateway_main(mut args: Vec<String>) {
         .route("/mcp", post(mcp_post).get(mcp_other).delete(mcp_other))
         .route("/mcp/", post(mcp_post).get(mcp_other).delete(mcp_other))
         .route("/health", get(health))
-        .route("/internal/db-write", post(db_write))
-        .route("/internal/db-flush", post(db_flush))
+        .merge(
+            Router::new()
+                .route("/internal/db-write", post(db_write))
+                .route("/internal/db-flush", post(db_flush))
+                .route_layer(middleware::from_fn_with_state(
+                    Arc::new(std::env::var("DECOMP_GATEWAY_WRITE_SECRET").ok()),
+                    db_auth,
+                )),
+        )
         .layer(DefaultBodyLimit::max(config.max_body))
         .with_state(gateway.clone());
     let listener = match tokio::net::TcpListener::bind(&config.listen).await {
@@ -1471,5 +1501,22 @@ event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{\"ok\":1}}\n\n";
     fn replies_take_the_current_request_id() {
         let reply = with_id(json!({"jsonrpc": "2.0", "id": null, "result": {}}), &json!("abc"));
         assert_eq!(reply["id"], "abc");
+    }
+}
+
+#[cfg(test)]
+mod write_auth_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_launchs_secret_may_write() {
+        let mut headers = HeaderMap::new();
+        assert!(!write_allowed(Some("right"), &headers));
+        assert!(!write_allowed(None, &headers));
+        for (sent, allowed) in [("right", true), ("wrong", false), ("righ", false), ("", false)] {
+            headers.insert(WRITE_SECRET_HEADER, HeaderValue::from_str(sent).unwrap());
+            assert_eq!(write_allowed(Some("right"), &headers), allowed, "{sent}");
+            assert!(!write_allowed(None, &headers) && !write_allowed(Some(""), &headers));
+        }
     }
 }
