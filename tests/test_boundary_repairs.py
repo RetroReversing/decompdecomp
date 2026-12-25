@@ -524,8 +524,17 @@ def test_agents_cannot_split_a_function_where_the_first_part_runs_on_into_the_se
         assert net.split_rom_by_you('game','merged',f'0x{BASE+at:08X}').startswith('✅')  # a person decides
 
 
+def test_safe_fixes_join_a_piece_once_the_function_it_held_is_split_off(tmp_path,monkeypatch):
+    # The same layout as below: the extent's own flow (extent_entries) proves the second function, and cuts it first.
+    net,_=layout(tmp_path,monkeypatch,[('head',[FRAME,LOAD],'open'),('piece',[LOAD,JR_RA,UNFRAME,FRAME,LOAD,JR_RA,UNFRAME],'open')])
+    repair.apply_safe(net,'game')
+    rows=net.project_store(1).all('SELECT vram,size FROM functions WHERE gone_mark IS NULL ORDER BY vram')
+    assert [tuple(r) for r in rows]==[(BASE,20),(BASE+20,16)]
+
+
 def test_safe_fixes_never_join_a_piece_that_holds_another_function(tmp_path,monkeypatch):
     # The piece continues the head's code, returns, then a separate function opens its own frame inside it.
+    monkeypatch.setattr('decompnet.app.extent_entries.add_fixes',lambda *a:None)  # (nothing split it off before)
     net,_=layout(tmp_path,monkeypatch,[('head',[FRAME,LOAD],'open'),('piece',[LOAD,JR_RA,UNFRAME,FRAME,LOAD,JR_RA,UNFRAME],'open')])
     result=repair.apply_safe(net,'game')
     assert ('head','join_previous','head') not in [(f['flagged'],f['action'],f['function']) for f in result['fixed']]

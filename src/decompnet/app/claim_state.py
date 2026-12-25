@@ -74,6 +74,9 @@ def brief(net, fn, agent, header):
     from .start_boundaries import brief as start_brief
     if note := start_brief(net, proj, fn):
         lines.append(note)
+    from .extent_entries import brief as extent_brief
+    if note := extent_brief(net, proj, fn):
+        lines.append(note)
     lines.append('For a compact working packet with the current C, use get_function(section="work").')
     lines.extend(history(net, fn))
     from .profile_attempts import brief_lines as other_profile
