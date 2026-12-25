@@ -779,9 +779,9 @@ So can a project's default compiler, as its Settings' Compiler panel does it:
 
 ```bash
 decomp compiler south-park                             # the compiler and flags now, and the installed ones that fit
-decomp compiler south-park gcc2.7.2-kmc                # set it: the same compiler keeps its flags, another gets its defaults
-decomp compiler south-park gcc2.7.2-kmc -O2 -g2 -G0    # set it with these flags (everything after the compiler)
-decomp compiler south-park gcc2.7.2-kmc --default-flags
+decomp compiler south-park gcc-2.7.2-kmc                # set it: the same compiler keeps its flags, another gets its defaults
+decomp compiler south-park gcc-2.7.2-kmc -O2 -g2 -G0    # set it with these flags (everything after the compiler)
+decomp compiler south-park gcc-2.7.2-kmc --default-flags
 ```
 
 (The ids are examples: the first command lists the ones for your game.) The app rechecks the matched functions the
