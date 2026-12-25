@@ -483,6 +483,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   parameter's together (420 -> 0; decomp-repair `constant_matrix_elements_named_members`). m2c's run of `f32 spXX` with
   `addiu $aN, $sp, X` before a call is one record per passed address, every address an argument (17160 -> 90,
   docs/learnings/function/ido-o2-matrix-concat-frame-records-named-members.md).
+- **IDO `-O2`, `mul.s` by a 2.0 the target builds once and also passes to a call, where ours has `add.s x, x`:** every `2.0f * x` reads one
+  local, `f32 k = 2.0f;`, and a product set in a local starts from the constant, `v = k; v *= (f32) i;` (1911 -> 10 -> 0; `2 * x` only 1260).
+  m2c's `M2C_FIELD((sp + t), s32 *, 0x100)` is a frame array sized to the next slot. From the draft 7440 -> 0 by the library (decomp-repair
+  #5605's rules, docs/learnings/function/ido-o2-missile-volley-frame-arrays-and-shared-two.md).
 - **IDO `-O2`, a matrix's translation row of `x - (a sum of products)` where the target ends the second sum's `add.s` before the
   first `sub.s`:** the three sums are locals set before the first store, and angles scaled by one constant are read first and
   scaled in place after (`a *= K;`). Start from m2c's `-O2` draft, not a tuned `-O1` best (6208 -> 2344 -> 384 -> 0; decomp-repair
