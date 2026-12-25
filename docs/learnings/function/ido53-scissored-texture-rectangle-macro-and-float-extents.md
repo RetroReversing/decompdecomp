@@ -23,7 +23,7 @@ The typed source, each score from the isolated judge under 5.3:
 | `f32 fw, fh` set first in the block in place of `s32 width, height` | 0 |
 
 The last 55 were three float registers rotated (`$f2/$f12/$f0` for the texture's width, height and the rectangle's height, ours
-`$f0/$f2/$f12`). uopt numbers a block's float values in the order the block sets them, so the rectangle's height had to be a float
+`$f0/$f2/$f12`). uopt seems to colour equal float values in the order the block sets them: the rectangle's height had to be a float
 local set before the two others. Without effect on those rows: a cast `(f32) height`, a float local added beside the integer one
 (81, the frame grows), the local set after the texture's sizes (55), the quotient or `1.0f + height` as locals (81), other declaration
 orders, `u32` or `u16` locals for the texture's sizes (4000).
