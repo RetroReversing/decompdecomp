@@ -6,6 +6,12 @@ evidence: verified
 date: 2026-12-25
 ---
 
+**Do not submit the filler described here.** Several of these rewrites are assignments that are never read, steps that undo each
+other or empty `do { } while (0);` blocks: they explain what GCC 2.96 does, they are not the original's C, and neither a
+submission nor a repair rule may add them. (The rule made from the first one was removed from decomp-repair.) When only filler
+closes the gap, stop there and record that the plain C is exact under GCC 3.0. What is ordinary C, and may be used: one local for
+two addresses, the order of statements, a named constant, a halfword member read into a word local, the function's own flags.
+
 Six Thumb functions of a game built by GCC 3.0 (gba-gcc-296-near-misses-are-gcc-30.md), each exact as plain typed C under a
 scratch GCC 3.0 and then short under 2.96 by registers, by the order of two constants or by one hoisted shift. Scores are the
 isolated judge's; the app recorded 0 for each function.
@@ -13,7 +19,7 @@ isolated judge's; the app recorded 0 for each function.
 **A frame address set twice** (98 instructions, with `-fno-strength-reduce`; a two-word array on the stack that a loop fills and
 passes on, `mov r6, sp; mov sl, r6`). `b = buf; b++; b--;` (gba-gcc296-frame-address-priority-of-gcc30.md) does nothing here:
 the array is read by element, so its address stays in an addressof register until after cse1 and cse2 folds the steps without a
-REG_EQUAL note. `b = buf; b++; b = buf;` leaves the note, 2.96 halves the priority: 65 -> 0. Rule: thumb_frame_address_set_twice.
+REG_EQUAL note. `b = buf; b++; b = buf;` leaves the note, 2.96 halves the priority: 65 -> 0.
 
 **A base pointer that would take the stack register** (82 instructions; `ldr r3, [r6]`, then the sums `h + 0x80`, `h + 0x1CC`,
 `h + 0x1D0` and three stores of zero). Sums with a multiple of 4 that are still immediates at `.lreg` make the base's class
