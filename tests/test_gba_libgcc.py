@@ -190,3 +190,11 @@ def test_a_call_through_a_pointer_links_to_the_programs_own_copy_of_the_thunk(tm
         shutil.copyfile(tmp_path / "f.o", tmp_path / "g.o")
         build.call_own_thunks("g.o", me)
         assert build._undefined("g.o") == {wanted}
+
+
+def test_a_routine_that_calls_nothing_is_told_by_its_whole_body(monkeypatch):
+    """libgcc2.c's __muldi3 has no `bl`: a draft never gets its 64-bit types back, so it is SDK code by its bytes."""
+    body = bytes.fromhex("f0b5f0bdffff0000")
+    monkeypatch.setattr(libgcc, "_ROUTINES", (("__muldi3", 8, None, hashlib.sha256(body).hexdigest()),))
+    assert libgcc.identity(body) == "__muldi3" and libgcc.zero_call(body) is None
+    assert libgcc.identity(body[:-1] + b"\x01") is None
