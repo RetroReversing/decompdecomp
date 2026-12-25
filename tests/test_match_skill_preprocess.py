@@ -3,6 +3,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parents[1] / ".claude" / "skills" / "match-function" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 spec = importlib.util.spec_from_file_location("skill_preprocess", SCRIPTS / "preprocess.py")
@@ -91,7 +93,8 @@ def test_the_cc1_line_fills_in_names_and_quotes_paths_with_spaces():
     assert "passes.py" in preprocess.cc1_line(None, "a.i", "a.s")
 
 
-def test_the_worker_op_runs_the_app_preprocess(tmp_path):
+@pytest.mark.parametrize("toolchain", ["gcc-2.7.2-kmc", "gcc-3.0-gba"])  # (the second dumps passes through `sh -c`)
+def test_the_worker_op_runs_the_app_preprocess(toolchain, tmp_path):
     from types import SimpleNamespace
 
     from decompnet import compiler, hosted_judge, project, toolchains
@@ -102,14 +105,62 @@ def test_the_worker_op_runs_the_app_preprocess(tmp_path):
                  compiler.preprocess_candidate)
     try:
         hosted_judge.lookup = lambda net, request: ({"id": 1, "root": str(tmp_path)}, {"vram": 0, "unit": "u"})
-        project.compiler_for = lambda *_: {"toolchain": "gcc-2.7.2-kmc", "flags": ["-O2"]}
+        project.compiler_for = lambda *_: {"toolchain": toolchain, "flags": ["-O2"]}
         project.compiler_config = lambda root, c: seen.setdefault("config", c) and cfg
         toolchains.installed = lambda tid: tmp_path
         compiler.preprocess_candidate = lambda c, header, source: {"text": header + source, "cc1": None, "log": ""}
         reply = hosted_judge.preprocess_report(net, {"slug": "s", "name": "f", "source": "int f;"})
         assert reply["text"] == "typedef int s32;\nint f;"
-        assert seen["config"]["compiler"] == {"toolchain": "gcc-2.7.2-kmc", "flags": ["-O2"]}
+        assert seen["config"]["compiler"] == {"toolchain": toolchain, "flags": ["-O2"]}
         assert "error" in hosted_judge.preprocess_report(net, {"slug": "s", "name": "f", "source": " "})
     finally:
         (hosted_judge.lookup, project.compiler_for, project.compiler_config, toolchains.installed,
          compiler.preprocess_candidate) = originals
+
+
+def test_a_shell_wrapped_xgcc_is_preprocessed_through_the_driver_inside_it(tmp_path):
+    """camelot-gcc, gcc-3.0-gba and alchemy-gcc run xgcc and Arm's assembler from `sh -c`, whose `-c` was taken for the
+    compiler's: preprocess.py failed on every one. GCC 3.0's cc1 also reads the .c itself, not a temporary .i."""
+    from decompnet import compiler
+    from decompnet.compiler import CompilerConfig
+    tc = tmp_path / "tool dir"
+    (tc / "bin").mkdir(parents=True)
+    driver = tc / "bin" / "xgcc"
+    stub = STUB_DRIVER.replace("$TC/cc1 /tmp/ccAbCdEf.i -quiet -G0", '$TC/bin/cc1 -lang-c "$src" -quiet')
+    driver.write_text(stub.replace("$TC", str(tc)))
+    driver.chmod(0o755)
+    script = ('src="$1"; obj="$2"; inc="$3"; shift 3; "' + str(driver) + '" "-B' + str(tc / "bin") + '/" -I "$inc" "$@" '
+              '-S "$src" -o "$obj.s" && as -o "$obj" "$obj.s"')
+    cfg = CompilerConfig(cmd=["/bin/sh", "-c", script, "gcc-3.0-gba", "{src}", "{obj}", "{include}", "-O2"],
+                         sandbox="none")
+    words = compiler.shell_driver(cfg.cmd)
+    assert words[0] == str(driver) and words[-5:] == ["-O2", "-c", "{src}", "-o", "{obj}"]
+    reply = compiler.preprocess_candidate(cfg, "", "int f(void) { return 1; }")
+    assert "error" not in reply and "int f(void) { return 1; }" in reply["text"]
+    assert reply["cc1"] == [str(tc / "bin" / "cc1"), "-lang-c", "IN.i", "-quiet", "-O2", "-o", "OUT.s"]
+
+
+def test_other_shell_wrappers_are_left_alone():
+    from decompnet import compiler
+    assert compiler.shell_driver(["/bin/sh", "-c", 'agbcc "$@"', "agbcc", "{src}", "{obj}", "{include}"]) is None
+    assert compiler.shell_driver(["gcc", "-c", "{src}"]) is None
+
+
+@pytest.mark.parametrize("toolchain", ["camelot-gcc", "gcc-3.0-gba", "alchemy-gcc"])
+def test_the_wrapped_gba_compilers_dump_their_passes_and_preprocess(toolchain, tmp_path):
+    from decompnet import compiler, toolchains
+    from decompnet.app import compiler_diagnostics
+    from decompnet.project import compiler_config
+    assert toolchains.get(toolchain).pass_dumps
+    if toolchains.installed(toolchain) is None or toolchains.installed("arm-gnu") is None:
+        pytest.skip(f"{toolchain} is not installed")
+    source = "int g; int f(int *p, int n) { int i, s = 0; for (i = 0; i < n; i++) s += p[i] * g; return s; }"
+    profile = {"toolchain": toolchain, "flags": list(toolchains.get(toolchain).flags)}
+    result = compiler_diagnostics.diagnose(profile, "", source, "f", root=tmp_path, excerpts=("greg",))
+    assert not result.get("skipped"), result
+    assert result["output_unchanged"] and "regs to allocate" in result["phases"]["greg"]["excerpt"]
+    reply = compiler.preprocess_candidate(compiler_config(tmp_path, {"compiler": profile}), "", source)
+    if "error" not in reply:  # (a sandboxed Linux compile has no cpp/cc1 pair to show)
+        assert source in reply["text"] and "IN.i" in reply["cc1"]
+    else:
+        assert "native" in reply["error"]

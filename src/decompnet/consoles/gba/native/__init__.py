@@ -1,10 +1,11 @@
 """A GBA game compiled for this computer itself: the GBA's `Console.native_port` part (docs/PORTING.md, "GBA: a native port").
 
-No processor is emulated and none of the ROM's code runs. The project's C is compiled directly for this 64-bit computer, with its
-pointers, and the console around it is a hardware layer: mGBA's picture, sound, DMA, timers and saves (MPL-2.0), called as a library,
-and runtime.c for interrupts and BIOS calls. The user's ROM is read for its data when the game plays; no file built here holds any of it.
+No processor is emulated. The project's C is compiled directly for this 64-bit computer, and the assembly the game's makers wrote by hand
+is translated to C from the user's ROM (translate.py). The console around it is a hardware layer: mGBA's picture, sound, DMA, timers and saves (MPL-2.0), called as a library,
+and runtime.c for interrupts and BIOS calls. The user's ROM is read for its data when the game plays. What is built holds the translated
+assembly, so it is the user's own and never shared or exported.
 
-The program plays as far as the C goes: a function with none is a stub that stops the game and says which. The check comes first
+The program plays as far as the C goes: a function not matched yet, with no saved C that runs, is a stub that stops the game and says which. The check comes first
 and is useful alone: which C doesn't compile for 64-bit, what is still missing, by kind, and what a run reaches first
 (pipeline.py, place.py).
 """
@@ -22,7 +23,7 @@ from .pipeline import build as _build
 RUNTIME = "gba-native"
 RUNTIME_NAME = "Native window"
 RUNTIME_SUMMARY = "Graphics, sound, saves and controllers in a window of its own, with mGBA's hardware model. No BIOS file needed."
-MODE_SUMMARY = ("Compiles your C for this computer's processor, with nothing emulating the console's. It plays as far as your C goes "
+MODE_SUMMARY = ("Compiles your C for this computer's processor, with nothing emulating the console's. The game's own assembly is translated. It plays as far as your C goes "
                 "and stops at the first function it needs that has none.")
 
 __all__ = ["OWN_C", "PROOF_FRAMES", "STEPS", "TRIAL_INPUT", "BuildError", "guessable", "Project", "build", "folder", "load", "play_command", "program", "refusal", "resolver", "save"]

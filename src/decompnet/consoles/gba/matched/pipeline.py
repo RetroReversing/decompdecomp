@@ -30,7 +30,7 @@ STEPS = ("Compiling the matched C", "Linking", "Translating to C (wasm2c)", "Bui
 TOOLS = ("arm-gnu", "agbcc", "zig", "wabt")
 JOBS = 4  # compiles at once: the user's helpers go on working
 CLANG = ["-target", "wasm32-freestanding"]
-IR_FLAGS = [*CLANG, "-x", "c", "-std=gnu89", "-O0", "-g0", "-fno-sanitize=all", "-ffreestanding", "-fno-builtin", "-funsigned-char",
+IR_FLAGS = [*CLANG, "-x", "c", "-std=gnu89", "-O0", "-g0", "-fno-sanitize=all", "-ffreestanding", "-fno-builtin", "-funsigned-char", "-fbracket-depth=2048",
             "-fno-strict-aliasing", "-fwrapv", "-fno-delete-null-pointer-checks", "-ftrivial-auto-var-init=zero", "-Wno-everything",
             "-Wno-error=implicit-function-declaration", "-Wno-error=int-conversion", "-Wno-error=incompatible-pointer-types",
             "-fdiagnostics-print-source-range-info", "-Xclang", "-disable-O0-optnone", "-S", "-emit-llvm"]

@@ -566,6 +566,7 @@ function nativePortFacts(link) {
   const facts = [], c = link.c, trial = link.trial;
   if (c) facts.push(["  runs", `${c.matched.toLocaleString()} functions from matched C, ${c.proven.toLocaleString()} from C that doesn't match but `
     + `behaved as the original on its first calls, ${c.unproven.toLocaleString()} from C that doesn't match and isn't proven`
+    + (c.translated ? `, ${c.translated.toLocaleString()} written in assembly, as C made from their instructions` : "")
     + (c.written ? `, ${c.written.toLocaleString()} from C written for the port` : "")
     + (c.wrong ? `; ${c.wrong.toLocaleString()} left out because their saved C behaved differently` : "")]);
   if (link.stand_ins?.length) facts.push(["  stand-ins", link.stand_ins.map((s) => `${s.name} (${s.what})`).join("; ")]);

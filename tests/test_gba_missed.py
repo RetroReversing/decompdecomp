@@ -435,3 +435,43 @@ def test_the_repeated_search_stops_when_two_readings_take_turns(monkeypatch):
     monkeypatch.setattr(missed, "complete", lambda *_, **__: calls.append(1) or (set(), {}, []))
     assert missed.settled(rom({}), [(BASE + 0x100, 4, True)], log=said.append) == (set(), {}, [])
     assert len(calls) == 1 and len(said) == 1
+
+
+MENU = b"CHOOSE A GARAGE#\0VEHICLE DEPOT#\0MISSION FAILED#\0CONTINUE THE GAME#\0PASSWORD PLEASE#\0"
+
+
+def test_a_start_in_the_middle_of_text_is_none():
+    # the "AG" of "GARAGE" is `bx r8`: the entry's own four bytes don't show that it is text, those around it do
+    code = {0x200: half(PUSH, 0x2001, POP), 0x300: MENU, 0x208: half(0x4800, BX_LR) + word(BASE + 0x30A)}
+    listed = [(BASE + 0x200, 6, True), (BASE + 0x208, 8, True), (BASE + 0x30A, 4, True)]
+    false, _, found = missed.complete(rom(code), listed)
+    assert missed.unlisted(rom(code), [(a, a + size, thumb) for a, size, thumb in listed])["data"] == {BASE + 0x30A}
+    assert BASE + 0x30A in false and not any(0x300 <= a - BASE < 0x360 for a, *_ in found)
+    assert BASE + 0x200 not in false
+
+
+def test_a_function_beside_text_is_one():
+    code = rom({0x300: MENU, 0x300 + len(MENU) + len(MENU) % 2: half(PUSH, 0x2001, POP)})
+    at = 0x300 + len(MENU) + len(MENU) % 2
+    assert missed.complete(code, [(BASE + 0x200, 6, True), (BASE + at, 6, True)])[0] & {BASE + at} == set()
+
+
+def test_a_lone_start_far_behind_the_code_that_is_no_function_is_none():
+    numbers = half(*(0x1C00 + n * 37 % 0x3FF for n in range(64)))  # never returns
+    whole = half(PUSH, 0x2001, POP)
+    listed = [(BASE + 0x200, 6, True), (BASE + 0x40000, 128, True), (BASE + 0x80000, 6, True)]
+    image = rom({0x200: whole, 0x40000: numbers + half(0xDE00, 0xE800), 0x80000: whole}, 0x100000)
+    false = missed.complete(image, listed)[0]
+    assert missed.unlisted(image, [(a, a + size, thumb) for a, size, thumb in listed])["data"] == {BASE + 0x40000}
+    assert BASE + 0x40000 in false and not false & {BASE + 0x200, BASE + 0x80000}
+
+
+def test_the_sdks_own_bytes_say_how_long_its_assembly_is(monkeypatch):
+    # Thumb `add r2, pc, #0; bx r2`, the rest in ARM: cut in two, the second half read as Thumb
+    routine = bytes.fromhex("00a21047") + word(0xE0832190, 0xE2830000, 0xE12FFF1E)
+    image = rom({0x200: half(PUSH, 0x2001, POP), 0x208: routine})
+    monkeypatch.setattr(missed.sdk_library, "extents", lambda rom, functions, base: {
+        a: 16 for a, _ in functions if rom[a - base:a - base + 16] == routine})
+    false, grown, found = missed.complete(image, [(BASE + 0x200, 6, True), (BASE + 0x208, 4, True), (BASE + 0x20C, 12, True)])
+    assert grown[BASE + 0x208] == 16 and BASE + 0x20C in false and BASE + 0x208 not in false
+    assert not any(0x208 <= a - BASE < 0x218 for a, *_ in found)

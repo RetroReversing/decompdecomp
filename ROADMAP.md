@@ -273,6 +273,9 @@
   still cause the staged search to stop without overwriting the newer work.
   On the GBA the button and Check again's report come from the same step the import ends with
   (`app/unlisted_functions.py`, the console's `unlisted_functions`).
+  That step also leaves out starts in the middle of text or alone among data far behind the code, and gives the SDK's
+  hand-written routines the length the SDK's own bytes say; the music player's short ones are named by the unbroken run
+  around them (`consoles/gba/music_signatures.tsv`: hashes and names, no code).
   Planned: the same for the other MIPS consoles' splits (PS1, PS2, PSP) and the PS3 (its split already takes code
   behind a return, but a project from an older version isn't told), runtime entries that
   fall inside a listed function as split evidence (`automatic_boundaries`), the browser
@@ -1168,7 +1171,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Guided boundary repair and advisory agent investigation (local mapped ROM) | ✓ | ✓ | ✓ (scalar decoder) | — | — | ✓ | — | — | — | — | — | — | — |
 | Function-end reports (`report_boundary`) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (2-byte boundaries) | — | ✓ (agents agree, the rebuild checks) | ✓ | ✓ shared, not run on a game | — | — |
 | Agents propose setting a function aside (assembly or SDK code); you approve or dismiss it, undoable (`propose_change`) | ✓ | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | — | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game | ✓ shared, not run on a game | ✓ shared code, not yet run on a game | ✓ shared code, not yet run on a game |
-| Agents propose boundary changes, including stray words between two functions (`split_gap`); you approve, undoable | ✓ | ✓ shared MIPS path, not yet run on a game | ✓ shared MIPS path, not yet run on a game | — | — | ✓ shared MIPS path, not yet run on a game | — | — boundary repairs are mapped MIPS ROM only | — boundary repairs are mapped MIPS ROM only | — | — | — boundary repairs are mapped MIPS ROM only | — the project's build decides extents |
+| Agents propose boundary changes, including stray words between two functions (`split_gap`); you approve, undoable | ✓ | ✓ shared MIPS path, not yet run on a game | ✓ shared MIPS path, not yet run on a game | — | — | ✓ shared MIPS path, not yet run on a game | ✓ `join_previous` only, run on a copy of a GBA game | — boundary repairs are mapped MIPS ROM only | — boundary repairs are mapped MIPS ROM only | — | — | — boundary repairs are mapped MIPS ROM only | — the project's build decides extents |
 | Your own compiler (Setup: another build of one it has) | ✓ | ✓ | ✓ | ✓ your SDK | — | ✓ | ✓ and your ProDG for GBA | — | ✓ your Visual C++ (x86 and x64 copies): 32-bit and 64-bit games the pack's build doesn't match exactly | ✓ your XDK | ✓ your XDK (one or several copies), under wine | — | the project's own build |
 | Compiler ranges and suggestions | ✓ | ✓ | ✓ | ✓ (ps3dev GCC, your SDK's) | — | ✓ | ✓ per function or address range (agbcc, old_agbcc, agbcc_arm, agbcp for C++) | from scratch: per source file (`try_compiler`, Settings); else the project's build | per source file (`try_compiler`, Settings) | per source file (`try_compiler`, Settings): Visual C++ 7.0 / 7.1, your XDK's own | per source file (`try_compiler`, Settings): your XDK copies, ranked by the XDK survey | from scratch: per source file (`try_compiler`, Settings); else the project's build | the project's build |
 | Verified cleanup of rare compiler profiles | ✓ ROM mode | ✓ ROM mode | ✓ ROM mode | — | — | ✓ ROM mode | — | — | — | — | — | — | — |
@@ -1659,7 +1662,9 @@ owner's judge decides, so it only misleads the contributor).
   and isn't applied. One reviewed step, `split_gap`, now ends a function after its return, keeps the stray words out of
   any function (archived as padding with their original bytes, undoable) and starts the next function, from Review
   function boundaries, from a proposal, and as the answer `split_function` gives where it refused. Set-aside proposals
-  work in every mode; boundary proposals reach mapped MIPS ROM projects only, like the rest of boundary repair.
+  work in every mode; boundary proposals reach mapped MIPS ROM projects only, like the rest of boundary repair, except
+  `join_previous`, which every ROM project has (a GBA import had cut functions at the target of their own conditional
+  branch; that join has no undo, `split_function` cuts it again).
   Planned: run both on a PS1, PS2 and PSP game, and boundary proposals for other processors and project mode once
   boundary repair reaches them.
 
@@ -3324,10 +3329,10 @@ functions as C. What's left:
   (docs/PORTING.md, "GBA: a native port"; `consoles/gba/native`). Done: the report of what doesn't compile and what's missing,
   and play in a window, on the homemade demo; a game that isn't all C plays as far as it goes (saved C that doesn't match or
   the machine draft, compared with the original where it can be; stubs that name what stopped it; silent stand-ins for the sound libraries and
-  EEPROM saves; the interrupt handler read from the start-up code). Not yet: a whole real game, sound, flash-save library
-  stand-ins, linking on Windows and Linux, functions reached only through untyped tables in the missing
-  list, unions that hold pointers, assignments to a cast between a pointer and a 32-bit integer, static variables at the
-  console's addresses, an export, and the accuracy checks through its
+  EEPROM saves; the interrupt handler read from the start-up code); a finished game's hand-written assembly translated from the ROM, its pointers kept
+  in four bytes in memory, and one real game played through its menus and first fights with its music. Not yet: a real game to its end, flash-save library
+  stand-ins, linking on Windows and Linux, functions reached only through computed addresses in the missing list, whole structs with
+  pointers copied at once, timing closer than an estimate, an export (it would need the assembly left out), and the accuracy checks through its
   windowless program.
 - **Size changes.** The export writes as names the words the code shows are addresses and the ones a run of the game
   uses as addresses (docs/PORTING.md, "Survives size changes"), so a real 4 MiB game passes Check shiftability with

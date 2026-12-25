@@ -311,6 +311,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   (`do { v = i + 1; } while (0);`) above a later guard leaves a USE that marks its register live at the earlier
   branch's target; write the copy once after the label it feeds (`label_copy_sink`,
   docs/learnings/finding/reorg-use-of-slot-copy-makes-target-live.md).
+- **SN GCC 2.8.1, the reverse: `beql` with a copy of the loop's step in its slot for a skipped entry, ours `beq` filled from the fallthrough:**
+  a real `for` with every step in its header, and no `s16` local among the steps (`s32 y`, the callee's parameters `s16`); each alone changes
+  nothing, together 300 -> 0 (decomp-repair `sentinel_walk_for_word_step`,
+  docs/learnings/finding/loop-vtop-note-after-skip-label-fills-slot-from-target.md).
 - **One missing `lw` of a spilled value just after a store to it (ours reuses the spill register):** reload inherits a
   stored spill until a label; write the `if` before the reload as an `if`/`else` whose `else` starts the use
   (`default_expression_into_then`; docs/learnings/function/spilled-limit-reload-after-else-label.md).

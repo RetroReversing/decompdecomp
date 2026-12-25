@@ -22,23 +22,16 @@ from tests.test_gba_matched import DEMO, FRAMES, INPUT, change_c, demo_builder, 
 # ---- with no tool ----
 
 
-def test_long_is_the_consoles_32_bits():
-    assert pipeline.words("unsigned long a; long long b; long int c = 5L; unsigned long long d = 1ULL; long unsigned e = 0x10UL;") == \
-        "unsigned int a; long long b; int c = 5; unsigned long long d = 1ULL; unsigned int e = 0x10U;"
-    assert pipeline.words('char *s = "long 5L"; long double x;') == 'char *s = "long 5L"; double x;'
-
-
-def test_a_layout_knows_both_computers():
-    shapes = lower.Shapes("%struct.N = type { ptr, i8, i32 }\n%struct.P = type { i16, i8 }\n%union.U = type { ptr }\n"
-                          "%struct.L = type { i32, i64 }\n%struct.A = type { [2 x %struct.N], i16 }")
-    n = shapes.shape("%struct.N")
-    assert (n["size"], n["size32"], n["same"]) == (16, 12, False)
-    assert n["fields"] == [(0, 0, 4, True), (4, 8, 1, False), (8, 12, 4, False)]
-    assert shapes.shape("%struct.P")["same"] and shapes.shape("%struct.P")["size"] == 4
-    assert shapes.shape("%union.U")["fields"] is None, "another member may have its pointer elsewhere"
-    wide = shapes.shape("%struct.L")
-    assert (wide["size"], wide["size32"], wide["same"]) == (16, 12, False), "agbcc aligns eight bytes to a word"
-    assert (shapes.shape("%struct.A")["size"], shapes.shape("%struct.A")["size32"]) == (40, 28)
+def test_a_pointer_in_memory_is_the_consoles_four_bytes():
+    assert lower.in_memory("{ ptr, i8, [3 x ptr] }") == "{ i32, i8, [3 x i32] }"
+    body = ["  %p = alloca ptr, align 4", "  %q = alloca ptr, align 4", "  store ptr null, ptr %p, align 4",
+            "  %1 = load ptr, ptr %p, align 4", "  call void @f(ptr %q)", "  %2 = load ptr, ptr %q, align 4"]
+    assert lower.Module.pointers(body) == {"%p"}, "%q's address goes to a function, which writes four bytes there"
+    module = lower.Module("", None)
+    module.plain = {"%p"}
+    assert module.typed(body[0]) == body[0] and module.typed(body[1]) == "  %q = alloca i32, align 4"
+    assert module.typed("  %a = getelementptr inbounds { ptr, i32 }, ptr %b, i32 0, i32 1") == \
+        "  %a = getelementptr inbounds { i32, i32 }, ptr %b, i32 0, i32 1"
 
 
 def test_a_bios_stub_is_read_from_its_bytes():
@@ -74,19 +67,35 @@ def placed(data, functions=(), addresses=None, image=bytes(0x200)):
 
 
 def datum(**over):
-    return {"size": 4, "size32": 4, "align": 4, "same": True, "fields": [], "open": False, "how": "needs", **over}
+    return {"size": 4, "open": False, "how": "needs", **over}
 
 
-def test_data_stays_moves_or_is_missing_and_says_why():
-    pointers = datum(size=8, align=8, same=False, fields=[(0, 0, 4, True)])
-    place = placed({"g_plain": datum(), "g_table": {**pointers, "open": True}, "g_union": datum(size=8, same=False, fields=None),
-                    "g_lost": datum()},
-                   [{"name": "helper", "vram": 0x08000010, "size": 4, "thumb": True, "code": b"\1\2\3\4", "status": "asm"}],
-                   {"g_plain": 0x02000000, "g_table": 0x08000100, "g_end": 0x08000110, "g_union": 0x02000010})
-    assert place.data("g_plain") == f"inttoptr (i64 {0x02000000} to ptr)"
-    assert place.data("g_table") == "@game__g_table" and place.moved["g_table"]["count"] == 4, "up to the next name"
+def test_data_is_where_the_console_has_it_or_only_the_cs():
+    helper = {"name": "helper", "vram": 0x08000010, "size": 4, "thumb": True, "code": b"\1\2\3\4", "status": "open"}
+    table = bytes(0x100) + (0x08000011).to_bytes(4, "little") + bytes(0xFC)
+    place = placed({"g_plain": datum(), "g_table": datum(open=True), "g_own": datum(size=12, how="defines"), "g_lost": datum()}, [helper],
+                   {"g_plain": 0x02000000, "g_table": 0x08000100, "g_end": 0x08000110}, table)
+    assert place.data("g_plain") == f"inttoptr (i32 {0x02000000} to ptr)" and place.data("g_table") == f"inttoptr (i32 {0x08000100} to ptr)"
+    assert place.data("g_own") == "@game__g_own" and place.free == {"g_own": 12}
+    assert place.functions_in("g_table") == ["helper"], "what a table in the ROM holds is reached"
     place.needed(["start"])
-    assert {n: m["kind"] for n, m in place.missing.items() if m["needed"]} == {"g_union": "union", "g_lost": "address", "helper": "asm"}
+    assert {n: m["kind"] for n, m in place.missing.items() if m["needed"]} == {"g_lost": "address", "helper": "open"}
+
+
+def test_assembly_is_translated_and_what_is_only_unmatched_is_not():
+    add = {"name": "helper", "vram": 0x08000010, "size": 4, "thumb": True, "code": bytes.fromhex("0818 7047"), "status": "asm"}
+    image = bytes(0x10) + add["code"] + bytes(0x1EC)
+    place = placed({}, [add], image=image)
+    place.needed(["start"])
+    assert place.supplied["helper"] == ("assembly",) and place.link("helper")[1]["params"] == ["i64"] * 8 and not place.missing
+    assert "raw__helper(&g)" in place.translation.source()
+    assert placed({}, [{**add, "name": "_call_via_r3"}], image=image).supplied["_call_via_r3"] == ("assembly",), "C may call it by name"
+    place = placed({}, [{**add, "status": "open"}], image=image)
+    place.needed(["start"])
+    assert "helper" not in place.supplied and place.missing["helper"]["kind"] == "open"
+    place = placed({}, [{**add, "code": b"\xff\xff\xff\xff"}], image=bytes(0x10) + b"\xff\xff\xff\xff" + bytes(0x1EC))
+    place.needed(["start"])
+    assert place.missing["helper"]["kind"] == "asm" and "no GBA has, FFFF" in place.missing["helper"]["why"]
 
 
 # the demo's interrupt handler (projects/demo-gba-play/crt0.s, CC0) as it assembles, with its pool: irq_table at 0x08000D58
@@ -114,16 +123,14 @@ def test_a_handler_that_counts_through_the_bits_is_read_too():
     assert table.slots[:2] == [0x03003000, 0x03003004] and table.order[:2] == [0, 1] and not any(table.notes)
 
 
-def test_saved_c_is_left_out_where_it_disagrees_with_the_matched():
-    pointers = datum(size=8, align=8, same=False, fields=[(0, 0, 4, True)])
+def test_saved_c_that_names_what_the_project_lacks_is_left_out():
     facts = {name: {"data": data, "defines": [name], "signatures": {name: {}}, "calls": calls} for name, data, calls in (
-        ("matched", {"g_table": pointers}, ["other", "guess", "unknown"]), ("other", {"g_table": datum()}, []),
+        ("matched", {"g_table": datum()}, ["other", "guess", "unknown"]), ("other", {"g_table": datum(size=8)}, []),
         ("guess", {}, ["made_up"]), ("unknown", {"g_nowhere": datum()}, []))}
     rows = [{"name": n, "vram": 0x08000000 + 4 * i, "size": 4, "thumb": True, "code": bytes(4), "status": "open"}
             for i, n in enumerate(facts)]
     place = Placement(facts, rows, {"g_table": 0x02000000}.get, lambda at: None, bytes(64), guesses={"other", "guess", "unknown"})
-    assert set(place.rejected) == {"other", "guess", "unknown"}, place.rejected
-    assert "g_table" in place.moved and "otherwise than the matched C" in place.rejected["other"]
+    assert set(place.rejected) == {"guess", "unknown"}, "another idea of a datum is no harm: its bytes are the console's"
 
 
 def test_a_label_in_saved_c_is_placed_by_the_address_in_its_name():
@@ -140,7 +147,7 @@ def test_a_label_in_saved_c_is_placed_by_the_address_in_its_name():
             for i, n in enumerate(facts)]
     place = Placement(facts, rows, labels.resolver({}.get), lambda at: None, bytes(64), guesses={"reads", "jumps"})
     assert set(place.rejected) == {"jumps"} and "where no function starts" in place.rejected["jumps"]
-    assert place.data("_08000020") == f"inttoptr (i64 {0x08000020} to ptr)"
+    assert place.data("_08000020") == f"inttoptr (i32 {0x08000020} to ptr)"
 
 
 def test_a_library_function_with_a_stand_in_needs_no_c(monkeypatch):
@@ -319,8 +326,7 @@ needs_tools = pytest.mark.skipif(any(toolchains.installed(t) is None for t in (*
                                  reason="needs agbcc, Arm GNU, Zig and the reference emulator")
 needs_mac = pytest.mark.skipif(sys.platform != "darwin", reason="the native port links on macOS only so far")
 STACK = (0x03007C00, 0x03007FF0)
-# sums over sizeof(g_balls), which has pointers in it; and a line the game waits for, reached or not by a few cycles
-TIMED = {0x02000018, 0x02000019, 0x0200001A, 0x0200001B, 0x02000014}
+TIMED = {0x02000014}  # a line the game waits for, reached or not by a few cycles
 
 
 @pytest.fixture(scope="module")
@@ -386,8 +392,11 @@ def test_a_check_says_exactly_what_is_missing(demo):
     try:
         report = native_port._build(net, "game", quiet, lambda: False, False)
         assert [f["name"] for f in report["pc"]["failures"]] == ["read_keys"] and report["pc"]["failures"][0]["kinds"] == ["assembly"]
-        assert {m["name"]: m["kind"] for m in report["link"]["missing"]} == {"read_keys": "refused", "rgb": "open"}
+        assert {m["name"]: m["kind"] for m in report["link"]["missing"]} == {"rgb": "open"}
         assert report["linked"] == (sys.platform == "darwin"), "what is missing stops the game there"
+        if report["linked"]:
+            assembly = (root / "build" / "gba-native" / "o" / "assembly.c").read_text(encoding="utf-8")
+            assert "void raw__read_keys(struct port_regs *g) {" in assembly, "matched C with assembly in it runs as its instructions do"
     finally:
         with net.store.tx() as db:
             db.execute("UPDATE functions SET status='matched' WHERE name='rgb'")

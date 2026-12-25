@@ -246,6 +246,12 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   site never mentions it, nothing reads it afterwards before it is set again (`never_read_after`), its address is never
   taken, and one the function already uses is preferred. A site with no such local is left alone. Use it where a new
   local (`declare`) would add a stack home the target has not (`rules/ido_global_load_argument_spare_local.json`).
+  In a loop, a local that no loop around the site mentions before it is lent too.
+- A body site with `"unset_local": {"as": "x", "type": "f32|float"}` is lent, as `spare_local` lends one, the first local
+  of that type that the function reads and nothing in it sets, steps or takes the address of: a draft's name for a word it
+  could not follow. With `"substitute": [{"region": "body", "match": "(?<![\\w.>]){x}\\b", "replace": "{k}"}]` and
+  `"drop_unused": ["x"]` a rule says which local the read was (`rules/uninitialized_float_from_other_arm.json`). (Library
+  releases before this refuse a rule that has it.)
 - The guard `{"inside_loop": true}` takes a body site only in the braces of a `for`, `while` or `do`, and
   `{"inside_loop": false}` only outside every one. (Library releases before 0.6.1215 refuse `false`.)
 - A site with `"substitute": [{"group": "body", "match": "(?<![\\w.>&]){g}\\b", "replace": "{g}_value"}]` rewrites every

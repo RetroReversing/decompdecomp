@@ -194,8 +194,8 @@ def test_linked_report_counts_what_the_app_counts_not_the_exports_stale_extents(
     import sqlite3
     db = sqlite3.connect(':memory:')
     db.row_factory = sqlite3.Row
-    db.execute('CREATE TABLE functions(project_id, name, rom_offset, size, status, gone_mark, aside_mark)')
-    db.executemany('INSERT INTO functions VALUES (1,?,?,?,?,?,?)', [
+    db.execute('CREATE TABLE functions(project_id, name, rom_offset, size, status, gone_mark, aside_mark, inline_asm)')
+    db.executemany('INSERT INTO functions VALUES (1,?,?,?,?,?,?,0)', [
         ('func_100', 0x100, 0xC, 'open', 1, None),         # padding archived (gone)
         ('drawFrame', 0x10C, 0x44, 'matched', None, None),  # matched after its padding was trimmed off
         ('kept_asm', 0x200, 0x20, 'matched', None, None),   # matched, export kept its assembly
@@ -221,6 +221,27 @@ def test_linked_report_counts_what_the_app_counts_not_the_exports_stale_extents(
     assert [[fn['name'] for fn in unit['functions']] for unit in result['units']] == [
         ['drawFrame'], ['kept_asm'], ['osSdk']]
     assert all(unit['metadata']['complete'] for unit in result['units'])
+
+
+def test_linked_report_tells_inline_assembly_from_plain_c():
+    """Its bytes are the original's, so it is done, but it isn't matched in C (#9353): on every console the report shows
+    these functions in a category of their own as well, and leaves the category out when there are none."""
+    def report(**more):
+        manifest = {'functions': [{'seg': 'main', 'name': n, 'rom': r, 'vram': r, 'c': f'src/{n}.c'}
+                                  for n, r in (('plain', 0x100), ('special', 0x200))]}
+        units = [{'name': f'main/{n}', 'functions': [{'name': n, 'size': '16'}],
+                  'metadata': {'progress_categories': ['file.c']}} for n in ('plain', 'special')]
+        functions = [{'name': 'plain', 'rom': 0x100, 'size': 16, 'state': 'complete'},
+                     {'name': 'special', 'rom': 0x200, 'size': 16, 'state': 'complete', **more}]
+        return bytematch.linked_report({'units': units, 'categories': [{'id': 'file.c', 'name': 'file.c'}]}, manifest,
+                                       kinds={}, functions=functions)
+
+    told = report(inline_asm=True)
+    assert told['measures']['matched_functions'] == 2
+    assert [u['metadata']['progress_categories'] for u in told['units']] == [['file.c', 'game'], ['file.c', 'game', 'inline_asm']]
+    counts = {c['id']: c['measures']['matched_functions'] for c in told['categories']}
+    assert counts == {'game': 2, 'sdk': 0, 'inline_asm': 1, 'file.c': 2}
+    assert [c['id'] for c in report(inline_asm=False)['categories']] == ['game', 'sdk', 'file.c']
 
 
 def test_sdk_category_requires_exact_export_identity_and_assembly():

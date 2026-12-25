@@ -233,6 +233,53 @@ def test_two_objects_that_would_name_one_function_differently_name_none(monkeypa
     assert _place(image, (0x40, 56), (0x78, 8), (0x80, 2)) == {}
 
 
+def _assembly_table(monkeypatch, run: bytes, members, alone):
+    """A table with one run of hand-written routines, `members` (name, offset, size), those in `alone` also by their own
+    bytes."""
+    def digest(code):
+        return tool.hashlib.sha256(code).hexdigest()
+    lines = [f"{digest(run[at:at + size])}\t{size}\t{name}\tasm\t-\tlibtoy" for name, at, size in members if name in alone]
+    lines.append(f"object\t{digest(run)}\t{len(run)}\t-\t" + ",".join(f"{n}:{a}:{z}:asm" for n, a, z in members) + "\tlibtoy")
+    table, objects = sdk_library.parse(lines), sdk_library.parse_objects(lines)
+    monkeypatch.setattr(sdk_library, "_table", lambda: table)
+    monkeypatch.setattr(sdk_library, "_objects", lambda: objects)
+    sdk_library._assembly.cache_clear()
+
+
+def test_hand_written_routines_are_as_long_as_the_library_says(monkeypatch):
+    long, short = FILL + bytes.fromhex("7047"), bytes.fromhex("1a68") + bytes.fromhex("7047")  # ldr r2, [r3]; bx lr
+    members = ("ToyFine", 0, 38), ("ToyRead", 40, 4), ("ToyCheck", 44, 38)
+    run = long + bytes(2) + short + FILL[::-1] + bytes.fromhex("7047")
+    _assembly_table(monkeypatch, run, members, {"ToyFine"})
+    try:
+        image = bytes(0x40) + run + bytes(0x40)
+        at = BASE + 0x40
+        # the short one cut after its first instruction, the long one too early
+        listed = [(at, 20), (at + 40, 2), (at + 44, 38)]
+        assert sdk_library.extents(image, listed, BASE) == {at: 38, at + 40: 4, at + 44: 38}
+        other = bytearray(image)
+        other[0x40 + 41] ^= 1  # another game's own code between them
+        assert sdk_library.extents(bytes(other), listed, BASE) == {at: 38}
+    finally:
+        sdk_library._assembly.cache_clear()
+
+
+def test_the_music_players_short_routines_are_told_by_their_run():
+    lines = sdk_library.MUSIC_TABLE.read_text(encoding="utf-8").splitlines()
+    assert "no code" in lines[0]
+    objects = sdk_library.parse_objects(lines)
+    assert all(re.fullmatch(r"[0-9a-f]{64}", whole.digest) for whole in objects) and len(objects) == 2
+    known = {hit[0] for shapes in sdk_library.parse(sdk_library.TABLE.read_text(encoding="utf-8").splitlines()).values()
+             for digests in shapes.values() for hit in digests.values()}
+    for whole in objects:
+        names = {name for name, *_ in whole.members}
+        assert names & known and names - known  # one that proves the run is here, and some only the run can name
+        ends = [at + size for _, at, size, _ in whole.members]
+        assert ends[-1] == whole.size
+        assert all(end <= at for end, (_, at, *_) in zip(ends, whole.members[1:], strict=False))
+    assert {"ply_prio", "ply_lfodl", "ldrb_r3_r2", "chk_adr_r2"} <= {n for whole in objects for n, *_ in whole.members}
+
+
 def _division(at: int, zero: int) -> bytes:
     return FILL + _bl(at + len(FILL), zero) + bytes.fromhex("7047")
 
