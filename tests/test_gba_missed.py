@@ -293,6 +293,9 @@ def test_arm_code_in_the_middle_of_a_thumb_function_is_none_of_its_own():
     image = rom({0x200: body, 0x230: half(PUSH, 0x2001, POP, 0)})
     found = added(image, (0x200, 8, True), (0x230, 6, True))
     assert not [at for at in found if 0x200 <= at < 0x230]
+    # ARM code that returns by itself is a function: a public decompilation has such code as one.
+    alone = body[:8] + word(*[0xE5904000, 0xE2844001, 0xE5804000] * 2, 0xE12FFF1E)
+    assert 0x208 in added(rom({0x200: alone, 0x230: half(PUSH, 0x2001, POP, 0)}), (0x200, 8, True), (0x230, 6, True))
 
 
 def test_code_whose_first_bytes_are_letters_is_no_text():

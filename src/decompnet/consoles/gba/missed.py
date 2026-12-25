@@ -55,8 +55,7 @@ def stub(rom: bytes, address: int, thumb: bool) -> int | None:
 
 def _switches(flow: arm_flow.Flow, jump: arm_flow.Ins) -> int | None:
     """Where a `bx rN` goes when the code before it made the address from its own place, to go on in the other mode
-    right behind itself: `adr r3, #0; bx r3` into ARM code, `add r3, pc, #4; add r3, r3, #1; bx r3` back. What is there
-    is the middle of this function (a sound engine's inner loop, `umul3232H32`), not one of its own."""
+    right behind itself: `adr r3, #0; bx r3` into ARM code, `add r3, pc, #4; add r3, r3, #1; bx r3` back."""
     size, at, more = 2 if flow.thumb else 4, jump.address, 0
     for _ in range(2):
         at -= size
@@ -78,6 +77,14 @@ def _switches(flow: arm_flow.Flow, jump: arm_flow.Ins) -> int | None:
                 return None
             more += half & 0xFF
     return None
+
+
+def _comes_back(rom: bytes, address: int) -> bool:
+    """Whether the ARM code a Thumb function goes on in ends by going back to Thumb code behind it: then it is the
+    middle of that function (a sound mixer's inner loop). One that returns by itself is listed: a public decompilation
+    has three of those as functions, each behind a Thumb one that only saves the registers."""
+    flow = arm_flow.read(rom[address - BASE:address - BASE + MAX_COMPUTED], address, False)
+    return any(ins.mnemonic == "bx" and _switches(flow, ins) is not None for ins in flow.reached.values())
 
 
 def _reads_as_arm(flow: arm_flow.Flow) -> bool:
@@ -209,7 +216,8 @@ class _Search:
         end, thumb = self.spans[address]
         flow = self.flow(address, end - address, thumb)
         for ins in flow.reached.values():
-            if ins.mnemonic == "bx" and (other := _switches(flow, ins)) is not None:
+            if ins.mnemonic == "bx" and (other := _switches(flow, ins)) is not None \
+                    and (not thumb or _comes_back(self.rom, other)):
                 self.inner.add(other)
                 self.middles.add(other)
             if ins.target is not None and CODE <= ins.target < self.top:
