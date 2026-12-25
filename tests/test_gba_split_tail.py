@@ -33,6 +33,23 @@ def test_a_cut_inside_a_byte_row_and_a_tail_that_is_no_function_keep_their_bytes
     assert '.byte 0xFF' in tail.asm
 
 
+def test_a_second_function_with_calls_and_a_pool_becomes_instructions_too():
+    """`_thumb_listing` refuses calls and pools, so such a tail stayed `.byte` rows: no rule that reads the target's
+    assembly could fire on it."""
+    # push {r4, lr}; ldr r4, [pc, #8]; adds r0, r4, #0; bl (the first function); pop {r4}; pop {r0}; bx r0; the pool
+    code = struct.pack('<8HI', 0xB510, 0x4C03, 0x1C20, 0xF7FF, 0xFFF7, 0xBC10, 0xBC01, 0x4700, 0x03000780)
+    row = dict(ROW, target=FIRST + code,
+               asm=ROW['asm'].rsplit('\t.byte', 1)[0] + '\t.byte ' + ', '.join(f'0x{b:02X}' for b in code) + '\n')
+    head, tail = split_function(row, 0x08000108, 'func_08000108')
+    assert '.byte' not in tail.asm and tail.asm.startswith('\tthumb_func_start func_08000108\nfunc_08000108:')
+    for line in ('push {r4, lr}', '@ =0x03000780', 'bl sub_08000100', 'bx r0', '.4byte 0x03000780'):
+        assert line in tail.asm, tail.asm
+    # a first function stored as bytes is read again as well
+    row['asm'] = '\tthumb_func_start sub_08000100\n\t.byte ' + ', '.join(f'0x{b:02X}' for b in FIRST + code) + '\n'
+    head, tail = split_function(row, 0x08000108, 'func_08000108')
+    assert 'push {lr}' in head.asm and 'bl sub_08000100' in tail.asm
+
+
 def test_the_alignment_after_a_final_b_is_no_part_of_the_function():
     """-freorder-blocks ends a function in `b <epilogue>`; the halfword aligning the next one was kept and read as
     `movs r0, r0`, which no C compiles to."""
