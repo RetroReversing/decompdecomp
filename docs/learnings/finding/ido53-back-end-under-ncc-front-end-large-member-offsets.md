@@ -23,3 +23,7 @@ request 1798164270-6e62 asks for one. It says which front and back end fit, not 
 
 Failed experiments: casts, record views, arrays, pointer locals and split offsets under 5.3's `cfe`; none stops the
 shared base. Do not repeat them on a function with both signs.
+
+Another sign of the same mix: `aero-fighters-assaul/func_802F1444` has a 6-case `switch` written as a chain of `beq` in
+source order (the C++ front end's form) beside block copies through `$at`. Run by hand the same way, every instruction
+equals the target's; 130 under `ido-7.1-ncc`, 19120 under `ido-5.3`. Again the relocations were not linked, so it is not a judged match.
