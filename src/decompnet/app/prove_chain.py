@@ -39,9 +39,11 @@ WORKERS = 2
 # Children of each family a step judges before it commits to the best one (`survey`).
 FEW = 3
 # A step whose best child gains less than this share of the score is `weak`: the families of at most SMALL children are
-# judged whole before it is taken.
-WEAK = .25
+# judged whole before it is taken, once in a call and by at most LOOK children that the cap does not count, so the steps
+# after it keep what they had.
+WEAK = .15
 SMALL = 24
+LOOK = 400
 
 
 def survey(options, left):
@@ -78,7 +80,7 @@ def first_round(options):
 
 def second_look(options, first):
     """How many of `survey`'s options are its first `first` and every child of the small families: what a step judges
-    before it takes a weak improvement (`weak`)."""
+    before it takes a weak improvement (`weak`), as far as its LOOK goes."""
     counts = Counter(family for family, _ in options)
     return max([first, *(i + 1 for i, (family, _) in enumerate(options) if counts[family] <= SMALL)])
 
@@ -96,10 +98,11 @@ def room(left, offset, first_round_size):
 
 
 def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN, check=lambda: None,
-          max_judged=None):
+          max_judged=None, look=LOOK):
     """The greedy chain. `generate(source) -> [(family, child)]`, `score([sources]) -> [int | None]` (None: didn't
     compile). At most `max_judged` children are judged in all (not the start; None: the caller's `check` or `score`
-    bounds it); at the cap an improving child already found is still taken. Returns (final source, final score or None,
+    bounds it); at the cap an improving child already found is still taken. `look`: how many
+    more one weak step may judge (`weak`; a near-miss of 720 lost two later steps when the cap paid for it). Returns (final source, final score or None,
     [(family, score, scored, offered)], notes)."""
     left = float('inf') if max_judged is None else max_judged
     current = source
@@ -125,7 +128,7 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
                 options.append((family, child))
         options, first = survey(options, left)
         round_one = first_round(options)
-        look = second_look(options, first)
+        look_end, looked = second_look(options, first), 0
         scores = []
         offset = 0
         out_of_time = False
@@ -135,21 +138,31 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
             # children=40, the 488 others never judged: the cap's order is one child per family, so a family's later
             # children come only after every family's earlier ones). Further batches are judged until one improves,
             # the children run out or the time does.
-            while offset < len(options) and room(left, offset, round_one) > 0:
+            while offset < len(options):
+                found = min((s for s in scores if s is not None), default=best)
+                looking = 0
+                if offset >= first and found < best:
+                    looking = min(look - looked, look_end - offset) if weak(found, best) else 0
+                    if looking <= 0:
+                        break
+                allowed = looking or room(left, offset, round_one)
+                if allowed <= 0:
+                    break
                 check()
-                batch = options[offset:offset + int(min(children, room(left, offset, round_one)))]
-                left -= len(batch)
+                batch = options[offset:offset + int(min(children, allowed))]
+                if looking:
+                    looked += len(batch)
+                else:
+                    left -= len(batch)
                 scores += score([child for _, child in batch])
                 offset += len(batch)
-                found = min((s for s in scores if s is not None), default=best)
-                if found < best and offset >= (look if weak(found, best) else first):
-                    break
         except TimeoutError:
             out_of_time = True
             notes.append(f"stopped at step {step}: out of time (judged {offset} of {len(options)} children)")
             if not any(s is not None and s < best for s in scores):
                 break
         improved = any(s is not None and s < best for s in scores)
+        look = 0 if looked else look
         if offset < len(options) and left <= 0 and not out_of_time:
             notes.append(f"step {step}: stopped at the cap of {max_judged} judged variants (max_judged): "
                          f"{len(options) - offset} of {len(options)} children left unjudged")

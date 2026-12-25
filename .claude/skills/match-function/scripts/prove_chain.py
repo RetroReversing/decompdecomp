@@ -52,7 +52,7 @@ import fast_judge  # noqa: E402
 
 from decompnet.app import row_coverage  # noqa: E402
 from decompnet.app.prove_chain import current_name as _current_name  # noqa: E402
-from decompnet.app.prove_chain import first_round, room, second_look, survey, weak  # noqa: E402
+from decompnet.app.prove_chain import LOOK, first_round, room, second_look, survey, weak  # noqa: E402
 from decomprepair import compose  # noqa: E402
 
 DEFAULT_STEPS = 8
@@ -160,7 +160,7 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
         raise SystemExit("the starting source doesn't compile with the judge: fix that first (is its name the function's?)")
     best_bad = _bad_count(rows(current)[1]) if rows and combine else None
     chain, visited = [], {current}
-    budget = Budget(max_judged)
+    budget, look = Budget(max_judged), LOOK  # (one weak step's second look, which the cap does not count)
     log(f"start  score {best}" + (f", {best_bad} differing rows" if best_bad is not None else ""))
     for step in range(1, steps + 1):
         if best == 0:
@@ -178,15 +178,27 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
         parent_rows = rows(current)[1] if rows and combine else None
         parent_bad = row_coverage.bad(parent_rows) if parent_rows else None
         options, first = survey(options, budget.left())
-        look = second_look(options, first)  # a weak improvement waits for the rest of the small families
+        look_end, looked = second_look(options, first), 0  # a weak improvement waits for the rest of the small families
         round_one = first_round(options)  # one child of every family: judged whatever the cap has left
         offset = 0
         # --children is the size of a batch: a batch with no improving child is not a stall while children are left
         # out (func_8005502C: 528 children, the improving one number 131, stalled at 215 under --children 40 because the
         # cap's order is one child per family, so a family's later children come after every family's earlier ones).
-        while offset < len(options) and room(budget.left(), offset, round_one):
-            batch = options[offset:offset + min(children, room(budget.left(), offset, round_one))]
-            budget.judged += len(batch)
+        while offset < len(options):
+            closest = min((row[0] for row in scored), default=best)
+            looking = 0
+            if offset >= first and closest < best:
+                looking = min(look - looked, look_end - offset) if weak(closest, best) else 0
+                if looking <= 0:
+                    break
+            allowed = looking or room(budget.left(), offset, round_one)
+            if allowed <= 0:
+                break
+            batch = options[offset:offset + min(children, allowed)]
+            if looking:
+                looked += len(batch)
+            else:
+                budget.judged += len(batch)
             for family, child in batch:
                 if rows and combine:
                     result, child_rows = rows(child)
@@ -199,14 +211,12 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
                 if result is not None:
                     scored.append((result, family, child))
             offset += len(batch)
-            closest = min((row[0] for row in scored), default=best)
-            found = closest < best
-            if found and offset >= (look if weak(closest, best) else first):
-                break
+            found = bool(scored) and min(row[0] for row in scored) < best
             if not found and offset >= first and offset < len(options) and budget.left():
                 log(f"step {step}  note: no child of the first {offset} improves on {best}; judging the other "
                     f"{len(options) - offset} of {len(options)}")
         improved = bool(scored) and min(row[0] for row in scored) < best
+        look = 0 if looked else look
         if offset < len(options):
             if not improved:  # only the cap ends a step's batches without an improving child
                 budget.stopped(step, f"{len(options) - offset} of {len(options)} children", log)
