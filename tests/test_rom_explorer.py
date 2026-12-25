@@ -148,7 +148,8 @@ def test_compressed_stream_crosses_page_boundary_and_only_validated_extent_is_co
     offset=PAGE_BYTES-1
     image=b'\0'*offset+stream+b'\0'*123
     result=analyse(image,[],[],[])
-    rows=[r for r in result['regions'] if r['confidence']=='validated']
+    # The fill around the stream is validated too, as padding.
+    rows=[r for r in result['regions'] if r['confidence']=='validated' and r['kind']!='padding']
     assert rows and sum(r['size'] for r in rows)==len(stream)
     assert rows[0]['start']==offset
     assert rows[-1]['end']==offset+len(stream)
@@ -159,7 +160,7 @@ def test_compressed_stream_crosses_page_boundary_and_only_validated_extent_is_co
 def test_bombs_and_broken_headers_never_become_validated_assets():
     image=zlib.compress(bytes(DECODE_BYTES+1))+b'Yaz0'+bytes(30)+b'\x78\x9cgarbage'
     result=analyse(image,[],[],[])
-    assert not any(r['confidence']=='validated' for r in result['regions'])
+    assert not any(r['confidence']=='validated' and r['kind']!='padding' for r in result['regions'])
     assert any(e['label']=='Yaz0' for r in result['regions'] for e in r['evidence'])
     assert all(r['confidence']!='recorded' for r in result['regions'])
 
@@ -370,7 +371,8 @@ def test_saved_map_preview_annotations_staleness_and_no_progress_side_effects(pr
     with net.progress.view():
         report=rom_explorer.listing(net,'game')
         assert report['available'] and not report['stale']
-        row=next(r for r in report['regions'] if r['kind']=='strings')
+        # The fixture's whole image lies in the N64's header and boot code, so the string is found by its symbol.
+        row=next(r for r in report['regions'] if r['symbols'])
         assert row['used_by']==1 and row['function_refs']==['reader']
         packet=dict(region=row['id'],image_hash=report['image_hash'],name='Greeting',notes='Read by the reader.',kind='3d model')
         rom_explorer.annotate(net,'game',packet)
@@ -393,7 +395,7 @@ def test_layout_change_keeps_saved_regions_usable_until_image_changes(project):
     rom_explorer.run(net, 'game', Log())
     with net.progress.view():
         report = rom_explorer.listing(net, 'game')
-        row = next(r for r in report['regions'] if r['kind'] == 'strings')
+        row = next(r for r in report['regions'] if r['symbols'])
         packet = dict(region=row['id'], image_hash=report['image_hash'])
         preview = packet | dict(options=dict(format='rgba5551-be', width=1, height=1))
         with net.project_store(pid).tx() as db:

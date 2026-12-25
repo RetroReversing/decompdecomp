@@ -47,6 +47,13 @@ def test_padding_needs_the_whole_range_not_only_its_sample():
     assert all(r['kind'] != 'padding' for r in explorer.analyse(bytes(image), [], [], [])['regions'])
 
 
+def test_padding_leaves_a_string_its_terminator():
+    image = bytes(0x200) + b'hello world\0' + bytes(0x200)
+    report = explorer.analyse(image, [], [], [])
+    assert _row(report, 0x200)['kind'] == 'strings' and _row(report, 0x200)['end'] == 0x20c
+    assert _row(report, 0x20c)['kind'] == 'padding'
+
+
 def test_a_function_over_a_validated_asset_is_a_conflict():
     fn = dict(name='func_80000400', rom_offset=0x2000, size=0x1000, vram=0x80000400, relocs=[])
     asset = dict(offset=0x2800, size=0x400, kind='image', label='Texture', confidence='validated')
