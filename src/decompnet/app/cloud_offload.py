@@ -20,6 +20,7 @@ import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
+from .. import home_identity
 from ..network import NetworkError
 from ..read_cache import patiently
 
@@ -180,7 +181,10 @@ def _update_run(net, slug: str, change) -> None:
 
 def launch(net, jobs, slug: str, plan: dict) -> str:
     """Start (or go on with) a cloud run as a job, recorded on disk until it ends: a restart cancels the job, and
-    `resume` starts it again from where it was, so a short restart costs at most the searches it cut off."""
+    `resume` starts it again from where it was, so a short restart costs at most the searches it cut off.
+
+    The record names the home the run works in (`home_identity.mark`), so a copy of this home leaves it alone."""
+    plan = {**plan, "home": home_identity.mark(net.workspace)}
     _update_run(net, slug, lambda runs_: runs_.__setitem__(slug, plan))
     active = net.__dict__.setdefault("_offload_jobs", {})
     active[slug] = jobs.start("offload", lambda log: run(net, slug, plan["percent"], plan["minutes"], plan["variants"], log,
@@ -190,9 +194,19 @@ def launch(net, jobs, slug: str, plan: dict) -> str:
 
 
 def resume(net, jobs, log=None) -> list[str]:
-    """At startup: go on with every cloud run a restart (or quit) interrupted, unless its time limit has passed."""
+    """At startup: go on with every cloud run a restart (or quit) interrupted, unless its time limit has passed.
+
+    Not one of another home: a copy of a data home holds the original's runs and its cloud settings, and a project's VM
+    is named by the project alone, so going on here would pay for the same searches twice and finishing here would
+    delete the VM the original is searching on. The copy only forgets it, in its own file."""
     started = []
     for slug, plan in runs(net).items():
+        if home_identity.foreign(net.workspace, plan.get("home")):
+            if log:
+                log(f"Not going on with the cloud run for {slug}: it was started in the decompdecomp home this one was "
+                    "copied from. If that home is gone, delete the run's spot VM in Google Cloud yourself.")
+            _update_run(net, slug, lambda runs_, slug=slug: runs_.pop(slug, None))
+            continue
         if plan.get("until") and plan["until"] <= time.time():
             from . import cloud_setup
             cloud_setup.finish(net, slug)  # nothing goes on with it, so its spot VM would stay on and bill
