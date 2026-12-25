@@ -16,6 +16,7 @@ functions). They are also run by the Rust library when the package lists them as
 the package's engine reads `gate.asm_has` only in splat listings, so on a GBA listing a home rule made its child only
 when four or more repairs were batched into the library, and none when a chain named that one family."""
 import os
+import re
 
 from decomprepair import registry
 
@@ -105,6 +106,33 @@ def draft_context(source, name, header, arch, asm, flags, words=None, callees=''
     return dict(source=source, name=name, header=header or '', arch=arch, asm=asm or '', flags=tuple(flags or ()),
                 words=dict(words or {}), callees=callees or '',
                 tables=[[low, list(targets)] for low, targets in tables or ()], rows=list(rows or ()))
+
+
+MAX_HELPERS = 4  # each one is another run of every family
+
+
+def helpers(source: str, name: str) -> list[str]:
+    """The `static` functions of `source` that `name` calls, its own helpers and theirs. The families edit the function
+    they are given, and a helper the target inlines was never one: a local to split inside it (jackiechandh
+    sub_08013A0C, 80 -> 0) went unoffered. Ask them again with each helper's name; the child is still the whole file."""
+    bodies = {}
+    for match in re.finditer(r'^[ \t]*static\b[^;{}()=]*?\b(\w+)[ \t]*\([^;{}]*\)\s*\{', source, re.M):
+        depth, at = 1, match.end()
+        while at < len(source) and depth:
+            depth += {'{': 1, '}': -1}.get(source[at], 0)
+            at += 1
+        bodies[match[1]] = source[match.end():at]
+    own = re.search(rf'\b{re.escape(name)}[ \t]*\([^;{{}}]*\)\s*\{{', source)
+    if not own:
+        return []
+    found, todo = [], [source[own.end():]]
+    while todo:
+        body = todo.pop()
+        for helper, text in bodies.items():
+            if helper != name and helper not in found and re.search(rf'(?<![\w.>]){helper}\s*\(', body):
+                found.append(helper)
+                todo.append(text)
+    return found[:MAX_HELPERS]
 
 
 def local_calls(context):

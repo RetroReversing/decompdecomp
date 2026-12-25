@@ -793,9 +793,10 @@ class Search(Permuter):
         tables = []
         if any('tables' in item.needs for item in library_registry.runnable('local', arch)):
             tables = switch_tables.read(self.net, proj, fn)
-        calls += library_registry.local_calls(library_registry.draft_context(source, name, header, arch, asm, flags,
-                                                                             float_literal_words.read(self.net, proj, fn),
-                                                                             callees, tables, rows))
+        words = float_literal_words.read(self.net, proj, fn)
+        for edited in (name, *library_registry.helpers(source, name)):  # (the static helpers the target inlines too)
+            calls += library_registry.local_calls(library_registry.draft_context(source, edited, header, arch, asm, flags,
+                                                                                 words, callees, tables, rows))
         register = permuter_focus.classify(rows, arch) == 'register'
         if register:
             calls.append((L + 'identical_float_guard.variants', (source, name, header, arch)))
