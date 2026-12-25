@@ -839,6 +839,8 @@ class ForkEngine:
         # (project id, unit) -> (sha1 of its source, base object mtime, {function: match %}): what objdiff said
         # the last time it measured the unit, so a compile doesn't need a second objdiff run to know the baseline
         self._scores: OrderedDict[tuple[int, str], tuple[str, int | None, dict]] = OrderedDict()
+        # Every project's attempts write _scores, each under its own project's locks only: one lock for the cache
+        self._scores_lock = threading.Lock()
         self._best_diffs: dict[str, dict] = {}  # a best attempt's diff, by what it was built from
         # (project id, unit) -> whether its object is a try's now, for the units in a run of tries (trial_run)
         self._trials: dict[tuple[int, str], bool] = {}
@@ -967,15 +969,29 @@ class ForkEngine:
                 if self._trials.pop(key, False):  # the object is the last try's: the file's own again
                     hit = self._scores.get(key)
                     if self._build_unit(proj, fp, unit)[0] and hit and unit.base is not None and unit.base.exists():
-                        self._scores[key] = (hit[0], unit.base.stat().st_mtime_ns, hit[2])
+                        mtime = unit.base.stat().st_mtime_ns
+                        with self._scores_lock:
+                            if key in self._scores:  # (not put back after the project's scores were forgotten)
+                                self._scores[key] = (hit[0], mtime, hit[2])
 
     def _keep_scores(self, proj, unit, text: str, scores: dict) -> None:
         mtime = unit.base.stat().st_mtime_ns if unit.base is not None and unit.base.exists() else None
         key = (proj["id"], unit.name)
-        self._scores[key] = (hashlib.sha1(text.encode()).hexdigest(), mtime, dict(scores))
-        self._scores.move_to_end(key)
-        while len(self._scores) > MAX_SCORES:
-            self._scores.popitem(last=False)
+        kept = (hashlib.sha1(text.encode()).hexdigest(), mtime, dict(scores))
+        with self._scores_lock:
+            self._scores[key] = kept
+            self._scores.move_to_end(key)
+            while len(self._scores) > MAX_SCORES:
+                self._scores.popitem(last=False)
+
+    def _forget_scores(self, project_id: int) -> None:
+        """Drop a project's cached unit scores, after its tree changed under them (a link, a split, a header edit).
+        In place and under the lock: each caller rebuilt the dict by walking it, between changing the project's files
+        and syncing the database, and another project's attempt adding a score meanwhile raised "OrderedDict mutated
+        during iteration" (the files changed, the sync never ran) or had its score dropped by the swap."""
+        with self._scores_lock:
+            for key in [key for key in self._scores if key[0] == project_id]:
+                del self._scores[key]
 
     def _last_scores(self, proj, unit) -> dict | None:
         hit = self._scores.get((proj["id"], unit.name))
@@ -2128,7 +2144,7 @@ class ForkEngine:
             with self.net.project_store(slug).tx() as db:
                 for src in linked:
                     self.net._event(db, proj["id"], agent.id if agent else None, "link", src)
-            self._scores = OrderedDict((k, v) for k, v in self._scores.items() if k[0] != proj["id"])
+            self._forget_scores(proj["id"])
             self.sync(slug, log=lambda *_: None, rep=fp.report())
         log(f"linked {len(linked)} file(s)" + (f"; {len(failed)} didn't link" if failed else ""))
         return {"linked": linked, "failed": failed}
@@ -2373,7 +2389,7 @@ class ForkEngine:
             self._commit_paths(proj, fp, paths, f"Give code without a source file one ({len(made)} files, {n} functions)\n\n"
                                "Each stretch of code no file covered gets a file of its own, so it can be decompiled; "
                                "the game still builds byte for byte.\n\nSplit by decompdecomp.")
-            self._scores = OrderedDict((k, v) for k, v in self._scores.items() if k[0] != proj["id"])
+            self._forget_scores(proj["id"])
             self.sync(slug, log=lambda *_: None, rep=rep)
             with self.net.project_store(slug).tx() as db:
                 self.net._event(db, proj["id"], agent.id if agent else None, "files",
@@ -2510,7 +2526,7 @@ class ForkEngine:
                                f"Split {Path(name).name} at 0x{addr:X}: {Path(new).name}\n\n"
                                f"Divided by {agent.name if agent else 'decompdecomp'} with decompdecomp; the game still builds "
                                "byte for byte.")
-            self._scores = OrderedDict((k, v) for k, v in self._scores.items() if k[0] != proj["id"])
+            self._forget_scores(proj["id"])
             self.sync(slug, log=lambda *_: None, rep=rep)
             with self.net.project_store(slug).tx() as db:
                 self.net._event(db, proj["id"], agent.id if agent else None, "split", f"{rel} → {src}/{new}")
@@ -2632,7 +2648,7 @@ class ForkEngine:
                                f"Split {Path(rel).name} at {fn['name']}: {Path(new).name}\n\nDivided by "
                                f"{agent.name if agent else 'decompdecomp'} with decompdecomp; the game still builds as "
                                "it did and every match still matches.")
-        self._scores = OrderedDict((k, v) for k, v in self._scores.items() if k[0] != proj["id"])
+        self._forget_scores(proj["id"])
         self.sync(slug, log=lambda *_: None)
         with self.net.project_store(slug).tx() as db:
             self.net._event(db, proj["id"], agent.id if agent else None, "split", f"{rel} → {new}")
@@ -5719,7 +5735,7 @@ class ForkEngine:
                 p.parent.mkdir(parents=True, exist_ok=True)
                 _rewrite(p, updated)
                 self._build_all(proj, fp)
-            self._scores = OrderedDict((k, v) for k, v in self._scores.items() if k[0] != proj["id"])
+            self._forget_scores(proj["id"])
             self._commit(proj, fp, rel, f"{message.strip()}\n\nEdited by {agent.name} with decompdecomp.")
             with self.net.project_store(slug).tx() as db:
                 self.net._event(db, proj["id"], agent.id, "context", f"{rel}: {message.strip()[:120]}")

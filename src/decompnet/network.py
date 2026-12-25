@@ -718,8 +718,8 @@ class Network:
                     with self.store.tx() as db:clear(db,agent_ids=identities)
         except BaseException:
             if self._project_files is not None:
-                for store in self._project_files.opened.values():store.conn.close()
-            self.store.conn.close()
+                for store in self._project_files.opened.values():store.close()
+            self.store.close()
             raise
         self.claim_ttl = claim_ttl
         self._compile_ahead_local = threading.local()
