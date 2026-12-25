@@ -635,6 +635,28 @@ void f(u16 *base, u16 n, s32 flag)
     assert {'zero_guard_while', 'zero_guard_while_unguarded'} <= set(draft_repairs.AGENT_FAMILIES)
 
 
+def test_library_rules_include_the_rust_only_modules_the_package_lacks(monkeypatch):
+    """An environment whose package never got the pinned library file listed 276 Rust-only modules of its 1,330: a chain
+    naming one of the others offered no child."""
+    from decompnet.repairs import _registry as rust
+
+    def made(module, **kw):
+        return rust.Repair(module, (module,), rust._runner(module), ('source', 'name'), 50, ('draft', 'beam', 'local'), (), **kw)
+    monkeypatch.setattr(rust, 'declared', lambda: [made('only_pinned', rust_only=True), made('in_both', rust_only=True),
+                                                   made('has_a_python_twin')])
+    monkeypatch.setattr(rust, 'run_json', lambda module, context: [(module, context['source'].replace('p[0] = a;', 'p[0] = 0 + a;'))])
+    mine = registry.Repair('in_both', ('in_both',), lambda **_: [], ('source', 'name'), 50, ('draft', 'local'), ())
+    monkeypatch.setattr(registry, 'all', lambda: [mine])
+    monkeypatch.setattr(library_registry, '_RULES', [None, []])
+    assert [item.module for item in library_registry.library_rules()] == ['only_pinned']
+    assert [item.module for item in library_registry.runnable('draft', 'mips')] == ['in_both', 'only_pinned']  # each once
+    labels = {}
+    draft_repairs.variants(SOURCE, 'f', 'mips', asm='nop', labels=labels, limit=None)
+    assert 'only_pinned' in labels.values()
+    local = library_registry.local_calls(library_registry.draft_context(SOURCE, 'f', '', 'mips', 'nop', ()))
+    assert (library_registry.RULE_CALL, ('only_pinned',), {'source': SOURCE, 'name': 'f'}) in local
+
+
 def test_library_rules_the_package_does_not_list_run_in_every_lane(monkeypatch):
     """The installed package's rule engine lists only its own few rules; the pinned Rust library ships the rest (177 by
     0.6.1119) and runs them. They were offered by no lane: prove_chain on an IDO game never saw the rules that closed two
