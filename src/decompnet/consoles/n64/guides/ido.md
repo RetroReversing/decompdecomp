@@ -135,8 +135,9 @@ through `$at`, or `ido-5.3-ncc` gives everything but the table.
 `ido-5.3-cxx` uses the separate old C++ frontend. `ido-4.1`, `ido-5.2`,
 `ido-6.0` and `mipspro-7.4.4` are experimental comparisons, not evidence of
 which compiler a retail game used. Their pinned packs run through their bundled
-IRIX emulator on Linux x86_64 and Windows/WSL. On macOS `ido-6.0`, `ido-6.0-tables4` and `ido-5.3-cxx` run natively
-(without `-use_cfront`); the others use the optional Linux VM.
+IRIX emulator on Linux x86_64 and Windows/WSL. On macOS they all run natively
+(`ido-5.3-cxx` without `-use_cfront`). IDO 4.1 has no `//` comments. Natively it refuses source with an error; the
+emulated one prints the error and still leaves an object.
 IDO 4.1's ECOFF output is converted to big-endian ELF before the same byte judge.
 
 These experimental profiles are omitted from routine installed-profile searches.

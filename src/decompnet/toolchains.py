@@ -1051,6 +1051,8 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 _build_ido_recomp(archive, dest, part, log)
                 if part.get("irix_url"):
                     pinned.append({"url": part["irix_url"], "sha256": part["irix_sha256"]})
+            elif part.get("build") == "ecoff-recomp":
+                _build_ecoff_recomp(archive, dest, part, log)
             elif part.get("build") in ("psx-gcc-2.6.3", "psx-gcc"):
                 _build_psx_gcc(archive, dest, part, log)
                 for url_key, hash_key, _ in (
@@ -2486,7 +2488,7 @@ def _build_ido_recomp(archive: Path, dest: Path, part: dict, log) -> None:
     A part's `patch` (in patches/n64/) teaches the recompiler a compiler it doesn't know, and its `irix_url` is the
     pack that has that compiler's IRIX programs, when the source doesn't (IDO 6.0)."""
     version = str(part["version"])
-    what = f"IDO {version}"
+    what = part.get("label") or f"IDO {version}"
     if not shutil.which("gcc") or not shutil.which("g++") or not shutil.which("make"):
         hint = "run `xcode-select --install`" if sys.platform == "darwin" else "apt install g++ make"
         raise ToolchainError(f"Building {what} needs gcc, g++ and make: install them ({hint}), then try again.")
@@ -2531,6 +2533,56 @@ def _build_ido_recomp(archive: Path, dest: Path, part: dict, log) -> None:
         for file in out.iterdir():
             if file.is_file():
                 shutil.copy2(file, dest / file.name)
+
+
+def _build_ecoff_recomp(archive: Path, dest: Path, part: dict, log) -> None:
+    """IDO 4.1's own IRIX programs (`programs`, a name here = its path in the archive; `library`, the shared library
+    some use) translated to C and compiled for this Mac: consoles/n64/ecoff_recomp says how, and why
+    ido-static-recomp can't. `keep` is copied as it is."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .consoles.n64 import ecoff_recomp
+
+    if not shutil.which("cc"):
+        raise ToolchainError("Building IDO 4.1 needs Xcode's command line tools: run `xcode-select --install`, then "
+                             "try again.")
+    log("  building native IDO 4.1 for this computer (first install only, about a minute)")
+    here = resources.files("decompnet").joinpath("consoles", "n64", "ecoff_recomp")
+
+    def compile_c(argv: list[str]) -> None:
+        try:
+            res = subprocess.run(limits.capped(["cc", *argv]), capture_output=True, text=True, errors="replace",
+                                 timeout=1200)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ToolchainError(f"Couldn't build IDO 4.1: {error}.") from error
+        if res.returncode:
+            raise ToolchainError("Couldn't build IDO 4.1.\n" + (res.stdout + res.stderr)[-4000:])
+
+    with tempfile.TemporaryDirectory(prefix="decomp-ido41-") as tmp:
+        irix, work = Path(tmp) / "irix", Path(tmp) / "work"
+        irix.mkdir()
+        work.mkdir()
+        _extract(archive, irix, None)
+        for name in ("runtime.h", "runtime.c"):
+            (work / name).write_bytes(here.joinpath(name).read_bytes())
+        jobs = [["-O2", "-c", str(work / "runtime.c"), "-o", str(work / "runtime.o")]]
+        objects = {}
+        for name, path in part["programs"].items():
+            library = irix / part["library"] if name in part["uses_library"] else None
+            try:
+                files = ecoff_recomp.write_sources(irix / path, library, work / name)
+            except (OSError, ValueError) as error:
+                raise ToolchainError(f"Couldn't translate IDO 4.1's {name}: {error}.") from error
+            objects[name] = [str(file.with_suffix(".o")) for file in files]
+            image = f'-DIMAGE="{work / name / "image.bin"}"'
+            jobs += [["-O1", "-w", f"-I{work}", image, "-c", str(file), "-o", str(file.with_suffix(".o"))]
+                     for file in files]
+        with ThreadPoolExecutor(max(1, min(4, (os.cpu_count() or 1) // 2))) as pool:
+            list(pool.map(compile_c, jobs))
+        for name, files in objects.items():
+            compile_c([*files, str(work / "runtime.o"), "-o", str(dest / name)])
+        for name, path in part["keep"].items():
+            shutil.copy2(irix / path, dest / name)
 
 
 def _check_kmc_as(assembler: Path, tmp: Path) -> None:

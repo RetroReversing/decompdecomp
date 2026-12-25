@@ -1,4 +1,5 @@
-"""Run pinned SGI compiler roots under their bundled Linux IRIX emulator, or IDO 5.3 C++'s native build on a Mac.
+"""Run pinned SGI compiler roots under their bundled Linux IRIX emulator, or IDO 4.1's and IDO 5.3 C++'s
+native builds on a Mac.
 
 These are explicit comparison profiles, not substitutes for the native IDO packs.
 The early compiler emits ECOFF; its pinned converter is adapted to preserve big
@@ -74,7 +75,7 @@ def compile_irix(root: Path, profile: str, source: Path, output: Path, include: 
             *flags, str(source), '-o', str(obj)]
     subprocess.run(argv, check=True, timeout=60)
     if early:
-        convert_ecoff(root / 'usr/bin/ecoff_tool.py', obj, output)
+        convert_ecoff(root / ('ecoff_tool.py' if native else 'usr/bin/ecoff_tool.py'), obj, output)
     if not output.is_file() or output.read_bytes()[:6] != b'\x7fELF\x01\x02':
         raise ValueError('The SGI compiler did not produce a big-endian ELF32 object; keep the 32-bit N64 ABI.')
 

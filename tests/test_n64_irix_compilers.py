@@ -15,7 +15,7 @@ from decompnet.rom.match import RomTarget, link
 from decompnet.rom.symbols import Symbol, SymbolTable
 
 SGI = ['ido-4.1', 'ido-5.2', 'ido-5.3-cxx', 'ido-5.3-tables4', 'ido-6.0', 'ido-6.0-tables4', 'mipspro-7.4.4']
-MAC_NATIVE = ['ido-5.3-cxx', 'ido-5.3-tables4', 'ido-6.0', 'ido-6.0-tables4']  # built on a Mac from source: no Linux VM
+MAC_NATIVE = SGI  # built on a Mac from source: no Linux VM
 GNU = ['gcc-egcs-1.1.2-4', 'gcc-4.4.0-n64']
 
 
@@ -289,6 +289,10 @@ def test_native_mac_packs_need_no_vm_and_no_emulator(tid, platform, monkeypatch)
     assert not any('LD_LIBRARY_PATH' in a for a in tc.cmd)
     (part,) = tc.parts_for()
     (source,) = [p for p in toolchains.get('ido-5.3').parts if p.get('build')]
+    if tid == 'ido-4.1':  # not ELF: translated from the Linux pack's own archive (tests/test_ecoff_recomp.py)
+        (linux,) = tc.parts_for('linux-x86_64')
+        assert (part['url'], part['sha256'], part['build']) == (linux['url'], linux['sha256'], 'ecoff-recomp')
+        return
     assert (part['url'], part['sha256'], part['build']) == (source['url'], source['sha256'], source['build'])
 
 
@@ -299,6 +303,27 @@ def test_native_ido_6_is_built_from_the_linux_packs_own_archive_and_the_same_edi
     assert {k: v for k, v in mac4.items() if k != 'edits'} == mac
     ((edit,), (linux_edit,)) = mac4['edits'], linux4['edits']
     assert edit == {**linux_edit, 'file': 'ido/6.0/usr/lib/cfe'}
+
+
+@pytest.mark.parametrize('tid', ['ido-5.2', 'mipspro-7.4.4'])
+def test_native_build_takes_its_programs_from_the_linux_packs_own_archive(tid):
+    linux, mac = toolchains.get(tid).parts
+    assert (mac['irix_url'], mac['irix_sha256']) == (linux['url'], linux['sha256'])
+
+
+def test_native_ido_4_1_converts_its_ecoff_with_the_packs_converter(tmp_path, monkeypatch):
+    from decompnet.consoles.n64 import irix
+
+    (tmp_path / 'cc').write_text('')
+    (tmp_path / 'a.c').write_text('int x;')
+    seen = []
+    monkeypatch.setattr(irix.subprocess, 'run', lambda argv, **_: seen.append(argv))
+    monkeypatch.setattr(irix, 'convert_ecoff', lambda tool, src, dest: (seen.append((tool, src)),
+                                                                       dest.write_bytes(b'\x7fELF\x01\x02')))
+    compile_irix(tmp_path, 'ido-4.1', tmp_path / 'a.c', tmp_path / 'a.o', tmp_path, ['-O2'], native=True)
+    argv, converted = seen
+    assert Path(argv[0]) == tmp_path.resolve() / 'cc' and '-EB' in argv
+    assert converted == (tmp_path.resolve() / 'ecoff_tool.py', tmp_path / 'a.ecoff')
 
 
 def test_native_ido_5_3_cxx_runs_cc_for_c_and_ncc_for_cxx(tmp_path, monkeypatch):
@@ -331,11 +356,14 @@ def test_recompiler_patch_ships_with_the_app():
     assert names
     for name in names:
         text = resources.files('decompnet').joinpath('patches', 'n64', name).read_text(encoding='utf-8')
-        assert '--- a/recomp.cpp' in text and 'defined(IDO60)' in text
+        assert '--- a/recomp.cpp' in text and all(f'defined(IDO{n})' in text for n in (52, 60))
 
 
 @pytest.mark.parametrize('tid,source', [
     ('ido-6.0', 'int g; int probe(int a) { switch (a) { case 0: return g; case 1: g++; return 2; case 2: return g * 3; case 3: g = a; return 9; } return a; }'),
+    ('ido-4.1', 'extern int g; int probe(int a) { switch (a) { case 0: return g; case 1: g++; return 2; case 2: return g * 3; case 3: g = a; return 9; case 4: return 5; } return a; }'),
+    ('ido-5.2', 'double d; float probe(float x) { return x * 0.1f + d / 3.7; }'),
+    ('mipspro-7.4.4', 'double d; float probe(float x) { return x * 0.1f + d / 3.7; }'),
     # an array `new`: edgcpfe writes a CVT record without its last argument, and uopt aborted on what was left there
     ('ido-5.3-cxx', 'struct S { int a[4]; S(); }; extern "C" S *probe(int n) { return new S[n]; }'),
     # a template: edgcpfe makes its ii_files folder

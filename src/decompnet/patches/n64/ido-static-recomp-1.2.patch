@@ -1,20 +1,34 @@
-decompals/ido-static-recomp v1.2, for the native macOS builds of IDO 6.0 and IDO 5.3's C++ (toolchains._build_ido_recomp):
-- Makefile, libc_impl.c, version_info.c: IDO 6.0 (its programs, and where they expect libc's data);
+decompals/ido-static-recomp v1.2, for the native macOS builds of IDO 5.2, IDO 6.0, IDO 5.3's C++ and MIPSpro 7.4.4
+(toolchains._build_ido_recomp):
+- Makefile, libc_impl.c, version_info.c: IDO 5.2, IDO 6.0 and MIPSpro 7.4 (their programs, and where they expect libc's
+  data; 7.4's is where 7.2's is);
 - Makefile: 5.3 also builds the C++ driver NCC and its front end, edgcpfe;
 - recomp.cpp: two switches of edgcpfe whose bounds check is in another block, and the four CVT records it writes
   without their last argument (docs/learnings/finding/ido60-and-ido53-cxx-native-on-macos.md);
-- libc_impl.c: mkdir, which edgcpfe calls for a file with templates.
+- recomp.cpp: a .dynamic section with no entry size and .rel.dyn's section number (IDO 5.2), the address of a function
+  the program was linked without, and a system call written by hand (7.4's driver);
+- libc_impl.c: mkdir, which edgcpfe calls for a file with templates, memmove, and what 7.4's driver calls
+  (docs/learnings/finding/ido41-ido52-and-mipspro744-native-on-macos.md).
 
 --- a/Makefile
 +++ b/Makefile
-@@ -22,9 +22,13 @@
+@@ -21,10 +21,22 @@
+   IDO_VERSION := IDO71
  # copt currently does not build
    IDO_TC      := cc acpp as0 as1 cfe ugen ujoin uld umerge uopt usplit upas edgcpfe NCC
-   IDO_LIBS    :=
++  IDO_LIBS    :=
++else ifeq ($(VERSION),5.2)
++  IDO_VERSION := IDO52
++  IDO_TC      := cc acpp as0 as1 cfe ugen ujoin umerge uopt usplit
++  IDO_LIBS    :=
++else ifeq ($(VERSION),7.4)
++  IDO_VERSION := IDO72
++  IDO_TC      := cc acpp as0 as1 cfe ugen ujoin uld umerge uopt usplit
++  IDO_LIBS    :=
 +else ifeq ($(VERSION),6.0)
 +  IDO_VERSION := IDO60
 +  IDO_TC      := cc acpp as0 as1 cfe ugen ujoin uld umerge uopt usplit
-+  IDO_LIBS    :=
+   IDO_LIBS    :=
  else ifeq ($(VERSION),5.3)
    IDO_VERSION := IDO53
 -  IDO_TC      := cc strip acpp as0 as1 cfe copt ugen ujoin uld umerge uopt usplit ld upas c++filt
@@ -22,15 +36,16 @@ decompals/ido-static-recomp v1.2, for the native macOS builds of IDO 6.0 and IDO
    IDO_LIBS    := crt1.o crtn.o libc.so libc.so.1 libexc.so libgen.so libm.so
  else
  $(error Unknown or unsupported IDO version - $(VERSION))
-@@ -139,6 +143,7 @@
+@@ -139,6 +151,8 @@
  # 5.3 ugen relies on UB stack reads
  # to emulate, pass the conservative flag to `recomp`
  $(BUILD_BASE)/5.3/ugen.c: RECOMP_FLAGS := --conservative
++$(BUILD_BASE)/5.2/ugen.c: RECOMP_FLAGS := --conservative
 +$(BUILD_BASE)/6.0/ugen.c: RECOMP_FLAGS := --conservative
  
  $(RECOMP_ELF): CXXFLAGS  += -I$(RABBITIZER)/include -I$(RABBITIZER)/cplusplus/include
  $(RECOMP_ELF): LDFLAGS   += -L$(RABBITIZER)/build -lrabbitizerpp
-@@ -295,8 +300,8 @@
+@@ -295,8 +309,8 @@
  	$(CC) $(CSTD) $(OPTFLAGS) $(CFLAGS) -o $@ $^ $(LDFLAGS)
  	$(STRIP) $@
  
@@ -43,21 +58,46 @@ decompals/ido-static-recomp v1.2, for the native macOS builds of IDO 6.0 and IDO
  # edgcpfe 7.1 uses libc 5.3, so we need to hack a way to link a libc_impl file with the 5.3 stuff
 --- a/libc_impl.c
 +++ b/libc_impl.c
-@@ -46,7 +46,7 @@
+@@ -25,6 +25,7 @@
+ #include <sys/mman.h>
+ #include <sys/types.h>
+ #include <sys/stat.h>
++#include <sys/time.h>
+ #include <sys/times.h>
+ #include <sys/file.h>
+ #include <sys/wait.h>
+@@ -46,13 +47,26 @@
          param[__i] = MEM_S8(param##_addr + __i);            \
      }
  
 -#if !defined(IDO53) && !defined(IDO71) && !defined(IDO72)
-+#if !defined(IDO53) && !defined(IDO60) && !defined(IDO71) && !defined(IDO72)
++#if !defined(IDO52) && !defined(IDO53) && !defined(IDO60) && !defined(IDO71) && !defined(IDO72)
  #define IDO71
  #endif
  
-@@ -64,6 +64,19 @@
- #define OPTIND_ADDR 0x0fb522e4
- #define OPTOPT_ADDR 0x0fb522e8
- #define OPTARG_ADDR 0x0fb522ec
+ #define MEM_REGION_START 0xfb00000
+ #define MEM_REGION_SIZE (512 * 1024 * 1024)
+ 
++#ifdef IDO52
++// IDO 5.2. Its programs import no optarg and the like: those four only need a place of their own.
++#define IOB_ADDR 0x0fb51bfc
++#define ERRNO_ADDR 0x0fb53e20
++#define CTYPE_ADDR 0x0fb504c0
++#define LIBC_ADDR 0x0fb50000
++#define LIBC_SIZE 0x4000
++#define OPTERR_ADDR 0x0fb52800
++#define OPTIND_ADDR 0x0fb52804
++#define OPTOPT_ADDR 0x0fb52808
++#define OPTARG_ADDR 0x0fb5280c
 +#endif
 +
+ #ifdef IDO53
+ // IDO 5.3
+ #define IOB_ADDR 0x0fb528e4
+@@ -66,6 +80,19 @@
+ #define OPTARG_ADDR 0x0fb522ec
+ #endif
+ 
 +#ifdef IDO60
 +// IDO 6.0. Its programs import no optarg and the like: those four only need a place of their own.
 +#define IOB_ADDR 0x0fb513b4
@@ -69,10 +109,45 @@ decompals/ido-static-recomp v1.2, for the native macOS builds of IDO 6.0 and IDO
 +#define OPTIND_ADDR 0x0fb4e004
 +#define OPTOPT_ADDR 0x0fb4e008
 +#define OPTARG_ADDR 0x0fb4e00c
++#endif
++
+ #ifdef IDO71
+ // IDO 7.1
+ #define IOB_ADDR 0x0fb4ee44
+@@ -84,12 +111,14 @@
+ #define IOB_ADDR 0x0fb49454
+ #define ERRNO_ADDR 0x0fb49290
+ #define CTYPE_ADDR 0x0fb46db0
+-#define LIBC_ADDR 0x0fb46000
+-#define LIBC_SIZE 0x4000
+-// #define OPTERR_ADDR
+-// #define OPTIND_ADDR
+-// #define OPTOPT_ADDR
+-// #define OPTARG_ADDR
++// (from 0x0fb46000, but a page is 16 KB on Apple Silicon)
++#define LIBC_ADDR 0x0fb44000
++#define LIBC_SIZE 0x6000
++// Its programs import no optarg and the like: those four only need a place of their own.
++#define OPTERR_ADDR 0x0fb48000
++#define OPTIND_ADDR 0x0fb48004
++#define OPTOPT_ADDR 0x0fb48008
++#define OPTARG_ADDR 0x0fb4800c
  #endif
  
- #ifdef IDO71
-@@ -3053,7 +3066,12 @@
+ #define STDIN_ADDR IOB_ADDR
+@@ -1419,6 +1448,11 @@
+     return dst_addr;
+ }
+ 
++uint32_t wrapper_memmove(uint8_t* mem, uint32_t dst_addr, uint32_t src_addr, uint32_t len) {
++    wrapper_bcopy(mem, src_addr, dst_addr, len);
++    return dst_addr;
++}
++
+ uint32_t wrapper_memccpy(uint8_t* mem, uint32_t dst_addr, uint32_t src_addr, int c, uint32_t len) {
+     while (len--) {
+         uint8_t ch = MEM_U8(src_addr);
+@@ -3053,7 +3087,12 @@
  
  // https://linux.die.net/man/3/mkdir
  int32_t wrapper_mkdir(uint8_t* mem, uint32_t path_addr, uint32_t mode) {
@@ -86,19 +161,218 @@ decompals/ido-static-recomp v1.2, for the native macOS builds of IDO 6.0 and IDO
  }
  
  // https://en.cppreference.com/w/c/io/fputc
+@@ -3256,3 +3295,67 @@
+     val.ww |= MEM_U32(address + 4);
+     return val.d;
+ }
++
++// MIPSpro 7.4's driver, mostly its license library
++#define NOT_IMPLEMENTED(type, name)                                                                        \
++    type wrapper_##name(uint8_t* mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) { \
++        assert(0 && #name " not implemented");                                                             \
++    }
++NOT_IMPLEMENTED(uint32_t, setitimer)
++NOT_IMPLEMENTED(uint32_t, getinvent)
++NOT_IMPLEMENTED(uint32_t, sysmp)
++uint32_t wrapper_getitimer(uint8_t* mem, uint32_t which, uint32_t value_addr, uint32_t a2, uint32_t a3) {
++    for (int i = 0; i < 16; i += 4) { // no timer is ever set
++        MEM_U32(value_addr + i) = 0;
++    }
++    return 0;
++}
++
++uint32_t wrapper_alarm(uint8_t* mem, uint32_t seconds, uint32_t a1, uint32_t a2, uint32_t a3) {
++    return alarm(seconds);
++}
++
++NOT_IMPLEMENTED(uint32_t, pause)
++uint32_t wrapper_gettimeofday(uint8_t* mem, uint32_t tv_addr, uint32_t a1, uint32_t a2, uint32_t a3) {
++    struct timeval tv;
++    gettimeofday(&tv, NULL);
++    MEM_U32(tv_addr) = tv.tv_sec;
++    MEM_U32(tv_addr + 4) = tv.tv_usec;
++    return 0;
++}
++
++NOT_IMPLEMENTED(uint32_t, sigemptyset)
++NOT_IMPLEMENTED(uint32_t, sigaddset)
++NOT_IMPLEMENTED(uint32_t, sigprocmask)
++NOT_IMPLEMENTED(uint32_t, sigaction)
++NOT_IMPLEMENTED(uint32_t, gethostbyname)
++NOT_IMPLEMENTED(void, clearerr)
++NOT_IMPLEMENTED(uint32_t, opendir)
++NOT_IMPLEMENTED(uint32_t, readdir)
++NOT_IMPLEMENTED(uint32_t, closedir)
++uint32_t wrapper_getdtablesize(uint8_t* mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
++    return 200; // IRIX's default limit
++}
++
++NOT_IMPLEMENTED(uint32_t, mktime)
++NOT_IMPLEMENTED(uint32_t, getservbyname)
++NOT_IMPLEMENTED(uint32_t, select)
++void wrapper_srand(uint8_t* mem, uint32_t seed, uint32_t a1, uint32_t a2, uint32_t a3) {
++    srand(seed);
++}
++
++uint32_t wrapper_rand(uint8_t* mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
++    return rand() & 0x7FFF; // IRIX's RAND_MAX
++}
++
++NOT_IMPLEMENTED(uint32_t, setsockopt)
++NOT_IMPLEMENTED(uint32_t, getpwuid)
++uint32_t wrapper_getuid(uint8_t* mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
++    return getuid();
++}
++
++NOT_IMPLEMENTED(uint32_t, BSDopendir)
++NOT_IMPLEMENTED(uint32_t, BSDreaddir)
++NOT_IMPLEMENTED(uint32_t, BSDclosedir)
++NOT_IMPLEMENTED(uint32_t, sginap)
++NOT_IMPLEMENTED(uint32_t, ttyname)
+--- a/libc_impl.h
++++ b/libc_impl.h
+@@ -57,6 +57,7 @@
+ int wrapper_truncate(uint8_t *mem, uint32_t pathname_addr, int length);
+ void wrapper_bcopy(uint8_t *mem, uint32_t src_addr, uint32_t dst_addr, uint32_t len);
+ uint32_t wrapper_memcpy(uint8_t *mem, uint32_t dst_addr, uint32_t src_addr, uint32_t len);
++uint32_t wrapper_memmove(uint8_t *mem, uint32_t dst_addr, uint32_t src_addr, uint32_t len);
+ uint32_t wrapper_memccpy(uint8_t *mem, uint32_t dst_addr, uint32_t src_addr, int c, uint32_t len);
+ int wrapper_read(uint8_t *mem, int fd, uint32_t buf_addr, uint32_t nbytes);
+ int wrapper_write(uint8_t *mem, int fd, uint32_t buf_addr, uint32_t nbytes);
+@@ -197,6 +198,38 @@
+ int32_t wrapper_shutdown(uint8_t *mem, int32_t socket, int32_t how);
+ int32_t wrapper_sscanf(uint8_t *mem, uint32_t str_addr, uint32_t format_addr, uint32_t sp);
+ 
++// MIPSpro 7.4's driver, mostly its license library
++uint32_t wrapper_setitimer(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_getinvent(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_sysmp(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_getitimer(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_alarm(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_pause(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_gettimeofday(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_sigemptyset(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_sigaddset(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_sigprocmask(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_sigaction(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_gethostbyname(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++void wrapper_clearerr(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_opendir(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_readdir(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_closedir(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_getdtablesize(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_mktime(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_getservbyname(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_select(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++void wrapper_srand(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_rand(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_setsockopt(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_getpwuid(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_getuid(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_BSDopendir(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_BSDreaddir(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_BSDclosedir(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_sginap(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++uint32_t wrapper_ttyname(uint8_t *mem, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
++
+ // C++ functions
+ uint32_t wrapper___nw__FUi(uint8_t *mem, uint32_t size);
+ void wrapper___dl__FPv(uint8_t *mem, uint32_t data_addr);
 --- a/recomp.cpp
 +++ b/recomp.cpp
-@@ -812,6 +812,24 @@
-                                     num_cases = 6;
-                                 }
-                             }
+@@ -139,7 +139,8 @@
+     }
+ 
+     uint32_t getAddress() const {
+-        if (this->patched && this->patched_addr != 0) {
++        if (this->patched && (this->patched_addr != 0 || this->instruction.getUniqueId() == UniqueId_cpu_la)) {
++            // (0: an optional function the program was linked without, as in MIPSpro 7.4's driver)
+             return this->patched_addr;
+         }
+ 
+@@ -304,6 +305,7 @@
+     { "truncate", "ipi", 0 },
+     { "bcopy", "vppu", 0 },
+     { "memcpy", "pppu", 0 },
++    { "memmove", "pppu", 0 },
+     { "memccpy", "pppiu", 0 },
+     { "read", "iipu", 0 },
+     { "write", "iipu", 0 },
+@@ -436,6 +438,37 @@
+     { "fsync", "ii", 0 },
+     { "sleep", "uu", 0 },
+     { "socket", "iiii", 0 },
++    // MIPSpro 7.4's driver, mostly its license library
++    { "setitimer", "uuuuu", 0 },
++    { "getinvent", "uuuuu", 0 },
++    { "sysmp", "uuuuu", 0 },
++    { "getitimer", "uuuuu", 0 },
++    { "alarm", "uuuuu", 0 },
++    { "pause", "uuuuu", 0 },
++    { "gettimeofday", "uuuuu", 0 },
++    { "sigemptyset", "uuuuu", 0 },
++    { "sigaddset", "uuuuu", 0 },
++    { "sigprocmask", "uuuuu", 0 },
++    { "sigaction", "uuuuu", 0 },
++    { "gethostbyname", "uuuuu", 0 },
++    { "clearerr", "vuuuu", 0 },
++    { "opendir", "uuuuu", 0 },
++    { "readdir", "uuuuu", 0 },
++    { "closedir", "uuuuu", 0 },
++    { "getdtablesize", "uuuuu", 0 },
++    { "mktime", "uuuuu", 0 },
++    { "getservbyname", "uuuuu", 0 },
++    { "select", "uuuuu", 0 },
++    { "srand", "vuuuu", 0 },
++    { "rand", "uuuuu", 0 },
++    { "setsockopt", "uuuuu", 0 },
++    { "getpwuid", "uuuuu", 0 },
++    { "getuid", "uuuuu", 0 },
++    { "BSDopendir", "uuuuu", 0 },
++    { "BSDreaddir", "uuuuu", 0 },
++    { "BSDclosedir", "uuuuu", 0 },
++    { "sginap", "uuuuu", 0 },
++    { "ttyname", "uuuuu", 0 },
+     { "connect", "iipu", 0 },
+     { "recv", "iipui", 0 },
+     { "send", "iipui", 0 },
+@@ -459,6 +492,20 @@
+         uint32_t word = read_u32_be(&text_section[i]);
+         Insn insn(word, text_vaddr + i);
+         insns.push_back(insn);
++    }
++
++    // A system call written by hand, which nothing here can make: MIPSpro 7.4's driver asks for the machine's serial
++    // number (syssgi) in its license library. It fails, as on a machine without one: return -1.
++    for (size_t i = 0; i + 8 < insns.size(); i++) {
++        if (insns[i].instruction.getRaw() == 0x24020410 && insns[i + 1].instruction.getRaw() == 0x0000000C &&
++            insns[i + 2].instruction.getRaw() == 0x14E00003 && insns[i + 8].instruction.getRaw() == 0x03200008) {
++            const uint32_t vaddr = text_vaddr + i * sizeof(uint32_t);
++            insns[i] = Insn(0x2402FFFF, vaddr); // li $v0, -1
++            for (size_t j = 1; j < 8; j++) {
++                insns[i + j] = Insn(0x00000000, vaddr + j * sizeof(uint32_t));
++            }
++            insns[i + 8] = Insn(0x03E00008, vaddr + 8 * sizeof(uint32_t)); // jr $ra
++        }
+     }
+ 
+     {
+@@ -807,9 +854,27 @@
+                             if ((lw == 37740) && (addu_index == 37739)) {
+                                 // few extra checks to try to ensure we are in edgcpfe
+                                 if ((insns[lw].instruction.getRaw() == 0x8C3970A4) &&
++                                    (insns[addu_index].instruction.getRaw() == 0x00390821)) {
++                                    found = true;
++                                    num_cases = 6;
++                                }
++                            }
 +                        } else if (i == 37544) {
 +                            // Special hard case in edgcpfe 5.3 where the initial sltiu is in another basic block
 +                            if ((lw == 37541) && (addu_index == 37540)) {
 +                                if ((insns[lw].instruction.getRaw() == 0x8C392FD0) &&
-+                                    (insns[addu_index].instruction.getRaw() == 0x00390821)) {
-+                                    found = true;
-+                                    num_cases = 6;
+                                     (insns[addu_index].instruction.getRaw() == 0x00390821)) {
+                                     found = true;
+                                     num_cases = 6;
 +                                }
 +                            }
 +                        } else if (i == 208178) {
@@ -108,12 +382,20 @@ decompals/ido-static-recomp v1.2, for the native macOS builds of IDO 6.0 and IDO
 +                                    (insns[addu_index].instruction.getRaw() == 0x002B0821)) {
 +                                    found = true;
 +                                    num_cases = 8;
-+                                }
-+                            }
+                                 }
+                             }
                          } else if (i == 208684) {
-                             // Special hard case in edgcpfe where the initial sltiu is in another basic block
-                             if ((lw == 208681) && (addu_index == 208680)) {
-@@ -2072,6 +2090,19 @@
+@@ -2063,7 +2128,8 @@
+     if (it != symbol_names.end()) {
+         name = it->second;
+         for (auto& fn : extern_functions) {
+-            if (name == fn.name) {
++            // (IDO 5.3's and 6.0's cfe have a memmove of their own)
++            if (name == fn.name && !(name == "memmove" && functions.count(imm) != 0)) {
+                 found_fn = &fn;
+                 break;
+             }
+@@ -2072,6 +2138,19 @@
  
      dump_instr(i + 1);
  
@@ -133,14 +415,44 @@ decompals/ido-static-recomp v1.2, for the native macOS builds of IDO 6.0 and IDO
      if (found_fn != nullptr) {
          if (found_fn->flags & FLAG_VARARG) {
              for (int j = 0; j < 4; j++) {
+@@ -3533,7 +3612,8 @@
+         uint32_t first_got_sym = 0;
+         uint32_t dynsym_no = 0; // section size can't be used due to alignment 16 padding
+ 
+-        assert(u32be(dynamic_shdr->sh_entsize) == sizeof(Elf32_Dyn));
++        // (IDO 5.2's linker left it 0)
++        assert(u32be(dynamic_shdr->sh_entsize) == sizeof(Elf32_Dyn) || u32be(dynamic_shdr->sh_entsize) == 0);
+         for (uint32_t i = 0; i < u32be(dynamic_shdr->sh_size); i += sizeof(Elf32_Dyn)) {
+             Elf32_Dyn* dyn = (Elf32_Dyn*)(data + u32be(dynamic_shdr->sh_offset) + i);
+ 
+@@ -3658,8 +3738,8 @@
+             continue;
+ 
+         if (sym_shdr == NULL) {
+-            fprintf(stderr, "Relocations without .symtab section\n");
+-            exit(EXIT_FAILURE);
++            // .rel.dyn, whose sh_info is a library's index: the text section's by chance (IDO 5.2's ujoin)
++            continue;
+         }
+ 
+         assert(u32be(shdr->sh_link) == (uint32_t)symtab_section_index);
 --- a/version_info.c
 +++ b/version_info.c
-@@ -14,6 +14,8 @@
+@@ -12,10 +12,16 @@
+ #include <string.h>
+ #include <libgen.h>
  
- #if defined(IDO53)
+-#if defined(IDO53)
++#if defined(IDO52)
++#define IDO_VERSION "IDO 5.2"
++#elif defined(IDO53)
  #define IDO_VERSION "IDO 5.3"
 +#elif defined(IDO60)
 +#define IDO_VERSION "IDO 6.0"
  #elif defined(IDO71)
  #define IDO_VERSION "IDO 7.1"
++#elif defined(IDO72)
++#define IDO_VERSION "MIPSpro 7.4"
  #else
+ #define IDO_VERSION ""
+ #endif
