@@ -998,6 +998,83 @@ def _compiler_choices(running: dict, overview: dict) -> list[tuple[str, str, str
     return choices
 
 
+TEMPORARY_RANGE_TRIES = 3
+
+
+def _trial_range(running: dict, args, overview: dict, flags: list[str]) -> tuple[str, list[str]]:
+    """Put the new settings on one unmatched function, as an address range, and return (the range, its flags). The
+    app's replacement takes only a profile the project already uses (compiler_default_test.run), and takes this
+    range out again itself when it succeeds. A function outside every range, so taking it out restores what was."""
+    import urllib.parse
+    data = _ask(running, "/api/map?" + urllib.parse.urlencode({"slug": args.project, "quick": "1"}), timeout=120)
+    rows = [dict(zip(data["keys"], row)) for row in data["rows"]]
+    starts = sorted({r["vram"] for r in rows if r.get("vram") is not None})
+    shared = {v for v in starts if sum(r.get("vram") == v for r in rows) > 1}  # (overlays: a range covers them all)
+    ranges = overview.get("compiler_ranges") or []
+    candidates = []
+    for r in rows:
+        start = r.get("vram")
+        if start is None or r["status"] == "matched" or start in shared or not r.get("size"):
+            continue
+        end = min([start + r["size"]] + [v for v in starts if v > start])
+        if not any(start < x["end"] and x["start"] < end for x in ranges):
+            candidates.append((r["status"] != "open", r.get("attempts") or 0, r["size"], start, end))
+    why = "every function is matched or already in a range"
+    for *_, start, end in sorted(candidates)[:TEMPORARY_RANGE_TRIES]:
+        span = f"0x{start:08X}-0x{end:08X}"
+        try:
+            answer = _ask(running, "/api/compiler", {"slug": args.project, "toolchain": args.toolchain,
+                                                     "flags": flags or None, "ranges": span}, timeout=600)
+        except SystemExit as stop:
+            why = str(stop)
+            continue
+        print(f"trying the new settings on one unmatched function first ({span})")
+        return span, next(x["flags"] for x in answer["compiler_ranges"] if x["start"] == start and x["end"] == end)
+    raise SystemExit(f"{args.toolchain} with these flags isn't used in the project yet, and it couldn't be tried on "
+                     f"one function first: {why}")
+
+
+def _remove_range(running: dict, args, span: str) -> None:
+    try:
+        _ask(running, "/api/compiler", {"slug": args.project, "toolchain": args.toolchain, "ranges": span,
+                                        "remove": True}, timeout=600)
+        print(f"took the temporary range {span} out again")
+    except SystemExit as stop:
+        print(f"the temporary range {span} is still there, remove it in the project's Settings: {stop}", file=sys.stderr)
+
+
+def _replace_default(running: dict, args, overview: dict, flags: list[str]) -> int:
+    """`decomp compiler --keep-matches`: the new default, while every matched function that only matches with the old
+    one keeps it (the compiler panel's Replace default, /api/compiler/test-default)."""
+    current = overview["compiler"]
+    used = any(x["toolchain"] == args.toolchain and x["flags"] == flags for x in overview.get("compiler_ranges") or [])
+    span = None
+    if not used:
+        span, flags = _trial_range(running, args, overview, flags)
+    keep_range = False
+    try:
+        if args.toolchain == current["toolchain"] and flags == current["flags"]:
+            raise SystemExit(f"{args.toolchain} with these flags is already the default")
+        started = _ask(running, "/api/compiler/test-default", {
+            "slug": args.project, "action": "replace", "profile": {"toolchain": args.toolchain, "flags": flags}})
+        job = _follow(running, started["job"])
+        if job.get("state") != "done":
+            raise SystemExit(f"Changing the compiler failed: {job.get('error') or job.get('state')}")
+        keep_range = True  # (the app dropped it as it replaced the default)
+    except KeyboardInterrupt:
+        keep_range = True  # (the app's job goes on: taking the range out under it could undo what it saves)
+        if span:
+            print(f"the app's job is still running; if it fails, remove the range {span} in Settings", file=sys.stderr)
+        raise
+    finally:
+        if span and not keep_range:
+            _remove_range(running, args, span)
+    kept = (job.get("result") or {}).get("preserved", 0)
+    print(f"the default is now {args.toolchain} {' '.join(flags)}")
+    print(f"{kept} matched function(s) kept the old settings ({current['toolchain']} {' '.join(current['flags'])})")
+    return 0
+
+
 def compiler_cmd(args) -> int:
     """Show or change a project's default compiler (`decomp compiler`), as the project settings' Compiler panel does:
     the running app is asked as the window asks (server.json's secret), sets it and rechecks the matches it affects
@@ -1021,8 +1098,9 @@ def compiler_cmd(args) -> int:
         choices = _compiler_choices(running, overview)
         flags = [part for flag in args.flags for part in flag.split()]
         if not args.toolchain:
-            if args.default_flags:
-                raise SystemExit("--default-flags needs the compiler to set")
+            if args.default_flags or args.keep_matches:
+                raise SystemExit(("--keep-matches" if args.keep_matches else "--default-flags")
+                                 + " needs the compiler to set")
             print(f"{args.project}: {current['name']} ({current['toolchain']})")
             if not fork:
                 print(f"flags: {' '.join(current['flags']) or '(none)'}")
@@ -1038,19 +1116,30 @@ def compiler_cmd(args) -> int:
         if args.toolchain not in [tc for tc, _, _ in choices]:
             raise SystemExit(f"{args.toolchain!r} isn't one of this game's compilers: "
                              + ", ".join(tc for tc, _, _ in choices))
+        if fork and args.keep_matches:
+            raise SystemExit("--keep-matches is for a project with one default compiler; here each source file "
+                             "already keeps the one its matches need")
         if fork:
             if flags or args.default_flags:
                 raise SystemExit(f"{args.project} has a compiler per source file, with the flags its build gives: "
                                  "give only the compiler")
         elif not flags and not args.default_flags and args.toolchain == current["toolchain"]:
             flags = current["flags"]
+        if args.keep_matches:
+            if dict((tc, how) for tc, _, how in choices)[args.toolchain] != "installed":
+                raise SystemExit(f"{args.toolchain} isn't installed: install it in Compilers & tools first")
+            return _replace_default(running, args, overview, flags)
         answer = _ask(running, "/api/compiler", {"slug": args.project, "toolchain": args.toolchain,
                                                  "flags": flags or None, "ranges": ""}, timeout=600)
         result = answer
         if answer.get("job"):
             job = _follow(running, answer["job"])
             if job.get("state") != "done":
-                raise SystemExit(f"Changing the compiler failed: {job.get('error') or job.get('state')}")
+                why = job.get("error") or job.get("state")
+                if not fork and "wouldn't match" in str(why):
+                    why = " ".join([f"{why}\nTo change the default anyway, those functions keeping their old settings: "
+                                    f"decomp compiler {args.project} {args.toolchain}", *flags, "--keep-matches"])
+                raise SystemExit(f"Changing the compiler failed: {why}")
             result = job.get("result") or {}
         if "switched" in result:
             stayed = result.get("stayed") or []
@@ -1538,13 +1627,15 @@ def main(argv: list[str] | None = None) -> int:
     ri.add_argument("project", help="the project's slug")
     ri.add_argument("--game", default="", help="the game file to reimport (default: the original saved in the project's folder)")
     cm = sub.add_parser("compiler", help="show or change a project's default compiler (the running app does it)",
-                        usage="decomp compiler [-h] [--default-flags] project [toolchain [flags ...]]",
+                        usage="decomp compiler [-h] [--default-flags] [--keep-matches] project [toolchain [flags ...]]",
                         description="Without a compiler: show the project's, and the installed ones that fit. Every "
                                     "argument after the compiler is one of its flags (-O2 -G0); with none, the same "
                                     "compiler keeps its flags and another one gets its defaults.")
     cm.add_argument("project", help="the project's slug")
     cm.add_argument("toolchain", nargs="?", default="", help="the compiler to set, by the id shown without one")
     cm.add_argument("--default-flags", action="store_true", help="the compiler's default flags, as the panel's Reset")
+    cm.add_argument("--keep-matches", action="store_true",
+                    help="change the default even if some matches need the old settings: those functions keep them")
     ac = sub.add_parser("auto-commit", help="turn a project's automatic match commits on or off (the running app does it)")
     ac.add_argument("project", help="the project's slug")
     ac.add_argument("--folder", default="", help="the Git checkout to commit matches into")
@@ -1642,7 +1733,8 @@ def main(argv: list[str] | None = None) -> int:
         if rest[:1] == ["--"]:
             rest = rest[1:]
         args.default_flags = args.default_flags or "--default-flags" in rest
-        args.flags = [a for a in rest if a != "--default-flags"]
+        args.keep_matches = args.keep_matches or "--keep-matches" in rest
+        args.flags = [a for a in rest if a not in ("--default-flags", "--keep-matches")]
         if args.default_flags and args.flags:
             ap.error("give flags or --default-flags, not both")
     # only for a real command line: a caller of main() (a test) must not be replaced by an exec

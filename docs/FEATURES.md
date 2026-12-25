@@ -782,10 +782,13 @@ decomp compiler south-park                             # the compiler and flags 
 decomp compiler south-park gcc-2.7.2-kmc                # set it: the same compiler keeps its flags, another gets its defaults
 decomp compiler south-park gcc-2.7.2-kmc -O2 -g2 -G0    # set it with these flags (everything after the compiler)
 decomp compiler south-park gcc-2.7.2-kmc --default-flags
+decomp compiler south-park gcc-2.7.2-kmc --keep-matches  # a new default; matches that need the old one keep it
 ```
 
 (The ids are examples: the first command lists the ones for your game.) The app rechecks the matched functions the
-change affects, and the command follows that job and says what happened; if a match wouldn't hold, nothing changes.
+change affects, and the command follows that job and says what happened; if a match wouldn't hold, nothing changes,
+unless you give `--keep-matches`: then the default changes anyway, the functions that only match with the old settings
+keep them (the panel's Replace default), and the command says how many did.
 Where each source file has its own compiler (Nintendo DS), give only the compiler: each file switches if its matches
 still hold. A public decomp whose build decides its compilers has no default to change.
 
