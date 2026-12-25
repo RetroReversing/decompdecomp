@@ -125,8 +125,10 @@ def test_builtin_pack_metadata_has_complete_body_sizes():
         'guMtxF2L', 'guMtxL2F', '__osPopThread',
         'osInvalDCache', 'osInvalICache', 'osWritebackDCache', 'bcopy', 'guScaleF',
     }
-    assert ({entry[1] for entry in pack.KNOWN.values()} | {size for size, _ in pack._MTX_CAT_ASM}
-            | {entry[1] for entry in pack.KNOWN_C.values()} | {entry[1] for entry in pack.LIBGCC.values()}) == set(pack.SIZES)
+    # every table's sizes: identify() looks at no body whose size is missing here
+    tables = (pack.KNOWN, pack.KNOWN_C, pack.KMC_ASSEMBLY, pack.LIBLEO_ASSEMBLY, pack.LIBGCC, pack.KMC_UDIVDI3)
+    assert ({entry[1] for table in tables for entry in table.values()}
+            | {size for size, _ in pack._MTX_CAT_ASM}) == set(pack.SIZES)
     assert all(len(digest)==64 and int(digest,16)>=0 and row[1]%4==0 for digest,row in pack.KNOWN.items())
 
 

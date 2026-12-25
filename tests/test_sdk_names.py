@@ -131,7 +131,13 @@ def test_exact_sdk_assembly_can_be_named_without_becoming_c_work(sdk_case, monke
     assert name_functions(net,'demo') == 0
     row = net.store.one('SELECT *FROM functions WHERE id=?',fid)
     assert row['status'] == 'asm'
-    assert json.loads(row['meta'])['asm_code'] == 'privileged instructions'
+    meta = json.loads(row['meta'])
+    if fork:
+        assert meta['asm_code'] == 'privileged instructions' and 'verified_assembly' not in meta
+    else:  # a ROM function's SDK identity replaces the processor's reason (#6467); it is never library C to hand back
+        assert meta['asm_code'] == 'Verified SDK assembly; excluded from C matching.'
+        proof = meta['verified_assembly']
+        assert (proof['kind'], proof['name'], proof['from_c']) == ('sdk', 'sdkHelper', False)
     assert json.loads(row['meta'])['sdk_display']['name'] == 'sdkHelper'
     assert not json.loads(row['meta']).get('naming')
     assert calls == []
