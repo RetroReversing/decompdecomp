@@ -20,7 +20,7 @@ def missing(console) -> str | None:
     return None
 
 
-def export(net, slug: str, out: Path, console, log) -> None:
+def export(net, slug: str, out: Path, console, log, *, inputs: str = "", frames: int = 0, stop=lambda: False) -> None:
     from ...rom.export import export_rom
 
     export_rom(net, slug, out, console, log)

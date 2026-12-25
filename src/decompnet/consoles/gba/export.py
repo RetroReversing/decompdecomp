@@ -21,7 +21,7 @@ from ...rom import export_workers
 from ...rom.export_process import progress_step
 from ...rom.export_process import verify as verify_build
 from ...rom.symbols import AUTO_NAME
-from . import pointers
+from . import observed, pointers
 from .split import BASE
 
 SEGMENT = "game"  # the one segment a cartridge's code is listed under: repository sync and ByteMatch name a function `seg/name`
@@ -120,6 +120,19 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
     log("finding which words of the game are addresses, so they can be written as names")
     proof = pointers.analyze(image, [(f["addr"], f["size"], f["thumb"]) for f in functions], check,
                              named=symbols.values())
+    cancel = getattr(log, "cancel_event", None)
+    watched, copies = observed.words(work, work / cfg["rom"]["file"], image,
+                                     stop=cancel.is_set if cancel else lambda: False, log=log)
+    watched -= proof.words
+    if watched:
+        log(f"{len(watched)} more words the running game used as addresses")
+    proof.words |= watched
+    beside = pointers.kin(image, [(f["addr"], f["size"], f["thumb"]) for f in functions], proof.words)
+    proof.words |= beside
+    proof.loaded -= watched | beside
+    # code the game copies out of the ROM in one go stays together: padding inside it would change what arrives
+    code_end = max((f["addr"] + f["size"] for f in functions), default=BASE)
+    copied = [(source, source + size - 1) for source, size in copies if source < code_end]
     by_name = {f["name"]: f for f in functions}
     for row in rows:
         f = by_name[row["name"]]
@@ -140,7 +153,7 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
         "functions": functions, "symbols": dict(sorted(symbols.items(), key=lambda kv: kv[1])),
         # words proven to be addresses (written as names), where no padding can go, and what stayed a number (pointers.py)
         "pointers": sorted(proof.words), "ends": sorted(proof.ends), "loaded": sorted(proof.loaded),
-        "fixed_ram": sorted(proof.fixed_ram), "glued": proof.glued, "calls": sorted(proof.calls.items()),
+        "fixed_ram": sorted(proof.fixed_ram), "watched": sorted(watched), "copied": copied, "glued": proof.glued, "calls": sorted(proof.calls.items()),
     }
     (out / "build.json").write_text(json.dumps(build, indent=1), encoding="utf-8")
     (out / "objdiff.json").write_text(objdiff_json(functions), encoding="utf-8")
