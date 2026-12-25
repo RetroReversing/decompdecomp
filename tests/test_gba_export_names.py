@@ -99,7 +99,14 @@ def homemade(tmp_path, original: str, c: dict[str, str], listed: dict[str, int],
         assemble(text, objs[name])
     (tmp_path / "asm" / "pieces.json").write_text("[]")
     module.assembled_pieces, module.own_config = module.build_objects, lambda fn, configs: None
-    module.build_objects = lambda: ([], dict(objs))
+
+    def compiled():  # (in place of compiling: the objects above, with what the build does to each one)
+        for fn in module.B["functions"]:
+            if fn["name"] in objs:
+                module.keep_even_pointers(objs[fn["name"]], fn)
+        return [], dict(objs)
+
+    module.build_objects = compiled
     return module
 
 
@@ -145,13 +152,14 @@ def test_evidence_that_a_name_is_two_things_stops_the_build(tmp_path):
 
 @needs_arm
 def test_a_second_name_for_a_function_may_be_where_its_bytes_start(tmp_path):
-    """A game copies the code before a function to RAM and names the function's start as the end: its plain address."""
+    """A game copies the code before a function to RAM and names the function's start as the end: its plain address.
+    C may use a second name for that, or the listed function's own declared as data (`runIwramCode`)."""
     original = GAME.replace("idle\n2:", "0x0800001C\n2:") + "    .set ends, 0x0800001C\n"
-    for name, matches in (("ends", True), ("last", False)):
+    for name in ("ends", "last"):
         (tmp_path / name).mkdir()
         game = homemade(tmp_path / name, original, {"caller": CALLER.replace("idle", name)}, {"caller": 20, "last": 4},
                         {"ends": 0x0800001C})
-        assert game.build() == matches, name
+        assert game.build(), name
 
 
 @needs_arm
@@ -287,10 +295,10 @@ def test_a_function_the_disassembly_cut_short_is_compared_by_its_bytes(tmp_path,
 @needs_objdiff
 @pytest.mark.parametrize("defined", ["f", "sub_08000000"])
 def test_c_that_refers_to_something_else_is_not_reported_as_matched(tmp_path, monkeypatch, capsys, defined):
-    """objdiff's report doesn't compare what a word refers to. The game has a Thumb function's plain address here, and
-    the C, which names it, links to another word: it said matched, in a build that said "differs". The C may still
+    """objdiff's report doesn't compare what a word refers to. The game has an address two bytes into a function here,
+    and the C, which names it, links to another word: it said matched, in a build that said "differs". The C may still
     define the function under the name it had before: objdiff compared nothing then, and said matched."""
-    original = "    .thumb_func\nf:\n    ldr r0, 1f\n    bx lr\n1:  .4byte 0x08000008\n    .thumb_func\nhelper:\n    bx lr\n    .align 2, 0\n"
+    original = "    .thumb_func\nf:\n    ldr r0, 1f\n    bx lr\n1:  .4byte 0x0800000A\n    .thumb_func\nhelper:\n    bx lr\n    .align 2, 0\n"
     c = "    .global f\n    .thumb_func\n    .type f, %function\nf:\n    ldr r0, 1f\n    bx lr\n1:  .4byte helper\n    .size f, . - f\n"
     older = re.sub(r"\bf\b", defined, c)
     game = homemade(tmp_path, original, {"f": older}, {"f": 8, "helper": 2})
@@ -299,7 +307,7 @@ def test_c_that_refers_to_something_else_is_not_reported_as_matched(tmp_path, mo
     game.listed_name("build/src/f.o", game.B["functions"][0])  # (as build_objects does)
     assert not game.build()
     assert _report(tmp_path, game)["f"] < 100.0
-    assert "note: f isn't the original's code: the word at 0x08000004 is 0x08000008, and helper gives 0x08000009" in capsys.readouterr().out
+    assert "note: f isn't the original's code: the word at 0x08000004 is 0x0800000A, and helper gives 0x08000009" in capsys.readouterr().out
 
 
 @needs_arm

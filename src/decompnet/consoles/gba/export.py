@@ -18,6 +18,7 @@ from pathlib import Path
 from ...arch import arm
 from ...readme_links import DECOMPDECOMP, START_YOUR_OWN
 from ...rom import export_workers
+from ...rom.export import exported_source
 from ...rom.export_process import progress_step
 from ...rom.export_process import verify as verify_build
 from ...rom.symbols import AUTO_NAME
@@ -87,18 +88,19 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
     rows = net.project_store(proj['id']).all("SELECT * FROM functions WHERE project_id=? ORDER BY vram", proj["id"])
     syms = net.symbols(proj["id"])
     units = net._unit_contexts(proj["id"])
-    headers = net._contexts(proj["id"], {*units, ""})
+    # an imported decomp's sources each keep their own header, which the check below compiles them against
+    headers = {unit: context["header"] if context else "" for unit, context in net._contexts(proj["id"], {*units, ""}).items()}
     (out / "include").mkdir(exist_ok=True)
-    (out / "include" / "common.h").write_text(headers[""]["header"], encoding="utf-8")
+    (out / "include" / "common.h").write_text(headers[""], encoding="utf-8")
 
     log("checking the matched functions and writing them as C")
-    functions, fallback = [], []
+    functions, fallback, includes = [], [], {}
     def has_match(row):
         return row["status"] == "matched" and bool(row["matched_source"])
 
     def check_match(row):
         thumb = "arm_func_start" not in (row["asm"] or "")
-        header = headers[net._effective_unit(row, units)]["header"]
+        header = headers[net._effective_unit(row, units)]
         return _check_c(net, proj, row, thumb, header)
 
     check = getattr(log, 'check_cancel', lambda: None)
@@ -117,7 +119,12 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
                 continue
             src = out / "src" / f"{row['name']}.c"
             src.parent.mkdir(exist_ok=True)
-            src.write_text(f'#include "common.h"\n\n{row["matched_source"].strip()}\n', encoding="utf-8")
+            unit = net._effective_unit(row, units)
+            include = f"common_{unit}.h" if unit else "common.h"
+            if unit:
+                (out / "include" / include).write_text(headers[unit], encoding="utf-8")
+            includes[row["name"]] = include
+            src.write_text(exported_source("", include, row["matched_source"]), encoding="utf-8")
             f["c"] = src.relative_to(out).as_posix()
             if (row["inline_asm"] or 0) > 0:
                 f["inline_asm"] = True  # exact, but not matched in C (asm_type.py)
@@ -147,9 +154,9 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
         if not f.get("c"):
             continue
         check()
-        text = _with_names(net, proj, row, f, image, proof.words, functions, headers[net._effective_unit(row, units)]["header"])
+        text = _with_names(net, proj, row, f, image, proof.words, functions, headers[net._effective_unit(row, units)])
         if text is not None:
-            (out / f["c"]).write_text(f'#include "common.h"\n\n{text.strip()}\n', encoding="utf-8")
+            (out / f["c"]).write_text(exported_source("", includes[row["name"]], text), encoding="utf-8")
 
     # luvdis writes the project's names: every function by name, ARM or Thumb
     (out / "functions.cfg").write_text("# [arm_func|thumb_func] <address> <name>: read by luvdis in build.py\n" + "".join(
@@ -267,6 +274,7 @@ function, using the names in `functions.cfg`.
 | `src/<function>.c` | Decompiled functions, one per file, each matching the original. |
 | `asm/` | Assembly of everything else, made from your copy by the first build. |
 | `include/common.h` | Types, structs and prototypes worked out so far. |
+| `include/common_<source>.h` | The header of one imported source file, for the functions that came with it. |
 | `functions.cfg` | Every function's address and name (rename here, then delete `asm/` to regenerate). |
 | `build.json`, `build.py` | What's where, and the build. `build/game.ld` puts every piece at its address. |
 | `objdiff.json` | Per-function units for [objdiff](https://github.com/encounter/objdiff) and the ByteMatch report (`python build.py targets` makes their targets; build first, so it knows how the C writes each address). |
