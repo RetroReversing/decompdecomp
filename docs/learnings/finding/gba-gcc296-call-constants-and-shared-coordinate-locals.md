@@ -44,7 +44,7 @@ Failed experiments that would otherwise be repeated:
 - A: 140 combinations of argument types, return types, pointer locals and fences under four profiles, all without the inlines, never
   below 120. The inlines alone leave the second call wrong; `void` alone changes nothing.
 - B: helpers for the draw calls, the calls repeated in each arm, a position record passed by value: `x` and `y` stay in r0/r1, or worse.
-- C: `do { } while (0)` round the row updates changes nothing; 22 flags and about 13,000 generated placements of the pointers got no
+- C: `do { } while (0)` round the row updates changes nothing; 22 flags, and about 16,000 compiles of generated pointer placements and flags, got no
   further than those two places, or traded one for another (`-fno-gcse` with a block-local pointer fixes the byte read and breaks the
   loop's `add r3, sp, #0; mov r11, r3`).
 
