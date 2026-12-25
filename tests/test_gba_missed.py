@@ -259,3 +259,44 @@ def test_a_piece_of_a_split_listing_that_is_completed_is_no_wrong_end(monkeypatc
     result = missed.unlisted(image, [(BASE + 0x200, BASE + 0x210, True)])
     assert [(f["vram"], f["size"]) for f in result["found"]] == [(BASE + 0x208, 6)]
     assert set(result["ends"]) == {BASE + 0x200}
+
+
+def test_a_piece_of_a_split_listing_that_is_no_function_after_all_stops_neither_import_nor_report(monkeypatch):
+    # A real game's piece was then found to be in the middle of the function before it: it is in no list of starts.
+    from decompnet.consoles.gba import split
+
+    first, second = half(PUSH, 0x2001, POP, 0), half(PUSH, 0x2002, POP, 0)
+    image = rom({0x200: first + second})
+    false_starts = missed._Search.false_starts
+    monkeypatch.setattr(missed._Search, "false_starts", lambda self: false_starts(self) | {BASE + 0x208})
+    false, grown, found = missed.complete(image, [(BASE + 0x200, 0x10, True)])
+    assert not false and not grown and BASE + 0x208 not in {f[0] for f in found}  # not listed again either
+    assert missed.unlisted(image, [(BASE + 0x200, BASE + 0x210, True)])["inside"] == set()
+    listed = split._completed(image, [split.discovered_function(image, 0x200, 0x10, "both", "rom", True)], print)
+    assert [f.size for f in listed if f.name == "both"] == [0x10]
+
+
+def test_a_function_after_words_of_somebody_elses_pool_is_found():
+    # A game's ARM library stood behind its interrupt code, whose pool also held the startup code's words.
+    other = half(0x4804, 0x4905, 0x4A05, 0x4B06, BX_LR, 0)  # ldr r0-r3 from 0x214-0x220
+    first = word(0xE59F0010, 0xE12FFF1E)  # ldr r0, [0x224]; bx lr
+    arm = [word(0xE92D0010, 0xE5904000, 0xE0844001 + n, 0xE8BD0010, 0xE12FFF1E) for n in (0, 1)]
+    image = rom({0x200: other, 0x20C: first, 0x214: word(0x1111, 0x2222, 0x3333, 0x4444, 0x5555), 0x228: arm[0] + arm[1]})
+    found = added(image, (0x200, 10, True), (0x20C, 8, False))
+    assert found.get(0x228) == (20, False) and found.get(0x23C) == (20, False)
+
+
+def test_arm_code_in_the_middle_of_a_thumb_function_is_none_of_its_own():
+    # A sound engine's: push, adr r3, #0; bx r3 into ARM, and add r3, pc, #4; add r3, r3, #1; bx r3 back out.
+    body = half(PUSH, 0x1C1E, 0xA300, 0x4718) + word(0xE3A04000, 0xE2844001, 0xE28F3004, 0xE2833001, 0xE12FFF13) \
+        + half(0xBC30, 0xBC01, 0x4700, 0)
+    image = rom({0x200: body, 0x230: half(PUSH, 0x2001, POP, 0)})
+    found = added(image, (0x200, 8, True), (0x230, 6, True))
+    assert not [at for at in found if 0x200 <= at < 0x230]
+
+
+def test_code_whose_first_bytes_are_letters_is_no_text():
+    # ldr r5, [pc, #0x1b4]; add r5, r8; ldr r4, [r5]; ldr r2, [pc, #0x1b0]: `mMED,hlJ`
+    code = half(0x4D6D, 0x4445, 0x682C, 0x4A6C, 0x2001, 0x3402, BX_LR)
+    assert not missed._no_code(rom({0x200: code}), BASE + 0x200, len(code))
+    assert missed._no_code(rom({0x200: b"\0Press start \0"}), BASE + 0x200, 4)

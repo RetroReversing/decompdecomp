@@ -81,7 +81,7 @@ def look(net, proj, log) -> dict:
         review.append({"function": names[start]["name"], "at": start, "what": "starts inside another function"})
     for start in sorted(result["data"]):
         review.append({"function": names[start]["name"], "at": start,
-                       "what": "stands in data: nothing leads to it and it doesn't read as code"})
+                       "what": "reads as alignment, text or a table of addresses, not as code"})
     return {"found": found, "review": review, "image": image, "sha1": sha1}
 
 
