@@ -23,6 +23,7 @@ import heapq
 import re
 
 from ...arch import arm_flow
+from . import sdk_library
 from .discover import _end, _word, extent
 
 BASE = 0x08000000
@@ -168,6 +169,15 @@ def _no_code(rom: bytes, address: int, size: int) -> bool:
     # saves the high registers opens with several)
 
 
+def _in_text(rom: bytes, address: int) -> bool:
+    """Whether an address lies in text: nothing around it is anything else, and most of it is letters. A few letters
+    read as an instruction, so the menus of a game in six languages held a dozen "functions" of 4 to 250 bytes. (Of
+    4,479 matched functions in twelve games none comes near: at most 45% letters, and 94% characters at all.)"""
+    around = rom[max(address - BASE - 32, 0):address - BASE + 32]
+    return len(around) == 64 and len(re.findall(rb"[A-Za-z ]", around)) >= 32 \
+        and len(re.findall(rb"[\0\n\r -~\xc1-\xff]", around)) >= 62
+
+
 def _table_word(rom: bytes, address: int) -> bool:
     """Whether a listed start is in the middle of a table of ROM addresses: the upper half of one word and the lower
     half of the next, when that address ends in 0xBDxx, read as an instruction and a return."""
@@ -278,6 +288,8 @@ class _Search:
                 or any(address - back in self.pool for back in range(4)):
             return 0
         sure, limit = (address, thumb) in self.sure, self.limit(address)
+        if not sure and _in_text(self.rom, address):
+            return 0  # (a word that names it is a pointer to text)
         size = stub(self.rom, address, thumb)
         if size is None:
             # a frame opened right after another function is one, whether or not it returns
@@ -586,16 +598,43 @@ def unlisted(rom: bytes, listed: list[tuple[int, int, bool]], check=lambda: None
     Console.unlisted_functions."""
     sizes = {start: end - start for start, end, _ in listed}
     false, grown, added = complete(rom, [(start, end - start, thumb) for start, end, thumb in sorted(listed)], check)
+    real = sorted(sizes.keys() - false)
+
+    def is_data(start: int) -> bool:
+        before = bisect.bisect_left(real, start) - 1
+        return _no_code(rom, start, sizes[start]) or _in_text(rom, start) or before < 0 or start - real[before] > MAX_GAP
+
+    data = {start for start in false if is_data(start)}
     return {"found": [{"name": f"sub_{start:08X}", "vram": start, "rom": start - BASE, "size": size, "thumb": thumb,
                        "why": why} for start, size, thumb, why in added],
             # (what a listed one leaves out may be the alignment after it only: no boundary to correct)
             "ends": {start: start + size for start, size in grown.items() if size != sizes.get(start) and
                      rom[start + sizes[start] - BASE:start + size - BASE] not in (b"\0\0", b"\xc0\x46")},
-            "inside": {start for start in false if not _no_code(rom, start, sizes[start])},
-            "data": {start for start in false if _no_code(rom, start, sizes[start])}}
+            "inside": false - data, "data": data}
 
 
 def complete(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: None,
+             flows: dict | None = None) -> tuple[set[int], dict[int, int], list[tuple[int, int, bool, str]]]:
+    """`_complete`, with the SDK's hand-written functions as long as the SDK's own bytes say (sdk_library.extents)."""
+    exact = sdk_library.extents(rom, [(address, size) for address, size, _ in functions], BASE)
+    if not exact:
+        return _complete(rom, functions, check, flows=flows)
+    sizes = {address: size for address, size, _ in functions}
+    heads = sorted(exact)
+
+    def inside(address: int) -> bool:
+        k = bisect.bisect_left(heads, address) - 1
+        return k >= 0 and address < heads[k] + exact[heads[k]]
+
+    false, grown, added = _complete(rom, [(address, exact.get(address, size), thumb) for address, size, thumb in functions
+                                          if not inside(address)], check, flows=flows)
+    grown = {address: size for address, size in grown.items() if address not in exact and address not in false}
+    grown.update({address: size for address, size in exact.items() if size != sizes[address]})
+    return (false - exact.keys() | {address for address in sizes if inside(address)}, grown,
+            [entry for entry in added if not inside(entry[0])])
+
+
+def _complete(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: None,
              keep: frozenset[int] = frozenset(), gone: frozenset[int] = frozenset(),
              flows: dict | None = None) -> tuple[set[int], dict[int, int], list[tuple[int, int, bool, str]]]:
     """What to change in the split's `functions`, (address, size, thumb): the starts that are none, {address: new size}
@@ -603,7 +642,8 @@ def complete(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: N
     `keep`, `gone`: listed starts an earlier round proved to be ones, or none. `flows`: the code read so far."""
     flows = {} if flows is None else flows
     listed = functions
-    data = {address for address, size, thumb in functions if thumb and _no_code(rom, address, size)}
+    # (text that code does call is listed again by `follow`)
+    data = {address for address, size, thumb in functions if thumb and (_no_code(rom, address, size) or _in_text(rom, address))}
     functions = [f for f in functions if f[0] not in gone]
     functions = [f for f in functions if f[0] not in data]
     search = _Search(rom, functions, flows, check)
@@ -629,9 +669,9 @@ def complete(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: N
     sizes = {address: size for address, size, _ in listed}
     if entries := search.entered({a for a in false if sizes.get(a, 0) >= SHARED_TAIL}) - keep:
         # code found since calls them: a second way into the function before (hand-written code falls into the next)
-        return complete(rom, listed, check, keep | entries, gone, flows)
+        return _complete(rom, listed, check, keep | entries, gone, flows)
     if blocking := search.blocking() - keep:
-        return complete(rom, listed, check, keep, gone | blocking, flows)
+        return _complete(rom, listed, check, keep, gone | blocking, flows)
     for address in search.starts:  # an ARM routine's own words, or an epilogue nothing reaches, once what follows is known
         end, thumb = search.spans[address]
         limit = search.limit(address)
@@ -641,6 +681,14 @@ def complete(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: N
             search.spans[address] = (whole, thumb)
             if address not in search.why:
                 grown[address] = whole - address
+    # A start on its own among data, which nothing names and which doesn't read as a function (one was in a table of
+    # numbers 3 MiB behind the code)
+    around = zip([CODE - MAX_GAP, *search.starts], search.starts, [*search.starts[1:], search.top + MAX_GAP], strict=False)
+    lone = {address for before, address, after in around
+            if address in sizes and address not in keep and address - before > MAX_GAP and after - address > MAX_GAP
+            and extent(rom, address, search.spans[address][1], min(after, search.top), called=True, known=search.owned,
+                       shared=True) is None}
+    data |= lone - search.entered(lone) - {_word(rom, at - BASE) & ~1 for at in search.pool} if lone else set()
     # (a piece split_up listed may be among the false ones: only the listed ones are to be left out)
     return false & sizes.keys() | data | gone, grown, [(a, search.spans[a][0] - a, search.spans[a][1], search.why[a]) for a in sorted(search.why)]
 

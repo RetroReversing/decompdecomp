@@ -273,6 +273,9 @@
   still cause the staged search to stop without overwriting the newer work.
   On the GBA the button and Check again's report come from the same step the import ends with
   (`app/unlisted_functions.py`, the console's `unlisted_functions`).
+  That step also leaves out starts in the middle of text or alone among data far behind the code, and gives the SDK's
+  hand-written routines the length the SDK's own bytes say; the music player's short ones are named by the unbroken run
+  around them (`consoles/gba/music_signatures.tsv`: hashes and names, no code).
   Planned: the same for the other MIPS consoles' splits (PS1, PS2, PSP) and the PS3 (its split already takes code
   behind a return, but a project from an older version isn't told), runtime entries that
   fall inside a listed function as split evidence (`automatic_boundaries`), the browser

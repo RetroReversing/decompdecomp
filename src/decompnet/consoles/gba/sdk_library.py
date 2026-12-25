@@ -46,6 +46,8 @@ THIRD_PARTY_TABLE = Path(__file__).with_name("third_party_signatures.tsv")
 # the same for GAX, which nobody published: names from community decompilations, each body proven in games that say they
 # have GAX (tools/gba_gax_signatures.py)
 GAX_TABLE = Path(__file__).with_name("gax_signatures.tsv")
+# runs of the music player's assembly as games link it, told whole: the short routines between those the SDK table names
+MUSIC_TABLE = Path(__file__).with_name("music_signatures.tsv")
 THIRD_PARTY = ("GAX Sound Engine", "Krawall", "Maxmod")  # those tables' libraries: never called the SDK's
 PADDING = (b"", b"\0\0", b"\xc0\x46")  # what a split may leave after the body, up to the next word
 OBJECT = "object\t"  # how a whole object's line starts
@@ -122,7 +124,7 @@ def parse_objects(lines) -> tuple[Whole, ...]:
 def _lines() -> list[str]:
     """The app's tables, less any whose file a copy of the app lacks."""
     out = []
-    for table in (TABLE, THIRD_PARTY_TABLE, GAX_TABLE):
+    for table in (TABLE, MUSIC_TABLE, THIRD_PARTY_TABLE, GAX_TABLE):
         try:
             out += table.read_text(encoding="utf-8").splitlines()
         except OSError:
@@ -179,6 +181,71 @@ def _same_body(code: bytes, body: bytes) -> bool:
     return bool(short) and long.startswith(short) and long[len(short):] in PADDING
 
 
+def _unbroken(own: dict[int, str], read):
+    """(object, its address, its bytes) of each library object that lies whole around a function known by its own bytes.
+    `own`: {address: name} of those."""
+    holding: dict[str, list[tuple[Whole, int]]] = {}
+    for whole in _objects():
+        for name, offset, _, _ in whole.members:
+            holding.setdefault(name, []).append((whole, offset))
+    tried = set()
+    for vram, name in own.items():
+        for whole, offset in holding.get(name, ()):
+            base = vram - offset
+            if (whole, base) in tried:
+                continue
+            tried.add((whole, base))
+            code = read(base, whole.size)
+            if (code is not None and len(code) == whole.size and _linked(code, whole.fields)
+                    and hashlib.sha256(cleared(code, whole.fields)).hexdigest() == whole.digest):
+                yield whole, base, code
+
+
+@cache
+def _assembly() -> tuple[tuple[int, tuple[Field, ...], dict[str, tuple[str, str, str]]], ...]:
+    """(size, linked fields, {digest: ...}) of the table's hand-written functions, the longest first."""
+    out = []
+    for size, shapes in _table().items():
+        for fields, digests in shapes.items():
+            if hand := {digest: hit for digest, hit in digests.items() if hit[1] == "asm"}:
+                out.append((size, fields, hand))
+    return tuple(sorted(out, key=lambda entry: -entry[0]))
+
+
+def extents(rom: bytes, functions, base: int) -> dict[int, int]:
+    """{address: size} of the listed functions that are the SDK's hand-written ones, however long the split made them.
+    `functions`: (address, size), and `rom` is loaded at `base`. Reading code can't tell where these end: umul3232H32
+    goes on in ARM code, one routine runs on into the next, and the interrupt dispatcher shares its constants with the
+    code before it. The library's own bytes can."""
+    out, own = {}, {}
+    known = set(sizes())
+
+    def read(address, size):
+        return rom[address - base:address - base + size] if address >= base else None
+
+    # what a body has to open with is not in the table: a hash per size is quick enough for the few sizes there are
+    for address, size in functions:
+        code = read(address, size)
+        if size in known and (hit := identify(code)):
+            own[address] = hit["name"]
+        for length, fields, digests in _assembly():
+            if length < size:
+                break
+            body = read(address, length)
+            if len(body) == length and _linked(body, fields) \
+                    and (hit := digests.get(hashlib.sha256(cleared(body, fields)).hexdigest())):
+                out[address], own[address] = length, hit[0]
+                break
+    listed = dict(functions)
+    for whole, at, code in _unbroken(own, read):
+        for _, offset, size, made in whole.members:
+            address = at + offset
+            if made == "asm" and address in listed:
+                same = _same_body(read(address, listed[address]), code[offset:offset + size])
+                out[address] = listed[address] if same else size
+    return out
+
+
 def placed(rows, read) -> dict[int, dict]:
     """{id: identity} of the functions only their place in the game proves. `rows`: (id, address, bytes) of the
     project's functions; `read(address, size)`: the game's bytes, or None.
@@ -188,26 +255,12 @@ def placed(rows, read) -> dict[int, dict]:
     known = set(sizes())
     rows = [(fid, vram, bytes(code or b"")) for fid, vram, code in rows]
     own = {vram: hit["name"] for _, vram, code in rows if len(code) in known and (hit := identify(code))}
-    holding: dict[str, list[tuple[Whole, int]]] = {}
-    for whole in _objects():
-        for name, offset, _, _ in whole.members:
-            holding.setdefault(name, []).append((whole, offset))
     found_at: dict[int, dict[str, tuple[str, bool, str, bytes]]] = {}  # address -> name -> (evidence, from C, libraries, body)
-    tried = set()
-    for vram, name in own.items():
-        for whole, offset in holding.get(name, ()):
-            base = vram - offset
-            if (whole, base) in tried:
-                continue
-            tried.add((whole, base))
-            code = read(base, whole.size)
-            if (code is None or len(code) != whole.size or not _linked(code, whole.fields)
-                    or hashlib.sha256(cleared(code, whole.fields)).hexdigest() != whole.digest):
-                continue
-            for member, at, size, made in whole.members:
-                found_at.setdefault(base + at, {}).setdefault(member, (
-                    f"All {whole.size} bytes of the library object around it are here unbroken, {name} among them, "
-                    "whose own bytes prove it", made == "c", whole.libraries, code[at:at + size]))
+    for whole, base, code in _unbroken(own, read):
+        for member, at, size, made in whole.members:
+            found_at.setdefault(base + at, {}).setdefault(member, (
+                f"All {whole.size} bytes of the library object around it are here unbroken, {member} among them, "
+                "with a function its own bytes prove", made == "c", whole.libraries, code[at:at + size]))
     # every division calls the same __div0, by that name
     calls = {thumb_bl_dest(code, at, vram + at) & 0xFFFFFFFF for _, vram, code in rows
              if (at := libgcc.zero_call(code)) is not None}
