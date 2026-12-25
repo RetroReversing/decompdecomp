@@ -764,6 +764,11 @@ def _filing_agents():
     return filing_agents
 
 
+def _docs_writer():
+    from . import docs_writer
+    return docs_writer
+
+
 def _mod_agents():
     from . import mod_agents
     return mod_agents
@@ -969,8 +974,10 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "search_docs": lambda net, agent, slug, query: written_docs.agent_search(net, slug, query),
     "propose_doc": lambda net, agent, slug, text="", basis="", evidence="", page="", fact=0:
         doc_facts.propose(net, agent, slug, text, basis, evidence, page, int(fact or 0)),
-    "write_doc": lambda net, agent, slug, title, text, topic="other", page="", revision=0:
-        written_docs.agent_write(net, agent, slug, title, text, topic, page, int(revision or 0)),
+    "facts_to_write": lambda net, agent, slug, limit=20: _docs_writer().facts_to_write(net, slug, limit),
+    "leave_facts_off": lambda net, agent, slug, facts, why: doc_facts.leave_off(net, agent, slug, facts, why),
+    "write_doc": lambda net, agent, slug, title, text, topic="other", page="", revision=0, facts="":
+        written_docs.agent_write(net, agent, slug, title, text, topic, page, int(revision or 0), facts),
     "find_similar": lambda net, agent, slug, function, limit=5: net.find_similar(slug, function, limit),
     "get_callers": lambda net, agent, slug, function, limit=8: net.get_callers(slug, function, limit),
     "search_learnings": lambda net, agent, slug, symptom, top=5: learnings_search.run(net, agent, slug, symptom, top),
@@ -1318,6 +1325,7 @@ def _dispatch(net,agent,slug,name,args, *, count_usage=True):
     _data_agents().guard(net,agent,slug,name,args)
     _global_polish().guard(net,agent,slug,name,args)
     _filing_agents().guard(net,agent,slug,name,args)
+    _docs_writer().guard(net, agent, slug, name, args)
     _mod_agents().guard(net, agent, slug, name, args)
     _playthrough_agents().guard(net, agent, slug, name, args)
     _port_agents().guard(net,agent,slug,name,args)
@@ -1480,7 +1488,7 @@ ALWAYS_LOAD = agents.TOOL_META
 # Tools that read, claim or note without compiling: they share a lane no compile can fill.
 QUICK_TOOLS = frozenset({
     'guide', 'project_info', 'get_claims', 'list_functions', 'get_function', 'get_assembly', 'get_context',
-    'last_diff', 'search_notes', 'docs', 'search_docs', 'write_doc', 'propose_doc', 'search_learnings', 'search_rom', 'read_file', 'search_code', 'file_status', 'get_class', 'get_callers', 'compiler_map',
+    'last_diff', 'search_notes', 'docs', 'search_docs', 'write_doc', 'propose_doc', 'facts_to_write', 'leave_facts_off', 'search_learnings', 'search_rom', 'read_file', 'search_code', 'file_status', 'get_class', 'get_callers', 'compiler_map',
     'get_candidate', 'get_compiler_trial', 'get_search_brief', 'family_targets', 'get_boundary_evidence',
     'resolve_addresses', 'read_data', 'standins_for', 'claim_function', 'claim_readable', 'release_function', automatic_assignment.RELEASE,
     'search_repair_examples', 'get_repair_examples', 'upvote_repair_example', 'add_repair_rule',
@@ -2499,7 +2507,7 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
 
     @tool
     async def write_doc(ctx: Context, title: str, text: str, topic: str = "other", page: str = "",
-                        revision: int = 0) -> str:
+                        revision: int = 0, facts: str = "") -> str:
         """Write a Docs page on how a part of the game works, for people and agents: a mechanic, a file format, how a
         system fits together. Not for one function (its description) or matching tips (share_knowledge). Read the code
         first and say only what it shows; mark a guess as one. text is Markdown; link what it rests on as
@@ -2511,8 +2519,22 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
             topic: mechanics | formats | build | other
             page: an existing page to replace (docs() lists them)
             revision: that page's revision, as docs(page=...) gave it
+            facts: numbers of the kept facts it now says, like "3, 5" (facts_to_write lists them)
         """
-        return await run(ctx, "write_doc", title=title, text=text, topic=topic, page=page, revision=revision)
+        return await run(ctx, "write_doc", title=title, text=text, topic=topic, page=page, revision=revision,
+                         facts=facts)
+
+    @tool
+    async def facts_to_write(ctx: Context, limit: int = 20) -> str:
+        """The Docs writer: a batch of facts the user kept that are on no page yet, with what each rests on, and the
+        pages there are."""
+        return await run(ctx, "facts_to_write", limit=limit)
+
+    @tool
+    async def leave_facts_off(ctx: Context, facts: str, why: str) -> str:
+        """The Docs writer: leave facts ("4" or "4, 7") off the pages, because the code contradicts them or no page is
+        the place for them. The user reads why."""
+        return await run(ctx, "leave_facts_off", facts=facts, why=why)
 
     @tool
     async def find_similar(ctx: Context, function: str, limit: int = 5) -> str:

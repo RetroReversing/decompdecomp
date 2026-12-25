@@ -9,7 +9,7 @@ function element(){return {hidden:false,textContent:'',innerHTML:'',value:'',dat
 function setup(answer){
   const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);},posts=[],toasts=[];
   const ctx={$,esc,S:{slug:'game',tab:'docs',map:[],byName:new Map()},location:{hash:''},hex8:n=>'0x'+n.toString(16),plural:(n,w)=>`${n} ${w}s`,
-    closeAll(){},closeDialog(){},openFn(n){ctx.opened=n;},setTimeout:f=>f(),dialog(){return element();},toast:t=>toasts.push(t),
+    LIVE:['starting','working','waiting'],LZ:{count:4},showLaunch(){ctx.launched=true;},closeAll(){},closeDialog(){},openFn(n){ctx.opened=n;},setTimeout:f=>f(),dialog(){return element();},toast:t=>toasts.push(t),
     api(url,o={}){if(o.method==='POST'){posts.push(o.body);return answer.post(o.body);}return Promise.resolve(url.includes('&doc=')?answer.doc():
       url.includes('page=')?{id:'code',sections:[],unavailable:'',tab:''}:{pages:[{id:'code',title:'Code',about:'A'}],topics:[{id:'mechanics',title:'Game mechanics'}],written:answer.written});}};
   vm.createContext(ctx);vm.runInContext(markdown+js('docs.js')+';globalThis.D=D;',ctx);
@@ -68,6 +68,25 @@ async function main(){
   t.$('docsBody').on.click({target:b7});assert(b7.disabled);await tick();assert(!b7.disabled&&b7.textContent==='Keep'&&t.toasts.at(-1).includes('busy'));
   fail=false;t.$('docsBody').on.click({target:b7});await tick();assert.equal(t.posts.length,at+2);
   assert(t.$('docsBody').innerHTML.includes('No fact matches')&&t.ctx.D.factsWaiting===0);
+
+  // the writer: offered only for kept facts on no page yet; started once, shown working, stopped once
+  const box=()=>t.$('docsBody').innerHTML,kept={...fact,status:'kept'};
+  t.ctx.D.factsShown='all';t.ctx.D.facts=[kept,{...kept,id:9,written:true,page:'laps'},{...kept,id:10,aside:'<too> odd'},{...kept,id:11,written:true,page:'zapped'}];t.ctx.renderDocs();
+  assert(box().includes('Write pages from 1 fact')&&box().includes('data-doc-page="doc:laps">Laps')&&box().includes('&lt;too&gt; odd')&&box().includes('its page was deleted'));
+  press(t,'docsBody',{writer:'start'});assert(t.ctx.launched&&t.ctx.LZ.task==='docs'&&t.ctx.LZ.count===1);
+  t.ctx.S.sessions=[{id:'w',label:'Writer <1>',task:'docs',state:'working'}];t.ctx.renderDocs();
+  assert(box().includes('Writer &lt;1&gt;')&&!box().includes('Write pages from')&&box().includes('workbar'));
+  let stop=Promise.reject(new Error('gone'));result=()=>stop;const before=t.posts.length;
+  press(t,'docsBody',{writer:'stop'});press(t,'docsBody',{writer:'stop'});assert(box().includes('Stopping…'));assert.equal(t.posts.length,before+1);
+  await tick();assert(!box().includes('Stopping…')&&t.toasts.at(-1).includes('gone'));
+  t.ctx.D.writing=true;const editor=box();t.ctx.S.sessions=[];await t.ctx.docsWriterChanged();t.ctx.D.writerSeen='w/1';await t.ctx.docsWriterChanged();
+  assert.equal(box(),editor,'a page being edited is left alone');t.ctx.D.writing=false;
+
+  // the click that opens Start agents from here goes on to the popover's click-outside handler, which must leave it open
+  const agents=js('agents.js'),pop={hidden:true,querySelector:()=>null},click={composedPath:()=>[]};let outside;
+  const launch={$:id=>id==='launchPop'?pop:{...element(),setAttribute(){},focus(){},querySelector:()=>null},S:{st:{settings:{}},slug:'game'},LZ:{},window:{event:click},renderLauncher(){},document:{addEventListener:(n,f)=>{outside=f;}}};
+  vm.createContext(launch);vm.runInContext(agents.match(/^let launchOpener[\s\S]*?^}\nfunction hideLaunch[\s\S]*?^}/m)[0]+agents.match(/^document\.addEventListener\("click", \(e\) => \{\n  if \(e !== launchOpener[\s\S]*?^}\);/m)[0],launch);
+  launch.showLaunch();outside(click);assert(!pop.hidden);outside({composedPath:()=>[]});assert(pop.hidden,'any other click outside closes it');
 
   t.ctx.D.page='doc:laps';answer.written=[];await t.ctx.loadDocs('game');assert.equal(t.ctx.D.page,'code','a page that went away gives way to one that is there');
 }

@@ -3,7 +3,7 @@
    ("doc:<name>", app/written_docs.py) are the user's and the agents' own Markdown, edited here.
    D keeps the page, the search and each table's order while the tab is redrawn; `drafts` the text being written in each
    project, which must survive a visit to another page, tab or project. */
-const D = { slug: null, page: "code", pages: [], written: [], topics: [], doc: null, gone: null, writing: false, drafts: {}, facts: null, factsWaiting: 0, factsShown: "all", q: "", sorts: {}, limits: {}, request: 0 };
+const D = { slug: null, page: "code", pages: [], written: [], topics: [], doc: null, gone: null, writing: false, drafts: {}, facts: null, factsWaiting: 0, factsShown: "all", stopping: "", writerSeen: "", q: "", sorts: {}, limits: {}, request: 0 };
 const WRITTEN = "doc:", FACTS = "facts";
 const DOC_ROWS = 100;
 const DOC_RETRY_MS = 1500;  // a page still being built answers 503 (ReadPending): ask again
@@ -14,7 +14,7 @@ const docsUrl = (slug, more) => `/api/docs?slug=${encodeURIComponent(slug)}${mor
 
 async function loadDocs(slug) {
   if (!slug) return;
-  if (D.slug !== slug) Object.assign(D, { slug, doc: null, facts: null, gone: null, writing: false, written: [], q: "", sorts: {}, limits: {} });
+  if (D.slug !== slug) Object.assign(D, { slug, doc: null, facts: null, writerSeen: "", gone: null, writing: false, written: [], q: "", sorts: {}, limits: {} });
   $("docsSearch").value = D.q;
   if (!await loadDocsList(slug)) return;
   if (D.writing) return renderDocs();
@@ -168,16 +168,70 @@ function docMarkdown(text, cites) {
 /* What happened to the code a text cites, and the button that says it was looked at again. */
 const docChanged = (changed, what, button) => `<p class="notice">This ${what} needs another look: ${esc(changed.join("; "))}. ${button}</p>`;
 
+/* Where a kept fact is: on a page, left off one with the writer's reason, or still waiting. */
+function factPlace(fact, at) {
+  if (fact.status === "proposed") return `<button class="primary small-btn" type="button" data-fact-act="keep" ${at}>Keep</button>`;
+  const page = D.written.find((p) => p.id === fact.page), again = (label) => `<button class="ghost small-btn" type="button" data-fact-act="write" ${at}>${label}</button>`;
+  if (fact.aside) return `<span class="muted small">Kept, left off the pages: ${esc(fact.aside)}</span>${again("Write it up anyway")}`;
+  if (fact.written) return page ? `<span class="muted small">Kept, on <button type="button" class="link" data-doc-page="${esc(WRITTEN + page.id)}">${esc(page.title)}</button></span>`
+    : `<span class="muted small">Kept, but its page was deleted</span>${again("Write it up again")}`;
+  return `<span class="muted small">Kept</span>`;
+}
+
 function docFact(fact) {
   const at = `data-fact="${fact.id}"`;
   return `<div class="doc-fact"><p>${docMarkdown(fact.text, fact.cites).replace(/^<p>|<\/p>$/g, "")}</p>
     <div class="muted small"><b>${esc(fact.basis_title)}</b>: ${docMarkdown(fact.evidence, fact.cites).replace(/^<p>|<\/p>$/g, "")}</div>
     <div class="muted small">${esc(fact.author)}, ${esc(new Date(fact.updated_at * 1000).toLocaleString())}</div>
     ${fact.changed.length ? docChanged(fact.changed, "fact", `<button type="button" class="link" data-fact-act="checked" ${at}>It's still true</button>`) : ""}
-    <div class="docs-tools">${fact.status === "proposed" ? `<button class="primary small-btn" type="button" data-fact-act="keep" ${at}>Keep</button>` : `<span class="muted small">Kept</span>`}<button class="ghost small-btn" type="button" data-fact-act="dismiss" ${at}>Dismiss</button></div></div>`;
+    <div class="docs-tools">${factPlace(fact, at)}<button class="ghost small-btn" type="button" data-fact-act="dismiss" ${at}>Dismiss</button></div></div>`;
 }
 
-const FACT_KINDS = { all: ["All facts", () => true], proposed: ["To review", (f) => f.status === "proposed"], changed: ["Code changed since", (f) => f.changed.length > 0], kept: ["Kept", (f) => f.status === "kept"] };
+const factWaits = (f) => f.status === "kept" && !f.written && !f.aside && !f.changed.length;
+const docsWriter = () => (S.sessions || []).find((s) => s.task === "docs" && LIVE.includes(s.state));
+
+/* The writer (app/docs_writer.py), started and stopped where its work comes from. */
+function writerBox() {
+  const live = docsWriter(), waiting = D.facts.filter(factWaits).length;
+  if (live) {
+    const stopping = D.stopping === live.id;
+    return `<div class="docs-writer"><div class="workbar" role="progressbar" aria-label="Writing pages"><i></i></div>
+      <p class="small" role="status"><b>${esc(live.label)}</b> is writing pages. ${plural(waiting, "kept fact")} left to write up.</p>
+      <button class="ghost small-btn" type="button" data-writer="stop"${stopping ? " disabled" : ""}>${stopping ? "Stopping…" : "Stop"}</button></div>`;
+  }
+  return waiting ? `<div class="docs-writer"><p class="small">Start a helper that reads the code behind the facts you kept and writes them up as pages.</p>
+    <button class="primary small-btn" type="button" data-writer="start">Write pages from ${plural(waiting, "fact")}</button></div>` : "";
+}
+
+function startDocsWriter() {
+  Object.assign(LZ, { task: "docs", count: 1, multiple: false });
+  showLaunch();
+}
+
+async function stopDocsWriter() {
+  const live = docsWriter();
+  if (!live || D.stopping === live.id) return;
+  D.stopping = live.id;
+  renderDocs();
+  try { await api("/api/agents/stop", { method: "POST", body: { id: live.id } }); }
+  catch (error) { D.stopping = ""; toast(esc(error.message), "err"); if (D.page === FACTS && !D.writing) renderDocs(); }
+}
+
+/* The live poll brought sessions: when the writer started, ended or wrote something, ask for the pages and facts again.
+   A page being read or edited stays as it is; only the list beside it changes. */
+async function docsWriterChanged() {
+  const live = docsWriter(), slug = S.slug, seen = live ? `${live.id}/${live.metrics?.polished || 0}` : "none";
+  if (!live) D.stopping = "";
+  if (D.slug !== slug || D.writerSeen === seen) return;
+  const first = !D.writerSeen;
+  D.writerSeen = seen;
+  if (first && !live) return;
+  if (!await loadDocsList(slug)) { D.writerSeen = "?"; return; }
+  if (D.page === FACTS && !D.writing) return openDocsPage(FACTS);
+  renderDocsNav();
+}
+
+const FACT_KINDS = { all: ["All facts", () => true], proposed: ["To review", (f) => f.status === "proposed"], changed: ["Code changed since", (f) => f.changed.length > 0], kept: ["Kept", (f) => f.status === "kept"], waiting: ["Kept, not on a page yet", factWaits], aside: ["Left off the pages", (f) => !!f.aside] };
 
 function renderFacts() {
   $("docsTitle").textContent = "Facts from agents";
@@ -189,7 +243,7 @@ function renderFacts() {
   const words = D.q.toLowerCase().split(/\s+/).filter(Boolean), kind = FACT_KINDS[D.factsShown][1];
   const facts = D.facts.filter((f) => kind(f) && words.every((w) => `${f.text} ${f.evidence} ${f.author}`.toLowerCase().includes(w)));
   const limit = D.limits[FACTS] || DOC_ROWS;
-  $("docsBody").innerHTML = `<label class="field doc-facts-pick"><span>Show</span><select id="docFactsShown">${Object.entries(FACT_KINDS).map(([id, [title, of]]) => `<option value="${id}"${id === D.factsShown ? " selected" : ""}>${title} (${D.facts.filter(of).length.toLocaleString()})</option>`).join("")}</select></label>
+  $("docsBody").innerHTML = `${writerBox()}<label class="field doc-facts-pick"><span>Show</span><select id="docFactsShown">${Object.entries(FACT_KINDS).map(([id, [title, of]]) => `<option value="${id}"${id === D.factsShown ? " selected" : ""}>${title} (${D.facts.filter(of).length.toLocaleString()})</option>`).join("")}</select></label>
     ${facts.slice(0, limit).map(docFact).join("") || `<p class="small">No fact matches.</p>`}
     ${facts.length > limit ? `<div class="list-foot"><span class="muted small">${limit.toLocaleString()} of ${facts.length.toLocaleString()} shown</span><button class="ghost small-btn" type="button" data-facts-more>Show more</button></div>` : ""}`;
 }
@@ -368,6 +422,7 @@ $("docsBody").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (b?.dataset.docPage) return openDocsPage(b.dataset.docPage);
   if (b?.dataset.factAct) return decideFact(b);
+  if (b?.dataset.writer) return b.dataset.writer === "start" ? startDocsWriter() : stopDocsWriter();
   if (b?.dataset.factsMore !== undefined) { D.limits[FACTS] = (D.limits[FACTS] || DOC_ROWS) + DOC_ROWS; return renderDocs(); }
   if (b?.dataset.fn) return openFn(b.dataset.fn);
   if (!b || !D.doc) return;

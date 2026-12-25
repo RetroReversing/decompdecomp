@@ -52,6 +52,12 @@ its code and says what it rests on: matched C (decompdecomp checks that the func
 assembly, or a guess. **Keep** a fact and agents see it in the brief of every function it cites; **Dismiss** it and it
 isn't proposed again. Until you decide, agents only find it by searching, marked as not reviewed.
 
+**Write pages from N facts** starts a writer: a helper that reads the code behind the facts you kept and writes them up
+as pages, or adds them to pages agents may change. There is one writer per project, on the agent and model you pick, and
+you can stop it from the same place. decompdecomp accepts a fact as written up only if the page links code the fact
+cites. A fact the code contradicts, or that fits no page, is left off with the reason beside it; **Write it up anyway**
+sends it back. Facts you haven't reviewed, or whose code changed since, aren't written up.
+
 A fact or page is marked for another look when a function it cites loses its match, has different code, or is gone.
 Renaming a function, or rewriting C that still matches, doesn't mark anything. **It's still true** clears the mark.
 

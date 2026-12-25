@@ -1063,7 +1063,12 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
                         text=st("the whole page in Markdown; link what it rests on as [[function_or_global]] (at least "
                                 "one), other pages as [[page:name]]", True),
                         topic=st("mechanics | formats | build | other"), page=st("existing page to replace"),
-                        revision=it("that page's revision, from docs(page=...)"))),
+                        revision=it("that page's revision, from docs(page=...)"),
+                        facts=st('numbers of the kept facts it now says, like "3, 5"'))),
+        "facts_to_write": ("Docs writer: a batch of facts the user kept that are on no page yet, and the pages there are.",
+                           s(limit=it("how many (default 20)"))),
+        "leave_facts_off": ("Docs writer: leave facts off the pages, because the code contradicts them or no page is the place.",
+                            s(facts=st('fact numbers, like "4, 7"', True), why=st("why; the user reads it", True))),
         "search_notes": ("Search notes.", s(query=st("text", True))),
         "find_similar": ("Functions that look like this one, matched ones first, with the best one's source.",
                          s(function=st("function", True), limit=it("how many"))),
