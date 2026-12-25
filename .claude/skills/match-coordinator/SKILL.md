@@ -56,8 +56,8 @@ around it.
 > You build repairs from this machine's repair list for decomp-repair; you don't match functions. Read match-function's
 > SKILL.md and AGENTS.md from origin/main (as above) and follow "Building a queued repair" in step 5. Take a request
 > (`repair_queue.py take <your name>`, or a `--group` of them that one change answers), build it in step 5's order (an existing rule or family, a JSON rule, a new rule-engine
-> capability plus the rule, a Rust module only for a real analysis). A module is built with `quick_repair.py` (no slot) and its PR,
-> labelled `quick`, is merged by `quick_repair.py batch`; an engine change is built in a slot and you merge it. Mark a request `done` once
+> capability plus the rule, a Rust module only for a real analysis). A module or an engine change is built with `quick_repair.py` (no slot) and its PR,
+> labelled `quick`, is merged by `quick_repair.py batch`; what that refuses is built in a slot and you merge it. Mark a request `done` once
 > its PR is merged, take the next. When `take` says none waits, run `quick_repair.py batch --now` for what is left, then stop. When
 > `warm_repair.sh claim` answers NO REPAIR SLOT YET (exit 75), run it again until it gives a slot; never build elsewhere.
 > Report: each request, its PR, the score its child reaches from the request's C, and what you dropped and why.
@@ -77,7 +77,7 @@ Brief template notes (for a Haiku or any list-based agent):
   user that the user did not state (no "as you asked" for a rule you invented); the user's preferences are: merge PRs
   right after creating them, and never restart or update their running app.
 
-- Builders of modules use `scripts/quick_repair.py`, which takes no slot; those of engine changes take a warm slot
+- Builders use `scripts/quick_repair.py`, which takes no slot; a change it refuses takes a warm slot
   (`scripts/warm_repair.sh claim`, match-function skill): tell them the claim starts its own keeper (never pass a pid, never kill a keeper), a slot with uncommitted
   files or unpushed commits is never taken over (`claim` says `refused slot N` and moves on; only you or the user free
   one with `warm_repair.sh abandon <dir>`, which keeps the work on a `stale/` branch), never `pkill` by pattern

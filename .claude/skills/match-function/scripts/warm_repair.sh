@@ -110,7 +110,8 @@ write_wrapper() {  # $1: path, $2: default token count, $3: default niceness, $4
 # The cap is soft: a token whose holder died is taken back, and two waiters may both reclaim one.
 case " \$* " in *" --crate-name "*) ;; *) exec "\$@" ;; esac   # version and target probes
 case " \$* " in *" --crate-name ___ "*) exec "\$@" ;; esac
-case "\$PWD/" in "$SLOTS"/quick/*)
+case "\$PWD/ \$* " in *" --crate-name decomprepair_engine "*|*" --crate-name decomprepair_rules "*|*" --crate-name rule_files "*|*" --crate-name build_script_build "*) ;;
+"$SLOTS"/quick/*)   # the rule engine is a small crate; the library is not
   echo "warm_repair: a quick worktree compiles its own modules only: quick_repair.py build \$PWD" >&2
   exit 1 ;;
 esac
