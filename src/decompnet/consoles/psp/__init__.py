@@ -66,6 +66,9 @@ class PlayStationPortable(Console):
     kits = ("own-psp",)  # another build of one of its compilers, the user's (kits/owncompiler.py)
     guides = ("mips", "psp")
     compiler_guide = "psp"
+    sdk_subjects = {
+        "audio": r"_*sce(?:Audio|Sas|Atrac|Mp3|VAudio|Wmdrm|Aac)\w*",
+        "graphics": r"_*sce(?:Gu|Gum|Ge|Display|Gim|Font)[A-Z_]?\w*"}
     # m2c has no Allegrex target: the EE's reads its code, with the same EABI (arguments in a0-a3 and t0-t3) and
     # splat's numbered registers ($31), which its little-endian MIPS GCC target takes for a jump table's register
     m2c = "mipsee-gcc"

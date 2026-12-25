@@ -39,6 +39,9 @@ class Xbox360(Console):
     kits = ("xsdk", "xdk360", "xextool")  # the user's own xsdk toolchain and SDK, and optionally their real Microsoft XDK, and XexTool (decrypts a disc's executable for us)
     guides = ("ppc", "cpp")
     compiler_guide = ""  # no new guide: xsdk's own README documents the toolchain
+    sdk_subjects = {
+        "audio": r"_*(?:XAudio|XMA|X3DAudio|XWB|XACT)\w*",
+        "graphics": r"_*(?:D3D|Direct3D|XG)[A-Z_]\w*"}
     m2c = ""  # m2c has no PowerPC64 target (as with the PS3)
     # Autopilot's drafts come from Ghidra instead (drafts.py): forks/ghidra.py decompiles the delinked
     # ELF64 object objdiff judges against, which is the only machine decompiler that reads PPC64 here.

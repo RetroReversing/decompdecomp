@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from .. import classes, consoles, structs
 from ..network import IN_BUILD, NetworkError, set_aside
 from ..project import compiler_for
-from . import doc_facts, sdk_functions, third_party, view_cache, written_docs
+from . import doc_facts, docs_subjects, sdk_functions, third_party, view_cache, written_docs
 
 MAX_STRUCTS = 400  # the most used layouts are the game's own types; past this they are two-field guesses
 MIN_STRUCT_FIELDS = 2  # one field seen says a pointer is read, not what the struct is
@@ -377,8 +377,11 @@ def _code(net, proj) -> list[dict]:
 
 
 # (id, title, what it answers, how it's built), in the order the tab lists them
+SUBJECTS = {s.id: s for s in (docs_subjects.AUDIO, docs_subjects.GRAPHICS, docs_subjects.COLLISION)}
 PAGES = {
     "code": ("How the code works", "What the game's functions do, by the part of the game they belong to.", _code),
+    # Every game has these three, so they are there even before anything is known (docs_subjects.py)
+    **{s.id: (s.title, s.about, lambda net, proj, s=s: docs_subjects.build(net, proj, s)) for s in SUBJECTS.values()},
     "compilers": ("Compilers", "What the game was compiled with, and how that is known.", _compilers),
     "sdk": ("SDK and libraries", "The code this game didn't write itself.", _sdk),
     "layout": ("Layout", "How the game's code is divided and where it goes in memory.", _layout),
@@ -423,7 +426,8 @@ def page(net, slug: str, name: str, cached: bool = False) -> dict:
 
 # Pages whose rows name functions that the function's own record doesn't lead to: (page, section title) -> the words
 # for a row, in documented_in
-_LISTED = {"types": lambda row: row["name"], "assets": lambda row: row.get("format") or ""}
+_LISTED = {"types": lambda row: row["name"], "assets": lambda row: row.get("format") or "",
+           **dict.fromkeys(SUBJECTS, lambda row: row.get("why") or row.get("library") or row.get("format") or row.get("fact") or "")}
 _reverse_lock = threading.Lock()
 
 
@@ -433,11 +437,12 @@ def _remember(net, proj, page: str, payload: dict | None) -> dict[str, list[str]
         return {}
     out: dict[str, list[str]] = defaultdict(list)
     for section in (payload or {}).get("sections", ()):
-        lists = [key for key, _, kind in section["columns"] if kind == "fns"]
+        lists = [(key, kind) for key, _, kind in section["columns"]
+                 if kind == "fns" or kind == "fn" and page in SUBJECTS]
         for row in section["rows"]:
             if what := _LISTED[page](row):
-                for key in lists:
-                    for name in row[key]:
+                for key, kind in lists:
+                    for name in row[key] if kind == "fns" else (row[key],):
                         out[name].append(what)
     with _reverse_lock:
         net.__dict__.setdefault("_docs_listed", {})[proj["id"], page] = dict(out)

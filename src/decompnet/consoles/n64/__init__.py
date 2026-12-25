@@ -315,6 +315,9 @@ class Nintendo64(Console):
                   str(Path(__file__).with_name("libultra_2_0d_signatures.tsv")))
     sdk_globals_table = str(Path(__file__).with_name("sdk_globals.toml"))
     sdk_functions_table = str(Path(__file__).with_name("sdk_functions.toml"))
+    sdk_subjects = {
+        "audio": r"_*(?:n_)?_*al[A-Z]\w*|_+n_\w+|_*osAi\w+|_*Mus[A-Z]\w*|naudio|libmus",
+        "graphics": r"_*gu(?!Random)[A-Z]\w*|_*os(?:Vi(?!rtual)|Dp)\w+|g[SD]P\w+"}
     sdk_global_relocs_table = str(Path(__file__).with_name("ultralib_global_relocs.tsv"))
 
     def start_sources(self, target, name_at, name, own):

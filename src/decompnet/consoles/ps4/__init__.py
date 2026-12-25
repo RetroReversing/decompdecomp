@@ -33,6 +33,9 @@ class PS4(Console):
              ("ghidra", "finds functions and provides machine drafts (needs Java 21+)"))
     guides = ("ps4",)
     compiler_guide = "ps4"
+    sdk_subjects = {
+        "audio": r"_*sce(?:AudioOut|AudioIn|AudioDec|Ngs2|Ajm)\w*",
+        "graphics": r"_*sce(?:Gnm|Gnmx|VideoOut|Font)\w*"}
     m2c = ""  # m2c reads MIPS only
     ram = (0x0, 0x40000000)  # the image is linked at 0 and loaded wherever; words this low read as addresses
     demo = "demo-ps4"

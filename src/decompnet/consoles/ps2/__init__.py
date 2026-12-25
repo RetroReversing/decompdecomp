@@ -63,6 +63,9 @@ class PlayStation2(Console):
     reference_tools = ("binutils-mips", "mips-ps2-decompals-as", "mips-ps2-decompals-ld")
     sdk_globals_table = str(Path(__file__).with_name("sdk_globals.toml"))
     sdk_functions_table = str(Path(__file__).with_name("sdk_functions.toml"))
+    sdk_subjects = {
+        "audio": r"_*sceSd\w+|libsdr|libsd",
+        "graphics": r"_*sce(?:Gs|Gif|Vif|Vif1Pk|GifPk|Vu0|Ipu|Dma)[A-Z]\w*|libgraph|libpkt|libvu0|libipu|libdma"}
 
     def sniff(self, head: bytes, file) -> bool:
         from . import chd, cso, disc, elf

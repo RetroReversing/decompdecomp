@@ -65,6 +65,9 @@ class PlayStation(Console):
     image_ext = ".exe"
     sdk_globals_table = str(Path(__file__).with_name("sdk_globals.toml"))
     sdk_functions_table = str(Path(__file__).with_name("sdk_functions.toml"))
+    sdk_subjects = {
+        "audio": r"_*S(?:pu|s|sSeq)[A-Z]\w*|libspu|libsnd",
+        "graphics": r"_*Gs[A-Z]\w*|libgpu|libgte|libgs"}
 
     def sniff(self, head: bytes, file) -> bool:
         from . import exe

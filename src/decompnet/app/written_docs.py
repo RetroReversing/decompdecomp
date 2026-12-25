@@ -490,7 +490,8 @@ def agent_read(net, slug: str, page: str = "", query: str = "") -> str:
         return agent_list(net, slug)
     if page == FACTS:
         return doc_facts.as_text(net, slug, query)
-    if page in docs_view.PAGES:
+    # (a page written before decompdecomp made one of that name is still the one its links mean)
+    if page in docs_view.PAGES and not _pages(net, slug, "slug=? AND deleted=0", page):
         return docs_view.as_text(net, slug, page, query)
     found = read(net, slug, page)
     lock = "" if found["open_to_agents"] else " Only the user changes this page."

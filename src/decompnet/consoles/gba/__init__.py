@@ -116,6 +116,9 @@ class GameBoyAdvance(Console):
     kits = ("own-gba", "prodg-gba")
     guides = ("arm", "gba")
     compiler_guide = "agbcc"
+    sdk_subjects = {
+        "audio": r"m4a\w+|MPlay\w+|ply_\w+|Sound(?:Init|Main|Mode|Clear|VSync|DriverInit)\w*|GAX\w*",
+        "graphics": r"(?:Bg|Obj)AffineSet|(?:LZ77|RL|Huff)UnCompVram"}
     m2c = "gba-gcc"  # m2c's GBA target, whose compiler defaults to gcc (seeds.m2c_target adds "-c")
     # ROM (0x08000000), EWRAM and IWRAM: words in this range are read as addresses
     ram = (0x02000000, 0x0A000000)
