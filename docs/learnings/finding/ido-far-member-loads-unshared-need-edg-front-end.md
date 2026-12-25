@@ -24,7 +24,15 @@ Forty ways to write a member load were compiled with `cfe` (casts, arrays, neste
 assignment, comma, conditional): none writes an `ILOD` with an offset. A pointer local read at most twice is folded back into the direct load,
 but one read more often, or in a loop, gets a register. Don't search C spellings.
 
-What to do: write the plain C, check that only these rows are left, and wait for a profile with the EDG front end and the 5.3 back end (repair
-list 1798164270-6e62, which found the same with `edgcpfe` itself). A function with one far load, or with stores only, matches under plain `ido-5.3`.
+What to do: write the plain C with typed record members, check that only these rows are left, and try `ido-5.3-ncc`, the EDG front end over the
+5.3 back end. `func_802C8FA0` and its twin `func_802C9108` are matched under it, judged and linked by the app.
 
-One function, and its twin by the other request's measurement.
+The members must be a record's. A raw read, `*(s32 *)(p + 0x94CC)`, still shares the far base under `edgcpfe`: on the way from the draft of
+either function, `m2c_field_record_view` alone took 3193 to 1553. A function with one far load, or with stores only, matches under plain `ido-5.3`.
+
+From m2c's untouched draft, the same scores for both: `m2c_frame_copy_and_header_slots_sized`, `m2c_aligned_memcpy_record_copy`,
+`ido_unit_as_ncc_unfolded_double` and `m2c_ido_byte_cursors_loop_frame_bound_indexed` 3193, `m2c_field_record_view` 1553,
+`m2c_matrix_address_and_translation_row_elements` 3 (the matrix's address named at each use, its last row as elements 12 to 14),
+`ido_sp_declaration_order` 0.
+
+One function and its twin.
