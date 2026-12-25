@@ -10,7 +10,7 @@ What the function (or case) looked like and the exact compiler and flags:
 
 An 804-instruction N64 damage handler (`func_802C0174` in `aero-fighters-assaul`, flags above; `ido-5.3` scores the same):
 one hit id compared with five fields in an `if`/`else if` chain, the fourth arm a `switch` on a parameter with a jump
-table. **Not matched**: best 517, and 610 with a single kind of difference left. The target computes the switch's setup
+table. First left at 610 with a single kind of difference, then **matched (0)**: see "The match" below. The target computes the switch's setup
 (`addiu $t2, $a3, -1; sltiu $at, $t2, 8`, and `sll $t2, $t2, 2` in the slot of the `bne`) in the block of the *second*
 compare, two compares above the switch's own, and leaves the load stalls of the third and fourth compares unfilled, though
 the third arm's `move $a0, $s0` could fill one.
@@ -52,8 +52,22 @@ Failed experiments that would otherwise be repeated:
   fifth compare or in the fourth arm: the setup or the `move` is right, never both. So is an entry from the
   first arm's end (it costs instructions). A one-minute evolutionary search over all these positions found nothing below them.
 
+The match (610 to 0, no other change):
+
+- `cc -K` keeps `as1`'s input (`t.G`, 16-byte records), and `as1` runs on an edited copy. Adding `move $3, $0; bne $3, 0, L` and
+  labels by hand at every block boundary of the chain showed which edges give the target's order: a dead back edge from the
+  fourth arm's start to the third compare, and with it any dead edge into the third arm, its own start included. No other
+  pair did. Neither branch leaves an instruction.
+- In C each edge is a loop whose test is a constant uopt doesn't fold: `do { if (ret) break; ... } while (ret ? 0 : 0);`, with
+  `s32 ret = 0;` above. One goes round the third and fourth compares (the third arm leaves with `goto`), one is empty at the
+  third arm's start. A `?:` value takes a frame word like a local.
+- `if (ret) break;`, which uopt drops later, is what makes it work: without it uopt sees an invariant loop, loads `self->id`
+  above it in another register and moves the zero out, and `as1` then keeps the branch. That left 7 words, `$v0`/`$v1`
+  exchanged for the hit id.
+- One more use of the hit id that is dropped too, `while (ret && self->hitId) {}` in either loop, turns those two round: 0.
+
 What is controlled evidence and what is one function:
 
 The scores are controlled edits of one source; the rule about `as1` is inferred from its output on this one function, not
-read from a listing. What the original had there is not known: something that puts the second to fourth compares under one
-dead branch or loop, with no frame word of its own.
+read from a listing. The two edges are what the target's order needs; the C that gives them here is invented scaffolding, and
+what the original wrote there is not known.
