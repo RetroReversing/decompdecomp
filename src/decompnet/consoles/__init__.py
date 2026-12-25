@@ -1047,6 +1047,11 @@ class Console:
         pad = arch.get(self.target_arch(fn) if fn is not None else self.arch).is_padding
         return bool(pad and pad(code, self.big_endian))
 
+    def split_note(self, fn) -> str:
+        """A line for an open function's brief when a stored extent holds bytes that are not its code, saying how to
+        cut them off ("" for nearly every function)."""
+        return ""
+
     def ends_in_delay_branch(self, code: bytes, fn=None) -> bool:
         """Whether `code`'s last instruction has a delay slot, so the word after it belongs to the function
         (a delay-slot nop is not alignment padding). The reader is chosen by the function's mode; pass `fn`.

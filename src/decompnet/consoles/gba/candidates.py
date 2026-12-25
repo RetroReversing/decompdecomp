@@ -117,6 +117,30 @@ def _prologue(rom: bytes, off: int) -> bool:
     return off + 1 < len(rom) and ((rom[off] | rom[off + 1] << 8) & 0xFF00) == 0xB500
 
 
+def padding_after_branch(code: bytes, vram: int) -> int | None:
+    """Where a Thumb function's code ends in the halfword that only aligns the next one (`0000` or `nop`) after a final
+    `b`, or None. After a return the walk stops and never takes it; GCC 2.96's -freorder-blocks ends a function in
+    `b <epilogue>`, and the walk then decoded the padding as `movs r0, r0`, which no compiled C has. Not a literal the
+    code loads, nor a place it branches to."""
+    pad = len(code) - 2
+    if pad < 2 or (vram + len(code)) % 4 or code[pad:] not in (b"\0\0", b"\xc0\x46"):
+        return None
+    if int.from_bytes(code[pad - 2:pad], "little") & 0xF800 != 0xE000:  # an unconditional `b`
+        return None
+    for at in range(0, pad, 2):
+        word = int.from_bytes(code[at:at + 2], "little")
+        if word & 0xF800 == 0x4800:  # ldr rX, [pc, #imm]: its pool word is data, whatever it looks like
+            pool = ((vram + at + 4) & ~3) + (word & 0xFF) * 4 - vram
+            if pool <= pad < pool + 4 or pool <= pad - 2 < pool + 4:
+                return None
+        elif word & 0xF000 == 0xD000 and word & 0x0E00 != 0x0E00:  # a conditional branch
+            if at + 4 + ((word & 0xFF) - ((word & 0x80) << 1)) * 2 >= pad:
+                return None
+        elif word & 0xF800 == 0xE000 and at + 4 + ((word & 0x7FF) - ((word & 0x400) << 1)) * 2 >= pad:
+            return None
+    return pad
+
+
 def bodies(rom: bytes, known: list[int], literals: set[int] | None = None):
     """(start offset, end offset, instructions) of each known function: it ends at the first return that none of its
     own earlier branches jumps past (later code with a gap is another function or data). Literal pools in the
@@ -142,6 +166,9 @@ def bodies(rom: bytes, known: list[int], literals: set[int] | None = None):
             if _is_return(ins) and furthest <= ins.address - BASE:
                 break
         end = (body[-1].address + body[-1].size - BASE) if body else start
+        if body and padding_after_branch(rom[start:end], BASE + start) is not None:
+            body.pop()
+            end -= 2
         yield start, max(end, furthest), body
 
 

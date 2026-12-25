@@ -283,6 +283,18 @@ class GameBoyAdvance(Console):
 
         return split_function(fn, at, new_name)
 
+    def split_note(self, fn) -> str:
+        """A function split before the alignment after a final `b` was left out still ends in it, and no C has it."""
+        from .candidates import padding_after_branch
+
+        row = dict(fn)
+        code = bytes(row.get("target") or b"")
+        if not self.function_meta(fn)["thumb"] or padding_after_branch(code, row["vram"]) is None:
+            return ""
+        at = row["vram"] + len(code) - 2
+        return (f"Cut off the last halfword before anything else: split_function at 0x{at:08X}. It only aligns the next "
+                "function, no compiled C has it, so this function cannot be exact while it holds it.")
+
     def function_at(self, rom: bytes, addr: int, limit: int, name: str, **_):
         from .split import function_at
 

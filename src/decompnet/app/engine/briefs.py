@@ -557,6 +557,8 @@ class BriefMixin:
         if fn['status'] != 'matched' and (start_note := start_boundaries.brief(self, proj, fn)):
             review += '\n\n' + start_note
         if header_report:review += '\n\n'+header_report
+        if fn['status'] == 'open' and (split_note := self.console(proj).split_note(fn)):
+            review += '\n\n' + split_note
         if fn['status'] == 'open' and self.is_rom(proj):
             from ..profile_probe import (
                 float_profile_hint,
