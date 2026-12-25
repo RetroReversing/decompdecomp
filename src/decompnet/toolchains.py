@@ -92,8 +92,15 @@ class Toolchain:
     own_copy: bool = True  # false: a pairing of two packs' files; a user's folder of one compiler can't run like it (kits/owncompiler.py)
     own: bool = False  # a compiler in a copy of the user's kit (get): there are no parts to install, and it's here
     compiler_source: str = ""  # the `*-source` entry holding the GCC source nearest this compiler (source_for)
+    # Where this computer runs the compiler its own way: {"platforms": [...], and the fields that replace the entry's
+    # there} (ido-5.3-tables4: a Linux emulator elsewhere, a native build of the same patched cfe on a Mac)
+    host: dict = field(default_factory=dict)
 
     def __post_init__(self):
+        if current_platform() in self.host.get("platforms", ()):
+            for key, value in self.host.items():
+                if key != "platforms":
+                    setattr(self, key, value)
         self.requires = [*self.requires, *(h for h in self.headers if h not in self.requires)]
     native_only: bool = False  # this pack cannot run through WSL or a Linux VM
     linux_vm: bool = False  # this Linux pack may use the optional macOS VM runner
@@ -2464,21 +2471,32 @@ def _build_binutils_kmc(archive: Path, dest: Path, subdir: str | None, log) -> N
 
 def _build_ido_recomp(archive: Path, dest: Path, part: dict, log) -> None:
     """Build decompals/ido-static-recomp at its release's tag where the release has no build for this computer (Linux
-    Arm): the recompiled C of the same IRIX programs, compiled natively. Its objects are the Linux release's, byte for
+    Arm), or none of the compiler wanted (the four-case IDO on a Mac, whose part's `edits` change the IRIX cfe before
+    it is recompiled): the recompiled C of the same IRIX programs, compiled natively. Its objects are the Linux release's, byte for
     byte (docs/learnings/finding/kmc-ido-native-linux-arm.md). The release's flat folder of programs is what it makes."""
     version = str(part["version"])
     what = f"IDO {version}"
     if not shutil.which("gcc") or not shutil.which("g++") or not shutil.which("make"):
-        raise ToolchainError(f"Building {what} needs gcc, g++ and make: install them (apt install g++ make), "
-                             "then try again.")
+        hint = "run `xcode-select --install`" if sys.platform == "darwin" else "apt install g++ make"
+        raise ToolchainError(f"Building {what} needs gcc, g++ and make: install them ({hint}), then try again.")
     with tempfile.TemporaryDirectory(prefix="decomp-ido-") as tmp:
         source = Path(tmp) / "source"
         source.mkdir()
         _extract(archive, source, part.get("subdir"))
+        if part.get("edits"):
+            from .linuxvm_worker import edit_files
+
+            try:
+                edit_files(source, part)
+            except ValueError as error:
+                raise ToolchainError(str(error)) from None
+        # the Makefile calls gmake on a Mac, which Apple's tools don't name so: theirs is GNU make
+        make = ["MAKE=make"] if sys.platform == "darwin" else []
         # two jobs: one recompiled program's C is large enough that four at once ran a 4 GB machine out of memory
         jobs = "-j" + str(max(1, min(2, os.cpu_count() or 1)))
         for argv in (["make", "setup", jobs], ["make", f"VERSION={version}", "RELEASE=1", jobs]):
             log(f"  building native {what} for this computer (first install only, a few minutes): {' '.join(argv[1:])}")
+            argv = [*argv, *make]
             try:
                 res = subprocess.run(limits.capped(argv), cwd=source, capture_output=True, text=True,
                                      errors="replace", timeout=3600)

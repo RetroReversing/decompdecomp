@@ -960,7 +960,9 @@ including early ECOFF conversion; the C++ pack also passes a class test. Physica
 x86 Linux and WSL verification remain gaps. macOS
 now has an optional shared local Linux runner, with real GNU compilation, engine
 byte checks, export-style builds and cancellation verified on Apple Silicon.
-Native original-toolchain Mac builds and automatic VM execution of arbitrary
+The four-case IDO 5.3 (`ido-5.3-tables4`) builds natively on macOS from
+ido-static-recomp's source; `ido-6.0-tables4` and the other SGI packs have no such build. Native Mac builds of the other
+original toolchains and automatic VM execution of arbitrary
 imported-project builds remain gaps; see [Linux VM coverage](docs/linux-compiler-vm.md). Experimental SGI/GCC 4.4 profiles are
 explicit selections, excluded from routine installed-compiler comparisons.
 

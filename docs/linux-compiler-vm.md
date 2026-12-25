@@ -73,6 +73,11 @@ Its adapter uses the C driver for the shared C-first path and the legacy C++
 wrapper with its supported `.C` suffix for C++ fallback. The IDO 4.1 converter
 preserves big-endian code, ELF metadata and relocations.
 
+`ido-5.3-tables4` needs none of this on a Mac: its changed `cfe` is recompiled
+natively at install from ido-static-recomp's source
+([how](learnings/finding/ido53-tables4-native-on-macos.md)). An earlier install
+in the VM is not used; install it again in **Compilers & tools**.
+
 These are compatibility checks using homemade code, not proof of the compiler
 used by any retail game. Physical Intel Mac and Windows/WSL checks remain
 outstanding. The IDO 4.1 emulator's newer host GLib needs glibc 2.38 or newer on
