@@ -1,0 +1,99 @@
+"""An agbcc function whose instructions are all right is judged under GCC 2.96 without anyone asking."""
+import pytest
+
+from decompnet import consoles
+from decompnet.app import profile_probe
+from decompnet.consoles.gba import profile_probes
+
+OWN = {'toolchain': 'agbcc', 'flags': ['-mthumb-interwork', '-O2']}
+REGISTERS = [(' ', 'bx lr', 'bx lr'), ('r', 'ldr r3, [r3]', 'ldr r0, [r0]')]
+ORDER = [*REGISTERS, ('o', 'movs r1, #0x80', ''), ('o', '', 'movs r1, #0x80')]
+GCC_296 = {'toolchain': 'camelot-gcc', 'flags': ['-O2', '-mthumb', '-mthumb-interwork', '-mcpu=arm7tdmi']}
+
+
+def facts(rows, score=15, own=OWN):
+    return profile_probe.Facts(own=own, arch='arm', big_endian=False, rows=rows, score=score)
+
+
+def planned(f):
+    return profile_probe.plan(consoles.get('gba'), f)
+
+
+@pytest.mark.parametrize('rows,score', [(REGISTERS, 15), (ORDER, 70), (ORDER, 305)])
+def test_register_and_order_rows_are_judged_under_gcc_296_first(rows, score):
+    first = planned(facts(rows, score))[0]
+    assert profile_probe.key(first) == profile_probe.key(GCC_296)
+    assert first['lead']
+
+
+@pytest.mark.parametrize('marker', ['|', '<', '>', 'i'])
+def test_a_different_instruction_is_not_another_register_order(marker):
+    assert not [p for p in planned(facts([*ORDER, (marker, 'adds r0, #1', 'adds r0, #2')])) if p['toolchain'] == 'camelot-gcc']
+
+
+def test_no_rows_no_gcc_296_and_a_near_miss_gets_the_other_agbcc():
+    assert profile_probes.probes(facts([], 305)) == []
+    [other] = profile_probes.probes(facts([], 15))
+    assert (other['toolchain'], other['flags']) == ('old_agbcc', ['-mthumb-interwork', '-O2'])
+    [back] = profile_probes.probes(facts([], 15, {'toolchain': 'old_agbcc', 'flags': '-O2 -fprologue-bugfix'}))
+    assert (back['toolchain'], back['flags']) == ('agbcc', ['-O2'])
+
+
+def test_other_compilers_and_custom_commands_are_left_alone():
+    assert profile_probes.probes(facts(ORDER, own={'toolchain': 'agbcc_arm', 'flags': ['-O2']})) == []
+    assert profile_probes.probes(facts(ORDER, own=dict(OWN, cmd='custom'))) == []
+
+
+def test_an_arm_functions_diff_is_read_for_the_probes(monkeypatch):
+    from decompnet.app import profile_detection
+    monkeypatch.setattr(profile_detection, 'saved_rows', lambda *a: ORDER)
+    monkeypatch.setattr(profile_detection, 'neighbours', lambda *a: (profile_probe.Counter(), 0))
+
+    class Net:
+        def cfg(self, proj):
+            return {'compiler': OWN}
+
+        def _context(self, *a):
+            return {'header': ''}
+
+    fn = {'id': 1, 'name': 'sub_08000000', 'vram': 0x08000000, 'target': b'', 'unit': 1, 'best_score': 70, 'meta': None}
+    found = profile_probe.gather(Net(), {'id': 1, 'arch': 'arm', 'big_endian': 0, 'slug': 's'}, fn, 'int x;')
+    assert found.rows == ORDER and found.score == 70
+
+
+def test_a_texts_repair_children_are_judged_under_gcc_296_too(monkeypatch):
+    """The draft lacked a call's argument: no closer under agbcc with it, worse under 2.96 without it."""
+    from decompnet.app import deep_profiles, draft_repairs, repair_asm
+    judged = []
+
+    def probe(search, agent, proj, fn, source, profile, **_):
+        judged.append((source, profile['toolchain']))
+        return 0 if source == 'draft+arg' else 265
+
+    monkeypatch.setattr(deep_profiles, 'probe', probe)
+    monkeypatch.setattr(repair_asm, 'current', lambda net, proj, asm, text: asm)
+
+    def variants(text, *a, labels, **k):
+        out = [f'{text}+{i}' for i in range(20)] + [text + '+arg']
+        labels.update({c: 'thumb_stored_argument' if c.endswith('arg') else 'other' for c in out})
+        return out
+
+    monkeypatch.setattr(draft_repairs, 'variants', variants)
+
+    class Search:
+        net, tested, limit = None, 0, 40
+
+        def check(self):
+            pass
+
+    plan = planned(facts(REGISTERS))
+    assert profile_probe.judge_children(Search(), None, {}, {'name': 'f'}, ('draft', None), facts(REGISTERS), plan)
+    assert judged == [('draft+arg', 'camelot-gcc')]
+
+
+def test_block_reordering_is_tried_from_agbcc_and_from_gcc_296_itself():
+    reorder = ['-O2', '-mthumb', '-mthumb-interwork', '-freorder-blocks']
+    assert reorder in [p['flags'] for p in planned(facts(ORDER, 270))]
+    [own] = profile_probes.probes(facts([], 270, GCC_296))
+    assert (own['toolchain'], own['flags']) == ('camelot-gcc', [*GCC_296['flags'], '-freorder-blocks'])
+    assert profile_probes.probes(facts([], 270, {'toolchain': 'camelot-gcc', 'flags': reorder})) == []

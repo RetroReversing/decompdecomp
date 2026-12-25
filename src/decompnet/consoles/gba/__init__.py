@@ -21,6 +21,8 @@ checksum; its built ROM isn't committed).
   libraries' own assembly is told the same way (third_party_signatures.tsv, tools/gba_third_party_signatures.py), and
   so are GAX's functions (gax_signatures.tsv, tools/gba_gax_signatures.py).
 - third_party.py: how the third-party libraries GBA games license name themselves in the cartridge.
+- profile_probes.py: the per-function compiler profiles its open functions are judged under automatically (GCC 2.96 for
+  register and order rows, the other agbcc build for near misses).
 - jump_tables.py: a switch's arms, which luvdis writes as `.byte` rows, disassembled for drafts and briefs.
 - export.py, export_build.py: luvdis assembly for the functions still in assembly, the matched C built with agbcc, and
   a tree whose build rebuilds the cartridge byte for byte. Its objdiff.json (one unit per function, the target object
@@ -59,7 +61,18 @@ from ... import arch as processors
 from ...arch import arm as arm_processor
 from ...rom import Picked, RomError
 from .. import BETA, EXPORT, ROM, Compiler, Console
-from . import accuracy, behaviour, emulator, matched, native, recomp, sdk_library, shiftability, third_party
+from . import (
+    accuracy,
+    behaviour,
+    emulator,
+    matched,
+    native,
+    profile_probes,
+    recomp,
+    sdk_library,
+    shiftability,
+    third_party,
+)
 
 MAX_SIZE = 32 << 20  # the cartridge address space (0x08000000-0x0A000000)
 
@@ -188,6 +201,9 @@ class GameBoyAdvance(Console):
                 run = {"start": fn.vram, "end": fn.vram + fn.size, "toolchain": arm, "flags": list(flags)}
                 ranges.append(run)
         return ranges
+
+    def profile_probes(self, facts):
+        return profile_probes.probes(facts)
 
     # A candidate's `/`, a structure copy's memcpy and its own calls by an SDK name link to the game's copies.
     support_sizes = sdk_library.sizes()
