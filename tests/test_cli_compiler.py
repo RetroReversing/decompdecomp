@@ -48,6 +48,9 @@ def app(tmp_path, monkeypatch):
             seen["requests"].append(("GET", self.path, None))
             if self.path.startswith("/api/job?id="):
                 return self.answer(200, seen["jobs"][self.path.split("=", 1)[1]])
+            if self.path.startswith("/api/map?"):
+                return self.answer(200, {"keys": ["vram", "size", "status", "attempts"], "rows": [
+                    [0x80001000, 16, "matched", 3], [0x80001010, 16, "open", 0], [0x80001020, 32, "open", 2]]})
             if self.path == "/api/state":
                 return self.answer(200, state)
             if "quick=1" in self.path and seen["project"].get("kind") == "fork":
@@ -57,6 +60,13 @@ def app(tmp_path, monkeypatch):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
             seen["requests"].append(("POST", self.path, body))
+            if self.path == "/api/compiler/test-default":
+                return self.answer(200, {"job": "c1"})
+            if body.get("ranges"):
+                ranges = [] if body.get("remove") else [{"start": 0x80001010, "end": 0x80001020,
+                                                         "toolchain": body["toolchain"],
+                                                         "flags": body["flags"] or ["-default"]}]
+                return self.answer(200, {"compiler_ranges": ranges})
             code = 400 if "error" in seen["answer"] else 200
             return self.answer(code, seen["answer"])
 
@@ -135,3 +145,47 @@ def test_compiler_needs_the_app_running(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DECOMP_HOME", str(tmp_path / "empty"))
     assert cli.main(["compiler", "a-game", "gcc-b", "-O2"]) == 1
     assert "isn't running" in capsys.readouterr().err
+
+
+SPAN = "0x80001010-0x80001020"
+
+
+def trial(toolchain, flags):
+    return {"slug": "a-game", "toolchain": toolchain, "flags": flags, "ranges": SPAN}
+
+
+def replace(toolchain, flags):
+    return {"slug": "a-game", "action": "replace", "profile": {"toolchain": toolchain, "flags": flags}}
+
+
+def test_keep_matches_tries_an_unused_profile_on_one_open_function_then_replaces_the_default(app, capsys):
+    app["jobs"]["c1"]["result"] = {"replaced": True, "preserved": 7}
+    assert cli.main(["compiler", "a-game", "gcc-b", "--keep-matches"]) == 0
+    assert posted(app) == [trial("gcc-b", None), replace("gcc-b", ["-default"])]
+    assert "7 matched function(s) kept the old settings (gcc-a -O2 -G0)" in capsys.readouterr().out
+
+
+def test_keep_matches_replaces_a_profile_already_in_use_without_a_range(app):
+    app["project"]["compiler_ranges"] = [{"start": 0x80001000, "end": 0x80001010, "toolchain": "gcc-b", "flags": ["-O1"]}]
+    app["jobs"]["c1"]["result"] = {"preserved": 0}
+    assert cli.main(["compiler", "--keep-matches", "a-game", "gcc-b", "-O1"]) == 0
+    assert posted(app) == [replace("gcc-b", ["-O1"])]
+
+
+def test_keep_matches_takes_its_range_out_when_the_replacement_fails(app, capsys):
+    app["jobs"]["c1"] = {"state": "error", "log": [], "error": "The project default was changed during testing."}
+    assert cli.main(["compiler", "a-game", "gcc-b", "-O1", "--keep-matches"]) == 1
+    assert posted(app)[-1] == {"slug": "a-game", "toolchain": "gcc-b", "ranges": SPAN, "remove": True}
+    assert "changed during testing" in capsys.readouterr().err
+
+
+def test_a_refusal_for_matches_suggests_keep_matches(app, capsys):
+    app["jobs"]["c1"] = {"state": "error", "log": [], "error": "7 matched function(s) wouldn't match with it any more"}
+    assert cli.main(["compiler", "a-game", "gcc-b", "-O1"]) == 1
+    assert "decomp compiler a-game gcc-b -O1 --keep-matches" in capsys.readouterr().err
+
+
+def test_keep_matches_needs_an_installed_compiler(app, capsys):
+    assert cli.main(["compiler", "a-game", "gcc-c", "--keep-matches"]) == 1
+    assert "isn't installed" in capsys.readouterr().err
+    assert posted(app) == []
