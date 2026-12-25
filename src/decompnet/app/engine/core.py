@@ -316,6 +316,10 @@ class Core(Network):
             library = set_aside_c(self, row) - before
         if library > 0:
             done.append(f"{library} library function{'' if library == 1 else 's'} set aside, found by library detection")
+        if self.is_rom(row):
+            from .. import unlisted_functions
+            if missed := unlisted_functions.said(self, self.project_row(slug), log):
+                done.append(missed)
         done += libraries_said()  # after the naming, which tells the functions of some
         self._update_cfg(slug, lambda cfg: cfg.update(checked=__version__))
         if n:

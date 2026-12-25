@@ -19,10 +19,11 @@ Every function found is read for more calls and pointers, until nothing new turn
 from __future__ import annotations
 
 import bisect
+import heapq
 import re
 
 from ...arch import arm_flow
-from .discover import _word, extent
+from .discover import _end, _word, extent
 
 BASE = 0x08000000
 CODE = BASE + 0xC0  # the header is before it
@@ -30,6 +31,9 @@ CODE = BASE + 0xC0  # the header is before it
 MAX_GAP = 0x10000
 # How far past the last function before such a stretch (or the end of the code) the search goes on.
 TAIL = 0x1000
+SHARED_TAIL = 32  # the shortest listed start inside a function that is kept because other code calls it
+MAX_COMPUTED = 0x800  # the longest routine whose jumps can't be read
+MAX_OWN_DATA = 0x40  # the most words behind an ARM routine that it takes the address of
 PADDING = 16  # a longer run of zeros than alignment needs ends "right after"
 _BX_PC = b"\x78\x47"
 _LDR_IP_BX_IP = bytes.fromhex("00c09fe51cff2fe1")
@@ -47,6 +51,109 @@ def stub(rom: bytes, address: int, thumb: bool) -> int | None:
     if half != 0x4778:
         return 4
     return 8 if address % 4 == 0 and rom[off + 7:off + 8] == b"\xea" else None
+
+
+def _switches(flow: arm_flow.Flow, jump: arm_flow.Ins) -> int | None:
+    """Where a `bx rN` goes when the code before it made the address from its own place, to go on in the other mode
+    right behind itself: `adr r3, #0; bx r3` into ARM code, `add r3, pc, #4; add r3, r3, #1; bx r3` back."""
+    size, at, more = 2 if flow.thumb else 4, jump.address, 0
+    for _ in range(2):
+        at -= size
+        code = flow.code[at - flow.start:at - flow.start + size] if at in flow.reached else b""
+        half = int.from_bytes(code, "little")
+        n = int(jump.operands[1:]) if re.fullmatch(r"r\d+", jump.operands) else -1
+        if not code or n < 0:
+            return None
+        if flow.thumb:
+            if half & 0xF800 == 0xA000 and half >> 8 & 7 == n:  # adr
+                return ((at + 4) & ~3) + (half & 0xFF) * 4 + more & ~1
+            if half & 0xFF00 != 0x3000 | n << 8:  # adds rN, #imm
+                return None
+            more += half & 0xFF
+        else:
+            if half & 0xFFFFFF00 == 0xE28F0000 | n << 12:  # add rN, pc, #imm
+                return at + 8 + (half & 0xFF) + more & ~1
+            if half & 0xFFFFFF00 != 0xE2800000 | n << 16 | n << 12:
+                return None
+            more += half & 0xFF
+    return None
+
+
+def _comes_back(rom: bytes, address: int) -> bool:
+    """Whether the ARM code a Thumb function goes on in ends by going back to Thumb code behind it: then it is the
+    middle of that function (a sound mixer's inner loop). One that returns by itself is listed: a public decompilation
+    has three of those as functions, each behind a Thumb one that only saves the registers."""
+    flow = arm_flow.read(rom[address - BASE:address - BASE + MAX_COMPUTED], address, False)
+    return any(ins.mnemonic == "bx" and _switches(flow, ins) is not None for ins in flow.reached.values())
+
+
+def _reads_as_arm(flow: arm_flow.Flow) -> bool:
+    """Whether what was read is like ARM code: nearly any word is an ARM instruction, most of them conditional ones or
+    ones nothing runs. Code opens with one that always runs, and so are most of the rest."""
+    always = 0
+    for ins in flow.reached.values():
+        word = flow.word(ins.address)
+        if not word or word & 0x0E000000 == 0x08000000 and ((word >> 16) & 0xF == 15 or not word & 0xFFFF):
+            return False  # zero, or a load or store of several registers at pc, or of none
+        always += word >> 28 == 0xE
+    return flow.word(flow.start) >> 28 == 0xE and 2 * always > len(flow.reached)
+
+
+def computed_end(rom: bytes, start: int, limit: int) -> int | None:
+    """The end of hand-written ARM code at `start` that jumps to an address it works out (a sound mixer unrolled, one
+    entry per sample): where it goes can't be read, but it is all one function when it runs from `start` to the next
+    one at `limit` and its last word leaves it."""
+    flow = arm_flow.read(rom[start - BASE:limit - BASE], start, False)
+    if not flow.unresolved or len(flow.reached) < 8 or start not in flow.reached or not _reads_as_arm(flow):
+        return None
+    end = limit
+    while end > start and _word(rom, end - 4 - BASE) in (0, 0xE1A00000):
+        end -= 4
+    if end - start < 8:
+        return None
+    last = _word(rom, end - 4 - BASE)
+    leaves = last >> 24 == 0xEA or last & 0xFFFFFFF0 == 0xE12FFF10 or last & 0xFE108000 == 0xE8108000
+    return end if leaves else None
+
+
+def arm_data_end(rom: bytes, start: int, end: int, limit: int) -> int:
+    """Where the ARM function `start`-`end` ends with the words behind its last instruction that it takes the address
+    of (`add r0, pc, #n`: a size table, a mixer's own variables): up to the next function at `limit`, when near."""
+    if not 0 < limit - end <= MAX_OWN_DATA:
+        return end
+    for at in range(start, end, 4):
+        word = _word(rom, at - BASE)
+        if word & 0x0FEF0000 in (0x028F0000, 0x024F0000):  # add/sub rX, pc, #imm
+            turn = (word >> 8 & 0xF) * 2
+            value = (word & 0xFF) >> turn | (word & 0xFF) << 32 - turn & 0xFFFFFFFF
+            if end <= at + 8 + (value if word & 0x00800000 else -value) < limit:
+                return limit
+    return end
+
+
+_TEXT = re.compile(rb"[\0 -~\xc1-\xff]*")
+
+
+def _no_code(rom: bytes, address: int, size: int) -> bool:
+    """Whether a listed start is plainly data: alignment, the middle of a table of addresses, or text. (One game's
+    messages were listed as 36 functions: a zero and a letter read as an instruction.)"""
+    code = rom[address - BASE:address - BASE + size]
+    if not code.strip(b"\0") or size <= 4 and _table_word(rom, address):
+        return True
+    opening = rom[address - BASE:address - BASE + 8]
+    # (all of it: `ldr r5, [pc, #0x1b4]; add r5, r8; ldr r4, [r5]` is `mMED,h`, and the code after it isn't text)
+    return len(opening) == 8 and _TEXT.fullmatch(opening + code) is not None and len(re.findall(rb"[A-Za-z #]", opening)) >= 6 \
+        and b"G" not in opening[1::2] and opening[1::2].count(b"F") < 2
+    # (`bx rN` ends in the first letter: `_call_via_rN` reads as text; `mov r0, r8` in the second, and a function that
+    # saves the high registers opens with several)
+
+
+def _table_word(rom: bytes, address: int) -> bool:
+    """Whether a listed start is in the middle of a table of ROM addresses: the upper half of one word and the lower
+    half of the next, when that address ends in 0xBDxx, read as an instruction and a return."""
+    off = address - BASE
+    return address % 4 == 2 and 2 <= off <= len(rom) - 6 and all(
+        BASE <= _word(rom, at) < BASE + len(rom) for at in (off - 2, off + 2))
 
 
 def _framed(flow: arm_flow.Flow, size: int) -> bool:
@@ -70,13 +177,17 @@ AFTER = "it follows a known function"
 
 
 class _Search:
-    def __init__(self, rom: bytes, functions: list[tuple[int, int, bool]], flows: dict):
+    def __init__(self, rom: bytes, functions: list[tuple[int, int, bool]], flows: dict, check=lambda: None,
+                 rejected: set[int] = frozenset()):
+        self.check = check  # called now and then: Stop
+        self.rejected = rejected  # starts a search before this one proved to be none: split_up doesn't list them again
         self.rom, self.top, self.flows = rom, BASE + len(rom), flows
         self.spans = {address: (address + size, thumb) for address, size, thumb in functions if size > 0}
         self.starts = sorted(self.spans)
         self.why: dict[int, str] = {}
         self.called: list[int] = []  # sorted
         self.inner: set[int] = set()  # where known code jumps: the middle of a function, never a new one's start
+        self.middles: set[int] = set()  # ... in the other mode: ARM code inside a Thumb function, or its Thumb rest
         self.pool: set[int] = set()
         self.evidence: dict[tuple[int, bool], str] = {}
         self.sure: set[tuple[int, bool]] = set()  # called, or the entry point
@@ -101,8 +212,14 @@ class _Search:
 
     def learn(self, address: int) -> None:
         """What a known function's code says about others."""
+        self.check()
         end, thumb = self.spans[address]
-        for ins in self.flow(address, end - address, thumb).reached.values():
+        flow = self.flow(address, end - address, thumb)
+        for ins in flow.reached.values():
+            if ins.mnemonic == "bx" and (other := _switches(flow, ins)) is not None \
+                    and (not thumb or _comes_back(self.rom, other)):
+                self.inner.add(other)
+                self.middles.add(other)
             if ins.target is not None and CODE <= ins.target < self.top:
                 if not ins.call:
                     self.inner.add(ins.target)
@@ -121,7 +238,9 @@ class _Search:
                 if value & 2 or not CODE <= value & ~1 < self.top - 8:
                     continue
                 if value & 1 or _word(self.rom, value - BASE) >> 28 == 0xE:
-                    self.evidence.setdefault((value & ~1, bool(value & 1)), "known code loads its address")
+                    key = value & ~1, bool(value & 1)
+                    if self.evidence.get(key, "the table").startswith("the table"):  # (which proves less)
+                        self.evidence[key] = "known code loads its address"
 
     def tables(self) -> None:
         """Words outside any function that name code with a frame."""
@@ -135,7 +254,7 @@ class _Search:
 
     def add(self, address: int, thumb: bool, reason: str, framed: bool = False) -> int:
         """The function's size once it is listed, or 0 when what is there isn't one that fits."""
-        if address % (2 if thumb else 4) or self.owned(address) \
+        if address % (2 if thumb else 4) or self.owned(address) or address in self.middles and (address, thumb) not in self.sure \
                 or any(address - back in self.pool for back in range(4)):
             return 0
         sure, limit = (address, thumb) in self.sure, self.limit(address)
@@ -143,8 +262,11 @@ class _Search:
         if size is None:
             # a frame opened right after another function is one, whether or not it returns
             opens = not framed and reason == AFTER and thumb and self.rom[address - BASE + 1] == 0xB5
-            size = extent(self.rom, address, thumb, limit, sure or opens, self.owned)
-            if size is None or not sure and size < (4 if thumb else 8):
+            size = extent(self.rom, address, thumb, limit, sure or opens, self.owned, shared=sure)
+            if size is None and not thumb:
+                size = self._arm(address, limit, sure or reason != AFTER)
+            empty = reason == AFTER and thumb and address % 4 == 0 and self.rom[address - BASE:address - BASE + 2] == b"\x70\x47"  # bx lr
+            if size is None or not sure and size < (2 if empty else 4 if thumb else 8):
                 return 0
             if not thumb and not sure and _word(self.rom, address - BASE) >> 28 != 0xE:
                 return 0  # small numbers in a table read as instructions that hardly ever run (`..eq`)
@@ -164,6 +286,22 @@ class _Search:
         self.learn(address)
         return size
 
+    def _arm(self, address: int, limit: int, named: bool) -> int | None:
+        """ARM code that is hand-written: it takes its arguments in any register (told from data by its length where
+        nothing names it), or jumps to an address it works out."""
+        size = extent(self.rom, address, False, limit, True, self.owned)
+        if size is not None:
+            note = arm_flow.entry_note(self.flow(address, size, False)) or ""
+            if note and not note.startswith("Uses ") or not named and size < 32:
+                return None
+            return size
+        if named:  # (where other code names a function, this one ends: two mixers stood behind the first one's jumps)
+            inside = min((a for a, thumb in self.evidence if not thumb and address < a < limit), default=limit)
+            for stop in (inside, limit):
+                if stop - address <= MAX_COMPUTED and (end := computed_end(self.rom, address, stop)) is not None:
+                    return end - address
+        return None
+
     def false_starts(self) -> set[int]:
         """Listed starts nothing calls that lie in the literal pool, the switch table or the middle of the function
         before them, which reads as whole only without them: a pool word that looked like a prologue, a switch's case.
@@ -175,25 +313,31 @@ class _Search:
             at = end + -end % 4
             if at < self.top - 4 and self.rom[at - BASE + 1] == 0xB5 and at not in self.spans and not self.owned(at):
                 heads.append((at, True, True))
-        for address, thumb, missing in sorted(heads):
+        heapq.heapify(heads)
+        while heads:
+            address, thumb, missing = heapq.heappop(heads)
             if address in out or stub(self.rom, address, thumb):
                 continue
             k = bisect.bisect_right(self.starts, address)
-            following = [a for a in self.starts[k:k + 8] if a not in out]
+            following = [a for a in self.starts[k:k + 32] if a not in out]
             if not following or self.is_called(following[0]) or not missing and not self._leaves(address, following[0]):
                 continue
             if extent(self.rom, address, thumb, following[0], called=True) is not None:
                 continue
+            following.append(self.limit(following[-1]))
             for count in range(1, len(following)):
                 if self.is_called(following[count - 1]):
                     break
-                size = extent(self.rom, address, thumb, following[count], called=True)
+                size = extent(self.rom, address, thumb, following[count], called=True, known=self.owned, shared=True)
                 if size is None:
                     continue
                 flow = self.flow(address, size, thumb)
                 inside = [a for a in following[:count] if a < address + size]
                 if all(a & ~3 in flow.pool or a in flow.reached and self.rom[a - BASE + 1] != 0xB5 for a in inside):
                     out.update(inside)
+                    at = address + size + -(address + size) % 4
+                    if inside and at < self.top - 4 and self.rom[at - BASE + 1] == 0xB5 and at not in self.spans:
+                        heapq.heappush(heads, (at, True, True))  # (every start of a file was two bytes early)
                 break
         return out
 
@@ -201,13 +345,19 @@ class _Search:
         k = bisect.bisect_left(self.called, address)
         return k < len(self.called) and self.called[k] == address
 
+    def entered(self, starts: set[int]) -> frozenset[int]:
+        """Those of `starts` that another function calls (one's own far `bl` to its end is a jump, once it is whole)."""
+        return frozenset(ins.target for address, (end, thumb) in self.spans.items() if starts
+                         for ins in self.flow(address, end - address, thumb).reached.values()
+                         if ins.call and ins.target in starts and not address <= ins.target < end)
+
     def _leaves(self, address: int, following: int) -> bool:
         """Whether a listed function's code goes to, or loads from, the bytes from the next one on."""
         end, thumb = self.spans[address]
         flow = self.flow(address, end - address, thumb)
         return flow.unresolved or any(
             ins.target is not None and not ins.call and following <= ins.target < following + 0x2000
-            or ins.literal is not None and ins.literal >= following for ins in flow.reached.values())
+            or ins.literal is not None and ins.literal > following - 4 for ins in flow.reached.values())
 
     def grow(self) -> dict[int, int]:
         """The listed functions that stop before code they branch to, with their whole size: an epilogue after a literal
@@ -225,16 +375,72 @@ class _Search:
                 flow = self.flow(address, end - address, thumb)
                 if not flow.unresolved and not any(
                         ins.target is not None and not ins.call and end <= ins.target < limit
-                        or ins.literal is not None and end <= ins.literal < limit
+                        or ins.literal is not None and end - 4 < ins.literal < limit
                         or not ins.ends and (at := ins.address + ins.size) not in flow.reached and end - 2 * thumb <= at <= end
                         for ins in flow.reached.values()):
                     continue
-                size = extent(self.rom, address, thumb, limit, called=True)
+                size = extent(self.rom, address, thumb, limit, called=True, known=self.owned, shared=True)
             if size and end < address + size <= limit:
-                out[address] = size
+                if address not in self.why:  # (a piece split_up just listed: its size is read from `spans`)
+                    out[address] = size
                 self.spans[address] = (address + size, thumb)
                 self.learn(address)
         return out
+
+    def split_up(self) -> dict[int, int]:
+        """{address: size} of the listed functions that end before their listed end, where whole functions fill the
+        rest: luvdis lists hand-written code, which may save nothing and share its constants, as one long function."""
+        out = {}
+        for address in list(self.starts):
+            end, thumb = self.spans[address]
+            if _end(self.flow(address, end - address, thumb)) >= end - 2:
+                continue  # (read already: most functions are whole)
+            size = stub(self.rom, address, thumb) or self._whole(address, thumb, end)
+            if not size or address + size >= end:
+                continue
+            pool = {i.literal for i in self.flow(address, size, thumb).reached.values() if i.literal is not None}
+            at, pieces = address + size, []
+            while at < end:
+                off = at - BASE
+                if at % 4 == 0 and (at in pool or at in self.pool):
+                    at += 4
+                    continue
+                if self.rom[off:off + 2] in (b"\0\0", b"\xc0\x46"):
+                    at += 2
+                    continue
+                for mode in (thumb, not thumb) if at not in self.rejected else ():
+                    size_of = stub(self.rom, at, mode) or self._whole(at, mode, end)
+                    if size_of and (mode or _reads_as_arm(self.flow(at, size_of, mode))) and self._opens(at, size_of, mode):
+                        break
+                else:
+                    break
+                pieces.append((at, size_of, mode))
+                pool |= {i.literal for i in self.flow(at, size_of, mode).reached.values() if i.literal is not None}
+                at += size_of
+            at += -at % 4
+            if at < end and at not in self.rejected and (off := at - BASE) and self.rom[off + 1] == 0xB5:
+                pieces = pieces if pieces and at > pieces[-1][0] else []  # (a frame: found by its place, maybe past `end`)
+            elif at < end or not pieces:
+                continue
+            out[address] = size
+            self.spans[address] = (address + size, thumb)
+            for at, size, mode in pieces:
+                bisect.insort(self.starts, at)
+                self.spans[at], self.why[at] = (at + size, mode), "the listed function before it ends there"
+            for at in (address, *(at for at, *_ in pieces)):
+                self.learn(at)
+        return out
+
+    def _whole(self, address: int, thumb: bool, end: int) -> int | None:
+        return None if address % (2 if thumb else 4) else \
+            extent(self.rom, address, thumb, end, called=True, known=self.owned, shared=True)
+
+    def _opens(self, address: int, size: int, thumb: bool) -> bool:
+        """Whether code nothing calls is a function and not the rest of the one before it."""
+        flow = self.flow(address, size, thumb)
+        note = arm_flow.entry_note(flow) or ""  # (hand-written code takes its arguments in any register)
+        return (address, thumb) in self.sure or address not in self.inner and (not note or note.startswith("Uses ")) \
+            and any(ins.returns or ins.mnemonic == "bx" for ins in flow.reached.values())
 
     def follow(self) -> None:
         """List what the evidence names until it names nothing new."""
@@ -252,14 +458,24 @@ class _Search:
         """List what stands between the known functions."""
         for start in list(self.starts):
             at, thumb = self.spans[start]
-            limit, after, end = self.limit(start), True, at
+            limit, after, end, front = self.limit(start), True, at, start
             if limit == self.top or limit - at > MAX_GAP:
                 limit = min(limit, at + TAIL)
             while at < limit - 3:
                 off = at - BASE
-                if at % 4:  # (a function after another is aligned, past a zero or a nop)
+                if at % 4:  # (a function after another is aligned, past a zero or a nop; hand-written ones may not be)
+                    if after and thumb and at == end and self.rom[off + 1] == 0xB5 and at not in self.inner and (size := self.add(at, True, AFTER)):
+                        front, at = at, at + size
+                        end = at
+                        continue
                     after = after and self.rom[off:off + 2] in (b"\0\0", b"\xc0\x46")
                     at += 2
+                    continue
+                if at in self.pool:  # a word known code loads, wherever that is: the function before goes on up to it
+                    after = after or any(ins.literal == at for ins in self.flow(
+                        front, self.spans[front][0] - front, self.spans[front][1]).reached.values())
+                    at += 4
+                    end = at if after else end
                     continue
                 if _word(self.rom, off) in (0, 0x46C046C0, 0xE1A00000):
                     at += 4
@@ -271,20 +487,61 @@ class _Search:
                 if not size and self.rom[off + 1] == 0xB5:
                     size = self.add(at, True, "a whole function between known ones", framed=True)
                 after = bool(size)
-                thumb = self.spans[at][1] if size else thumb
+                front, thumb = (at, self.spans[at][1]) if size else (front, thumb)
                 at += size or 4
                 end = at if size else end
 
 
-def complete(rom: bytes, functions: list[tuple[int, int, bool]]
-             ) -> tuple[set[int], dict[int, int], list[tuple[int, int, bool, str]]]:
+def entry_at(rom: bytes, start: int, limit: int) -> tuple[int, bool] | None:
+    """(end, is Thumb) of the function at an address somebody names, never past `limit`; None when neither mode reads
+    as a whole one there."""
+    for thumb in (False, True):  # (Thumb code hardly ever reads as ARM; a word of ARM is often two of Thumb)
+        if start % (2 if thumb else 4):
+            continue
+        if (size := stub(rom, start, thumb)) and start + size <= limit:
+            return start + size, thumb
+        if not thumb:
+            flow = arm_flow.read(rom[start - BASE:min(limit - BASE, start - BASE + 0x8000)], start, False)
+            if not _reads_as_arm(flow):
+                continue
+        size = extent(rom, start, thumb, limit, called=True, known=lambda _: True, shared=True)
+        if size is not None:
+            return start + size if thumb else arm_data_end(rom, start, start + size, limit), thumb
+        if not thumb and (end := computed_end(rom, start, limit)) is not None:
+            return end, False
+    return None
+
+
+def unlisted(rom: bytes, listed: list[tuple[int, int, bool]], check=lambda: None) -> dict:
+    """What `complete` says of a project that exists, (start, end, thumb) its functions, in the shape of
+    Console.unlisted_functions."""
+    sizes = {start: end - start for start, end, _ in listed}
+    false, grown, added = complete(rom, [(start, end - start, thumb) for start, end, thumb in sorted(listed)], check)
+    return {"found": [{"name": f"sub_{start:08X}", "vram": start, "rom": start - BASE, "size": size, "thumb": thumb,
+                       "why": why} for start, size, thumb, why in added],
+            # (what a listed one leaves out may be the alignment after it only: no boundary to correct)
+            "ends": {start: start + size for start, size in grown.items() if size != sizes.get(start) and
+                     rom[start + sizes[start] - BASE:start + size - BASE] not in (b"\0\0", b"\xc0\x46")},
+            "inside": {start for start in false if not _no_code(rom, start, sizes[start])},
+            "data": {start for start in false if _no_code(rom, start, sizes[start])}}
+
+
+def complete(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: None,
+             keep: frozenset[int] = frozenset()) -> tuple[set[int], dict[int, int], list[tuple[int, int, bool, str]]]:
     """What to change in the split's `functions`, (address, size, thumb): the starts that are none, {address: new size}
-    of the ones that were cut short, and [(address, size, thumb, why)] of the ones it missed."""
+    of the ones that were cut short or run on over others, and [(address, size, thumb, why)] of the ones it missed."""
     flows: dict = {}
-    search = _Search(rom, functions, flows)
+    listed = functions
+    data = {address for address, size, thumb in functions if thumb and _no_code(rom, address, size)}
+    functions = [f for f in functions if f[0] not in data]
+    search = _Search(rom, functions, flows, check)
+    grown = search.split_up()
+    for address in keep:
+        bisect.insort(search.called, address)
     if false := search.false_starts():
-        search = _Search(rom, [f for f in functions if f[0] not in false], flows)
-    grown = search.grow()
+        search = _Search(rom, [f for f in functions if f[0] not in false], flows, check, false)
+        grown = search.split_up()
+    grown.update(search.grow())
     if (entry := _entry(rom)) is not None:
         search.evidence[entry, False] = "the cartridge starts there"
         search.sure.add((entry, False))
@@ -296,4 +553,16 @@ def complete(rom: bytes, functions: list[tuple[int, int, bool]]
         search.gaps()
         if len(search.spans) == count:
             break
-    return false, grown, [(a, search.spans[a][0] - a, search.spans[a][1], search.why[a]) for a in sorted(search.why)]
+    # (a shorter one is a return several functions share, as in the SDK's sound driver: it stays part of the first)
+    sizes = {address: size for address, size, _ in listed}
+    if entries := search.entered({a for a in false if sizes.get(a, 0) >= SHARED_TAIL}) - keep:
+        # code found since calls them: a second way into the function before (hand-written code falls into the next)
+        return complete(rom, listed, check, keep | entries)
+    for address in search.starts:  # an ARM routine's own words, once what follows it is known
+        end, thumb = search.spans[address]
+        if not thumb and (whole := arm_data_end(rom, address, end, search.limit(address))) != end:
+            search.spans[address] = (whole, thumb)
+            if address not in search.why:
+                grown[address] = whole - address
+    # (a piece split_up listed may be among the false ones: only the listed ones are to be left out)
+    return false & sizes.keys() | data, grown, [(a, search.spans[a][0] - a, search.spans[a][1], search.why[a]) for a in sorted(search.why)]

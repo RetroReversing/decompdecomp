@@ -275,3 +275,24 @@ assert.equal(classify({status:'asm'}),'asm');
   rejectStop(Error('offline'));await stopping;
   assert.equal(get('missedFunctionsStatus').textContent,'No functions were added.');assert.equal(get('missedFunctionsLog').error,'');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+// A doubtful boundary: one click moves the end (or splits), an error gives the button back, sorting keeps the cell.
+(async()=>{
+  const calls=[];let fail=true;
+  const el=()=>({children:[],append(...x){this.children.push(...x);},replaceChildren(...x){this.children=x;}});
+  const ctx={S:{slug:'game'},$:el,Set,Map,esc:String,hex8:n=>'0x'+n.toString(16),document:{createElement:el},renderStats(){},renderNext(){},
+    beginWork:(log,label,controls)=>{controls.forEach(x=>x.disabled=true);return ()=>controls.forEach(x=>x.disabled=false);},showJobError:(e,msg)=>e.error=msg,
+    api:async(url,options)=>{calls.push([url,options?.body]);if(fail)throw Error('claimed');return url==='/api/split-rom'?{message:'split'}:{job:'j'};},
+    followJob:async()=>({})};
+  vm.createContext(ctx);vm.runInContext(code,ctx);
+  assert.equal(ctx.boundaryFix('game',{function:'a',at:16}),null);
+  const row={function:'a',at:16,fix:'end',what:'its pool'},cell=ctx.boundaryFix('game',row),[button,log]=cell.children;
+  const first=button.onclick();assert.equal(button.disabled,true);await first;
+  assert.equal(log.error,'claimed');assert.equal(button.disabled,false);
+  fail=false;await button.onclick();
+  assert.equal(calls[1][0],'/api/recover-code');assert.equal(calls[1][1].changes[0].end,16);
+  assert.equal(ctx.boundaryFix('game',row),cell);assert.equal(cell.children[0],'Moved.');
+  const split=ctx.boundaryFix('game',{function:'b',at:32,fix:'split'});await split.children[0].onclick();
+  const sent=calls.find(x=>x[0]==='/api/split-rom')[1];assert.equal(sent.name,'b');assert.equal(sent.at,'0x20');
+  assert.equal(split.children[0],'split');
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -13,7 +13,8 @@ checksum; its built ROM isn't committed).
   Thumb's 2-byte boundaries. luvdis only reads Thumb: ARM functions are found by their prologue in what it left
   (and read to their return), listed by split.py itself; hand-written ones are set aside (arch/arm.hand_written).
 - missed.py: the split's last step: functions luvdis left out or cut short, found by following calls, pointers and what
-  stands between the others (ARM ones that save nothing too), and starts that are inside another function.
+  stands between the others (ARM ones that save nothing too), and starts that are inside another function. Add missed
+  functions and Check again run it on a project that exists, and a split or a moved end is read by it too.
 - libgcc.py: agbcc's division routines and __muldi3, told by their bytes, so a candidate's `/` and `%` link to the game's copies.
 - sdk_library.py: Nintendo's SDK functions and the compiler's runtime, told by their bytes with no SDK on the user's
   computer (sdk_signatures.tsv: hashes and names, made by tools/gba_sdk_signatures.py), or by their place in a whole
@@ -283,6 +284,16 @@ class GameBoyAdvance(Console):
 
         return split_function(fn, at, new_name)
 
+    def split_tail(self, rom: bytes, fn: dict, at: int, limit: int, new_name: str):
+        from .split import split_tail
+
+        return split_tail(rom, fn, at, limit, new_name)
+
+    def extended_function(self, rom: bytes, fn: dict, end: int):
+        from .split import extended_function
+
+        return extended_function(rom, fn, end)
+
     def split_note(self, fn) -> str:
         """A function split before the alignment after a final `b` was left out still ends in it, and no C has it."""
         from .candidates import padding_after_branch
@@ -299,6 +310,11 @@ class GameBoyAdvance(Console):
         from .split import function_at
 
         return function_at(rom, addr, limit, name)
+
+    def unlisted_functions(self, image: bytes, listed: list[dict], check=lambda: None) -> dict:
+        from .missed import unlisted
+
+        return unlisted(image, [(r["vram"], r["vram"] + r["size"], self.function_meta(r)["thumb"]) for r in listed], check)
 
     def discovery_alignment(self, entry: dict) -> int:
         return 2 if entry.get("thumb") else 4

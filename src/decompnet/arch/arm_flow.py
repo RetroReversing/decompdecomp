@@ -115,6 +115,9 @@ def _decoded(word: bytes, at: int, thumb: bool) -> Ins | None:
     if name.startswith("blx"):
         ins.call = True
         return ins
+    if name == "svc" and ops == "#0":  # the BIOS's SoftReset (GBA, DS): it starts the game again
+        ins.ends = True
+        return ins
     if name.startswith("bx"):
         ins.returns, ins.ends = ops == "lr", always
         return ins
@@ -178,7 +181,7 @@ def _follow(flow: Flow, start: int) -> None:
             if ins.mnemonic == "bx" and before and before.mnemonic == "pop" and before.operands == f"{{{ins.operands}}}":
                 ins.returns = True
             # `mov lr, pc; bx rN` is this processor's call through a register: it comes back
-            if ins.mnemonic == "bx" and before and before.mnemonic == "mov" and before.operands == "lr, pc":
+            if ins.mnemonic == "bx" and ins.operands != "lr" and _sets_return(flow, at):
                 ins.call, ins.returns, ins.ends = True, False, False
             if ins.literal is not None and at < ins.literal <= flow.end - 4:
                 flow.pool.add(ins.literal)
@@ -198,7 +201,7 @@ def _follow(flow: Flow, start: int) -> None:
     for ins in list(flow.reached.values()) if flow.thumb else ():
         after = ins.address + ins.size
         pad = after % 4 and flow.code[after - flow.start:after - flow.start + 2] == b"\0\0"
-        if ins.call and after + (2 if pad else 0) in flow.pool and _inner(flow, ins):
+        if ins.call and (after + (2 if pad else 0) in flow.pool and _inner(flow, ins) or _far_jump(flow, ins)):
             ins.call, ins.ends = False, True
             if pad:
                 flow.reached.pop(after, None)
@@ -207,8 +210,23 @@ def _follow(flow: Flow, start: int) -> None:
 
 def _far_jump(flow: Flow, ins: Ins) -> bool:
     """Whether this Thumb `bl` is a jump inside the function: `b` reaches 2 KiB, and GCC writes a longer one as `bl`
-    (the return address is saved by then). Nothing comes back to what follows it, often a literal pool."""
-    return flow.thumb and ins.call and _inner(flow, ins) and not -2048 <= ins.target - ins.address - 4 <= 2046
+    (the return address is saved by then). Nothing comes back to what follows it: a literal pool (_follow's last
+    step), or code another branch leads to, or this is a call."""
+    return (flow.thumb and ins.call and _inner(flow, ins) and not -2048 <= ins.target - ins.address - 4 <= 2046
+            and not _is_leaf(flow, ins.target)
+            and any(i.target == ins.address + ins.size and not i.call for i in flow.reached.values()))
+
+
+def _is_leaf(flow: Flow, address: int) -> bool:
+    """Whether the straight run from here returns through lr, which a function that saved it doesn't: a leaf, called."""
+    for _ in range(64):
+        ins = decode(flow.code, flow.start, address, True)
+        if ins is None or ins.mnemonic == "pop":
+            return False
+        if ins.ends:
+            return ins.returns
+        address += ins.size
+    return False
 
 
 def _inner(flow: Flow, ins: Ins) -> bool:
@@ -217,16 +235,47 @@ def _inner(flow: Flow, ins: Ins) -> bool:
             and flow.code[ins.target - flow.start + 1:ins.target - flow.start + 2] != b"\xb5")
 
 
+def _sets_return(flow: Flow, at: int) -> bool:
+    """Whether the code right before the `bx` at `at` made the return address from pc: `mov lr, pc`, `add lr, pc, #0`,
+    or, where `bx` has to come back to Thumb code, `mov r2, pc; adds r2, #5; mov lr, r2`. A `bx` right behind
+    `mov ip, pc` is a call too: some games' ARM routines, kept in fast RAM, return through ip."""
+    last = flow.reached.get(at - 2)
+    if last and flow.thumb and last.mnemonic == "mov" and last.operands.replace(" ", "") in ("ip,pc", "r12,pc"):
+        return True
+    register = "lr"
+    for _ in range(4):
+        before = next((i for a in (at - 2, at - 4) if (i := flow.reached.get(a)) and a + i.size == at), None)
+        if before is None or before.ends or before.call or before.target is not None:
+            return False
+        at = before.address
+        if register not in before.writes:
+            continue
+        if before.mnemonic.startswith(("mov", "add")):
+            parts = [part.strip() for part in before.operands.split(",")]
+            if "pc" in parts[1:]:
+                return True
+            if before.mnemonic.startswith("add") and len(parts) == 2 and register != "lr":
+                continue  # `adds r2, #5`: still the same register
+            if before.mnemonic == "mov" and register == "lr" and len(parts) == 2:
+                register = parts[1]
+                continue
+        return False
+    return False
+
+
 def _cases(flow: Flow, table: int) -> list[int] | None:
-    """The addresses a table inside the function holds, up to the first case after it; None when it isn't one."""
+    """The addresses a table inside the function holds, up to the first case or other code after it; None when it
+    isn't one."""
     cases, at = [], table
-    while at + 4 <= flow.end and at < min((c for c in cases if c > table), default=flow.end):
+    # (code a branch reaches can stand between the table and its first case)
+    code = min((a for a in flow.reached if a > table), default=flow.end)
+    while at + 4 <= flow.end and at < min((c for c in cases if c > table), default=flow.end) and at != code:
         case = flow.word(at)
         if not flow.start <= case < flow.end or case % (2 if flow.thumb else 4) or table <= case < at + 4:
             return None
         cases.append(case)
         at += 4
-    return cases if at == min((c for c in cases if c > table), default=None) else None
+    return cases if cases and at in (code, min((c for c in cases if c > table), default=None)) else None
 
 
 def _inside(flow: Flow, table: int, jump: Ins) -> bool:
@@ -292,6 +341,9 @@ def entry_note(flow: Flow) -> str | None:
         elif ins.returns and ins.mnemonic.startswith(("pop", "ldm")):
             return None if saved else ("Returns with what it pops without having pushed anything: the entry may be the "
                                        "end of the function before it.")
+        elif not saved and (ins.mnemonic.startswith("pop") or ins.mnemonic.startswith("ldm") and "sp!" in ins.operands):
+            # (`ldm sp, {r2, r3}` leaves sp as it is: arguments passed on the stack)
+            return "Pops registers nobody pushed: the entry may be the end of the function before it."
         elif used := sorted((ins.reads & kept) - ready):
             return f"Uses {used[0]} before saving or setting it, so code before this entry may have set it up."
         ready |= ins.writes

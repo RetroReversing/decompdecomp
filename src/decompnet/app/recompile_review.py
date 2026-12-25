@@ -158,14 +158,16 @@ def add(net, slug, revision, addresses, log):
             if sha1 != expected:
                 raise NetworkError(f"The analysis image changed. Run {_report(net, proj)} again before adding functions.")
             log.progress({"phase": "Validating selected ROM ranges"})
-            added = _publish(net, proj, summary, addresses, image, sha1, log)
+            added = publish(net, proj, summary, addresses, image, sha1, log)
         finally:
             lock.release()
     log(f"Added {len(added)} {'function' if len(added) == 1 else 'functions'} to the split.")
     return {"added": added}
 
 
-def _publish(net, proj, summary, addresses, image, sha1, log):
+def publish(net, proj, summary, addresses, image, sha1, log, event=None):
+    """Add the functions at `addresses` of a report's `found` list, all of them or none. `event`: the feed's line, with
+    {n} and {names} (unlisted_functions.py's report comes from no recompiler)."""
     pid = proj["id"]
     console = net.console(proj)
     with net.project_store(pid).tx() as db:
@@ -218,6 +220,7 @@ def _publish(net, proj, summary, addresses, image, sha1, log):
         log.check_cancel()
         if plans:
             net._event(db, pid, None, "boundary",
+                       event.format(n=len(plans), names=", ".join(fn.name for fn, _ in plans[:20])) if event else
                        f"Added {len(plans)} reviewed {console.recompiler.NAME} discoveries to the split.")
     if plans:
         # a console whose compiler builds one mode only gives these their own (GBA: agbcc_arm for ARM functions)

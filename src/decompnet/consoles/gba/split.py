@@ -537,9 +537,8 @@ def split(rom_path: Path, workdir: Path, log=print) -> list[GbaFunction]:
 
 def _completed(rom: bytes, functions: list[GbaFunction], log) -> list[GbaFunction]:
     """`functions` with the starts that are none left out, the ones cut short whole, and the missed ones (missed.py)."""
-    from ...arch import arm_flow
-
-    false, grown, added = missed.complete(rom, [(f.vram, f.size, f.thumb) for f in functions])
+    false, grown, added = missed.complete(rom, [(f.vram, f.size, f.thumb) for f in functions],
+                                          getattr(log, "check_cancel", lambda: None))
     out = [f for f in functions if f.vram not in false and f.vram not in grown]
     names = {f.name for f in out}
     again = [(f.vram, grown[f.vram], f.thumb) for f in functions if f.vram in grown]
@@ -553,14 +552,11 @@ def _completed(rom: bytes, functions: list[GbaFunction], log) -> list[GbaFunctio
         if fn.name in names:  # a second copy of a helper, as in `split`
             fn.name = f"{fn.name}_{address:08X}"
         names.add(fn.name)
-        if not thumb:  # startup code, and routines that take what their caller left in any register
-            fn.asm_only = hand_written(fn.code) is not None or \
-                arm_flow.entry_note(arm_flow.read(fn.code, address, False)) is not None
         out.append(fn)
     if added:
         log(f"found {len(added)} more functions by following calls, pointers and what stands between the others")
     if grown or false:
-        log(f"completed {len(grown)} functions cut short and left out {len(false)} starts inside another function")
+        log(f"corrected the ends of {len(grown)} functions and left out {len(false)} starts inside another function")
     return sorted(out, key=lambda f: f.vram)
 
 
@@ -752,6 +748,33 @@ def split_function(row, at: int, new_name: str) -> tuple[GbaFunction, GbaFunctio
     return head, tail
 
 
+def split_tail(rom: bytes, row, at: int, limit: int, new_name: str) -> GbaFunction | None:
+    """The function at `at` inside a listed one, when it is in the other mode or runs past the listed end: a Thumb
+    stub was listed with the first two bytes of the ARM function behind it, and cutting there gave those two bytes a
+    function of their own. When it ends before the listed end, the rest is read in its mode too, to be split again.
+    None when a cut of the listed function gives the same."""
+    row = dict(row)
+    end = row["vram"] + row["size"]
+    found = missed.entry_at(rom, at, limit)
+    if found is None or found[0] <= end and (found[1] == _stored_mode(row) or (end - at) % 4):
+        return None
+    fn = discovered_function(rom, at - BASE, max(found[0], end) - at, new_name, row.get("unit") or "rom", found[1])
+    fn.name = new_name
+    return fn
+
+
+def extended_function(rom: bytes, row, end: int) -> GbaFunction | None:
+    """A listed function whose real end is `end`, past the listed one; None when its code doesn't say so."""
+    row = dict(row)
+    thumb = _stored_mode(row)
+    found = missed.entry_at(rom, row["vram"], end)
+    if found is None or found != (end, thumb):
+        return None
+    fn = discovered_function(rom, row["vram"] - BASE, end - row["vram"], row["name"], row.get("unit") or "rom", thumb)
+    fn.name = row["name"]
+    return fn
+
+
 def _return_end(rom: bytes, off: int, limit: int) -> int | None:
     """The offset just past the first return in Thumb code from `off` (a small function's real end)."""
     md = candidates._md()
@@ -772,6 +795,8 @@ def function_at(rom: bytes, addr: int, limit: int, name: str) -> GbaFunction | N
     off = addr - BASE
     if not BASE <= addr < BASE + len(rom):
         return None
+    if (found := missed.entry_at(rom, addr, limit)) is not None:
+        return discovered_function(rom, off, found[0] - addr, name, "rom", found[1])
     if arm_prologue(rom, off) or _word(rom, off) & 0xFFFF0000 != 0xE92D0000:  # (a push of pc without its frame)
         arm = arm_end(rom, off, limit - BASE)
     else:
@@ -798,10 +823,14 @@ def function_at(rom: bytes, addr: int, limit: int, name: str) -> GbaFunction | N
 
 def discovered_function(rom: bytes, off: int, size: int, name: str, segment: str, thumb: bool) -> GbaFunction:
     """A function of known bounds and mode (discover.py's), as the split would have written it."""
-    if not thumb:
-        return _arm_function(rom, off, off + size, name, segment)
     from ...arch import arm_flow
 
+    if not thumb:
+        fn = _arm_function(rom, off, off + size, name, segment)
+        # startup code, and routines that take what their caller left in any register: nothing compiles them
+        fn.asm_only = hand_written(fn.code) is not None or \
+            arm_flow.entry_note(arm_flow.read(fn.code, fn.vram, False)) is not None
+        return fn
     addr, code = BASE + off, rom[off:off + size]
     literals = {off + at - addr for at in arm_flow.read(code, addr, True, image=rom, base=BASE).pool}
     helper = call_via(code)

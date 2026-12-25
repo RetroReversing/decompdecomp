@@ -3,7 +3,7 @@ one an audit of eleven imported games found many times."""
 import struct
 
 from decompnet.arch import arm_flow
-from decompnet.consoles.gba import missed
+from decompnet.consoles.gba import GBA, missed
 from decompnet.consoles.gba import split as gba_split
 
 BASE = 0x08000000
@@ -130,3 +130,198 @@ def test_the_split_ends_with_whole_functions_that_do_not_overlap(tmp_path, monke
     assert [f.vram - BASE for f in out][:3] == [0x200, 0x210, 0x218]
     assert all(a.vram + a.size <= b.vram for a, b in zip(out, out[1:]))
     assert len({f.name for f in out}) == len(out) and all(image[f.rom:f.rom + f.size] == f.code for f in out)
+
+
+def test_a_listing_that_runs_over_other_functions_is_split_up():
+    # luvdis lists hand-written code as one function: three share the pool behind the last, which one loads its word of
+    first = half(0x4803, 0x6800, BX_LR)  # ldr r0, [pc, #12]; ldr r0, [r0]; bx lr
+    second = half(0x1C20, BX_LR)  # adds r0, r4, #0; bx lr: takes its argument in r4
+    third = half(0x2003, BX_LR)
+    code = first + second + third + half(0) + word(0x03001234)
+    image = rom({0x200: code, 0x240: half(PUSH, 0x2000, POP)})
+    first_pool = arm_flow.read(code, BASE + 0x200, True).reached[BASE + 0x200].literal
+    assert first_pool == BASE + 0x210
+    false, sizes, found = missed.complete(image, [(BASE + 0x200, len(code), True), (BASE + 0x240, 6, True)])
+    assert not false and sizes[BASE + 0x200] == 6
+    assert {(a - BASE, size) for a, size, _, _ in found} >= {(0x206, 4), (0x20A, 4)}
+    # the unreached end of a function (an epilogue a compiler left) is no function: it pops what nobody pushed there
+    dead = half(PUSH, 0xE7FE, 0xBC01, 0x4700)  # push {lr}; b itself; pop {r0}; bx r0
+    false, sizes, found = missed.complete(rom({0x200: dead}), [(BASE + 0x200, 8, True)])
+    assert not false and not sizes and not found
+
+
+def test_a_function_cut_inside_a_call_gets_its_real_end():
+    code = half(PUSH) + bl(0x202, 0x240) + half(POP)
+    image = rom({0x200: code, 0x240: half(PUSH, POP)})
+    assert missed.complete(image, [(BASE + 0x200, 4, True), (BASE + 0x240, 4, True)])[1] == {BASE + 0x200: 8}
+
+
+def test_code_behind_a_call_through_ip_and_far_jumps_are_read():
+    # push; ldr r0, =ram; mov ip, pc; bx r0: a routine in fast RAM that comes back through ip
+    call = half(PUSH, 0x4802, 0x46FC, 0x4700, 0x2001, POP) + word(0x03000001)
+    assert missed.entry_at(rom({0x200: call}), BASE + 0x200, BASE + 0x300) == (BASE + 0x210, True)
+    veneer = half(0x4C00, 0x4720) + word(BASE + 0x301)  # ldr r4, [pc]; bx r4
+    image = rom({0x200: half(PUSH, POP), 0x204: veneer, 0x300: half(PUSH, POP)})
+    found = added(image, (0x200, 4, True))
+    assert found[0x204] == (8, True) and found[0x300] == (4, True)
+
+
+def test_hand_written_arm_code_is_whole_and_no_c():
+    mixer = word(0xE92D0FF0, 0xE1A08004, 0xE8BD0FF0, 0xE1A0000E, 0xE12FFF10)  # push r4-r11, no lr; bx r0
+    main = half(PUSH, 0x4801, POP, 0) + word(BASE + 0x220) * 2
+    image = rom({0x200: main, 0x220: mixer})
+    assert added(image, (0x200, 0x10, True))[0x220] == (20, False)
+    # words behind its last instruction that it takes the address of are its own
+    own = word(0xE28F0004, 0xE5901000, 0xE12FFF1E, 7, 8)  # add r0, pc, #4; ldr r1, [r0]; bx lr
+    assert missed.entry_at(rom({0x200: own}), BASE + 0x200, BASE + 0x214) == (BASE + 0x214, False)
+    # a jump to an address it works out: whole up to the next function
+    code = word(0xE92D4010, 0xE3A04000, *[0xE2844001] * 6, 0xE08FF004, 0xE1A00000, 0xE8BD8010)
+    end = BASE + 0x200 + len(code)
+    assert missed.entry_at(rom({0x200: code}), BASE + 0x200, end) == (end, False)
+    # one that reads a register its caller set has no C, and no agbcc_arm range
+    uses = word(0xE1A00004, 0xE12FFF1E)  # mov r0, r4; bx lr
+    fn = gba_split.discovered_function(rom({0x200: uses}), 0x200, 8, "f", "rom", False)
+    assert fn.asm_only and not GBA.initial_compiler_ranges([fn], {"toolchain": "agbcc", "flags": ["-O2"]})
+
+
+def test_text_a_function_loads_is_no_function():
+    main = half(PUSH, 0x4801, POP, 0) + word(BASE + 0x401) * 2
+    image = rom({0x200: main, 0x400: b"\x00Hello  pG" + bytes(6)})  # reads as a few instructions and a return
+    assert not added(image, (0x200, 0x10, True))
+
+
+def test_a_start_in_the_middle_of_a_table_of_addresses_is_none():
+    image = rom({0x200: half(PUSH, POP), 0x240: word(BASE + 0xBD94, BASE + 0xBD98, BASE + 0xBD9C)}, 0x10000)
+    false, _, _ = missed.complete(image, [(BASE + 0x200, 4, True), (BASE + 0x242, 4, True), (BASE + 0x246, 4, True)])
+    assert false == {BASE + 0x242, BASE + 0x246}  # lsrs r0, r0, #32; pop {.., pc}
+
+
+def test_text_and_alignment_are_no_functions_and_a_reset_ends_one():
+    reset = half(0x4802, 0x4685, 0xDF01, 0xDF00) + word(0xFFFFFFFF, 0xFFFFFFFF, 0x03007F00)  # ldr r0; mov sp, r0; svc #1; svc #0
+    image = rom({0x200: half(PUSH) + bl(0x202, 0x210) + half(POP), 0x210: reset, 0x400: b"\0DESTROY THEM\0\0"})
+    false, _, found = missed.complete(image, [(BASE + 0x200, 8, True), (BASE + 0x208, 2, True), (BASE + 0x400, 14, True)])
+    assert false == {BASE + 0x208, BASE + 0x400}
+    assert (BASE + 0x210, 8, True, "known code calls it") in found
+    assert missed.unlisted(image, [(BASE + 0x200, BASE + 0x208, True), (BASE + 0x400, BASE + 0x40E, True)])["data"] == {BASE + 0x400}
+
+
+def test_a_call_far_ahead_whose_result_is_used_is_no_jump():
+    body = bytearray(half(NOP) * 0x500)
+    body[0:2] = half(PUSH)
+    body[2:6] = bl(0x212, 0x210 + 0x900)  # a leaf that saves nothing, 2 KB on, in a stretch nobody has listed yet
+    body[6:0xA] = half(0x1C04, POP)  # adds r4, r0, #0: what the call gave back
+    body[0x900:0x904] = half(0x2001, BX_LR)
+    image = rom({0x200: caller(0x200, 0x210), 0x210: bytes(body)})
+    found = added(image, (0x200, 8, True))
+    assert found[0x210] == (0xA, True) and found[0xB10] == (4, True)
+
+
+def test_a_start_two_bytes_early_in_the_pool_before_it_is_moved():
+    first = half(PUSH, 0x4801, POP, 0) + word(0x0804BD10)  # its pool word's upper half reads as an instruction
+    image = rom({0x200: first, 0x20C: first, 0x218: half(PUSH, 0x2001, POP, 0)})
+    false, _, found = missed.complete(image, [(BASE + 0x200, 10, True), (BASE + 0x20A, 12, True), (BASE + 0x216, 8, True)])
+    assert false == {BASE + 0x20A, BASE + 0x216}
+    assert {(BASE + 0x20C, 12, True), (BASE + 0x218, 6, True)} <= {f[:3] for f in found}
+
+
+def test_a_second_entry_into_a_function_is_kept_when_code_found_later_calls_it():
+    # cmp r0, #1; beq to 0x208; adds; 0x208: a tail of `n` more bytes
+    def listing(n):
+        image = rom({0x200: half(PUSH, 0x2801, 0xD000, 0x3001) + half(*[0x3002] * (n // 2), POP), 0x240: caller(0x240, 0x208)})
+        return missed.complete(image, [(BASE + 0x200, 8, True), (BASE + 0x208, n + 2, True)])
+    false, _, found = listing(0x22)
+    assert BASE + 0x240 in {f[0] for f in found} and not false
+    assert listing(6)[0] == {BASE + 0x208}  # a short return that functions share is part of the first
+
+
+def test_a_function_that_opens_with_the_high_registers_is_no_text():
+    body = half(0x4640, 0x4649, 0x4652, 0x465B, PUSH, 0x2001, POP)  # mov r0, r8; mov r1, sb; mov r2, sl; mov r3, fp
+    assert not missed._no_code(rom({0x202: body}), BASE + 0x202, len(body))
+
+
+def test_the_alignment_after_a_function_is_no_wrong_end():
+    image = rom({0x200: half(0x4700, 0x46C0, 0x4708, 0x46C0)})  # bx r0; nop; bx r1; nop
+    assert missed.unlisted(image, [(BASE + 0x200, BASE + 0x202, True), (BASE + 0x204, BASE + 0x206, True)])["ends"] == {}
+
+
+def test_a_piece_of_a_split_listing_that_is_completed_is_no_wrong_end(monkeypatch):
+    # A real game's piece was read again once it was listed: its new size was given as a listed function's end.
+    first, second = half(PUSH, 0x2001, POP, 0), half(PUSH, 0x2002, POP, 0)
+    image = rom({0x200: first + second})
+    split_up = missed._Search.split_up
+
+    def short(self):  # the piece is listed two bytes short, before its return
+        out = split_up(self)
+        end, mode = self.spans[BASE + 0x208]
+        self.spans[BASE + 0x208] = (end - 2, mode)
+        return out
+    monkeypatch.setattr(missed._Search, "split_up", short)
+    result = missed.unlisted(image, [(BASE + 0x200, BASE + 0x210, True)])
+    assert [(f["vram"], f["size"]) for f in result["found"]] == [(BASE + 0x208, 6)]
+    assert set(result["ends"]) == {BASE + 0x200}
+
+
+def test_a_piece_of_a_split_listing_that_is_no_function_after_all_stops_neither_import_nor_report(monkeypatch):
+    # A real game's piece was then found to be in the middle of the function before it: it is in no list of starts.
+    from decompnet.consoles.gba import split
+
+    first, second = half(PUSH, 0x2001, POP, 0), half(PUSH, 0x2002, POP, 0)
+    image = rom({0x200: first + second})
+    false_starts = missed._Search.false_starts
+    monkeypatch.setattr(missed._Search, "false_starts", lambda self: false_starts(self) | {BASE + 0x208})
+    false, grown, found = missed.complete(image, [(BASE + 0x200, 0x10, True)])
+    assert not false and not grown and BASE + 0x208 not in {f[0] for f in found}  # not listed again either
+    assert missed.unlisted(image, [(BASE + 0x200, BASE + 0x210, True)])["inside"] == set()
+    listed = split._completed(image, [split.discovered_function(image, 0x200, 0x10, "both", "rom", True)], print)
+    assert [f.size for f in listed if f.name == "both"] == [0x10]
+
+
+def test_a_function_after_words_of_somebody_elses_pool_is_found():
+    # A game's ARM library stood behind its interrupt code, whose pool also held the startup code's words.
+    other = half(0x4804, 0x4905, 0x4A05, 0x4B06, BX_LR, 0)  # ldr r0-r3 from 0x214-0x220
+    first = word(0xE59F0010, 0xE12FFF1E)  # ldr r0, [0x224]; bx lr
+    arm = [word(0xE92D0010, 0xE5904000, 0xE0844001 + n, 0xE8BD0010, 0xE12FFF1E) for n in (0, 1)]
+    image = rom({0x200: other, 0x20C: first, 0x214: word(0x1111, 0x2222, 0x3333, 0x4444, 0x5555), 0x228: arm[0] + arm[1]})
+    found = added(image, (0x200, 10, True), (0x20C, 8, False))
+    assert found.get(0x228) == (20, False) and found.get(0x23C) == (20, False)
+
+
+def test_arm_code_in_the_middle_of_a_thumb_function_is_none_of_its_own():
+    # A sound engine's: push, adr r3, #0; bx r3 into ARM, and add r3, pc, #4; add r3, r3, #1; bx r3 back out.
+    body = half(PUSH, 0x1C1E, 0xA300, 0x4718) + word(0xE3A04000, 0xE2844001, 0xE28F3004, 0xE2833001, 0xE12FFF13) \
+        + half(0xBC30, 0xBC01, 0x4700, 0)
+    image = rom({0x200: body, 0x230: half(PUSH, 0x2001, POP, 0)})
+    found = added(image, (0x200, 8, True), (0x230, 6, True))
+    assert not [at for at in found if 0x200 <= at < 0x230]
+    # ARM code that returns by itself is a function: a public decompilation has such code as one.
+    alone = body[:8] + word(*[0xE5904000, 0xE2844001, 0xE5804000] * 2, 0xE12FFF1E)
+    assert 0x208 in added(rom({0x200: alone, 0x230: half(PUSH, 0x2001, POP, 0)}), (0x200, 8, True), (0x230, 6, True))
+
+
+def test_code_whose_first_bytes_are_letters_is_no_text():
+    # ldr r5, [pc, #0x1b4]; add r5, r8; ldr r4, [r5]; ldr r2, [pc, #0x1b0]: `mMED,hlJ`
+    code = half(0x4D6D, 0x4445, 0x682C, 0x4A6C, 0x2001, 0x3402, BX_LR)
+    assert not missed._no_code(rom({0x200: code}), BASE + 0x200, len(code))
+    assert missed._no_code(rom({0x200: b"\0Press start \0"}), BASE + 0x200, 4)
+
+
+def test_what_stands_behind_a_functions_own_far_words_is_found():
+    # ldr r0, [0x218]; bx lr, two words nothing loads, its own word, then a function that keeps r0
+    first = word(0xE59F0010, 0xE12FFF1E, 0xF5D3, 0xE1F1, 0xD0030001, 0, 0x1234)
+    behind = word(0xE92D0001, 0xE3A00001, 0xE8BD0001, 0xE12FFF1E)
+    assert added(rom({0x200: first, 0x220: behind}), (0x200, 8, False)).get(0x220) == (16, False)
+
+
+def test_arm_code_that_reads_its_stacked_arguments_is_a_function():
+    # smull r12, r0, r1, r0; ldm sp, {r2, r3}; smlal r12, r0, r2, r3; bx lr
+    code = word(0xE0C0C091, 0xE89D000C, 0xE0E0C392, 0xE12FFF1E)
+    assert arm_flow.entry_note(arm_flow.read(code, BASE + 0x200, False)) is None
+
+
+def test_arm_code_with_computed_jumps_ends_where_other_code_names_a_function():
+    # add pc, pc, r1; ...; b the first word, twice: a pool names both
+    mixer = word(*[0xE0844001] * 8, 0xE08FF001, *[0xE0844001] * 3, 0xEAFFFFF2)
+    names = half(0x4801, 0x4902, BX_LR, 0) + word(BASE + 0x220, BASE + 0x220 + len(mixer))
+    image = rom({0x200: names, 0x220: mixer * 2, 0x220 + 2 * len(mixer): half(PUSH, 0x2001, POP, 0)})
+    found = added(image, (0x200, 6, True), (0x220 + 2 * len(mixer), 6, True))
+    assert found.get(0x220) == (len(mixer), False) and found.get(0x220 + len(mixer)) == (len(mixer), False)

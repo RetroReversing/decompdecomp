@@ -16,7 +16,7 @@ from pathlib import Path
 from ... import asm_allowance, asm_evidence, compilermap, consoles, toolchains
 from ...network import CLAIM_ORDERS, IN_BUILD, Network, NetworkError, set_aside
 from ...project import compiler_for
-from .. import attempt_workers, saves
+from .. import attempt_workers, saves, unlisted_functions
 
 # What the notification centre tells: news a person wants to hear about, not every claim and attempt agents make.
 NOTIFY_KINDS = ("match", "link", "autopilot", "compiler", "reopen", "not_c", "needs_asm", "knowledge", "collab", "import", "reimport", "files",
@@ -460,7 +460,10 @@ class GuiMixin:
             "slug": proj["slug"], "title": console.display_title(proj["name"], cfg.get("rom", {})), "description": proj["description"],
             "code_audit": self.is_rom(proj) and proj["arch"]=="mips",
             "donor_layout": self.is_rom(proj) and console.donor_layout,
-            "missed_functions": self.is_rom(proj) and type(console).missed_functions is not consoles.Console.missed_functions,
+            "missed_functions": self.is_rom(proj) and (type(console).missed_functions is not consoles.Console.missed_functions
+                                                       or unlisted_functions.supported(console)),
+            # (the code-coverage scan whose candidates it can include reads MIPS)
+            "missed_functions_called": self.is_rom(proj) and type(console).missed_functions is not consoles.Console.missed_functions,
             **console.project_facts(),
             "compilers": [c.id for c in console.compilers_for(cfg)],
             "rom": {k: cfg["rom"].get(k) for k in ("title", "game_code", "region", "size", "sha1", "byte_order", "compiler_guess")}
