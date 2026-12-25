@@ -268,3 +268,26 @@ def test_byte_order_findings_come_from_the_recorders_report(project):
         order = readiness(net, "game")["byte_order"]
     assert (order["lines"], order["reads"], order["truncated"]) == (1, 5, 0)
     assert order["findings"][0]["writers"][1] == {"file": "src/a.c", "line": 5, "size": 1}
+
+
+def test_a_saved_report_is_drawn_with_what_is_true_of_the_console_now(project):
+    """The Porting tab draws its saved report first. One saved before the console had a recompiler and a native
+    port made it say "no port kit yet" and that the console had no static recompiler, until the fresh one arrived."""
+    from decompnet.port.readiness import checklist, refreshed
+
+    net, root = project
+    with net.store.tx() as db:
+        cfg = json.loads(db.execute("SELECT config FROM projects WHERE slug='game'").fetchone()[0])
+        db.execute("UPDATE projects SET config=? WHERE slug='game'", (json.dumps(cfg | {"platform": "gba"}),))
+    proj = net.project_row("game")
+    now = readiness(net, "game")
+    old = {k: v for k, v in now.items() if k not in ("native_port", "recomp_available", "recompiler",
+                                                     "matched_build_available", "pictures_available")}
+    old |= {"kit": None, "recomp_available": False, "blockers": ["stale"], "build_modes": []}
+    drawn = refreshed(net, proj, old)
+    for key in ("kit", "native_port", "recomp_available", "recompiler", "matched_build_available",
+                "pictures_available", "build_modes", "blockers"):
+        assert drawn[key] == now[key], key
+    assert drawn["native_port"] and drawn["recomp_available"]
+    assert checklist(net, "game")["native_port"]  # the short form carries the same facts
+    assert refreshed(net, proj, {"mode": "rom"}) == {"cache_miss": True}  # too old to judge: nothing is said
