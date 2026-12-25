@@ -110,9 +110,12 @@ def test_a_texts_repair_children_are_judged_under_gcc_296_too(monkeypatch):
 def test_block_reordering_is_tried_from_agbcc_and_from_gcc_296_itself():
     reorder = ['-O2', '-mthumb', '-mthumb-interwork', '-freorder-blocks']
     assert reorder in [p['flags'] for p in planned(facts(ORDER, 270))]
-    [own] = profile_probes.probes(facts([], 270, GCC_296))
+    [own] = [p for p in profile_probes.probes(facts([], 270, GCC_296)) if p['family'] == 'gcc_296_reorder']
     assert (own['toolchain'], own['flags']) == ('camelot-gcc', [*GCC_296['flags'], '-freorder-blocks'])
-    assert profile_probes.probes(facts([], 270, {'toolchain': 'camelot-gcc', 'flags': reorder})) == []
+    again = profile_probes.probes(facts([], 270, {'toolchain': 'camelot-gcc', 'flags': reorder}))
+    assert {p['family'] for p in again} == {'gcc_296_passes'}
+    # -O2's passes at -O1, keeping strict aliasing and not
+    assert [[f for f in p['flags'] if 'strict' in f] for p in again] == [['-fstrict-aliasing'], ['-fno-strict-aliasing']]
 
 
 def test_code_after_the_epilogue_is_judged_reordered_at_o2_and_o1():
@@ -126,9 +129,9 @@ def test_code_after_the_epilogue_is_judged_reordered_at_o2_and_o1():
         f.code = code
         levels = [next(x for x in p['flags'] if x.startswith('-O')) for p in planned(f)
                   if p['family'] == 'gcc_296_epilogue' and '-freorder-blocks' in p['flags']]
-        assert levels == ['-O2', '-O1', '-O1']
-        # the third is -O2's passes at -O1, whose branch cost leaves a short arm where it is
-        assert [p['family'] for p in planned(f) if '-fschedule-insns2' in p['flags']] == ['gcc_296_epilogue']
+        assert levels == ['-O2', '-O1', '-O1', '-O1']
+        # the last two are -O2's passes at -O1, whose branch cost leaves a short arm where it is
+        assert [p['family'] for p in planned(f) if '-fschedule-insns2' in p['flags']] == ['gcc_296_epilogue'] * 2
 
 
 def test_a_loop_step_after_the_epilogue_is_code_after_it():
