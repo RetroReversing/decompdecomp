@@ -559,6 +559,8 @@ def analyse(image, segments, functions, symbols, *, big_endian=True, progress=la
     for c in claimed:claimed_ends.append(max(claimed_ends[-1] if claimed_ends else 0, c[1]))
     for hit in FILL.finditer(image):
         lo, hi = hit.span()
+        # The first zero after text ends the string: cut off with the padding, the string is no longer read as one.
+        if image[lo] == 0 and lo and 0x20 <= image[lo-1] <= 0x7e:lo += 1
         i = bisect.bisect_left(claimed_starts, hi)-1
         if i >= 0 and claimed_ends[i] > lo:continue
         if len(cuts) > MAX_FILL_CUTS:break
