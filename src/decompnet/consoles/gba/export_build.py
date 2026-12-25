@@ -426,6 +426,51 @@ def call_own_thunks(obj: str, fn: dict) -> None:
         run([arm("objcopy"), *(f"--redefine-sym={old}={new}" for old, new in sorted(renamed.items())), obj])
 
 
+def keep_copied_pointers(obj: str, fn: dict) -> None:
+    """In a C object for a second runtime copy of a function (arm.runtime_copy), give the pointers into itself (a
+    switch's jump table) the first copy's addresses, as the original holds them: the linker would write this copy's.
+    They become plain numbers, so a shifted build doesn't move them."""
+    import struct
+    from io import BytesIO
+
+    from elftools.elf.elffile import ELFFile
+
+    from decompnet.arch import arm as processor
+    from decompnet.elfobj import _function_symbols
+
+    data = bytearray((ROOT / obj).read_bytes())
+    elf = ELFFile(BytesIO(bytes(data)))
+    rels, symtab = elf.get_section_by_name(".rel.text"), elf.get_section_by_name(".symtab")
+    found = _function_symbols(elf).get(fn["name"])
+    if not rels or not found:
+        return
+    shndx, start = found[0], found[1] & ~1
+    image = (ROOT / B["image"]).read_bytes()
+    at_rom = fn["addr"] - B["base"]
+    target = processor.ArmTarget(fn["name"], fn["addr"], image[at_rom:at_rom + fn["size"]], fn["thumb"])
+
+    def read(addr: int, n: int) -> bytes:
+        return image[addr - B["base"]:addr - B["base"] + n] if addr >= B["base"] else b""
+
+    text = elf.get_section(shndx)["sh_offset"]
+    changed = False
+    for i, rel in enumerate(rels.iter_relocations()):
+        at = rel["r_offset"] - start
+        sym = symtab.get_symbol(rel["r_info_sym"])
+        if rel["r_info_type"] != processor.R_ARM_ABS32 or sym["st_shndx"] != shndx or not 0 <= at <= fn["size"] - 4:
+            continue
+        where = text + rel["r_offset"]
+        value = 0 if sym["st_info"]["type"] == "STT_SECTION" else sym["st_value"] & ~1
+        inner = value + struct.unpack_from("<I", data, where)[0] - start
+        original = struct.unpack_from("<I", target.code, at)[0]
+        if original & ~1 != (fn["addr"] + inner) & ~1 and processor.runtime_copy(target, original, inner & ~1, read):
+            struct.pack_into("<I", data, where, original)
+            data[rels["sh_offset"] + i * rels["sh_entsize"] + 4] = 0  # R_ARM_NONE: nothing left to relocate
+            changed = True
+    if changed:
+        (ROOT / obj).write_bytes(bytes(data))
+
+
 def own_config(fn: dict, configs: dict):
     """The compiler a function was matched with: its verified profile, its range's, or the game's (B's)."""
     compiler = compiler_for(B, fn["addr"], {"name": fn["name"], "vram": fn["addr"]})
@@ -465,6 +510,7 @@ def build_objects() -> tuple[list[dict], dict[str, str]]:
             fail(f"compiling {src} failed:\n{(res.stdout + res.stderr)[-3000:]}")
         trim(ROOT / obj)
         call_own_thunks(obj, fn)
+        keep_copied_pointers(obj, fn)
         c_objs[fn["name"]] = obj
     return pieces, c_objs
 
