@@ -778,6 +778,11 @@ class Console:
         place proves, not their own bytes: the short and look-alike ones of a library object that is there whole."""
         return {}
 
+    def sdk_placed_names(self, functions, read) -> dict[int, str]:
+        """{address: SDK name} of those same functions in a new split, before the project is stored. `functions`:
+        (address, bytes); `read(address, size)`: the game's bytes, or None."""
+        return {}
+
     # the lines by which third-party libraries made for this console name themselves in a game (app/third_party.py)
     third_party_markers: tuple = ()
 

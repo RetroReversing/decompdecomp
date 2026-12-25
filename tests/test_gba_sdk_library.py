@@ -339,21 +339,27 @@ def test_the_shipped_objects_hold_what_their_functions_cannot_tell():
 READ, CALL, OWN = BASE + 0x100, BASE + 0x138, BASE + 0x13C
 
 
-def _game(tmp_path, monkeypatch):
+def _game(tmp_path, monkeypatch, after=(STUB,)):
+    """ToyRead, the functions `after` it, and the game's own, which ToyRead calls."""
     net = RomNetwork(tmp_path / "db", tmp_path)
-    read, own = _caller(0x100, 0x13C, 0x03000040), bytes.fromhex("0120") + FILL + bytes.fromhex("7047")
-    rom = bytes(0x100) + read + STUB + own
+    own_at = CALL + sum(map(len, after))
+    read, own = _caller(0x100, own_at - BASE, 0x03000040), bytes.fromhex("0120") + FILL + bytes.fromhex("7047")
+    rom = bytes(0x100) + read + b"".join(after) + own
     rom += bytes(-len(rom) % 4)
+    bodies, at = [(READ, read, [(4, 10, own_at), (48, 2, 0x03000040), (52, 2, 0x03000048)])], CALL
+    for body in (*after, own):
+        bodies.append((at, body, []))
+        at += len(body)
 
     def functions():
-        refs = [(4, 10, OWN), (48, 2, 0x03000040), (52, 2, 0x03000048)]
         return [GbaFunction(f"sub_{at:08X}", at, at - BASE, code, f"\tthumb_func_start sub_{at:08X}\n", len(code) // 2, True, r)
-                for at, code, r in ((READ, read, refs), (CALL, STUB, []), (OWN, own, []))]
+                for at, code, r in bodies]
 
     monkeypatch.setattr(type(GBA), "split_game", lambda self, workdir, *a, **k: SplitResult(
         functions(), [], [Segment("rom", 0, len(rom), BASE)], {}, workdir / "f.cfg", "", "", "gba", 0, "rom.gba"))
     picked = Picked("gba", rom, "rom.gba", {"title": "Toy", "size": len(rom), "game_code": "ATGE", "region": "US",
                                             "compiler_guess": "AGBCC", "sha1": "toy"}, False)
+    net.toy_picked = picked
     slug = net.import_split(GBA, picked, toolchain="agbcc", flags=["-O2", "-mthumb-interwork"], log=lambda *_: None)
     return net, slug
 
@@ -371,6 +377,41 @@ def test_import_names_and_sets_aside_the_sdks_functions(tmp_path, monkeypatch, t
     proofs = [json.loads(rows[at]["meta"])["verified_assembly"] for at in (READ, CALL)]
     assert [(p["kind"], bool(p.get("from_c"))) for p in proofs] == [("sdk", True), ("sdk", False)]
     assert net.symbols(proj["id"]).resolve("ToyRead") == READ
+
+
+def _named(net, slug):
+    return [(r["name"], r["status"]) for _, r in sorted(_rows(net, slug).items())]
+
+
+PLACED = [("ToyRead", "asm"), ("TimerWait", "asm"), ("TimerDone", "asm")]
+
+
+def test_import_names_what_only_its_place_proves(tmp_path, monkeypatch):
+    """libgcc's float comparisons kept their address names until the background naming, after the first drafts."""
+    _placed_table(monkeypatch, _timer_library("Timer"))
+    net, slug = _game(tmp_path, monkeypatch, (WAIT, TINY[:2] + bytes(2)))
+    assert _named(net, slug)[:3] == PLACED and _named(net, slug)[3][1] == "open"
+    meta = json.loads(_rows(net, slug)[CALL]["meta"])
+    assert meta["naming"]["original_name"] == f"sub_{CALL:08X}" and meta["verified_assembly"]["placed"]
+    assert net.symbols(net.project_row(slug)["id"]).resolve("TimerWait") == CALL  # what a candidate calls it
+
+
+def test_a_reimport_names_the_library_functions_an_older_app_left(tmp_path, monkeypatch):
+    """The background naming runs once a session: a reimport after it left nine proven routines as sub_08022514."""
+    _placed_table(monkeypatch, _timer_library("Timer"))
+    net, slug = _game(tmp_path, monkeypatch, (WAIT, TINY[:2] + bytes(2)))
+    with net.project_store(slug).tx() as db:
+        db.execute("UPDATE functions SET status='open', meta=json_object('thumb', json('true')), name=printf('sub_%08X', vram)")
+        db.execute("UPDATE symbols SET name=printf('sub_%08X', address) WHERE address BETWEEN ? AND ?", (READ, BASE + 0x200))
+    net._syms.clear()
+    rom = tmp_path / "toy.gba"
+    rom.write_bytes(b"toy")
+    monkeypatch.setattr("decompnet.consoles.identify", lambda data: GBA)
+    monkeypatch.setattr(type(GBA), "read_game", lambda self, data, name="": net.toy_picked)
+    said = []
+    net.reimport_rom(slug, rom, confirmed=True, log=said.append)
+    assert _named(net, slug)[:3] == PLACED, said
+    assert any(str(line).startswith("Gave ") and "library functions their own names" in str(line) for line in said), said
 
 
 def _forget(net, slug, **values):
