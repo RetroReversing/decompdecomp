@@ -120,9 +120,10 @@ def _object_assembly(root: Path, platform: str, unit_name: str, symbol: str) -> 
 
 def draft(root: Path, platform: str, unit_name: str, symbol: str, source_path: str | None,
           compiler_hint: str = "", timeout: float = 30, valid: bool = False,
-          context_header: str = "", strict: bool = False) -> str | None:
+          context_header: str = "", strict: bool = False, keep_switches: bool = False) -> str | None:
     """m2c's draft of one function; `valid`: in a form that compiles (m2c's macros for what it couldn't tell, which
-    from-scratch projects define in common.h)."""
+    from-scratch projects define in common.h); `keep_switches`: with the switches m2c wasn't sure of (seeds.KEEP_SWITCHES)."""
+    options = (seeds.KEEP_SWITCHES,) if keep_switches else ()
     target = consoles.get(platform).m2c_target(compiler_hint)
     if not target or toolchains.installed("m2c") is None:
         return None
@@ -137,7 +138,7 @@ def draft(root: Path, platform: str, unit_name: str, symbol: str, source_path: s
             text = _block(text, symbol)
         try:
             if result := seeds.run_m2c(text, symbol, f"{target}-{lang}", context_header=context_header,
-                                       timeout=timeout, valid=valid, strict=strict):
+                                       timeout=timeout, valid=valid, strict=strict, options=options):
                 return result
         except seeds.DraftError as exc:
             error = exc
@@ -145,7 +146,7 @@ def draft(root: Path, platform: str, unit_name: str, symbol: str, source_path: s
         raise error
     if text := _object_assembly(root, platform, unit_name, symbol):
         return seeds.run_m2c(text, symbol, f"{target}-{lang}", context_header=context_header,
-                             timeout=timeout, valid=valid, strict=strict)
+                             timeout=timeout, valid=valid, strict=strict, options=options)
     if error:
         raise error
     return None

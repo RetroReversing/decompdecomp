@@ -158,3 +158,45 @@ def test_a_default_in_the_else_beside_its_switch_stays_the_switchs_default():
     # a `default:` beside no switch is still only dropped
     stray = "void f(s32 c) {\n    if (c) {\n        g();\n    } else {\n    default:\n        D = 0;\n    }\n}\n"
     assert "default" not in m2c_types.repair(stray)
+
+
+SHARED = """s32 f(s32 a, s32 b) {
+    if (a != 0) {
+        switch (b);                             /* switch 1; jump table: jtbl_80001000 */
+        goto block_9;
+    }
+    switch (a) {                                /* switch 2 */
+    case 6:                                     /* switch 2 */
+    case 6:                                     /* switch 1 */
+        D = 1;
+        break;
+    case -1:                                    /* switch 1 */
+        D = 2;
+        break;
+    default:                                    /* switch 1 */
+    }
+block_9:
+    return D;
+}
+"""
+
+
+def test_two_switches_with_the_same_arms_go_to_them_by_label():
+    out = m2c_types.repair(SHARED)
+    first = out[out.index("switch (b) {"):out.index("goto block_9;")]
+    assert "case 6: goto switch1_6;" in first and "case -1: goto switch1_m1;" in first and "default: goto switch1_default;" in first
+    rest = out[out.index("switch (a) {"):]
+    assert rest.count("case 6:") == 1 and "switch1_6:;" in rest and "switch1_m1:;" in rest and "switch1_default:;" in rest
+
+
+def test_a_switch_whose_index_was_scaled_before_the_loop_reads_it_back():
+    draft = ("void f(s32 a) {\n    s32 *var_s6;\n    sp20 = a * 4;\n    var_s6 = (a * 4) + &jtbl_80001020;\nloop_1:\n"
+             "    switch (*(sp20 + &jtbl_80001000));   /* switch 2; unable to parse jump table */\n"
+             "case 0:                                 /* switch 2 */\n    g();\n    goto loop_1;\n"
+             "case 1:                                 /* switch 2 */\n    return;\n}\n")
+    out = m2c_types.repair(draft)
+    assert "switch ((s32) sp20 / 4) {" in out and "case 1: goto switch2_1;" in out and "switch2_1:;" in out
+    assert "jtbl_" not in out  # the table is the switch's own: C has no name for it
+    # a dispatch this can't read stays as it was
+    unread = draft.replace("*(sp20 + &jtbl_80001000)", "*(*sp20 + &jtbl_80001000)")
+    assert "goto switch2_0;" not in m2c_types.repair(unread)
