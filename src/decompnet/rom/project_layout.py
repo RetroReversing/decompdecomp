@@ -46,16 +46,17 @@ def function_alignment(starts: list[int]) -> int:
     return 4
 
 
-def guess_units(functions: list[dict], ranges: list[dict] | None = None) -> list[dict]:
+def guess_units(functions: list[dict], ranges: list[dict] | None = None, *, align: int | None = None) -> list[dict]:
     """Group functions (dicts with name, vram, size, segment, status) into guessed source files, in address order.
 
     A new file starts where a segment changes, where the project's compiler ranges change compiler, or after a
     gap of padding that ends on a file-aligned address and that the compiler's own function alignment doesn't
     explain (an object's .text is padded to 16 bytes, a function's end within one object is not). Neighbouring
     files with no padding between them stay together: nothing in the bytes tells them apart (the PS1 demo's 18
-    files have none), so only matching and the agents' joins and splits can."""
+    files have none), so only matching and the agents' joins and splits can. `align`: function_alignment of the
+    whole game, for a caller passing one segment, which may have too few functions to tell."""
     ranges = sorted(ranges or [], key=lambda r: r["start"])
-    align = function_alignment([f["vram"] for f in functions])
+    align = align or function_alignment([f["vram"] for f in functions])
     units: list[dict] = []
     prev = None
     for fn in sorted(functions, key=lambda f: f["vram"]):

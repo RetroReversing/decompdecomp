@@ -56,26 +56,126 @@ def test_agents_see_the_folders_already_in_use(tmp_path):
     assert listing(net.project_store(pid), pid).endswith('audio (2), player (1).')
 
 
-def test_the_filing_helper_lists_unfiled_polished_functions_and_files_a_batch(tmp_path):
-    from decompnet.app import filing_agents
-    net, pid = _game(tmp_path, [('f', 20, 'matched'), ('g', 20, 'matched'), ('h', 20, 'matched')])
-    agent, _ = net.local_agent('filer')
+def _files(tmp_path, *files, polished=True):
+    """A game whose source files hold these (name, instructions) functions, padded to 16 bytes with a gap between."""
+    net, pid = _game(tmp_path, [(name, n, 'matched') for file in files for name, n in file])
+    at = 0x80001000
     with net.project_store(pid).tx() as db:
-        for i, name in enumerate('fgh'):
-            db.execute("UPDATE functions SET readable=1, vram=?, description=? WHERE name=?",
-                       (0x80001000 + i * 0x100, f'does {name}', name))
+        for file in files:
+            for name, n in file:
+                db.execute("UPDATE functions SET readable=?, vram=?, description=? WHERE name=?", (polished, at, f'does {name}', name))
+                at += n * 4
+            assert at % 16, 'a file that fills its last 16 bytes leaves no gap'
+            at = (at + 15) & ~15
+    return net, pid
+
+
+def _folders(net):
+    return {r['name']: r['folder'] for r in net.function_map('game')}
+
+
+def test_the_filing_helper_is_given_whole_source_files(tmp_path):
+    from decompnet.app import filing_agents
+    net, pid = _files(tmp_path, [('f', 20), ('g', 21)], [('h', 21)])
+    agent, _ = net.local_agent('filer')
     assert filing_agents.left(net, 'game') == 3
     set_folder(net, 'game', 'f', 'audio')
-    listing = filing_agents.list_unfiled(net, 'game')
+    listing = filing_agents.list_unfiled(net, agent, 'game')
     assert '2 polished functions' in listing and 'audio (1)' in listing
-    assert '- g @ 0x80001100 neighbours: audio: does g' in listing
+    assert 'File 0x80001000-0x800010a4, 2 functions. Filed so far: audio (1).' in listing
+    assert 'Also in it: f [audio]' in listing and '- g @ 0x80001050: does g' in listing
+    assert '1 functions. None filed yet; the files beside it are in audio.' in listing
     answer = filing_agents.set_many(net, agent, 'game', '{"g": "audio", "h": "player", "nope": "x"}')
     assert answer.startswith('Filed 2 functions; 0 polished') and 'nope' in answer
-    assert 'Nothing left' in filing_agents.list_unfiled(net, 'game')
+    assert 'Nothing left' in filing_agents.list_unfiled(net, agent, 'game')
     with pytest.raises(NetworkError):
         filing_agents.set_many(net, agent, 'game', '{"g": "../out"}')
     with pytest.raises(ValueError):
         filing_agents.configure(net, 'game', {'task': 'filing'}, 1)
+
+
+def test_tiny_functions_go_with_their_file(tmp_path):
+    """Aero Fighters Assault's 190 empty callbacks were all filed in `object`, for the 'obj' in their names."""
+    from decompnet.app import filing_agents
+    net, pid = _files(tmp_path, [('initStage', 60), ('noopObj', 2), ('updateStage', 40), ('getObjByte', 3)])
+    agent, _ = net.local_agent('filer')
+    assert '(tiny: goes with its file)' in filing_agents.list_unfiled(net, agent, 'game')
+    answer = filing_agents.set_many(net, agent, 'game', '{"initStage": "stage", "updateStage": "stage"}')
+    assert 'Filed 2 functions, and 2 tiny ones with the rest of their files; 0 polished' in answer
+    assert set(_folders(net).values()) == {'stage'}
+
+
+def test_two_filing_helpers_get_different_files(tmp_path, monkeypatch):
+    from decompnet.app import filing_agents
+    net, pid = _files(tmp_path, [('a', 21), ('b', 20)], [('c', 21)])
+    one, two, three = (net.local_agent(name)[0] for name in ('one', 'two', 'three'))
+    first, second = (filing_agents.list_unfiled(net, agent, 'game', 1) for agent in (one, two))
+    assert '- a @' in first and '- b @' not in first and '- c @' in second and '- a @' not in second
+    assert 'reserved by other helpers' in filing_agents.list_unfiled(net, three, 'game')
+    assert '- b @' in filing_agents.list_unfiled(net, one, 'game', 1)  # the rest of its long file
+    answer = filing_agents.set_many(net, two, 'game', '{"a": "x", "c": "player"}')
+    assert 'Filed 1 function;' in answer and 'another helper is filing them: a' in answer
+    # what it left out comes back only once nothing else is left, and says so
+    assert 'shown before and left out' in filing_agents.list_unfiled(net, one, 'game')
+    later = filing_agents.time.time() + filing_agents.RESERVED_SECONDS + 1
+    monkeypatch.setattr(filing_agents.time, 'time', lambda: later)
+    assert '- a @' in filing_agents.list_unfiled(net, three, 'game')  # one that stopped keeps nothing
+
+
+def test_a_function_left_out_doesnt_come_before_new_ones(tmp_path):
+    """The first unfiled functions by address came in every batch: enough left out and a helper saw nothing else."""
+    from decompnet.app import filing_agents
+    net, pid = _files(tmp_path, [('a', 21)], [('b', 21)])
+    agent, _ = net.local_agent('filer')
+    assert '- a @' in filing_agents.list_unfiled(net, agent, 'game', 1)
+    second = filing_agents.list_unfiled(net, agent, 'game', 1)
+    assert '- b @' in second and '- a @' not in second
+
+
+def test_guessed_files_keep_overlays_apart_and_local_headers_together(tmp_path):
+    from decompnet.app import source_files
+    net, pid = _files(tmp_path, [('a', 20), ('b', 20), ('c', 21)])
+    with net.project_store(pid).tx() as db:
+        db.execute("UPDATE functions SET unit='local_source_9' WHERE name='b'")
+        db.execute("INSERT INTO functions(project_id,name,size,n_insns,status,unit,vram) VALUES(?,'overlay',80,20,'matched','other',?)", (pid, 0x80001050))
+    assert sorted([f['name'] for f in file] for file in source_files.files(net, pid)) == [['a', 'b', 'c'], ['overlay']]
+
+
+def test_a_polished_function_is_filed_with_its_source_file(tmp_path):
+    from decompnet.app.source_files import file_polished
+    net, pid = _files(tmp_path, [('a', 20), ('b', 20), ('c', 20), ('d', 20), ('tiny', 2), ('own', 20), ('e', 21)], [('alone', 21)])
+    fid = lambda name: net._function(name, 'game')['id']  # noqa: E731
+    set_folder(net, 'game', 'a', 'stage')
+    set_folder(net, 'game', 'own', 'hud')
+    assert 'none yet. Call set_source_folder' in file_polished(net, pid, fid('d'))  # two folders, one each: it asks
+    for name in 'bc':
+        set_folder(net, 'game', name, 'stage')
+    assert 'src/stage/, with the rest of its source file' in file_polished(net, pid, fid('d'))
+    file_polished(net, pid, fid('tiny'))
+    assert file_polished(net, pid, fid('own')) == 'Source folder: src/hud/.'  # what someone chose stays
+    assert 'none yet' in file_polished(net, pid, fid('alone'))
+    assert _folders(net) == {**dict.fromkeys(['a', 'b', 'c', 'd', 'tiny'], 'stage'), 'own': 'hud', 'e': None, 'alone': None}
+
+
+def test_a_polish_files_the_function_where_the_helper_says(tmp_path):
+    from decompnet.app.source_folders import polished_into
+    net, pid = _files(tmp_path, [('f', 21)])
+    kept = lambda: '✅ f is readable now\nSource folder: none yet. Call set_source_folder'  # noqa: E731
+    assert polished_into(net, 'game', 'f', 'stage', lambda: '❌ It no longer matches') == '❌ It no longer matches'
+    assert _folders(net) == {'f': None}
+    assert polished_into(net, 'game', 'f', 'stage/boss', kept) == '✅ f is readable now\nSource folder: src/stage/boss/.'
+    assert _folders(net) == {'f': 'stage/boss'}
+    with pytest.raises(NetworkError):  # refused before the polish is compiled
+        polished_into(net, 'game', 'f', '../out', lambda: pytest.fail('polished'))
+
+
+def test_a_crowded_folder_asks_for_subfolders(tmp_path, monkeypatch):
+    from decompnet.app import source_folders
+    monkeypatch.setattr(source_folders, 'CROWDED', 1)
+    net, pid = _files(tmp_path, [('f', 20), ('g', 21)])
+    for name in 'fg':
+        set_folder(net, 'game', name, 'object')
+    assert 'Too many are straight in object/' in source_folders.listing(net.project_store(pid), pid)
 
 
 def test_the_function_list_carries_a_filed_functions_folder(tmp_path):

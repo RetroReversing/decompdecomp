@@ -117,9 +117,12 @@ DATA_READ, DATA_SHOWN = 32, 40  # bytes read of each, globals listed at most
 def _folder_line(net, fn) -> str:
     """ROM projects: the folders already chosen, so helpers file a function with its kind instead of inventing a
     new folder each time (app/source_folders.py)."""
+    from . import source_files
     from .source_folders import listing
-    return ("- once you know what it belongs to, set_source_folder files it in the exported source. "
-            + listing(net.project_store(fn["project_id"]), fn["project_id"]) + "\n")
+    return ("- file it: pass folder to polish_function or make_readable, the part of the game it belongs to, the same as "
+            "the rest of its source file unless that is clearly wrong. "
+            + listing(net.project_store(fn["project_id"]), fn["project_id"]) + "\n"
+            + source_files.brief(net, fn))
 
 
 class Readability:
@@ -623,5 +626,7 @@ class Readability:
         from . import global_types
         global_types.learn(self.net, proj, fn, source)
         counts = self.counts(proj)
+        from .source_files import file_polished
+        filed = file_polished(self.net, proj["id"], fn["id"]) if self.net.is_rom(proj) else ""
         return (f"✅ {fn['name']} is readable now, and still matches byte for byte ({counts['readable']} of "
-                f"{counts['matched']} readable). claim_readable for the next one.")
+                f"{counts['matched']} readable). claim_readable for the next one." + (f"\n{filed}" if filed else ""))

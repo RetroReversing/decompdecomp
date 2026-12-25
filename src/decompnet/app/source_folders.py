@@ -43,13 +43,34 @@ def in_use(store, pid, limit=40) -> list[tuple[str, int]]:
         "GROUP BY source_folder ORDER BY n DESC, source_folder LIMIT ?", pid, limit)]
 
 
+CROWDED = 100  # functions straight in one folder, past which agents are asked for subfolders
+
+
 def listing(store, pid) -> str:
     """One line for agents: reuse these folders before making up another for the same thing."""
     used = in_use(store, pid)
     if not used:
         return "No source folders yet: pick short ones by subsystem (audio, player, gfx/dl)."
+    crowded = [f"{folder}/" for folder, n in used if n > CROWDED]
     return ("Source folders in use (reuse one that fits before making a new one): "
-            + ", ".join(f"{folder} ({n})" for folder, n in used) + ".")
+            + ", ".join(f"{folder} ({n})" for folder, n in used) + "."
+            + (f" Too many are straight in {', '.join(crowded)}: use or make a subfolder there by what the code does, "
+               "or a folder that says more." if crowded else ""))
+
+
+def polished_into(net, slug: str, function: str, folder: str, polish) -> str:
+    """Run a polish and file the function in `folder` once it's kept. A folder the export can't use is refused before
+    anything is compiled; without one the function goes with its source file (source_files.file_polished)."""
+    from .source_files import FILED
+    folder = normalise(folder)
+    if folder and net.fork_slug(slug):
+        raise NetworkError("source folders are for ROM projects: leave folder out here")
+    answer = polish()
+    if not folder or not answer.startswith("✅"):
+        return answer
+    set_folder(net, slug, function, folder)
+    kept = [line for line in answer.split("\n") if not line.startswith(FILED)]
+    return "\n".join([*kept, f"{FILED}src/{folder}/."])
 
 
 def set_folder(net, slug: str, name: str, folder: str) -> str:
