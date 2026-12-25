@@ -3,6 +3,7 @@ app/reviewed_code.py), in homemade code laid out as in the games that lost funct
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import struct
 
@@ -53,7 +54,8 @@ def game(tmp_path):
                  0x144: bytes.fromhex(PUSH + "0120" + RETURN),
                  0x1FC: stub, 0x200: ARM_CODE,
                  0x210: bytes.fromhex(PUSH + RETURN),
-                 0x300: stub, 0x304: ARM_CODE, 0x314: ARM_CODE})
+                 0x300: stub, 0x304: ARM_CODE, 0x314: ARM_CODE,
+                 0x400: bytes.fromhex(PUSH + RETURN) * 4})
     net = RomNetwork(tmp_path / "app.db", tmp_path)
     root = tmp_path / "game"
     root.mkdir()
@@ -66,7 +68,7 @@ def game(tmp_path):
                          ("game", "game", "arm", 0, str(root), json.dumps(cfg))).lastrowid
         for name, at, size, status in (("main", 0x100, 8, "matched"), ("cut", 0x120, 4, "open"),
                                        ("stub", 0x1FC, 6, "open"), ("last", 0x210, 4, "open"),
-                                       ("mixed", 0x300, 0x24, "open")):
+                                       ("mixed", 0x300, 0x24, "open"), ("helpers", 0x400, 16, "open")):
             fn = split.discovered_function(image, at, size, name, "rom", True)
             db.execute("INSERT INTO functions(project_id,name,size,n_insns,target,asm,relocs,unit,vram,rom_offset,status,"
                        "meta,best_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -157,4 +159,39 @@ def test_an_end_the_code_does_not_prove_changes_nothing(game, name, end, why):
     before = rows(net)
     with pytest.raises(NetworkError, match=why):
         _move(net, name, end)
+    assert rows(net) == before
+
+
+@pytest.mark.parametrize("name, order", [("mixed", o) for o in itertools.permutations((0x304, 0x314))]
+                         + [("helpers", o) for o in itertools.permutations((0x404, 0x408, 0x40C))])
+def test_every_split_of_one_function_goes_to_the_one_that_has_the_address_now(game, name, order):
+    # The review list names the listed function for each: the second click added a function over the first one's piece.
+    net, _ = game
+    end = {"mixed": 0x324, "helpers": 0x410}[name]
+    for at in order:
+        assert net.split_rom_by_you("game", name, hex(BASE + at)).startswith("✅ split")
+    starts = [{"mixed": 0x300, "helpers": 0x400}[name], *sorted(order), end]
+    pieces = [(r["vram"] - BASE, r["vram"] - BASE + r["size"]) for r in rows(net).values() if starts[0] <= r["vram"] - BASE < end]
+    assert pieces == list(zip(starts, starts[1:]))
+
+
+def test_an_agents_split_leaves_a_function_another_agent_works_on(game):
+    net, _ = game
+    agent, _ = net.local_agent("one")
+    other, _ = net.local_agent("two")
+    net.split_function(agent, "game", "helpers", hex(BASE + 0x404), "second")
+    second = rows(net)["second"]
+    with net.store.tx() as db:
+        db.execute("INSERT INTO claims(function_id,agent_id,claimed_at,expires_at) VALUES(?,?,0,9e9)", (second["id"], other.id))
+    with pytest.raises(NetworkError, match="second, which another agent"):
+        net.split_function(agent, "game", "helpers", hex(BASE + 0x408), "third")
+    assert net.split_function(other, "game", "helpers", hex(BASE + 0x408), "third").startswith("✅ split: second")
+
+
+def test_no_added_function_takes_the_bytes_of_a_listed_one(game):
+    net, image = game
+    fn = split.discovered_function(image, 0x20C, 8, "over", "rom", True)
+    before = rows(net)
+    with pytest.raises(NetworkError, match="would overlap last"):
+        net._add_function(net.project_row("game"), before["cut"], fn, net.symbols(1), None, "over")
     assert rows(net) == before

@@ -10,7 +10,7 @@ import threading
 import time
 
 from ... import arch, consoles
-from ...network import CLAIM_ORDERS, Agent, NetworkError
+from ...network import CLAIM_ORDERS, IN_BUILD, Agent, NetworkError
 from ...project import compiler_for
 from ...rom import split
 from ...rom.symbols import IDENT, Symbol, SymbolTable
@@ -64,6 +64,11 @@ class EditMixin:
         if not IDENT.match(new_name) or new_name in syms.by_name:
             raise NetworkError(f"`{new_name}` is not a free C identifier")
         console = self.console(proj)
+        if (owner := self._owner_at(proj, fn, addr)) is not None:
+            if not by_you and self.project_store(proj["id"]).one(
+                    "SELECT 1 FROM claims WHERE function_id=? AND agent_id!=? AND expires_at>?", owner["id"], agent.id, time.time()):
+                raise NetworkError(f"0x{addr:08X} is inside {owner['name']}, which another agent is working on")
+            fn = owner
         inside = fn["vram"] <= addr < fn["vram"] + fn["size"]
         if not inside and addr % console.instruction_size(fn) == 0:
             rom, _ = self._rom(proj)
@@ -96,6 +101,26 @@ class EditMixin:
             cont = f"Continue with {fn['name']} (get_function shows its new assembly)."
         return (f"✅ split: {fn['name']} is now {console.function_insns(head)} instructions; {new_name} at "
                 f"0x{addr:08X} has {console.function_insns(tail)}. {cont}")
+
+    def _owner_at(self, proj, fn, addr: int):
+        """The function that has `addr` now when it isn't `fn`, or None. A list of two splits in one function names that
+        function in both, but the first gives the second's address to a new piece: added as a function `fn` lacks, it
+        overlapped that piece. Only where the ROM is mapped as at `fn`: an overlay may have other code there."""
+        if fn["rom_offset"] is None or fn["vram"] <= addr < fn["vram"] + fn["size"]:
+            return None
+        return self.project_store(proj["id"]).one(
+            f"SELECT * FROM functions WHERE project_id=? AND {IN_BUILD} AND rom_offset IS NOT NULL AND vram<=? "
+            "AND vram+size>? AND vram-rom_offset=? ORDER BY vram DESC", proj["id"], addr, addr, fn["vram"] - fn["rom_offset"])
+
+    def _refuse_overlap(self, proj, name: str, rom: int | None, end: int, but: int = -1) -> None:
+        """No split and no added function may take bytes another listed one has."""
+        if rom is None or rom >= end:
+            return
+        other = self.project_store(proj["id"]).one(
+            f"SELECT name, vram FROM functions WHERE project_id=? AND {IN_BUILD} AND id!=? AND rom_offset<? "
+            "AND rom_offset+size>?", proj["id"], but, end, rom)
+        if other:
+            raise NetworkError(f"{name} would overlap {other['name']} (0x{other['vram']:08X}): nothing was changed")
 
     def _split_runs_on(self, proj, fn, addr: int) -> str | None:
         """Why an agent's cut at `addr` would leave the first part running on into the second, or None.
@@ -157,6 +182,7 @@ class EditMixin:
     def _add_function(self, proj, prev, new, syms: SymbolTable, agent_id: int | None, new_name: str) -> str:
         """Add a function the splitter missed after `prev`; it starts at its own address and mode."""
         console = self.console(proj)
+        self._refuse_overlap(proj, new_name, new.rom, (new.rom or 0) + new.size)
         syms.add(Symbol(new_name, new.vram, new.size, "func"))
         target = self._make_target(proj, new, syms)
         # From where the code is, not from `prev`: any open function may anchor it, however far away, and `prev`'s unit
@@ -468,6 +494,8 @@ class EditMixin:
         if self._link(slug) is not None or slug in self.rooms:
             raise NetworkError("leave the shared room before changing ROM function boundaries")
         proj, fn = self._project(slug), self._function(function, slug)
+        if m := _ADDRESS.match(str(at).strip()):
+            fn = self._owner_at(proj, fn, int(m.group(1), 16)) or fn
         if self.project_store(proj['id']).one("SELECT 1 FROM claims WHERE function_id=? AND expires_at>?", fn["id"], time.time()):
             raise NetworkError("release the function's active claim before splitting it")
         image, _ = self._rom(proj)
@@ -496,6 +524,7 @@ class EditMixin:
             raise NetworkError(str(e)) from None
         if own_tail is not None:
             tail = own_tail
+            self._refuse_overlap(proj, new_name, fn["rom_offset"] + fn["size"], tail.rom + tail.size, fn["id"])
             if ranges := console.initial_compiler_ranges([tail], compiler_for(self.cfg(proj), tail.vram)):
                 self._update_cfg(proj["slug"], lambda cfg: cfg.__setitem__("compiler_ranges", sorted(
                     [*cfg.get("compiler_ranges", []), *ranges], key=lambda r: r["start"])))
