@@ -134,7 +134,18 @@ def read(net, proj, fn) -> dict[str, int]:
         if len(cache) > 512:
             cache.clear()
         cache[key] = _read(net, proj, fn, names)
-    return dict(cache[key])
+    return _with_current_names(net, proj, cache[key])
+
+
+def _with_current_names(net, proj, words):
+    """`words` under each symbol's name now as well. The stored assembly keeps the name it was split with (`D_802530F0`),
+    while a draft made after a rename reads `sSpatialEdgeEpsilon` and is given the assembly under that name
+    (repair_asm): asked only for the old name, the library offered no literal for a renamed constant."""
+    out = dict(words)
+    rename = getattr(net, 'rename_tokens', None)
+    for name, word in words.items() if rename else ():
+        out.setdefault(rename(proj, name), word)
+    return out
 
 
 def _read(net, proj, fn, names):
