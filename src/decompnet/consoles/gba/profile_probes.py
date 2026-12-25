@@ -8,7 +8,8 @@ the autopilot's saved-source pass and the Deep Permuter).
   are given in full. Its `-freorder-blocks` build too, which `-O2` leaves off: two drafts went 270 -> 0 only with it.
   A function already built with 2.96 is judged with that switch added. A target with code after its epilogue that
   branches back into it is what only that switch writes, so it is judged at -O2 and -O1 whatever its diff says (-O2
-  moves a short arm above the compare, -O1 keeps both).
+  moves a short arm above the compare, -O1 keeps both), and at -O1 with -O2's passes named one by one: GCC 2.96's
+  BRANCH_COST is 1 at -O2 and 0 at -O1, so ifcvt.c moves no arm while the rest is still -O2's code (2315 -> 0).
 - The other of agbcc and old_agbcc, for a near miss: a game mixes them, and C fitted to one can be exact under the other.
 """
 from __future__ import annotations
@@ -17,6 +18,10 @@ GCC_296 = 'camelot-gcc'
 GCC_296_FLAGS = ['-O2', '-mthumb', '-mthumb-interwork', '-mcpu=arm7tdmi']
 REORDER = '-freorder-blocks'
 GCC_296_REORDER = ['-O2', '-mthumb', '-mthumb-interwork', REORDER]
+# what toplev.c turns on at -O2, for code that is -O2's but for the arm ifcvt.c moved above its compare
+O2_PASSES = ('-foptimize-sibling-calls -fcse-follow-jumps -fcse-skip-blocks -fgcse -fexpensive-optimizations '
+             '-fstrength-reduce -frerun-cse-after-loop -frerun-loop-opt -fcaller-saves -fforce-mem -fschedule-insns '
+             '-fschedule-insns2 -fregmove -fstrict-aliasing').split()
 OTHER = {'agbcc': 'old_agbcc', 'old_agbcc': 'agbcc'}
 EPILOGUE = 12  # bytes before a return that its `pop`s and stack release take
 NEAR = 100  # a score this low is a few register rows: worth the sibling build
@@ -67,6 +72,10 @@ def probes(facts) -> list[dict]:
         out += [{'toolchain': GCC_296, 'flags': reordered(base, level), 'family': 'gcc_296_epilogue', 'lead': True,
                  'why': 'code follows the epilogue and branches back into it, which only reordered blocks write'}
                 for level in ('-O2', '-O1')]
+        o1 = reordered(base, '-O1')
+        if not any(f.replace('-fno-', '-f') in O2_PASSES for f in o1):  # (its own choice of passes stands)
+            out.append({'toolchain': GCC_296, 'flags': [*o1, *O2_PASSES], 'family': 'gcc_296_epilogue', 'lead': True,
+                        'why': "code follows the epilogue: -O2's passes without its move of a short arm above the compare"})
     if toolchain == GCC_296:
         if REORDER not in flags:
             out.append({'toolchain': GCC_296, 'flags': [*flags, REORDER], 'family': 'gcc_296_reorder',

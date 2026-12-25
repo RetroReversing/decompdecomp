@@ -110,4 +110,6 @@ def test_code_after_the_epilogue_is_judged_reordered_at_o2_and_o1():
         f.code = code
         levels = [next(x for x in p['flags'] if x.startswith('-O')) for p in planned(f)
                   if p['family'] == 'gcc_296_epilogue' and '-freorder-blocks' in p['flags']]
-        assert levels == ['-O2', '-O1']
+        assert levels == ['-O2', '-O1', '-O1']
+        # the third is -O2's passes at -O1, whose branch cost leaves a short arm where it is
+        assert [p['family'] for p in planned(f) if '-fschedule-insns2' in p['flags']] == ['gcc_296_epilogue']

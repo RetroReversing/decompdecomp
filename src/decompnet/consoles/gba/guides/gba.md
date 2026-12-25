@@ -43,6 +43,8 @@ Matching agbcc
   built without them. Its sound engine and flash code are still `old_agbcc`.
 - Code after the epilogue (`pop {r1}; bx r1`, then a block that ends in `b` back to it) is GCC 2.96 with `-freorder-blocks`,
   which no `-O` level turns on. Try it at `-O1` and at `-O2`: `-O2` moves a constant arm above the compare, `-O1` keeps it.
+  When `-O2` is right but for that arm, name `-O2`'s passes at `-O1` (`-O1 -freorder-blocks -fgcse -fschedule-insns ...`,
+  the list is in the learnings entry "gba-gcc296-o2-passes-at-o1-keep-the-constant-arm"): only the branch cost changes.
   If only a last `movs r0, r0` is missing, that halfword is alignment: `split_function` at its address.
 - Other games were built with a GCC that late too. The sign is r3: a small function loads its first literal into r3
   with r0-r2 free (`ldr r3, [pc, #4]; ldr r3, [r3]; ldr r0, [r3, #0x70]`), where agbcc takes r0. Try `camelot-gcc` with
