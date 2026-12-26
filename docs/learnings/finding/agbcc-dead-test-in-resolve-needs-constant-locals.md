@@ -52,3 +52,10 @@ What is controlled evidence and what is one function:
 Four functions, three of them exact in the app. That cse stops at the label is read from the `.cse`, `.combine` and
 `.greg` dumps and from the locals undoing the damage; the rotation is read from `reload1.c`. The tests and scopes are
 scaffolding that makes the bytes come out, not a guess at the original source.
+
+The library makes these steps now (decomp-repair #6452, #6642). From one such function's near miss, the app's judge after
+each: 20, `resolve_dead_test_shared_addresses` 2080, `static_helper_opened` with the helper's locals at the function's top
+2080, rule `thumb_arm_constant_kept_by_dead_test_next` 475 (`m = 0; if ((u16)w & 0x10000) m = w; x = m;` in the arm that
+sets `x = 0`, where `m` is the flag mask's word further down), `fence_solver.py` 0. With the zero's word instead of the
+mask's: 485, then 10, the constant in `r3` for the target's `r2`. An annealing search over fences and never-true tests
+without that rule stopped at 375.

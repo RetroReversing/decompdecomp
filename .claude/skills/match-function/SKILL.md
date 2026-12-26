@@ -1445,6 +1445,8 @@ says the fix and the library families it names; try those families with `prove_c
   the wrong registers often score far worse than the draft (230 -> 1400 -> 0). `--levels 2` for several resolves.
   `--search 200` then anneals fences and never-true tests (`--moves`) together: one resolve that needed its dead test went
   20 -> 2080 (`resolve_dead_test_shared_addresses`) -> 630 (`static_helper_opened`, so its locals are the function's) -> 375.
+  What the search missed there was one value: an arm's constant through a word used later, with a never-true test (rules
+  `thumb_arm_constant_kept_by_dead_test` and `..._next`), which gives 475, and the plain solver 0. So look for the value first.
   `alloc_roles.py` does the MIPS side.
 
 ## 3b. Out of hand-written shapes? Trace the compiler instead of guessing
