@@ -116,3 +116,28 @@ def test_a_function_is_built_against_its_own_source_files_header(gba_project, tm
         with store.tx() as db:
             db.execute("UPDATE functions SET unit='' WHERE project_id=? AND name=?", (proj["id"], name))
             db.execute("DELETE FROM context_versions WHERE unit=?", (unit,))
+
+
+def test_the_export_files_functions_in_their_folders_and_the_save_keeps_no_copy(gba_project, tmp_path):  # noqa: F811
+    from decompnet.app import build_copies
+
+    net, slug = gba_project
+    pid = net.project_row(slug)["id"]
+    store = net.project_store(pid)
+    out = tmp_path / "repo"
+    try:
+        with store.tx() as db:
+            db.execute("UPDATE functions SET source_folder='math/fixed' WHERE project_id=? AND name=?",
+                       (pid, _game_function(net, slug, "abs_s32")[0]))
+        _matched_export(net, slug, out)
+        filed, flat = (_game_function(net, slug, name)[0] for name in ("abs_s32", "checksum_save"))
+        files = {fn["name"]: fn.get("c") for fn in json.loads((out / "build.json").read_text())["functions"]}
+        assert files[filed] == f"src/math/fixed/{filed}.c" and files[flat] == f"src/{flat}.c"
+        assert (out / files[filed]).is_file() and not (out / "src" / f"{filed}.c").exists()
+        run = subprocess.run([sys.executable, "build.py"], cwd=out, capture_output=True, text=True)
+        assert run.returncode == 0, run.stdout + run.stderr
+        # what the export wrapped each in is no difference: progress/src/ needs none of them
+        assert {filed: files[filed], flat: files[flat]}.items() <= build_copies.in_build(net, pid, out).items()
+    finally:
+        with store.tx() as db:
+            db.execute("UPDATE functions SET source_folder=NULL WHERE project_id=?", (pid,))

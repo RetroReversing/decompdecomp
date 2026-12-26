@@ -1,10 +1,12 @@
 """Automatic match commits also run the repository build sync: when, how often, and what it records."""
 import json
+import shutil
+import subprocess
 import threading
 
 import pytest
 
-from decompnet.app import auto_repository_sync, match_commits, repository_sync
+from decompnet.app import auto_repository_sync, match_commits, rebuildable_repository, repository_sync
 from decompnet.app.engine import RomNetwork
 from decompnet.network import NetworkError
 
@@ -216,3 +218,96 @@ def test_a_rebuildable_repository_inside_the_project_folder_is_found(project, tm
     # Two candidates: the user picks one.
     shutil.copytree(inside, tmp_path / 'game' / 'other')
     assert auto_repository_sync.due(net, 'game') is None
+
+
+def test_a_rename_or_a_new_folder_is_synced_without_a_new_match(project):
+    net, pid, repository, calls = project
+    auto_repository_sync.process(net, 'game')
+    later = auto_repository_sync.status(net, net.project_row('game'))['last_run'] + auto_repository_sync.INTERVAL
+    assert auto_repository_sync.due(net, 'game', now=later) is None
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET source_folder='audio/sfx'")
+    assert auto_repository_sync.due(net, 'game', now=later) == repository
+    assert auto_repository_sync.due(net, 'game', now=later - 60) is None  # (still at most hourly)
+
+
+@pytest.mark.parametrize('platform, name, folder, c, behind', [
+    ('n64', 'f', None, 'src/main/f.c', 0),
+    ('n64', 'func_1000', None, 'src/main/func_1000.c', 1),  # renamed since the export
+    ('n64', 'f', 'audio', 'src/main/f.c', 0),  # (the sync itself moves an N64 file)
+    ('gba', 'f', 'audio', 'src/f.c', 1),
+    ('gba', 'f', 'audio', 'src/audio/f.c', 0),
+    ('gba', 'f', None, None, 1),  # a match the build has only as assembly
+])
+def test_what_only_a_new_export_can_bring_up_to_date(project, platform, name, folder, c, behind):
+    net, pid, repository, calls = project
+    source = 'void f(void) {}'
+    net._update_cfg('game', lambda cfg: cfg.update(platform=platform))
+    with net.store.tx() as db:
+        db.execute('UPDATE functions SET matched_source=?,source_folder=?,rom_offset=0', (source, folder))
+    entry = {'name': name, 'vram': 4096, 'rom': 0, 'seg': 'main', **({'c': c} if c else {})}
+    (repository / 'build.json').write_text(json.dumps({'functions': [entry]}))
+    if c:
+        (repository / c).parent.mkdir(parents=True, exist_ok=True)
+        (repository / c).write_text('#include "common.h"\n\n' + source + '\n')
+    owned = {c: 'digest'} if c else {}
+    (repository / repository_sync.STATE).write_text(json.dumps({'owned': owned}))
+    assert rebuildable_repository.layout_behind(net, 'game', repository) == behind
+    if c:  # C written by hand stays where its author put it
+        (repository / repository_sync.STATE).write_text(json.dumps({'owned': {}}))
+        assert rebuildable_repository.layout_behind(net, 'game', repository) == 0
+
+
+def test_a_sync_commits_the_save_without_the_copies_the_build_now_holds(project, monkeypatch):
+    """The sync's commit had only build files: the repository showed each new match in src/ and in progress/src/."""
+    from decompnet.app import saves
+    net, pid, repository, calls = project
+    source = 'void f(void) {}'
+    git = lambda *args: subprocess.run(
+        ['git', '-C', str(repository), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', *args],
+        check=True, capture_output=True, text=True).stdout
+    with net.store.tx() as db:
+        db.execute("INSERT INTO context_versions(project_id,version,header,created_at,unit) VALUES(?,1,'',0,'')", (pid,))
+        db.execute('UPDATE functions SET matched_source=?,rom_offset=0', (source,))
+    (repository / 'build.json').write_text(json.dumps({'functions': [{'name': 'f', 'vram': 4096, 'rom': 0, 'seg': 'main'}]}))
+    net.progress.sync('game', force=True)
+    shutil.rmtree(repository / 'progress')
+    shutil.copytree(saves.default_folder(net, 'game'), repository / 'progress')
+    net._update_cfg('game', lambda cfg: cfg.update(progress_folder=str(repository / 'progress')))
+    net.progress.sync('game', force=True)
+    git('init', '-q')
+    git('config', 'user.name', 'T')
+    git('config', 'user.email', 't@example.invalid')
+    git('add', '.')
+    git('commit', '-qm', 'first')
+    assert 'progress/src/f.c' in git('ls-files')
+    assert auto_repository_sync.drop_copies(net, 'game', repository, lambda line: None) is None
+    (repository / 'src/main').mkdir(parents=True)
+    (repository / 'src/main/f.c').write_text('#include "common.h"\n\n' + source + '\n')
+    git('add', 'src')
+    git('commit', '-qm', 'sync')
+    lines = []
+    assert auto_repository_sync.drop_copies(net, 'game', repository, lines.append), lines
+    assert 'progress/src/f.c' not in git('ls-files') and 'src/main/f.c' in git('ls-files')
+    assert not (repository / 'progress/src/f.c').exists()
+    assert auto_repository_sync.drop_copies(net, 'game', repository, lines.append) is None
+
+
+def test_matches_a_new_export_cannot_take_do_not_have_every_sync_export_again(project, monkeypatch):
+    net, pid, repository, calls = project
+    from decompnet.app import rebuildable_repository
+    counts, exports, lines = [3], [], []
+
+    def reexport(*args):
+        exports.append(1)
+        counts[0] = 1  # one match's C doesn't fit the exported build
+        return 'abc'
+    monkeypatch.setattr(rebuildable_repository, 'full', lambda root: True)
+    monkeypatch.setattr(rebuildable_repository, 'behind', lambda *args: counts[0])
+    monkeypatch.setattr(rebuildable_repository, 'reexport', reexport)
+    auto_repository_sync.export_behind(net, 'game', repository, lines.append)
+    auto_repository_sync.export_behind(net, 'game', repository, lines.append)
+    assert len(exports) == 1
+    counts[0] = 2  # a new match
+    auto_repository_sync.export_behind(net, 'game', repository, lines.append)
+    assert len(exports) == 2

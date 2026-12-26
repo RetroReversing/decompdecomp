@@ -700,6 +700,15 @@ static SYNC_WRAP: LazyLock<Regex> = LazyLock::new(|| {
 static SYNC_HEADER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#""decompdecomp_sync_[0-9a-f]+\.h""#).unwrap());
 
+/// `build_copies._EXPORT`: the prelude and header a repository's first export wrote before the C.
+static EXPORT_WRAP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r#"\A(?:__asm__\("\.text\\n\.align 3"\);\n)?(?:#ifndef DECOMP_\w+\n(?:#.*\n)*)?"#,
+        r#"#include "(common(?:_\w+)?\.h)"\n\n"#
+    ))
+    .unwrap()
+});
+
 /// (root, name, build path, file mtime ns, file size, matched_at, stored matched_source) -> same C.
 type SameKey = (PathBuf, String, String, i128, u64, Option<String>, Vec<u8>);
 static SAME_CACHE: LazyLock<std::sync::Mutex<HashMap<SameKey, bool>>> =
@@ -712,14 +721,13 @@ fn build_root(folder: &Path) -> Option<PathBuf> {
         return None;
     }
     let root = folder.parent()?.to_path_buf();
-    let full = root.join("build.json").is_file()
-        && root.join("build.py").is_file()
-        && root.join("progress").join("decompdecomp.json").is_file();
-    full.then_some(root)
+    let build = root.join("build.json").is_file() && root.join("build.py").is_file();
+    build.then_some(root)
 }
 
-/// `build_copies.index`: function name -> its file in the build.
-fn build_index(root: &Path) -> HashMap<String, String> {
+/// `build_copies._entries`: function name -> its file in the build, with the record of the numbers its export wrote
+/// as names.
+fn build_index(root: &Path) -> HashMap<String, (String, Option<Value>)> {
     let mut found = HashMap::new();
     let Ok(text) = std::fs::read_to_string(root.join("build.json")) else { return found };
     let Ok(value) = serde_json::from_str::<Value>(&text) else { return found };
@@ -745,7 +753,7 @@ fn build_index(root: &Path) -> HashMap<String, String> {
         };
         if let Some(relative) = relative {
             if relative.starts_with("src/") && !relative.split('/').any(|part| part == "..") {
-                found.insert(name.to_string(), relative);
+                found.insert(name.to_string(), (relative, item.get("named").cloned()));
             }
         }
     }
@@ -753,14 +761,44 @@ fn build_index(root: &Path) -> HashMap<String, String> {
 }
 
 /// `build_copies.read` with `strip`: the project's C of a build file.
-fn build_text(root: &Path, relative: &str) -> Option<String> {
+fn build_text(root: &Path, relative: &str, named: Option<&Value>) -> Option<String> {
     let parts: Vec<&str> = relative.split('/').collect();
     if parts.first() != Some(&"src") || parts.iter().any(|p| *p == ".." || p.is_empty()) || relative.contains('\\') {
         return None;
     }
     let text = std::fs::read_to_string(root.join(relative)).ok()?;
+    if !SYNC_WRAP.is_match(&text) {
+        if let Some(head) = EXPORT_WRAP.captures(&text) {
+            let include = format!("#include \"{}\"", &head[1]);
+            let line = Regex::new(&format!("(?m)^{}", regex::escape(&include))).ok()?;
+            let body = line.replace_all(&text[head[0].len()..], "#include \"context.h\"").into_owned();
+            return Some(unnamed(body, named));
+        }
+    }
     let unwrapped = SYNC_WRAP.replace(&text, "");
     Some(SYNC_HEADER.replace_all(&unwrapped, "\"context.h\"").into_owned())
+}
+
+/// `build_copies._unnamed`: the C before a GBA export wrote its addresses as names. Text that no longer fits the
+/// record stays as it is.
+fn unnamed(text: String, named: Option<&Value>) -> String {
+    let Some(named) = named else { return text };
+    let declared = named.get("declared").and_then(Value::as_str).unwrap_or("");
+    let Some(pairs) = named.get("numbers").and_then(Value::as_array) else { return text };
+    let numbers: Vec<(&str, &str)> =
+        pairs.iter().filter_map(|p| Some((p.get(0)?.as_str()?, p.get(1)?.as_str()?))).collect();
+    if numbers.is_empty() || numbers.len() != pairs.len() {
+        return text;
+    }
+    let names: BTreeSet<String> = numbers.iter().map(|(name, _)| regex::escape(name)).collect();
+    let names = names.into_iter().collect::<Vec<_>>().join("|");
+    let Ok(cast) = Regex::new(&format!(r"\(\(u32\)({names})\)")) else { return text };
+    let Some(body) = text.strip_prefix(declared) else { return text };
+    if !cast.captures_iter(&text).map(|c| c.get(1).map_or("", |m| m.as_str())).eq(numbers.iter().map(|n| n.0)) {
+        return text;
+    }
+    let mut literals = numbers.iter().map(|n| n.1);
+    cast.replace_all(body, |_: &regex::Captures| literals.next().unwrap_or("").to_string()).into_owned()
 }
 
 /// `build_copies.in_build`: matched function name -> its build path, for each match the build holds unchanged.
@@ -785,7 +823,7 @@ fn build_copies(
     let mut rows = stmt.query([pid]).map_err(|e| format!("build copies exec: {e}"))?;
     while let Some(r) = rows.next().map_err(|e| e.to_string())? {
         let name: String = r.get(0).map_err(|e| e.to_string())?;
-        let Some(relative) = files.get(&name) else { continue };
+        let Some((relative, named)) = files.get(&name) else { continue };
         let Ok(info) = std::fs::metadata(root.join(relative)) else { continue };
         let mtime = info
             .modified()
@@ -809,7 +847,7 @@ fn build_copies(
             Some(v) => v,
             None => {
                 let source = read_text_or_blob(store, raw, cache)?;
-                let value = match (build_text(&root, relative), source) {
+                let value = match (build_text(&root, relative, named.as_ref()), source) {
                     (Some(b), Some(s)) => b.trim_end_matches('\n') == s.trim_end_matches('\n'),
                     _ => false,
                 };
@@ -1165,6 +1203,22 @@ fn render_partial(
         }
     }
 
+    // `source_folders`: the folders functions were filed in for the export (app/source_folders.py), by name.
+    let mut source_folders: Vec<(String, PyJson)> = Vec::new();
+    {
+        let mut stmt = store
+            .prepare(
+                "SELECT name, source_folder FROM main.functions \
+                 WHERE project_id=?1 AND source_folder IS NOT NULL ORDER BY name",
+            )
+            .map_err(|e| format!("source_folders query: {e}"))?;
+        let mut rows = stmt.query([pid]).map_err(|e| format!("source_folders exec: {e}"))?;
+        while let Some(r) = rows.next().map_err(|e| e.to_string())? {
+            let name: String = r.get(0).map_err(|e| e.to_string())?;
+            obj_set(&mut source_folders, name, PyJson::from_sql(r.get_ref(1).map_err(|e| e.to_string())?)?);
+        }
+    }
+
     // `set_aside`.
     let mut set_aside: Vec<PyJson> = Vec::new();
     for r in &fn_rows {
@@ -1282,6 +1336,9 @@ fn render_partial(
     body.push(("global_types".into(), PyJson::Array(global_types)));
     if !global_descriptions.is_empty() {
         body.push(("global_descriptions".into(), PyJson::Array(global_descriptions)));
+    }
+    if !source_folders.is_empty() {
+        body.push(("source_folders".into(), PyJson::Object(source_folders)));
     }
     body.push(("set_aside".into(), PyJson::Array(set_aside)));
     if !needs_asm.is_empty() {
@@ -1794,7 +1851,7 @@ pub fn serve(args: &[String]) -> i32 {
         println!(
             "usage: decomp-mcp-gateway render-saves <db_path>\n\
              persistent newline-delimited JSON worker for incremental progress saves:\n\
-             commands: render_partial, shutdown; writes inline_asm"
+             commands: render_partial, shutdown; writes inline_asm, source_folders, export_copies"
         );
         return 0;
     }
