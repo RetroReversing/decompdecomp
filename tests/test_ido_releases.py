@@ -31,16 +31,23 @@ LOCAL = code(r(0, 18, 24, 16, 0), r(0, 24, 18, 16, 3))
 RETURN = code(r(0, 3, 2, 16, 0), r(0, 2, 24, 16, 3), r(24, 0, 2, 0, 0x25))
 # sll $t4, $a0, 3; addiu $a0, $t4, 0xbe
 ARGUMENT = code(r(0, 4, 12, 3, 0), i(9, 12, 4, 0xBE))
+# f((u16)(g() + 3)): addiu $a0, $v0, 3; andi $t8, $a0, 0xffff; jal f; move $a0, $t8
+NARROWED_ARGUMENT = code(i(9, 2, 4, 3), i(12, 4, 24, 0xFFFF), 0x0C000100, r(24, 0, 4, 0, 0x25))
 # sll $s2, $s2, 16; sra $s2, $s2, 16
 IN_PLACE = code(r(0, 18, 18, 16, 0), r(0, 18, 18, 16, 3))
 
 
 def test_each_habit_of_ido_53_is_read_from_the_target():
-    for target in (RECORD, COUNTER, LOCAL, RETURN, ARGUMENT):
+    for target in (RECORD, COUNTER, LOCAL, RETURN, ARGUMENT, NARROWED_ARGUMENT):
         assert ido_releases.release(target) == 'ido-5.3', target
         assert ido_releases.other_release(NEW, target) == {'toolchain': 'ido-5.3', 'flags': NEW['flags']}
     assert ido_releases.release(IN_PLACE) == 'ido-7.1'
     assert ido_releases.other_release({'toolchain': 'ido-5.3', 'flags': []}, IN_PLACE) == {'toolchain': 'ido-7.1', 'flags': []}
+
+
+def test_an_argument_narrowed_in_place_or_copied_elsewhere_is_no_sign_of_53():
+    assert ido_releases.release(code(i(9, 2, 4, 3), 0x0C000100, i(12, 4, 4, 0xFFFF))) is None
+    assert ido_releases.release(code(i(12, 4, 24, 0xFFFF), 0x0C000100, r(24, 0, 5, 0, 0x25))) is None
 
 
 def test_the_shifted_argument_is_read_with_a_call_between_its_two_halves():
