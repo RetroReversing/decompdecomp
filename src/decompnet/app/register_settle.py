@@ -21,7 +21,13 @@ PREPARE = ('thumb_member_halfword_store_fenced_address', 'thumb_flag_bit_flip_st
            'copied_original_overwritten')
 # the body written from the target's listing, a local for each register: no reader's C, so asked only when nothing else is exact
 WRITTEN_OUT = ('thumb_register_transcription', 'thumb_register_transcription_loose')
-WRITTEN_PLACES = 240  # about 120 instructions; a 366-instruction function took two minutes for one plan and stopped at 430
+# Every match so far came from the first plans, so only a small function (about 120 instructions) is planned again. The first
+# look goes up to `WRITTEN_ROWS` instructions, 40 to 75 seconds of compiles: 226, 338 and 354 instructions went to 0 in it (602
+# took over 100 seconds a look and stopped at 2575). Its other rows say nothing (0 to 64 where it became exact, 1 to 63 where it did
+# not): many follow from the registers.
+WRITTEN_ROWS = 400
+WRITTEN_FIRST = 640  # the library's own cap
+WRITTEN_PLACES = 240
 FAMILIES = (*FORMS, *PREPARE, *fence_plans.FAMILIES)
 PREPARED = 3  # children of one preparing repair
 STARTS = 6
@@ -85,18 +91,19 @@ def search(source, of, judge, plans, fences, limit=JUDGED):
 
 
 def written_out(source, of, judge, plans, rounds=3):
-    """`search`'s answer for the target's listing written as C (`WRITTEN_OUT`): the first child of each family that is no
-    further than `OTHERS` rows from it, with fence plans. Only an exact one counts, because its C is a last resort."""
+    """`search`'s answer for the target's listing written as C (`WRITTEN_OUT`): the first child of each family, with fence
+    plans (`plans(source, rows, most)`, for a source with at most that many places). Only an exact one counts, because its C
+    is a last resort."""
     judged = 0
     for family in WRITTEN_OUT:
         for current in of(source, family)[:1]:
             path = [family]
             (score, rows), = judge([current])
             judged += 1
-            for _ in range(rounds):
-                if not score or fence_plans.other_rows(rows) > OTHERS:
+            for most in (WRITTEN_FIRST, *[WRITTEN_PLACES] * (rounds - 1)):
+                if not score or len(rows) > WRITTEN_ROWS:
                     break
-                children = plans(current, rows)
+                children = plans(current, rows, most)
                 found = judge([child for _, child in children]) if children else []
                 judged += len(found)
                 better = min((k for k in range(len(found)) if found[k][0] is not None), key=lambda k: found[k][0], default=None)
@@ -140,26 +147,28 @@ def _planned(start, found, known, measure, best, plans, rounds=2):
 
 
 class Settler:
-    """`search` and `written_out` for one function: `of(source, family) -> [child]`, `judge([sources]) -> [(score, rows)]`."""
+    """`search` and `written_out` for one function: `of(source, family) -> [child]`, `judge([sources]) -> [(score, rows)]`,
+    `check()` raises when the caller's time is up or it was stopped."""
 
-    def __init__(self, of, judge, name, header, profile):
-        self.of, self.judge, self.name, self.header, self.profile = of, judge, name, header, profile
+    def __init__(self, of, judge, name, header, profile, check=lambda: None):
+        self.of, self.judge, self.name, self.header, self.profile, self.check = of, judge, name, header, profile, check
 
-    def plans(self, source, rows, **more):
-        return fence_plans.safe(source, self.name, self.header, self.profile, rows, others=OTHERS, **more)
+    def plans(self, source, rows, others=OTHERS, **more):
+        return fence_plans.safe(source, self.name, self.header, self.profile, rows, others=others, check=self.check, **more)
 
     def __call__(self, source):
         return search(source, self.of, self.judge, self.plans, lambda one: fence_plans.fences(one, self.name))
 
     def written_out(self, source):
-        return written_out(source, self.of, self.judge, lambda one, rows: self.plans(one, rows, most=WRITTEN_PLACES))
+        return written_out(source, self.of, self.judge,
+                           lambda one, rows, most: self.plans(one, rows, others=len(rows), most=most))
 
 
-def settler(net, proj, fn, generate, judge):
+def settler(net, proj, fn, generate, judge, check=lambda: None):
     """The `Settler` of one function of a project, as prove_chain.settled_chain asks it, or None where the compiler's
     allocator is not one `fence_plans` replays. `generate(source) -> [(family, child)]` (prove_chain.generator)."""
     from .repair_follow import generator
     if proj['arch'] != 'arm' or not fence_plans.covers(profile := fence_plans.profile_of(net, proj, fn)):
         return None
     header = (net._context(proj['id'], fn['unit']) or {'header': ''})['header']
-    return Settler(generator(generate, fn['name']), judge, fn['name'], header, profile)
+    return Settler(generator(generate, fn['name']), judge, fn['name'], header, profile, check)

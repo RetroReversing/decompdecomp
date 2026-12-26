@@ -1253,7 +1253,8 @@ class Search(Permuter):
             nonlocal pool
             pool = pool or judge_pool.JudgePool(proj['slug'], fn, own['toolchain'], flags, net=self.net)
             return pool.judge_rows_many(sources, self.check)
-        settle = register_settle.settler(self.net, proj, fn, prove_chain.generator(self.net, proj, fn, flags), judge)
+        settle = register_settle.settler(self.net, proj, fn, prove_chain.generator(self.net, proj, fn, flags), judge,
+                                         self.check)
         if settle is None:
             return best
         try:

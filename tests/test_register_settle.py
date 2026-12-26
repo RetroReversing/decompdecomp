@@ -1,5 +1,6 @@
 """The right instructions through worse scores, their registers settled after (register_settle.py, fence_plans.py). Made-up C."""
 import importlib.util
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -107,17 +108,56 @@ def test_the_chain_goes_on_from_a_large_gain_with_what_is_left(monkeypatch, scri
 WRITTEN = {('start', register_settle.WRITTEN_OUT[0]): ['listing']}
 
 
-def written_out(source, rows=5):
+def written_out(source, rows=5, plans=None):
     def judged(sources):
         return [{'listing': (900, [ORDER] * rows + [REGISTER]), 'fenced': (0, [])}.get(one, (5, [ORDER])) for one in sources]
     return register_settle.written_out(source, lambda s, family: WRITTEN.get((s, family), []), judged,
-                                       lambda one, rows: [('fence_depth_plan', 'worse'), ('fence_depth_plan', 'fenced')])
+                                       plans or (lambda one, rows, most: [('fence_depth_plan', 'worse'), ('fence_depth_plan', 'fenced')]))
 
 
 def test_the_listing_written_out_is_the_answer_only_when_exact():
     assert written_out('start') == ('thumb_register_transcription+fence_depth_plan', 'fenced', 0, 3)
-    assert written_out('start', rows=register_settle.OTHERS + 1) == (None, None, None, 1)
+    # rows that are no register's do not stop it: many of them follow from the registers
+    assert written_out('start', rows=register_settle.OTHERS * 4)[2] == 0
+    # a function's length does: each compile takes longer and there are more of them
+    assert written_out('start', rows=register_settle.WRITTEN_ROWS) == (None, None, None, 1)
     assert written_out('plain') == (None, None, None, 0)
+
+
+def test_only_the_first_plans_of_the_listing_take_a_long_function():
+    asked = []
+
+    def plans(one, rows, most):
+        asked.append(most)
+        return [('fence_depth_plan', 'worse')] if len(asked) == 1 else []
+    assert written_out('start', plans=plans) == (None, None, None, 2)
+    assert asked == [register_settle.WRITTEN_FIRST, register_settle.WRITTEN_PLACES]
+
+
+def test_the_callers_deadline_ends_the_compiles_of_a_plan(monkeypatch):
+    compiled = []
+
+    class Dumps:
+        def __init__(self, *_):
+            pass
+
+        def of(self, source):
+            compiled.append(source)
+            time.sleep(0.005)  # a compile takes 0.1 s: without any time the workers are done before the first look
+            return ['', '', '']
+    monkeypatch.setattr(fence_plans, 'Dumps', Dumps)
+    monkeypatch.setattr(fence_plans, 'library', lambda function, source, *_: [['statement', 0, 1]] * 500 if function == 'sites' else 'fenced')
+
+    def late():
+        if len(compiled) > 5:
+            raise TimeoutError
+    settle = register_settle.Settler(None, None, 'f', '', {'toolchain': 'old_agbcc'}, late)
+    with pytest.raises(TimeoutError):
+        settle.plans('start', [REGISTER], most=640)
+    assert len(compiled) < 50
+    # anything else that goes wrong is one lead less
+    monkeypatch.setattr(fence_plans, 'library', lambda function, *_: 1 / 0)
+    assert settle.plans('start', [REGISTER], most=640) == []
 
 
 def test_the_chains_ask_for_it_last(script):
@@ -144,7 +184,7 @@ def test_the_deep_permuter_judges_what_it_found_again(monkeypatch):
     profile = {'toolchain': 'old_agbcc', 'flags': ['-O2']}
     monkeypatch.setattr(deep_permuter, 'compiler_for', lambda *a: profile)
     monkeypatch.setattr(prove_chain, 'generator', lambda *a: generate)
-    monkeypatch.setattr(register_settle, 'settler', lambda net, proj, fn, generate, judge: settle)
+    monkeypatch.setattr(register_settle, 'settler', lambda net, proj, fn, generate, judge, check: settle)
     lines = []
     search = SimpleNamespace(net=SimpleNamespace(cfg=lambda proj: {}), limit=100, tested=0, deadline=float('inf'), check=lambda: None,
                              log=lines.append, _first_better=lambda agent, proj, fn, source, found, best, fork: (source, found, best))
