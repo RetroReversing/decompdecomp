@@ -282,14 +282,19 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   At most 4 entries; an entry that matches nothing leaves the site alone unless it has `"optional": true`; its groups
   need names the site's `match` has not; a match that covers a string no group of it carries makes no edit. The
   library only proposes: a rule need not prove that the renamed uses see the same value, the compiler and the judge
-  decide.
+  decide. An entry's `match` may name a number too, `{=expression}` on the site's groups and what its guards lent:
+  `{a}\\[{=(hex(o) - hex(b)) / 4 + 1}\\]` is one element of an array, not every one
+  (`rules/passed_float_slot_inside_word_array.json`). (Library releases before this accept such a `match` and never
+  find it.)
 - A site with `"literals": true` reads string and character literals as they are written (comments stay blanked), so
   its pattern can match inside one and `replace` may leave part of it out: `"A\0B"` cut at its first `\0`.
 - A site with `"declare_above": "extern u8 D_{=hex(a) + k:08X}[];"` puts that line before the function, filled as
   `declare` is, once for each text and never when the file or its header already has it: the `extern` of a name the
   replacement made. `{=expression:X}` writes bare upper-case hexadecimal digits and `{=expression:08X}` pads them with
   zeros to that width, as a symbol's name writes its address (`D_{=hex(a) + k:08X}` is the symbol `k` bytes after
-  `D_<a>`). `declare` takes `{=...}` and `{asm:name}` too. (Library releases before 0.6.1215 refuse a rule with
+  `D_<a>`). It may also be a whole `static inline` function on one line, for a helper that names what the site captured:
+  `static inline {type_of:t} *{g}_at(void) { return &{g}; }` (`rules/global_member_after_call_inline_accessor.json`;
+  library releases before this refuse it). `declare` takes `{=...}` and `{asm:name}` too. (Library releases before 0.6.1215 refuse a rule with
   `substitute`, `literals` or `declare_above`, and write the two hexadecimal forms into the C as they stand.)
 - A site with `"must_vanish": ["t"]` names locals the rule takes apart: there is no child while the function still uses
   one of them, outside its declaration, after every edit. A rule with a `companion` or a `must_vanish` site has no
