@@ -8,9 +8,9 @@ from decomprepair.pattern_repairs import close
 
 from ..forks.csource import _blank, find
 from ..project import settings
-from . import callee_arity_evidence, lookalike_donors, sdk_nested_forward, split_double_wrapper
+from . import callee_arity_evidence, double_call_site, lookalike_donors, sdk_nested_forward, split_double_wrapper
 
-FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY,sdk_nested_forward.FAMILY,split_double_wrapper.FAMILY)
+FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY,sdk_nested_forward.FAMILY,split_double_wrapper.FAMILY,double_call_site.FAMILY)
 TYPE = rf'(?:{INTEGER}|void|float|double|f32|f64|{IDENT})(?:\s*\*)*'
 PARAM = re.compile(rf'\s*(?P<type>{TYPE})\s*\b(?P<name>{IDENT})\s*')
 
@@ -69,7 +69,8 @@ def callee_evidence(net, proj, fn, source):
             text = re.sub(r'^(\s*(?:static\s+)?)(?:s8|u8|s16|u16|s32|u32|int|unsigned\s+int)\b',
                           lambda hit, result=proof['return_type']: hit[1] + result, text, count=1)
         if text and sum(map(len,parts))+len(text) <= 32000:
-            parts.append(split_double_wrapper.without_markers(sdk_nested_forward.without_facts(callee_arity_evidence.without_markers(text))))
+            parts.append(double_call_site.without_markers(split_double_wrapper.without_markers(
+                sdk_nested_forward.without_facts(callee_arity_evidence.without_markers(text)))))
     insns = dict(fn).get('n_insns') or 0
     if dict(proj).get('arch') == 'mips' and 0 < insns <= 128:
         # Only short callers can currently use this evidence. A machine seed is
@@ -82,11 +83,13 @@ def callee_evidence(net, proj, fn, source):
             records += sdk_nested_forward.evidence(store, proj, cfg, console, fn, source)
         if console and '-mabi=eabi' not in (console.as_flags or ()):
             records += split_double_wrapper.evidence(net, proj, fn, source, rows)
+            records += double_call_site.evidence(net, proj, fn, source, rows)
         for item in records:
             if sum(map(len, parts)) + len(item) <= 32000:
                 parts.append(item)
     if cfg.get('kind') == 'rom' and (alike := lookalike_donors.evidence(net, proj, fn)):
-        parts.append(split_double_wrapper.without_markers(sdk_nested_forward.without_facts(callee_arity_evidence.without_markers(alike))))
+        parts.append(double_call_site.without_markers(split_double_wrapper.without_markers(
+            sdk_nested_forward.without_facts(callee_arity_evidence.without_markers(alike)))))
     return '\n'.join(parts)
 
 
@@ -149,11 +152,13 @@ def variants(source, name, header='', callees='', _masked=False):
         from decomprepair import macro_repairs
         safe_header,_,_ = macro_repairs.prepare(header+'\n'+callees)
         if safe_header is None:return []
-        abi = '\n'.join((callee_arity_evidence.markers(callees), split_double_wrapper.markers(callees)))
+        abi = '\n'.join((callee_arity_evidence.markers(callees), split_double_wrapper.markers(callees),
+                         double_call_site.markers(callees)))
         return macro_repairs.variants(source,name,lambda masked:variants(masked,name,safe_header,abi,True),header+'\n'+callees)
     out = (callee_arity_evidence.variants(source, part, name, header, callees)
            + sdk_nested_forward.variants(source, part, name, header, callees)
-           + split_double_wrapper.variants(source, name, header, callees))
+           + split_double_wrapper.variants(source, name, header, callees)
+           + double_call_site.variants(source, name, header, callees))
     def add(family, edits):
         proposal = edit(source,edits)
         if proposal != source and (family,proposal) not in out:
