@@ -21,7 +21,16 @@ from .. import arch as processors
 from .. import elfobj, scoring, source_lines, toolchains
 from ..arch.mips_flow import Flow
 from ..network import NetworkError
-from . import regional_adapt, regional_edits, twin_arms, twin_evidence, twin_packets, twin_records, twin_statements
+from . import (
+    regional_adapt,
+    regional_edits,
+    twin_arms,
+    twin_evidence,
+    twin_packets,
+    twin_records,
+    twin_statements,
+    twin_unset,
+)
 from .twin_evidence import Body
 
 BUDGET = 60      # compiles the first climb may spend, probes included (run says what the others may)
@@ -245,7 +254,7 @@ class Fit:
         """Sources with the constants the target stores and passes, without what it lacks, with what only it does."""
         self.at = self.lines(body)
         seen = twin_evidence.Statements(body, self.target, self.at, self.name_at)
-        values, extra, missing = [*seen.values(), *seen.shifts()], seen.extra(), seen.missing()
+        values, extra, missing = [*seen.values(), *seen.shifts()], self._droppable(body.source, seen.extra()), seen.missing()
         out = [values] if len(values) > 1 else []
         out += [[edit] for edit in values[:SINGLE]]
         out += [extra] if len(extra) > 1 else []
@@ -258,6 +267,21 @@ class Fit:
         written += twin_statements.chained(body, self.flow, self.fn['name']) if body.flow else []
         written += twin_packets.arguments(writer) if body.flow and (writer := self._writer(body)).packets else []
         return ([moved] if moved else []) + written + [twin_evidence.replace(body.source, group) for group in out]
+
+    def _droppable(self, source, extra):
+        """The statements to drop, without those that set what a statement kept still reads."""
+        name = self.fn['name']
+        for _ in range(len(extra)):
+            lost = twin_unset.unset(twin_evidence.replace(source, extra), name) - self.unset
+            if not lost:
+                return extra
+            kept = [edit for edit in extra if not twin_unset.unset(twin_evidence.replace(source, [edit]), name) & lost]
+            if len(kept) == len(extra):  # (set in two places, both dropped: the first of them stays)
+                named = {one[0] for one in lost}
+                stays = next((edit for edit in extra if named & twin_unset.names(source[edit[0]:edit[1]])), extra[0])
+                kept = [edit for edit in extra if edit != stays]
+            extra = kept
+        return extra
 
     def _conditions(self, body):
         from . import twin_params
@@ -275,12 +299,18 @@ class Fit:
                 index += 1
         return regional_edits.edits(body.source, body.rows, rows, self.hint)[:PER_ROUND]
 
-    computed, closest_settings = False, None
+    computed, closest_settings, unset = False, None, frozenset()
 
-    def run(self, starts, fallback='') -> Body | None:
-        """The closest source found from the closest of `starts` (`fallback` when none of them builds), or None."""
+    def run(self, starts, fallback='', of='') -> Body | None:
+        """The closest source found from the closest of `starts` (`fallback` when none of them builds), or None.
+        `of`: the C the starts were made from, whose locals they may not have lost the value of."""
         self.closest, self.log = None, []
         starts, fallback = [twin_statements.one_name_each(s) for s in starts], twin_statements.one_name_each(fallback)
+        if of:
+            of, name = twin_statements.one_name_each(of), self.fn['name']
+            was, had = twin_unset.unset(of, name), twin_unset.declared(of, name)
+            starts = [s for s in starts if not any(one[0] in had for one in twin_unset.unset(s, name) - was)]
+        self.unset = set().union(*(twin_unset.unset(s, self.fn['name']) for s in [*starts, fallback] if s))
         keep = self.proj, self.debug, self.settings, self.with_g
         # Lined up by what the instructions are, then by what they compute (which finds the statements and members of a body
         # written longer or shorter, but takes a row of the same numbers for one that moved): each reaches some the other doesn't.
@@ -342,6 +372,8 @@ class Fit:
         if source in self.seen:
             return False
         self.seen.add(source)
+        if twin_unset.unset(source, self.fn['name']) - self.unset:  # (closer, maybe, but it reads a local whose value it dropped)
+            return False
         body = self.build(source)
         if body is None:
             return False
