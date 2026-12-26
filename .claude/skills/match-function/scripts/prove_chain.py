@@ -446,6 +446,8 @@ def generator(judge, name, families=None):
         _, rows = judge.rows(source) if hasattr(judge, "rows") else (None, [])
         from decompnet.app import spill_slots  # the spilled locals in the order of the target's stack slots
         found += spill_slots.variants(source, name, judge.header, judge.compiler, rows, judge.arch)
+        from decompnet.app import register_partition  # the locals the target keeps in one register as one
+        found += register_partition.variants(source, name, judge.header, judge.compiler, rows, judge.arch)
         seen = set(found)
         try:
             gated = diff_gated_repairs.proposals(
