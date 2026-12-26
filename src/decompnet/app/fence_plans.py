@@ -37,8 +37,8 @@ def other_rows(rows) -> int:
     return sum(row[0].strip() not in ('', 'r') for row in rows or () if row)
 
 
-def worth(rows) -> bool:
-    return any(row and row[0] == 'r' for row in rows or ()) and other_rows(rows) <= OTHER_ROWS
+def worth(rows, others=OTHER_ROWS) -> bool:
+    return any(row and row[0] == 'r' for row in rows or ()) and other_rows(rows) <= others
 
 
 def covers(profile) -> bool:
@@ -89,12 +89,12 @@ def library(function, *arguments):
         return None
 
 
-def variants(source, name, header, profile, rows, limit=PLANS) -> list[tuple[str, str]]:
+def variants(source, name, header, profile, rows, limit=PLANS, others=OTHER_ROWS, most=PLACES) -> list[tuple[str, str]]:
     """[(family, child)] of the plans that bring the most values into the target's registers, the best first."""
-    if not covers(profile) or not worth(rows):
+    if not covers(profile) or not worth(rows, others):
         return []
     places = library('sites', source, name)
-    if not places or len(places) > PLACES:
+    if not places or len(places) > most:
         return []
     with tempfile.TemporaryDirectory(prefix='decomp-fences-') as folder:
         dumps = Dumps(profile, header, name, folder)
@@ -122,10 +122,10 @@ def fences(source, name) -> list[tuple[str, str]]:
     return [(SINGLE, child) for child in dict.fromkeys(children) if child and child != source]
 
 
-def safe(source, name, header, profile, rows, limit=PLANS) -> list[tuple[str, str]]:
+def safe(source, name, header, profile, rows, limit=PLANS, others=OTHER_ROWS, most=PLACES) -> list[tuple[str, str]]:
     """`variants` for a search: one more lead, so a compiler that isn't installed or an odd dump ends nothing."""
     try:
-        return variants(source, name, header, profile, rows, limit)
+        return variants(source, name, header, profile, rows, limit, others, most)
     except Exception:  # noqa: BLE001
         logging.getLogger('decompdecomp').info('no fence plans for %s', name, exc_info=True)
         return []

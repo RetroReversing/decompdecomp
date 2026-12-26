@@ -1457,7 +1457,9 @@ says the fix and the library families it names; try those families with `prove_c
   `thumb_arm_constant_kept_by_dead_test` and `..._next`), which gives 475, and the plain solver 0. So look for the value first.
   `prove_chain`, `try_local_repairs` (family `fence_depth_plan`) and the Deep Permuter solve plain plans themselves, and
   `prove_chain` and the Deep Permuter first settle the resolve spellings with the fewest non-register rows
-  (`app/register_settle.py`, at most 300 judged). A new repair that only makes the C ready for a resolve form (far worse
+  (`app/register_settle.py`, at most 300 judged). When all else ends above 0 they write the listing out as C
+  (`thumb_register_transcription`) and settle that: exact or nothing, for up to about 120 instructions. That C has a local
+  for each register, so a readable match is still better. A new repair that only makes the C ready for a resolve form (far worse
   alone) goes in its `PREPARE`; use this script for other `--repairs`, `--levels 2` and `--search`.
   `alloc_roles.py` does the MIPS side.
 

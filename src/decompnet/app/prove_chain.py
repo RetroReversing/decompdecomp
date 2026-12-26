@@ -101,6 +101,23 @@ def room(left, offset, first_round_size):
 
 def settled_chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN, check=lambda: None,
                   max_judged=None, settle=None, **more):
+    """`_settled_chain`, then, when it is not exact, the target's listing written as C with its registers settled
+    (register_settle.written_out): exact or nothing, and no reader's C, so it is asked last."""
+    final, best, taken, notes = _settled_chain(source, generate, score, families, steps, children, check, max_judged, settle, **more)
+    last = getattr(settle, 'written_out', None) if best and not families else None
+    if last is None:
+        return final, best, taken, notes
+    try:
+        family, child, exact, judged = last(source)
+    except TimeoutError:
+        return final, best, taken, [*notes, 'out of time before the listing written out as C']
+    if child is None:
+        return final, best, taken, notes
+    return child, exact, [(family, exact, judged, judged)], [*notes, f'the repairs end at {best}; this is the listing written out as C: polish it']
+
+
+def _settled_chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN, check=lambda: None,
+                   max_judged=None, settle=None, **more):
     """`chain`, with what no improving step leads to asked first: `settle(source)` -> register_settle.search's answer.
 
     An end at half the start's score or less is taken and the chain goes on from there, with what the search left of
