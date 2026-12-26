@@ -32,11 +32,12 @@ CALLS = re.compile(rf'(?<![\w.>])(?!M2C_[A-Z]|sizeof\b)({NAME})\s*\(')
 class Lines:
     """The function's lines: what each stores to, and which are left. `slots`: {a frame slot's name: (its type, whether it is an array)}."""
 
-    def __init__(self, code, span, parameters):
-        self.code, self.span, self.parameters = code, span, parameters
+    def __init__(self, code, span, parameters, resolve=lambda name: None):
+        self.code, self.span, self.parameters, self.resolve = code, span, parameters, resolve
         self.slots = {f'sp{m["at"]}': (m['kind'], bool(m['count'])) for m in DECLARED.finditer(code, *span)}
         self.first = code.count('\n', 0, span[0]) + 1  # (the function's; its own lines are counted from 0)
         self.lines = code[span[0]:span[1]].split('\n')
+        self.locals = set(re.findall(rf'(?m)^\s*{LOCAL}\s*;', code[span[0]:span[1]]))
 
     def stored(self):
         """{where a statement stores, as (parameter's value or 'frame', offset): [its lines]}"""
@@ -105,7 +106,7 @@ class Lines:
         return set(range(low, high + 1))
 
     def place(self, text):
-        """(the frame or a parameter, the offset) a lvalue names, or None."""
+        """(the frame, a parameter or, for a global, None, the offset or its address) a lvalue names, or None."""
         field = re.fullmatch(FIELD, text)
         name, offset = (field['of'], int(field['by'], 0)) if field else (None, 0)
         if not field:
@@ -114,12 +115,15 @@ class Lines:
                 return None
             name = element[1]
             kind = self.slots.get(name, (None,))[0] or self.parameters.get(name, (None, ''))[1].rstrip('* ')
-            if element[2] and kind not in KINDS or not element[2] and name not in self.slots:
+            if element[2] and kind not in KINDS or not element[2] and name in self.parameters:
                 return None
             offset = int(element[2] or '0', 0) * KINDS.get(kind, 0)
         if name in self.slots:
             return 'frame', int(name[2:], 16) + offset
-        return (self.parameters[name][0], offset) if name in self.parameters else None
+        if name in self.parameters:
+            return self.parameters[name][0], offset
+        at = None if name in self.locals else self.resolve(name)
+        return (None, at + offset) if at is not None else None
 
 
 def _written(side, base, address):
@@ -417,7 +421,7 @@ def _called(writer, some, base, written, header, function):
     """The source with the lines of the copies `some` gone and a call for each, or None; `written`: {a function: its C}."""
     side, rooms = some[0].side, _rooms([(copy.given, copy.reach) for copy in some], base)
     parameters = {name: (key, kind) for key, (name, kind) in zip(places(writer.signature[2]), writer.signature[2])}
-    lines = Lines(writer.code, writer.span, parameters)
+    lines = Lines(writer.code, writer.span, parameters, side.resolve)
     back = {j: writer.lines.get(i) for j, i in writer.back.items()}
     for room in rooms:
         writer.names['frame', room.at + base] = room.name

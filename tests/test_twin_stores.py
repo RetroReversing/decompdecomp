@@ -129,20 +129,32 @@ def test_whole_expressions_are_kept_only_where_they_are_asked_for():
     assert 'def' in repr(Flow(words, {}).stores[31][3]) and 'def' not in repr(twin_stores.Deep(words, {}).stores[31][3])
 
 
-def test_the_autopilot_calls_the_copies_before_it_fits_the_saved_c_alone(monkeypatch):
+def test_the_autopilot_keeps_the_calls_when_they_come_closer_than_the_saved_c_alone(monkeypatch):
     seen, run = lane(monkeypatch, near(), best=100)
     seen.fn['best_source'] = 'void f(void) {}'
     monkeypatch.setattr(twin_fit_autopilot, '_look_alikes', lambda *a: False)
-    monkeypatch.setattr(twin_fit_autopilot, '_saved', lambda *a: False)
+    called, starts = 'void f(void) { turn_inline(); }', []
+
+    def fit(self, sources, fallback=''):
+        starts.append(sources)
+        body = near(50 if called in sources else score)
+        body.source = sources[0]
+        return body
+    monkeypatch.setattr(twin_adapt.Fit, 'run', fit)
     donor = {'id': 7, 'name': 'turn', 'matched_source': 'void turn(void) {}'}
     monkeypatch.setattr(twin_stores, 'candidates', lambda *a: [donor])
     monkeypatch.setattr(twin_stores, 'copies', lambda *a: [SimpleNamespace(name='turn')])
-    monkeypatch.setattr(twin_calls, 'sources', lambda *a: ['void f(void) { turn_inline(); }'])
-    assert run() is False and [r[0] for r in seen.recorded] == [50] and 'called, which the target has inlined' in seen.recorded[0][1]
-    fits = len(seen.fits)
-    assert run() is False and len(seen.fits) == fits  # (not again while nothing changed)
-    monkeypatch.setattr(twin_stores, 'candidates', lambda *a: [donor, {**donor, 'id': 8}])
-    assert run() is False and len(seen.fits) > fits   # (another function was matched)
+    monkeypatch.setattr(twin_calls, 'sources', lambda *a: [called])
+    for score, kept in ((70, called), (40, 'void f(void) {}')):
+        assert run() is False and seen.recorded[-1][0] == 50 and kept in seen.recorded[-1][1]
+        seen.fn['best_score'], seen.recorded[:] = 100, []
+        tried = len(starts)
+        assert run() is False and len(starts) == tried  # (not again while nothing changed)
+        monkeypatch.setattr(twin_stores, 'candidates', lambda *a: [donor, {**donor, 'id': 8}])
+    # (another function was matched, so the second round ran)
+    monkeypatch.setattr(twin_stores, 'candidates', lambda *a: [donor])
+    monkeypatch.setattr(twin_calls, 'sources', lambda *a: [].index(0))
+    assert run() is False and 'void f(void) {}' in seen.recorded[-1][1]  # (C the step can't read costs only the step)
 
 
 def test_the_donors_step_takes_its_own_threshold(monkeypatch):
@@ -154,3 +166,9 @@ def test_the_donors_step_takes_its_own_threshold(monkeypatch):
     net = SimpleNamespace(project_store=lambda pid: SimpleNamespace(one=lambda sql, *a: row))
     proj, fn = {'id': 1, 'big_endian': 1}, {'id': 1}
     assert twin_inlined.donors(net, proj, fn, []) == [] and twin_inlined.donors(net, proj, fn, [], .2, 4) == [row]
+
+
+def test_a_store_is_known_by_the_frame_word_the_parameter_or_the_global_it_goes_to():
+    code = 'void f(s32 *arg0) {\n    s32 sp10[2];\n    s32 D_L;\n    sp10[1] = 1;\n    arg0[2] = 2;\n    D_A = 3;\n    D_L = 4;\n    M2C_FIELD(arg0, s16 *, 6) = 5;\n}\n'
+    lines = twin_calls.Lines(code, (0, len(code)), {'arg0': (('param', 0), 's32 *')}, {'D_A': 0x80100000, 'D_L': 0x80100004}.get)
+    assert dict(lines.stored()) == {('frame', 0x14): [3], (('param', 0), 8): [4], (None, 0x80100000): [5], (('param', 0), 6): [7]}

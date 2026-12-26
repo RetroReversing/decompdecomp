@@ -42,7 +42,6 @@ ELSEWHERE = 2   # and this many more from the user's other games (twin_elsewhere
 REVISION = 14   # bump when the fit learns something: functions tried before get it too
 RECORD = 'twin-fit:'
 OWN = 'twin-own:'
-STORES = 'twin-stores:'
 
 
 def _settings(net, proj, fn):
@@ -60,43 +59,7 @@ def run(net, agent, proj, fn) -> bool:
     if not twin_drafts.enabled(net.cfg(proj)):
         return False
     context, stop = net._context(proj['id'], fn['unit']), net.autopilots.get(proj['slug'], {}).get('stop')
-    return any(step(net, agent, proj, fn, context, stop) for step in (_look_alikes, _copies, _saved))
-
-
-def _copies(net, agent, proj, fn, context, stop) -> bool:
-    """The function's own best C with the matched functions its stores show inlined in it called (twin_stores.py), fitted to it. Before
-    the fit of that C alone: calls of what the compiler inlined are closer to the original than any edit of what it made of them."""
-    store = net.project_store(proj['id'])
-    row = store.one('SELECT status,best_score,best_source FROM functions WHERE id=?', fn['id'])
-    if proj['arch'] != 'mips' or row is None or row['status'] != 'open' or not row['best_score'] or not row['best_source'] or not fn['target'] \
-            or stop is not None and stop.is_set():
-        return False
-    name = STORES + str(fn['id'])
-    near = twin_stores.candidates(net, proj, fn, twin_evidence.words(fn['target'], bool(proj['big_endian'])))
-    key = _key(fn, _settings(net, proj, fn), [({'name': '', 'matched_source': row['best_source']}, context['header']), *((d, 0) for d in near)])
-    tried = store.one('SELECT value FROM settings WHERE key=?', name)
-    if not near or tried is not None and tried['value'] == key:
-        return False
-    body, fit = None, twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
-    try:
-        found = twin_stores.copies(proj, fn, fit, near)
-        starts = twin_calls.sources(fn, fit, twin_evidence.undescribed(row['best_source'], fn['name']), found) if found else []
-        if starts:
-            fit = twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
-            body = fit.run(starts)
-    except (ValueError, IndexError, KeyError):  # C its readers can't take apart
-        logging.getLogger('decompdecomp').warning('twin stores: the saved C of %s', fn['name'], exc_info=True)
-    if stop is not None and stop.is_set():
-        return False
-    if body is not None and (body.exact or body.score < row['best_score']):
-        called = ', '.join(name for name in dict.fromkeys(copy.name for copy in found) if f'{name}_inline' in body.source)
-        logging.getLogger('decompdecomp').info('autopilot twin fit: %s with %s called: %s, now %s in %s compiles', fn['name'], called,
-                                               row['best_score'], body.score, fit.spent)
-        if _save(net, agent, proj, fn, context, f'/* its saved C with {called} called, which the target has inlined, by autopilot */\n' + body.source,
-                 fit.settings if body.exact else None):
-            return True
-    _remember(store, name, key)
-    return False
+    return _look_alikes(net, agent, proj, fn, context, stop) or _saved(net, agent, proj, fn, context, stop)
 
 
 def _saved(net, agent, proj, fn, context, stop) -> bool:
@@ -107,9 +70,11 @@ def _saved(net, agent, proj, fn, context, stop) -> bool:
             or stop is not None and stop.is_set():
         return False
     name = OWN + str(fn['id'])
-    inside = twin_inlined.donors(net, proj, fn, twin_evidence.words(fn['target'], bool(proj['big_endian'])))
+    words = twin_evidence.words(fn['target'], bool(proj['big_endian']))
+    inside, scattered = twin_inlined.donors(net, proj, fn, words), twin_stores.candidates(net, proj, fn, words)
     # (a function inlined in this one may be matched later: that is a new try)
-    key = _key(fn, _settings(net, proj, fn), [({'name': '', 'matched_source': row['best_source']}, context['header']), *((d, 0) for d in inside)])
+    key = _key(fn, _settings(net, proj, fn), [({'name': '', 'matched_source': row['best_source']}, context['header']),
+                                              *((d, 0) for d in inside), *((d, 1) for d in scattered)])
     tried = store.one('SELECT value FROM settings WHERE key=?', name)
     if tried is not None and tried['value'] == key:
         return False
@@ -119,14 +84,20 @@ def _saved(net, agent, proj, fn, context, stop) -> bool:
         body = fit.run([source])
         # and with matched functions the target has inlined called (twin_inlined.py), or its display lists from the target's words (twin_packets.py)
         steps = [lambda f: twin_inlined.sources(net, proj, fn, f, source, inside)] if inside else []
+        if scattered:  # (found by what they store, where they are no run: twin_stores.py)
+            steps.append(lambda f: twin_calls.sources(fn, f, source, twin_stores.copies(proj, fn, f, scattered)))
         if body is not None and not body.exact and twin_packets.wanted(fit):
             steps.append(lambda f: twin_packets.sources(f, source))
         for step in steps:
             if body is None or body.exact:
                 break
             again = twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
-            starts = step(again)
-            made = again.run(starts) if starts else None
+            try:
+                starts = step(again)
+                made = again.run(starts) if starts else None
+            except (ValueError, IndexError, KeyError):  # (what the fit alone reached is kept)
+                logging.getLogger('decompdecomp').warning('twin fit: a step for the saved C of %s', fn['name'], exc_info=True)
+                continue
             if made is not None and (made.exact, -made.score) > (body.exact, -body.score):
                 fit, body = again, made
     except (ValueError, IndexError, KeyError):  # C its readers can't take apart
