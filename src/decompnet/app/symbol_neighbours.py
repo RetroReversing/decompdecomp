@@ -12,6 +12,10 @@ what only it tells:
   and GCC keep `&cur` in a register for the loads and write the bound out again.
 - `neighbour_globals_as_record`: a scalar whose address the target holds in a register, and the global right after it, are
   members of one record (a count and the pointer after it, 3000 -> 1285).
+- `NAMED_RECORDS`: the library's families that write a record back read where its members lie off the names m2c gives them
+  (`D_80101234`), so a global somebody has named was no member, nor the base, of any: a menu's table stayed at 710 with
+  its first symbol named and reached 10 without. They run here on the source with each such name spelled as its address,
+  and the children get the names back.
 
 `read` collects the addresses once per function; `variants` is pure. The Deep Permuter tries the children before its
 other passes (deep_permuter.symbol_neighbours_pass), and prove_chain and the profile climb's chain among their families.
@@ -28,6 +32,12 @@ RECORD = 'neighbour_globals_as_record'
 FAMILIES = (SECOND_NAME, BOUND, RECORD)
 SITES = 6  # uses of one address given its second name, one child each
 CHILDREN = 12
+NAMED_CHILDREN = 16  # of the record families, with the named globals spelled by address
+# The library's modules that place a record's members by the addresses in the names of the symbols they stand for.
+NAMED_RECORDS = ('typed_record_loops', 'indexed_symbol_records', 'neighbour_globals_record', 'member_address_base_records',
+                 'symbol_offset_table_records', 'symbol_offsets_nested_records', 'stepped_offset_record_rows',
+                 'stepped_record_loops', 'record_field_array', 'symbol_record_loop', 'table_record_subscripts',
+                 'split_record_table_read', 'flat_store_record_array', 'global_byte_run_struct')
 BUFFER_MAX = 0x10000  # a "previous" symbol further away than this is no neighbour
 RECORD_SPAN = 0x40  # how far after the named global a member read through its address may lie
 
@@ -88,7 +98,9 @@ def variants(source, name, asm, addresses, header='', arch='mips', rows=()) -> l
     if arch == 'mips' and asm:
         out += record(source, clean, span[0], body, asm, addresses, header)
         out += second_name(source, clean, span[0], body, asm, addresses, header, rows)
-    return [(family, child) for family, child in dict.fromkeys(out) if child != source][:CHILDREN]
+    found = [(family, child) for family, child in dict.fromkeys(out) if child != source][:CHILDREN]
+    return found + [pair for pair in named_records(source, name, clean[slice(*body)], asm, addresses, header, arch)
+                    if pair not in found]
 
 
 def proposals(net, proj, fn, source, asm, header='', rows=()) -> list[tuple[str, str]]:
@@ -99,6 +111,52 @@ def proposals(net, proj, fn, source, asm, header='', rows=()) -> list[tuple[str,
         import logging
         logging.getLogger('decompdecomp').info('symbol neighbours failed for %s', fn['name'], exc_info=True)
         return []
+
+
+def named_records(source, name, body, asm, addresses, header='', arch='mips') -> list[tuple[str, str]]:
+    """What `NAMED_RECORDS` make of `source` only once the globals `body` uses under a given name are spelled by their
+    address (`gMenuTable` as `D_800E21F0`), those names put back in each child."""
+    from . import library_registry
+    from .function_names import rename_identifiers
+    taken = {word for text in (source, asm, header) for word in re.findall(r'\b(?:D|data)_[0-9A-Fa-f]{8}\b', text or '')}
+    spelled = {}
+    for word in dict.fromkeys(re.findall(r'(?<![\w.])(?<!->)[A-Za-z_]\w*', body)):
+        if word not in addresses or word == name or re.fullmatch(r'D_[0-9A-Fa-f]{8}', word):
+            continue
+        plain = f'D_{addresses[word]:08X}'
+        # (two names at one address are two symbols to the C: neither takes the address's)
+        if plain not in taken and plain not in spelled.values():
+            spelled[word] = plain
+    if not spelled:
+        return []
+    named = {plain: word for word, plain in spelled.items()}
+    listed = {f'func_{plain[2:]}': plain for plain in named}  # the split took a word for code: the listing still does
+    texts = [rename_identifiers(text or '', names)
+             for text, names in ((source, spelled), (header, spelled), (asm, {**listed, **spelled}))]
+    contexts = (library_registry.draft_context(texts[0], name, texts[1], arch, texts[2], ()),
+                library_registry.draft_context(source, name, header, arch, asm, ()))
+    library = {repair.module for repair in library_registry.library_rules()}
+    out = {}
+    for repair in library_registry.runnable('draft', arch, unlimited=True):
+        if repair.module not in NAMED_RECORDS or not library_registry.wanted(repair):
+            continue
+        run = library_registry.run_rule if repair.module in library else registry_run
+        try:
+            children = [(family, rename_identifiers(child, named))
+                        for family, child in run(repair.module, **repair.arguments(contexts[0])) or ()]
+            if children:  # what the family makes with the names as they are, the draft pass offers
+                known = {tuple(pair) for pair in run(repair.module, **repair.arguments(contexts[1])) or ()}
+                out.update(dict.fromkeys(pair for pair in children if pair not in known and pair[1] != source))
+        except Exception:  # noqa: BLE001 - one family's bug leaves the others' children
+            import logging
+            logging.getLogger('decompdecomp').info('%s failed on a source with its globals by address', repair.module, exc_info=True)
+    return list(out)[:NAMED_CHILDREN]
+
+
+def registry_run(module, **context):
+    """A repair the installed Python package declares (library_registry's own is the Rust library's)."""
+    from decomprepair import registry
+    return registry.run(module, **context)
 
 
 def _declaration(name, *texts):
