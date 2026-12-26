@@ -15,7 +15,7 @@ from decompnet import consoles, toolchains
 from decompnet.app.engine import core
 from decompnet.arch import arm
 from decompnet.consoles.gba import export as gba_export
-from decompnet.consoles.gba import libgcc
+from decompnet.consoles.gba import libgcc, sdk_library
 from decompnet.rom.symbols import Symbol, SymbolTable
 
 BASE = 0x08000000
@@ -83,19 +83,77 @@ def test_a_second_copy_of_a_routine_is_named_by_its_address(homemade, monkeypatc
     assert not arm.second_thunk("__modsi3", BASE + 0x80040, table)
 
 
+def _arm_b(at: int, dest: int, link: bool = False) -> bytes:
+    return ((0xEB000000 if link else 0xEA000000) | (dest - (at + 8)) >> 2 & 0xFFFFFF).to_bytes(4, "little")
+
+
+@pytest.fixture
+def homemade_arm(monkeypatch):
+    """mov r0, #1; bl <somewhere>; bx lr: an ARM "routine"; and the linker's veneer that leads Thumb code to it."""
+    head, tail = bytes.fromhex("0100a0e3"), bytes.fromhex("1eff2fe1")
+    monkeypatch.setattr(libgcc, "_ARM_ROUTINES", (("__udivsi3", 12, 4, hashlib.sha256(head + bytes(4) + tail).hexdigest()),))
+    monkeypatch.setattr(consoles.get("gba").__class__, "support_sizes", (8, 12))
+    return lambda at: head + _arm_b(at + 4, BASE + 0x200, link=True) + tail
+
+
+def _veneer(at: int, dest: int) -> bytes:
+    return bytes.fromhex("7847c046") + _arm_b(at + 4, dest)
+
+
+def test_an_arm_routines_name_belongs_to_the_veneer_thumb_code_calls(homemade_arm):
+    """A GCC 3.0 game's `/` calls `bx pc; nop; b __udivsi3`: the C was right and only its two `bl` rows differed."""
+    routine, veneer, other = BASE + 0x40, BASE + 0x80, BASE + 0x90
+    rows = [{"vram": routine, "size": 12, "target": homemade_arm(routine)},
+            {"vram": veneer, "size": 8, "target": _veneer(veneer, routine)},
+            {"vram": other, "size": 8, "target": _veneer(other, BASE + 0x300)}]  # to code nothing proves
+    table = SymbolTable([Symbol(f"sub_{row['vram']:08X}", row["vram"], row["size"], "func") for row in rows])
+    core.Core._add_support_names(_net(rows), 1, table)
+    assert table.resolve("__udivsi3") == veneer
+    assert arm.second_thunk("__udivsi3", routine, table)  # an ARM function calls the routine itself
+    assert table.name_at(veneer) == ("sub_08000080", 0) and table.name_at(other) == ("sub_08000090", 0)
+    assert not arm.second_thunk("__udivsi3", other, table)
+
+    # the routine renamed to its own name keeps it, and a call to the veneer is still the same source
+    named = SymbolTable([Symbol("__udivsi3", routine, 12, "func")])
+    core.Core._add_support_names(_net(rows), 1, named)
+    assert named.resolve("__udivsi3") == routine and arm.second_thunk("__udivsi3", veneer, named)
+
+
+def test_an_arm_routines_call_names_div0(homemade_arm):
+    body = homemade_arm(BASE + 0x40)
+    assert libgcc.identity(body) == "__udivsi3" and libgcc.zero_dest(body, BASE + 0x40) == BASE + 0x200
+    assert libgcc.identity(body[:-4] + bytes.fromhex("0ef0a0e1")) is None  # another return
+    assert libgcc.returns_at_once(bytes.fromhex("1eff2fe1")) and not libgcc.returns_at_once(body[:4])
+    assert libgcc.veneer_target(_veneer(BASE, BASE + 0x40)[:-1] + b"\xeb", BASE) is None  # a call, not a jump
+    placed = sdk_library.placed([(1, BASE + 0x40, body), (2, BASE + 0x200, bytes.fromhex("1eff2fe1"))], lambda *_: None)
+    assert placed[2]["name"] == "__div0"
+
+
 def test_other_consoles_add_no_names():
     for name in ("ps1", "n64", "ps2"):
         assert consoles.get(name).support_sizes == ()
+
+
+@pytest.mark.skipif(any(toolchains.installed(t) is None for t in ("gcc-3.0-gba-source", "arm-gnu")),
+                    reason="needs gcc-3.0-gba-source, arm-gnu")
+@pytest.mark.parametrize("routine", ["udivsi3", "umodsi3", "divsi3", "modsi3"])
+def test_gcc_3s_own_libgcc_is_recognised(tmp_path, routine):
+    asm = toolchains.require("gcc-3.0-gba-source") / "gcc" / "config" / "arm" / "lib1funcs.asm"
+    body = _assemble_file(tmp_path, routine, asm, "-D__THUMB_INTERWORK__")
+    assert libgcc.identity(body) == "__" + routine and len(body) in libgcc.SIZES
 
 
 MISSING = [t for t in ("agbcc", "agbcc-source", "arm-gnu") if toolchains.installed(t) is None]
 
 
 def _assemble(tmp_path, routine: str, source: str) -> bytes:
+    return _assemble_file(tmp_path, routine, toolchains.require("agbcc-source") / "gcc_arm" / "config" / "arm" / f"{source}.asm")
+
+
+def _assemble_file(tmp_path, routine: str, asm: Path, *flags: str) -> bytes:
     gnu = toolchains.require("arm-gnu") / "bin"
-    asm = toolchains.require("agbcc-source") / "gcc_arm" / "config" / "arm" / f"{source}.asm"
     subprocess.run([str(gnu / "arm-none-eabi-gcc"), "-E", "-x", "assembler-with-cpp", "-nostdinc",
-                    "-D__USER_LABEL_PREFIX__=", "-D__ELF__", f"-DL_{routine}", str(asm), "-o", "r.s"],
+                    "-D__USER_LABEL_PREFIX__=", "-D__ELF__", f"-DL_{routine}", *flags, str(asm), "-o", "r.s"],
                    cwd=tmp_path, check=True, capture_output=True)
     subprocess.run([str(gnu / "arm-none-eabi-as"), "-mcpu=arm7tdmi", "r.s", "-o", "r.o"],
                    cwd=tmp_path, check=True, capture_output=True)
