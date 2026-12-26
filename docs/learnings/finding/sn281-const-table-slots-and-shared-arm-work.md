@@ -10,7 +10,8 @@ What the function (or case) looked like and the exact compiler and flags: eight 
 instructions), saved bests between 270 and 350, all matched in the app the same day under the profile above.
 
 The source change, and the measured result before and after (scores, the judge used): isolated judge for the single
-edits, the app's judge for the final sources.
+edits, the app's judge for the final sources. The 620 holds 300 for one float literal
+(its real distance is 320), and the 180 leaves the same charge out.
 
 | Sign in the target | Source | score |
 |---|---|---|
@@ -32,7 +33,8 @@ test stays at 620. Opening the biased cursor's fences without moving it to the r
 more.
 
 A best can score well and be wrong: the 350 returned 0 where the target runs the work, and three of the eight had wrong
-`switch` labels (270 and 300 with no other real difference; see score-one-is-wrong-case-labels.md).
+`switch` labels (at 300, twice, nothing else differed; at 270 the const table did too; see
+score-one-is-wrong-case-labels.md).
 
 What is controlled evidence and what is one function: the const table is two functions; every other row is one function.
 The compiler's reasons are read from GCC's public source, not traced in SN's build.
