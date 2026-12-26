@@ -29,6 +29,6 @@ arms as the table has destinations apart from the most common one, which it take
 useful when no destination repeats (a switch with no default entry in its table), when the C has empty arms for values
 that go to the default, or when it lacks the arm that only leaves: relabel those by hand.
 
-What is controlled evidence and what is one function: six verified matches in one game. All sixteen other bests of 1
-scanned there had the same single complaint and no differing row. The reasons the family declined were read from its
+What is controlled evidence and what is one function: six verified matches in one game. Eighteen bests of 1 were
+scanned there beside the first match (five of the six among them): each had the same single complaint and no differing row. The reasons the family declined were read from its
 code against each table, not traced.
