@@ -388,7 +388,7 @@ def run(net, agent, slug, function, revision, families=None, steps=STEPS, childr
     generate = generator(net, proj, fn, flags)
 
     def extra(judge):
-        return {} if in_order else {'settle': register_settle.settler(net, proj, fn, generate, judge)}
+        return {} if in_order else {'settle': register_settle.settler(net, proj, fn, generate, judge, check)}
 
     with native_agent_judge.session(net, proj, fn) as native:
         if native is not None:

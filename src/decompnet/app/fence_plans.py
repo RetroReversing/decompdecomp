@@ -89,8 +89,10 @@ def library(function, *arguments):
         return None
 
 
-def variants(source, name, header, profile, rows, limit=PLANS, others=OTHER_ROWS, most=PLACES) -> list[tuple[str, str]]:
-    """[(family, child)] of the plans that bring the most values into the target's registers, the best first."""
+def variants(source, name, header, profile, rows, limit=PLANS, others=OTHER_ROWS, most=PLACES,
+             check=lambda: None) -> list[tuple[str, str]]:
+    """[(family, child)] of the plans that bring the most values into the target's registers, the best first. `check` is the
+    caller's deadline and Stop, asked after each compile: a long function takes a minute of them."""
     if not covers(profile) or not worth(rows, others):
         return []
     places = library('sites', source, name)
@@ -105,8 +107,14 @@ def variants(source, name, header, profile, rows, limit=PLANS, others=OTHER_ROWS
         def probe(site):
             fenced = library('apply', source, name, [[site, 1]])
             return fenced and dumps.of(fenced)
-        with ThreadPoolExecutor(JOBS) as pool:
-            probes = [[site, *read] for site, read in enumerate(pool.map(probe, range(len(places)))) if read]
+        pool, probes = ThreadPoolExecutor(JOBS), []
+        try:
+            for site, read in enumerate(pool.map(probe, range(len(places)))):
+                check()
+                if read:
+                    probes.append([site, *read])
+        finally:
+            pool.shutdown(cancel_futures=True)
     answer = library('solve', name, base, [list(row) for row in rows], probes, limit)
     if answer is None:
         return []
@@ -122,11 +130,22 @@ def fences(source, name) -> list[tuple[str, str]]:
     return [(SINGLE, child) for child in dict.fromkeys(children) if child and child != source]
 
 
-def safe(source, name, header, profile, rows, limit=PLANS, others=OTHER_ROWS, most=PLACES) -> list[tuple[str, str]]:
-    """`variants` for a search: one more lead, so a compiler that isn't installed or an odd dump ends nothing."""
+def safe(source, name, header, profile, rows, limit=PLANS, others=OTHER_ROWS, most=PLACES,
+         check=lambda: None) -> list[tuple[str, str]]:
+    """`variants` for a search: one more lead, so a compiler that isn't installed or an odd dump ends nothing. What `check`
+    raises does end the search."""
+    ended = False
+
+    def asked():
+        nonlocal ended
+        ended = True
+        check()
+        ended = False
     try:
-        return variants(source, name, header, profile, rows, limit, others, most)
+        return variants(source, name, header, profile, rows, limit, others, most, asked)
     except Exception:  # noqa: BLE001
+        if ended:
+            raise
         logging.getLogger('decompdecomp').info('no fence plans for %s', name, exc_info=True)
         return []
 
