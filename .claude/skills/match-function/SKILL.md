@@ -326,6 +326,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   a matched setter of the same file, inlined with the globals it sets as its arguments: put its body in as `static inline` (its store order may
   differ from its own match). A global read through `$s0` in one arm only is a block pointer after the other `&&` terms. 7972 -> 210 -> 0 (decomp-repair
   #7068's rules take the draft to 0, docs/learnings/function/kmc-inlined-setters-arguments-read-before-guard.md).
+- **KMC GCC 2.7.2, m2c's `t = f(); v = t; q = t / 45; a = q * 3; w = q * 0x30;` in several arms and `(s8) (v - (w - a))` after them:** `r = f() % 45;` in
+  every arm. A quotient built in a saved register (`subu $s4` twice in one remainder) where the target has it in `$v1`: `r` is a word and the
+  source's is an `s16` (or narrower) (1420 -> 0; m2c's draft 22119 -> 0 by decomp-repair #7470's and #7494's rules,
+  docs/learnings/function/kmc-particle-spawner-remainder-locals-s16.md).
 - **KMC GCC 2.7.2, a straight-line float matrix leaf (cofactors, inverse) whose m2c draft is 60 `spXX` and 70 `temp_*` locals:** write it from
   the maths, `f32 m00 = m[0]; ...` for every input (a store through the output makes GCC forget fields read in place), one statement a
   store, the statements in the order of their lowest spill slot, not of the `swc1`s (50867 -> 0 at the first compile;
