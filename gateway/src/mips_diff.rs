@@ -1052,6 +1052,32 @@ mod tests {
         }
     }
 
+    /// tests/test_scoring_jumps.py has the same cases and numbers for the Python scorer.
+    #[test]
+    fn a_lone_branch_is_scored_by_where_it_goes() {
+        let cases: [(&[u32], &[u32], u64); 4] = [
+            // one instruction added inside the branch: it still goes to its counterpart's target
+            (&[0x24840001, 0x24840001, 0x10000003, 0x00000000, 0x24a50001, 0x24c60001, 0x03e00008, 0x00000000],
+             &[0x24840001, 0x24840001, 0x10000004, 0x00000000, 0x24a50001, 0x00851021, 0x24c60001, 0x03e00008, 0x00000000], 100),
+            // one added before the branch and one inside, and it kept its distance: it goes one instruction short
+            (&[0x24840001, 0x10000003, 0x00000000, 0x24a50001, 0x24c60001, 0x03e00008, 0x00000000],
+             &[0x24840001, 0x00851023, 0x10000003, 0x00000000, 0x24a50001, 0x00851021, 0x24c60001, 0x03e00008, 0x00000000], 210),
+            // a branch missing and another added, as long as it but to another place: not one that moved
+            (&[0x10000002, 0x24840001, 0x00851021, 0x00851023, 0x00851024],
+             &[0x24840001, 0x00851021, 0x00851023, 0x00851024, 0x10000002], 200),
+            // one branch, to the same place, written later: a reorder
+            (&[0x10000004, 0x24840001, 0x00851021, 0x00851023, 0x00851024],
+             &[0x24840001, 0x00851021, 0x00851023, 0x00851024, 0x10000000], 60),
+        ];
+        for endian in [true, false] {
+            for (target, candidate, score) in cases {
+                let mut request = functions(target, candidate, endian);
+                request["summary"] = json!(true);
+                assert_eq!(evidence(&request).unwrap()["score"], score);
+            }
+        }
+    }
+
     #[test]
     fn separates_stack_slots_registers_and_changed_data_in_both_byte_orders() {
         for endian in [true, false] {

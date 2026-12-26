@@ -34,6 +34,12 @@ def test_mips_object_assembly_preserves_delay_slots_and_local_branches():
     assert 'bnez $v0, .L00000000\n    nop\n    jr $ra\n    nop' in text
 
 
+def test_mips_object_assembly_labels_where_a_lone_branch_goes():
+    # addiu; b 0x10; nop; addiu; jr $ra; nop: read as a distance, the label went to the second addiu
+    text = assembly(FunctionObj('skip', 'mips', True, bytes.fromhex('24840001100000020000000024a5000103e0000800000000')))
+    assert 'b .L00000010\n' in text and '.L00000010:\n    jr $ra' in text
+
+
 def test_mips_object_assembly_declines_unresolved_control_flow():
     assert assembly(FunctionObj('jump', 'mips', True, bytes.fromhex('0800000000000000'))) is None
     assert assembly(FunctionObj('branch', 'mips', True, bytes.fromhex('1000000500000000'))) is None

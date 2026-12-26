@@ -68,6 +68,13 @@ def available() -> bool:
     return exe is not None and _supports_similarity(exe)
 
 
+def disassembles() -> bool:
+    """Whether the worker's instructions read as scoring._disassemble's: an older gateway labels a jump by its distance
+    (scoring._jump_label), so its instructions are left to Python."""
+    exe = _gateway_exe()
+    return exe is not None and _supports_similarity(exe) and "offset_labels" in _help(exe)
+
+
 class _Worker:
     def __init__(self) -> None:
         self._lock = threading.Lock()

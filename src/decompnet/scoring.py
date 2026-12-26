@@ -39,7 +39,8 @@ PENALTY_DELETION = 100
 # 5: a fixed ROM literal with identical linked bytes no longer pays for an automatic symbol spelling.
 # 6: an identical indexed ROM load keeps its symbol spelling across insertions and deletions.
 # 7: a pair that links to an address the target has as plain numbers costs nothing, whatever its symbol's name.
-SCORE_VERSION = 7
+# 8: a branch with no other operand is read by the offset it goes to again, so version 3's rule applies to it.
+SCORE_VERSION = 8
 # Off, the score is version 2's: tests and the measurement of the change read both from the same pair of objects.
 ALIGN_BRANCH_TARGETS = True
 
@@ -100,12 +101,16 @@ def disassemble(fn: FunctionObj, cpu: str | None = None) -> list[Insn]:
     return result
 
 
-def _relative_jump(target: str, address: int) -> str:
-    """A branch inside its function by how far it goes from itself (".L1c", ".L-18"), not by the address it was
-    linked at. Two objects can place the same function at different offsets (a delinked target puts each function
-    in its own section, a compiled one may keep them together), and then every branch would look different although
-    the code is identical -- a real 100% function showed "99.8%: 15 of 17, score 2" for exactly this."""
-    return f".L{int(target, 16) - address:x}"
+def _jump_label(target: str) -> str:
+    """A branch inside its function by the offset it goes to from the function's start (".L1c"), like the number a
+    branch with more operands keeps (`beqz $v0, 0x1c`). A function's code is always decoded from 0 (elfobj cuts it out
+    of its section), so where an object or the link places the function doesn't show.
+
+    Not by its distance from itself: _branch_target reads this as an offset, so after #5692 wrote distances here a
+    branch that went to its counterpart's target cost 10, one that kept its distance and went elsewhere cost nothing,
+    and two unrelated jumps of one length were a reorder. The gateway's judge kept offsets: 178 of 1,066 open
+    functions scored differently in the two."""
+    return f".L{int(target, 16):x}"
 
 
 def _rust_disasm_eligible(fn: FunctionObj, cpu: str | None = None) -> bool:
@@ -151,7 +156,7 @@ def disassemble_batch(fns: list[FunctionObj], cpu: str | None = None) -> list[li
     rust_indices: list[int] = []
     rust_items: list[dict] = []
     rust_codes: list[bytes] = []
-    if rust_similarity.available():
+    if rust_similarity.disassembles():
         for i, fn in enumerate(fns):
             if _rust_disasm_eligible(fn, cpu):
                 masked = mask_relocs(fn.code, fn.relocs, fn.arch, fn.big_endian)
@@ -177,7 +182,7 @@ def _disassemble(fn: FunctionObj, cpu: str | None = None) -> list[Insn]:
     own = arch.get(fn.arch).variants.get(fn.cpu if cpu is None else cpu)
     if own:
         lines = [(at, VARIANT_INSN_BYTES, name, ops, None) for at, name, ops in own(code, fn.big_endian)]
-    elif _rust_disasm_eligible(fn, cpu) and rust_similarity.available():
+    elif _rust_disasm_eligible(fn, cpu) and rust_similarity.disassembles():
         decoded = rust_similarity.disassemble_batch([_rust_disasm_item(fn, code)])
         if decoded is not None and len(decoded) == 1:
             return _insns_from_rust(decoded[0], code)
@@ -222,7 +227,7 @@ def _disassemble(fn: FunctionObj, cpu: str | None = None) -> list[Insn]:
             target = f"<{rel.symbol}{f'{off:+#x}' if off else ''}>"
             ops = _symbolize(ins, ops, rel.offset - address, target, fn.arch)
         elif ins is not None and ins.id and ins.group(capstone.CS_GRP_JUMP) and _NUM.match(ops.strip()):
-            ops = _relative_jump(ops.strip(), address)
+            ops = _jump_label(ops.strip())
         out.append(Insn(address, mnemonic, ops, f"{mnemonic} {ops}".strip(), code[address:address + size]))
     return out
 
