@@ -425,6 +425,40 @@ def project_default(console, facts) -> list[dict]:
             for flags in project_default_twins(facts.own, default)]
 
 
+def searched_flags(own, default, common) -> list[str]:
+    """The `-fno-*` and `-ffast-math` options a function's own profile adds to the project's flags of the same compiler,
+    when fewer than COMMON_MIN functions share that profile; else [].
+
+    Such options usually come from a flag search on C that was wrong, and stay when the C is rewritten. An N64 function
+    stood at 40 under `-ffast-math -fno-expensive-optimizations -fno-strength-reduce` while its plain typed C was exact
+    under the project's flags. They can be right too (some 220 matched functions have one so), so this only says what to
+    judge as well. A profile many functions share is a library's or a module's own."""
+    if not default or default.get('cmd') or own.get('cmd') or not own.get('toolchain') \
+            or own['toolchain'] != default.get('toolchain') or common.get(key(own), 0) >= COMMON_MIN:
+        return []
+    usual = set(key(default)[1])
+    return [f for f in key(own)[1] if f not in usual and (f.startswith('-fno-') or f == '-ffast-math')]
+
+
+def searched_flags_dropped(facts) -> list[dict]:
+    """The function's own flags without `searched_flags`."""
+    added = searched_flags(facts.own, facts.default, facts.common)
+    return [probe({'toolchain': facts.own['toolchain'], 'flags': [f for f in key(facts.own)[1] if f not in added]}, 'searched_flags',
+                  f"{' '.join(added)} is this function's own, not the project's: a flag search may have put it there for other C")] \
+        if added else []
+
+
+def searched_flags_hint(own, cfg) -> str:
+    """One line for an open function's brief when its flags differ from the project's that way, or ''."""
+    common = Counter(key(p) for p in (cfg.get('function_compilers') or {}).values() if p.get('toolchain'))
+    added = searched_flags(own, cfg.get('compiler'), common)
+    if not added:
+        return ''
+    plain = ' '.join(f for f in key(own)[1] if f not in added)
+    return (f"Flags differ from the project's: {' '.join(added)} is set for this function only, perhaps by a flag search on "
+            f"earlier C. Judge rewritten C with compiler_experiments under {own['toolchain']} {plain} as well.")
+
+
 def _shown_isa(profile, words):
     """`profile` with the instruction set the target's code shows, when it is IDO's and names the other (opt_levels.ido_isa)."""
     from . import opt_levels
@@ -461,7 +495,7 @@ def plan(console, facts) -> list[dict]:
     hints = console.profile_probes(facts)
     # a console's `lead` hint is a tell that settles the compiler's build outright (an `ldc1` and the assembler that
     # writes it): judged before the flag variants of the function's own compiler, which cannot fix a missing build
-    ordered = [*target_signs(facts), *neighbour(facts), *project_default(console, facts), *(h for h in hints if h.get('lead')), *mips_gcc(facts), *(h for h in hints if not h.get('lead')),
+    ordered = [*target_signs(facts), *neighbour(facts), *searched_flags_dropped(facts), *project_default(console, facts), *(h for h in hints if h.get('lead')), *mips_gcc(facts), *(h for h in hints if not h.get('lead')),
                *project_common(facts)]
     for item in ordered:
         k = key(item)
