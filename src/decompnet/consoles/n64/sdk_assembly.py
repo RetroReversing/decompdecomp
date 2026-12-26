@@ -488,7 +488,8 @@ LIBLEO_ASSEMBLY = {
 # libgcc build. Every body has fourteen relocations (in-function `j` targets and three `lui`/`lbu` pairs that read the
 # same `__clz_tab`), so its bytes differ by game and a plain digest cannot name it. The digest here covers the body with
 # those relocated fields cleared, and `identify_libgcc` accepts it only when the function's relocations are exactly
-# these fourteen and agree (jumps inside the function, each pair on one symbol, all three on the same one). Two builds
+# these fourteen and agree (jumps inside the function, each pair on one symbol, all three on the same one); a function
+# found after the split has only the jumps recorded, and its pairs are read from its words. Two builds
 # of libgcc exist among the games; each helper's name is confirmed by a project that has its symbol, or (the signed
 # remainders) by its place between the named neighbours. {digest: (name, size, build, relocated offsets)}.
 LIBGCC = {
@@ -624,11 +625,38 @@ def _kmc_udivdi3(code, triples, words):
             'evidence': 'KMC libgcc\'s handwritten __udivdi3: every instruction but the jump targets matches; no C coverage.'}
 
 
+def _with_address_pairs(triples, words):
+    """`triples` with the `__clz_tab` pairs read from the instruction words, when none of the six was recorded.
+
+    A function found after the split is read from its bytes alone (split.function_from_bytes), which name its jumps but
+    not the data it reads: three games' __udivdi3 stayed open that way, one word for word a table entry, with eight
+    relocations of the fourteen. Only a body whose relocations are all jumps, and exactly the jumps of an entry of its
+    size, gets them; the words' own addresses are the pairs' targets, so three pairs that disagree are still refused."""
+    if any(kind != _R_MIPS_26 for _, kind, _ in triples):
+        return triples
+    recorded = {at for at, _, _ in triples}
+    for _, size, _, offsets in LIBGCC.values():
+        missing = [at for at in offsets if at not in recorded]
+        if size != len(words) * 4 or not recorded < set(offsets) or len(missing) != 6:
+            continue
+        pairs = []
+        for hi, lo in zip(missing[::2], missing[1::2]):
+            if words[hi // 4] >> 26 != 0xF:
+                break
+            low = words[lo // 4] & 0xFFFF
+            address = ((words[hi // 4] & 0xFFFF) << 16) + low - ((low & 0x8000) << 1) & 0xFFFFFFFF
+            pairs += [(hi, _R_MIPS_HI16, address), (lo, _R_MIPS_LO16, address)]
+        if len(pairs) == 6:
+            return triples + pairs
+    return triples
+
+
 def identify_libgcc(code, relocations, big_endian=True):
     """libgcc's 64-bit division helpers (see LIBGCC) in a game that linked them, or None.
 
     `relocations` is the function's [(offset, kind, target)]: exactly the fourteen of the table's layout, the `j`
-    targets all within one function's length of each other, and each `lui`/`lbu` pair on one symbol (the same for all three)."""
+    targets all within one function's length of each other, and each `lui`/`lbu` pair on one symbol (the same for all
+    three). The pairs may be missing together, when the function was read from its bytes (_with_address_pairs)."""
     if not big_endian or len(code) % 4 or len(code) not in SIZES:
         return None
     triples = [tuple(r[:3]) for r in relocations]
@@ -639,6 +667,9 @@ def identify_libgcc(code, relocations, big_endian=True):
         return None
     if found := _kmc_udivdi3(code, triples, words):
         return found
+    triples = _with_address_pairs(triples, words)
+    offsets = tuple(sorted(at for at, _, _ in triples))
+    kinds = {at: kind for at, kind, _ in triples}
     jumps = []
     for at, kind, _ in triples:
         op = words[at // 4] >> 26
@@ -664,5 +695,5 @@ def identify_libgcc(code, relocations, big_endian=True):
     return {'name': name, 'names': [name], 'corpus': 'libgcc C runtime', 'bytes': size, 'target_sha256': digest,
             'reference': '', 'variant': variant, 'from_c': True, 'linked_exact': True,
             'evidence': ('libgcc 64-bit division helper (libgcc2.c __udivmoddi4 inlined): the whole body matches '
-                         'a known build with exactly its fourteen relocations; runtime library code, excluded from '
-                         'C matching by the library setting.')}
+                         'a known build outside its fourteen linked address fields, and those agree; runtime library '
+                         'code, excluded from C matching by the library setting.')}
