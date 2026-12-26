@@ -34,7 +34,8 @@ stack slot.
 
 Failed experiments that would otherwise be repeated:
 
-- Either edit alone: 120. Copying the first parameter as well as the second: 120 (its load order changes).
+- Either edit alone: 120. Copying the first parameter as well as the second: 120 (both notes then stand above the stored
+  parameter's copy, sched1 skips notes at the head of the block, and that copy is again the leading run).
 - The copy written after `charsRead = assigned = 0`: 165. The first parameter copied alone: 150.
 - The entry read with no fence at all: 6185 (the allocation priorities change).
 - `void ***const args`, `register` parameters, a local copy of `args` (3898), `(input++)[0]` for the read, reordering

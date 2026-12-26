@@ -19,7 +19,8 @@ The source change, and the measured result before and after (scores, the judge u
 flow.c counts each `p++` as two references weighted by the loop's depth, before the copies are cross-jumped into one
 after reload. The instructions are the same, only the priority differs. The header form gives the pointer 14 references
 over 213 insns (priority 0.20), below the address's 32 over 382 (0.42), so the address took the first free register.
-Three more copies give 26 references, 0.49 by the same formula: above the address, still below the next value (0.54).
+Three more copies give 26 references (0.47 against the address's 0.40 in that dump), four give 30 (0.53 against 0.39):
+above the address, still below the next value (0.54).
 
 How to find it: from the allocation table (`passes.py`), work out the range of reference counts that puts the value where
 the target has it, here 23 to 28. Then ask which source writes that many references without leaving instructions. A step
