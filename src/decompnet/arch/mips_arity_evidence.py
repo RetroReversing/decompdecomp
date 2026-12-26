@@ -4,6 +4,7 @@ from . import mips
 from .mips_profile_evidence import JR_RA, words_of
 
 SECOND_ARG = 5
+THIRD_ARG = 6
 SP = 29
 FP = 30
 MAX_WORDS = 128
@@ -54,7 +55,7 @@ def _registers(words):
         # Only count immediate ALU writes here. MIPS I loads and coprocessor
         # moves can leave the old argument visible to the next instruction.
         immediate_write = 8 <= op <= 15 or (op == 0 and word & 63 in _REGISTER_ALU)
-        decoded.append((reads, immediate_write and SECOND_ARG in writes))
+        decoded.append((reads, writes if immediate_write else set()))
     return decoded
 
 
@@ -85,10 +86,16 @@ def _annuls_delay(word):
 
 
 def unused_second_argument(code: bytes, big_endian: bool) -> bool:
-    """Whether every path reads a1 only after replacing its incoming value.
+    """Whether every path reads a1 only after replacing its incoming value."""
+    return unused_argument(code, big_endian, SECOND_ARG)
 
-    Follow only paths that still carry entry a1. A call may consume it after
-    its delay slot. A likely branch runs the slot only when taken.
+
+def unused_argument(code: bytes, big_endian: bool, register: int, *, vram=0, callee_unused=None) -> bool:
+    """Follow paths that still carry the incoming argument.
+
+    A call may consume it after its delay slot. A caller can supply evidence
+    for a directly linked leaf, but we retain liveness after the call because
+    the leaf might leave the register untouched on some paths.
     """
     if not code or len(code) % 4 or len(code) > MAX_WORDS * 4:
         return False
@@ -108,10 +115,10 @@ def unused_second_argument(code: bytes, big_endian: bool) -> bool:
         if index in seen:
             continue
         seen.add(index)
-        reads, kills = registers[index]
-        if SECOND_ARG in reads:
+        reads, writes = registers[index]
+        if register in reads:
             return False
-        if kills:
+        if register in writes:
             continue
         word = words[index]
         op = word >> 26
@@ -120,12 +127,16 @@ def unused_second_argument(code: bytes, big_endian: bool) -> bool:
             continue
         if index + 1 >= len(words):
             return False
-        slot_reads, slot_kills = registers[index + 1]
-        if SECOND_ARG in slot_reads:
+        slot_reads, slot_writes = registers[index + 1]
+        if register in slot_reads:
             return False
-        survives_slot = not slot_kills
+        survives_slot = register not in slot_writes
         if op == 3 and survives_slot:
-            return False
+            pc = vram + 4 * (index + 1)
+            destination = (pc & 0xF0000000) | ((word & 0x03FFFFFF) << 2)
+            if callee_unused is None or not callee_unused(destination):
+                return False
+            pending.append(index + 2)
         if index in destinations:
             if survives_slot:
                 pending.append(destinations[index])
