@@ -27,7 +27,7 @@ from .. import consoles
 SETTING = 'by_value_records'
 FAMILY = 'by_value_record'
 LIMIT = 2
-REVISION = 1  # bump when the drafts made here change, so functions with a verdict try the new ones
+REVISION = 2  # bump when the drafts made here change, so functions with a verdict try the new ones
 WHOLE = '\x01'  # around a record's name where it stands for all of it, until its words are written as members
 _COMMENT = re.compile(r'/\*.*?\*/')
 _NUMBER = r'-?(?:0x[0-9A-Fa-f]+|\d+)'
@@ -97,48 +97,76 @@ class Listing:
         return found
 
     def returned(self):
-        """(frame offset, size, lines of the copy) of the record this function copies to the pointer in $a0 and returns, or
-        None. Every use of $a0 must be that copy's: its stores at 0, 4, ... of words loaded from the frame."""
-        if not any(re.fullmatch(r'(?:move\s+\$v0\s*,\s*\$a0|(?:or|addu|daddu)\s+\$v0\s*,\s*\$a0\s*,\s*\$zero)', c) for c in self.codes):
-            return None
-        held, bases, stored, lines = {}, {}, {}, set()
+        """(frame offset, size, lines of the copy) of the record this function copies to the pointer it got in $a0 and
+        returns, or None. The pointer may wait in its home slot or in another register until then; every use of it must be
+        that copy's: its stores at 0, 4, ... of words loaded from the frame."""
+        held, bases, stored, lines, ended = {}, {}, {}, set(), False
+        pointer, homes = {'$a0'}, set()  # where the result's address is: registers, and frame offsets
         second = ('swr', 'lwr') if self.big else ('swl', 'lwl')  # the half of an unaligned pair that names the word's last byte
+        leaving = None  # the jump whose delay slot is being read
         for i, code in enumerate(self.codes):
-            if hit := re.match(rf'addiu\s+(\$(?!sp\b)\w+)\s*,\s*\$sp\s*,\s*({_NUMBER})$', code):
-                bases[hit[1]] = (int(hit[2], 0), i)
-                held.pop(hit[1], None)
+            if not code or code.endswith(':'):
                 continue
+            jump, leaving = leaving, None
             hit = _MEMORY.match(code)
-            if hit and hit[4] == '$a0':
+            copy = re.fullmatch(r'(?:move|or|addu|daddu)\s+(\$\w+)\s*,\s*(\$\w+)(?:\s*,\s*(?:\$zero|\$0))?', code)
+            target = re.match(r'(?!s[bhwd]|swc1|b|j)\w+\s+(\$\w+)', code)
+            target = target and target[1]
+            read = code[code.index(target) + len(target):] if target else code
+            if hit and hit[4] in pointer:
                 op, register, at = hit[1], hit[2], int(hit[3], 0) - 3 * (hit[1] == second[0])
                 if op not in ('sw', 'swl', 'swr', 'sh', 'sb') or register not in held:
                     return None
                 source, loads = held[register]
-                stored[at] = (source, {'sh': 2, 'sb': 1}.get(op, 4))
+                if stored.setdefault(at, (source, {'sh': 2, 'sb': 1}.get(op, 4)))[0] != source:
+                    return None
                 lines |= {i, *loads}
-                continue
-            if re.fullmatch(r'(?:move|or|addu|daddu)\s+\$v0\s*,\s*\$a0(?:\s*,\s*\$zero)?', code):
+            elif copy and copy[2] in pointer:
                 lines.add(i)
-                continue
-            if re.search(r'\$a0\b', code):
+                pointer.add(copy[1])
+            elif hit and hit[1] == 'sw' and hit[2] in pointer and hit[4] == '$sp':
+                lines.add(i)
+                homes.add(int(hit[3], 0))
+            elif any(re.search(re.escape(r) + r'\b', read) for r in pointer):
                 return None
-            if hit and (hit[4] == '$sp' or hit[4] in bases) and hit[1] in ('lw', 'lwl', 'lwr', 'lh', 'lhu', 'lb', 'lbu'):
-                offset = int(hit[3], 0) - 3 * (hit[1] == second[1]) + (bases[hit[4]][0] if hit[4] in bases else 0)
-                loads = {i} | ({bases[hit[4]][1]} if hit[4] in bases else set())
-                if hit[1] in ('lwl', 'lwr') and held.get(hit[2], (None,))[0] == offset:
-                    held[hit[2]][1].update(loads)
-                else:
-                    held[hit[2]] = (offset, loads)
-                continue
-            if target := re.match(r'(?!s[bhwd]|swc1|b|j)\w+\s+(\$\w+)', code):
-                held.pop(target[1], None)
-                bases.pop(target[1], None)
+            elif hit and hit[1] == 'lw' and hit[4] == '$sp' and int(hit[3], 0) in homes:
+                lines.add(i)
+                pointer.add(hit[2])
+                held.pop(hit[2], None)
+                bases.pop(hit[2], None)
+            else:
+                if target:
+                    pointer.discard(target)
+                if base := re.fullmatch(rf'addiu\s+(\$(?!sp\b)\w+)\s*,\s*\$sp\s*,\s*({_NUMBER})', code):
+                    bases[target] = (int(base[2], 0), i)
+                    held.pop(target, None)
+                elif hit and (hit[4] == '$sp' or hit[4] in bases) and hit[1] in ('lw', 'lwl', 'lwr', 'lh', 'lhu', 'lb', 'lbu'):
+                    offset = int(hit[3], 0) - 3 * (hit[1] == second[1]) + (bases[hit[4]][0] if hit[4] in bases else 0)
+                    loads = {i} | ({bases[hit[4]][1]} if hit[4] in bases else set())
+                    if hit[1] in ('lwl', 'lwr') and held.get(target, (None,))[0] == offset:
+                        held[target][1].update(loads)
+                    else:
+                        held[target] = (offset, loads)
+                elif target:
+                    held.pop(target, None)
+                    bases.pop(target, None)
+            if jump == 'return':
+                if '$v0' not in pointer:
+                    return None
+                ended = True
+            elif jump == 'call':  # (what a call leaves: the saved registers)
+                pointer = {r for r in pointer if r[1] == 's'}
+                held, bases = {}, {r: v for r, v in bases.items() if r[1] == 's'}
+            if re.match(r'jalr?\b', code):
+                leaving = 'call'
+            elif re.match(r'jr\s+\$ra\b', code):
+                leaving = 'return'
         size = 0
         for at in sorted(stored):
             if at != size or stored[at][0] - at != stored[0][0]:
                 return None
             size += stored[at][1]
-        return (stored[0][0], size, lines) if size else None
+        return (stored[0][0], size, lines) if size and ended else None
 
 
 def _merge(members, more):
@@ -212,8 +240,6 @@ def _reading(name, draft, context, generate, listing, groups, returned):
         members[group[0]], sizes[group[0]] = seen, 4 * len(group)
     if returned:
         start, size, copied = returned
-        for i in copied:
-            lines[i] = 'nop'
         seen = {}
         for op, _, offset in (use for i, use in listing.uses.items() if i not in copied):
             if start <= offset < start + size:
@@ -242,6 +268,8 @@ def _reading(name, draft, context, generate, listing, groups, returned):
     parameters = [f'{names[of[word]]} *arg{word}' if word in of else f"{kinds.get(word, 's32') if word not in inside else 's32'} arg{word}"
                   for word in range(last + 1)]
     returns = 'void' if returned else head[2]
+    if returned:  # (the copy stays for m2c to read: without it the record's stores look like a next call's arguments)
+        parameters[0:1] = ['void *arg0']
     prototype = f"{returns} {name}({', '.join(parameters) or 'void'});"
     known = '\n'.join(line for line in context.splitlines() if not re.search(rf'\b{re.escape(name)}\(', line))
     scalars = '\n'.join(f'typedef {spelled} {kind};' for kind, spelled in (
@@ -281,7 +309,11 @@ def _reading(name, draft, context, generate, listing, groups, returned):
 
 
 def _returned(body, start, size, members, kind):
-    """The body with the frame record at `start` as the local `ret`, returned."""
+    """The body with the frame record at `start` as the local `ret`, returned, and the copy to the result's address gone."""
+    body = re.sub(r'(?m)^[ \t]*(?:M2C_FIELD\(arg0, [^;=]*?, \w+\)|\*arg0|arg0->\w+) = [^;]*;[^\n]*\n', '', body)
+    for temp in set(re.findall(r'(?m)^[ \t]*(\w+) = (?:\(\w+(?: \*)?\) )?&?sp[0-9A-F]+;', body)):
+        if len(re.findall(rf'\b{temp}\b', body)) == 2:  # (its declaration and this: it only fed the copy)
+            body = re.sub(rf'(?m)^[ \t]*(?:[A-Za-z_][\w \t]*[ \t*]{temp};|{temp} = [^;]*;)[^\n]*\n', '', body)
     for offset in range(size):
         slot = f'sp{start + offset:X}'
         if not re.search(rf'\b{slot}\b', body):
