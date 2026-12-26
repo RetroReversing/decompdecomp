@@ -30,7 +30,8 @@ The source change, and the measured result before and after (scores, the judge u
    Small snippets: `G = D[X*2 + T[Y]].b` and `D[T[Y] + X*2].b` both add `T[Y]` first;
    `D[X + Y].b` with two plain globals keeps the written order; `D[*PT + *PU*2].b` (equal trees) adds them
    the other way round from the written order (`D[*PU*2 + *PT].b` adds `*PT` first).
-2. Not solved: 235 is the best (`dz*dz + dx*dx`, dx cached). Only `dx` must stay out of the register cache.
+2. Solved since: the plain source is exact behind the function before it in the file
+   (ido-o1-predecessor-switch-drops-first-cached-float.md). Compiled alone 235 is the best (`dz*dz + dx*dx`, dx cached). Only `dx` must stay out of the register cache.
    A label between the statements gives the target's call code but reloads `a` and `b` (350); an indirect
    store kills every cached value, `a` and `b` included. In a leaf, `s = a - GA` (a float parameter still in
    `$f12`, first operand) is never cached while `s = GA - a` is: ugen skips caching some results, but no
@@ -55,4 +56,4 @@ Failed experiments that would otherwise be repeated:
 What is controlled evidence and what is one function:
 
 Case 1 is controlled: the rule's child of the C with plain subscripts is byte-identical to the matched source
-and judges 0; the matched source gets no child. Case 2 is one function, unsolved.
+and judges 0; the matched source gets no child. Case 2 is one function; its spellings below were all judged without its predecessor.
