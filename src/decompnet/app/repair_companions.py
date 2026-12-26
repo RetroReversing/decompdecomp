@@ -40,6 +40,11 @@ GROUPS = (
     # m2c's second cursor and bound copy folded away: 20 -> 20 -> 210 -> 450, and 0 with the loads in the other order
     Group(('expanded_field_record_view', 'm2c_value_temporaries_readback', 'lockstep_pointer_fold'), ('adjacent_init_swap',),
           when=('lockstep_pointer_fold',)),
+    # a run of double stores: every pool constant a literal (its load then depends on no store, so the scheduler may use the
+    # target's order), the word pairs of zeros one double, the wrapper off. 958 -> 835, where no single step gained, and 0
+    # two statement swaps later
+    Group(('padding_int_params_between_doubles', 'double_literal_global', 'zero_word_pair_double_member'), ('one_shot_unwrap',),
+          when=('zero_word_pair_double_member',)),
 )
 
 
