@@ -20,7 +20,7 @@ from .twin_evidence import _arguments, _text, replace
 TYPES = {(1, True): 'signed char', (1, False): 'unsigned char', (2, True): 'short', (2, False): 'unsigned short',
          (4, True): 'int', (4, False): 'unsigned int', (8, True): 'double'}
 SWAPPED = {'<': '>', '>': '<', '<=': '>=', '>=': '<=', '==': '==', '!=': '!='}
-LIMIT = 24       # sources one round proposes
+LIMIT = 32       # sources one round proposes
 NAME = r'[A-Za-z_]\w*'
 
 
@@ -102,6 +102,13 @@ def inside(value, wanted):
     if not isinstance(value, tuple) or value[0] not in ('op', 'cast'):
         return []
     return [found for part in value[2:] if isinstance(part, tuple) for found in ([part] if shape(part) == wanted else inside(part, wanted))]
+
+
+def same(one, other):
+    """Whether two tests are one, or one and its opposite, whichever side each operand is on."""
+    both = {shape(one), shape(negated(one))}
+    both |= {(s[0], SWAPPED[s[1]], s[3], s[2]) for s in both if s[0] == 'op' and s[1] in SWAPPED}
+    return shape(other) in both
 
 
 def likely(word):
@@ -199,8 +206,27 @@ def chained(body, theirs, name):
             for m in pattern.finditer(body.source, lo, hi) for a, b in ((m[2], m[3]), (m[3], m[2]))][:6]
 
 
+def opposite(test):
+    one = re.fullmatch(r'((?:[^=!<>&|]|->)*)([=!])=((?:[^=!<>&|]|->)*)', test)
+    return f"{one[1]}{'!' if one[2] == '=' else '='}={one[3]}" if one else f'!({test})'
+
+
+def turned(source, name):
+    """[the C with the `if (a) { ...; return; } rest; break;` of its switch cases written `if (!a) { rest; break; } ...; return;`]: all of
+    them, then each. GCC shares the ends of two cases as far as they are the same code, and this decides what the end is."""
+    lo, hi = (csource.find(source, name) or (0, len(source)))[:2]
+    guard = re.compile(r'^([ \t]*)if\s*\(((?:[^(){};]|\([^(){}]*\))*)\)\s*\{([^{}]*\breturn\s*;)\s*\}((?:(?!\b(?:case|default|break)\b)[^{}])*?\bbreak\s*;)', re.M)
+    edits = []
+    for m in guard.finditer(regional_adapt._code_only(source), lo, hi):
+        test, block, rest = (source[slice(*m.span(k))] for k in (2, 3, 4))
+        edits.append((m.start(), m.end(), f'{m[1]}if ({opposite(test)}) {{{rest}\n{m[1]}}}{block}'))
+    groups = ([edits] if len(edits) > 1 else []) + [[edit] for edit in edits[:4]]
+    return [replace(source, group) for group in groups]
+
+
 class Writer:
-    def __init__(self, body, target, lines, name_at, sizes, function, flow, header=''):
+    def __init__(self, body, target, lines, name_at, sizes, function, flow, header='', read_text=None, within=None):
+        self.read_text, self.within = read_text, within  # (the text at an address, the symbol it lies in)
         self.body, self.target, self.lines, self.name_at, self.function = body, target, lines, name_at, function
         self.source, self.header = body.source, header
         self.code = regional_adapt._code_only(self.source)
@@ -302,7 +328,8 @@ class Writer:
             if 1 <= near <= len(self.text):
                 found = list(re.finditer(rf'\b{re.escape(str(ref[1]))}\s*\(', self.text[near - 1]))
                 if len(found) == 1:
-                    return _arguments(self.code, self.starts[near - 1] + found[0].end() - 1)
+                    quoted = ''.join('"' if c == '"' else k for c, k in zip(self.source, self.code))  # (a literal is blank in `code`)
+                    return _arguments(quoted, self.starts[near - 1] + found[0].end() - 1)
         return None
 
     # ---------------------------------------------------------------- expressions
@@ -330,8 +357,10 @@ class Writer:
         if kind == 'op':
             if value[2] is None:
                 return f'-{self._part(value[3])}'
-            left, right = self._part(value[2]), self._part(value[3])
-            if value[1] in '+-' and value[2][0] in ('param', 'call', 'phi', 'load', 'address') and value[3][0] == 'int' and self._points(value[2], left):
+            if self.arrays and value[1] == '+' and (text := self._element(value)):
+                return text
+            left, right = (f'(char *) {self._part(side)}' if value[1] in '+-' and side[0] == 'address' else self._part(side) for side in value[2:4])
+            if value[1] in '+-' and value[2][0] in ('param', 'call', 'phi', 'load') and value[3][0] == 'int' and self._points(value[2], left):
                 left = f'(char *) {left}'
             return f'{left} {value[1]} {right}'
         if value in self.pointers and not self.pointers[value][1]:
@@ -342,6 +371,35 @@ class Writer:
             if len(known) == 1 and isinstance(value[2], int) and value[2] % 32 in range(16, 31):
                 return known.pop()
         raise Unwritten
+
+    arrays = False   # sums over a global's address are written as elements of rows of bytes
+
+    def _element(self, value):
+        """`&D[i][rest]` for `&D + i * K + rest`: GCC adds the address between the two products only for a subscript."""
+        terms, todo = [], [value]
+        while todo:
+            one = todo.pop()
+            if one[0] == 'op' and one[1] == '+':
+                todo += [one[3], one[2]]
+            else:
+                terms.append(one)
+        base = [t for t in terms if t[0] == 'address']
+        rows = [t for t in terms if t[0] == 'op' and t[1] == '*' and t[3][0] == 'int' and t[3][1] >= 16]
+        if len(base) != 1 or not rows:
+            return None
+        row = max(rows, key=lambda t: t[3][1])
+        address, more = base[0][1], sum(t[1] for t in terms if t[0] == 'int')
+        name, lead = self.within(address + base[0][2]) if self.within and isinstance(address, int) else (self.name_at(address), base[0][2])
+        rows, width = f'((char (*)[{row[3][1]:#x}]) &{name})', f'[][{row[3][1]:#x}];'
+        if not re.search(rf'\b{re.escape(name)}\b', self.code + self.header) and self.declared.get(name, width).endswith(width):
+            self.declared[name], rows = f'extern unsigned char {name}{width}', name
+        made = re.search(rf'\b{re.escape(name)}\s*\[[^\]]*\]\s*\[\s*(\w+)\s*\]\s*;', self.code + self.header)
+        if made and re.fullmatch(r'\d+|0x[0-9a-fA-F]+', made[1]) and int(made[1], 0) == row[3][1]:
+            rows = name
+        rest = [self._part(t) for t in terms if t is not base[0] and t is not row and t[0] != 'int']
+        inner = ' + '.join([*rest, *([f'{lead:#x}'] if lead else [])]) or '0'
+        text = f'&{rows}[{self.write(row[2])}][{inner}]'
+        return f'{text} + {more}' if more else text  # (inside the subscript the number would fold into the address)
 
     def _part(self, value):
         text = self.write(value)
@@ -365,7 +423,7 @@ class Writer:
             offset += base[2]
             fresh = not re.search(rf'\b{re.escape(self.name_at(base[1]))}\b', self.code + self.header)
             name = self._global(base[1], wanted if not offset else None)
-            scalar = re.search(rf'^\s*extern\s+[\w ]+?\b{re.escape(name)}\s*;', self.code + '\n' + self.header, re.M)
+            scalar = re.search(rf'^\s*extern\s+[\w ,]+?\b{re.escape(name)}\s*[,;]', self.code + '\n' + self.header, re.M)
             return name if not offset and (fresh or scalar) else f'*({wanted} *) ((char *) &{name} + {offset:#x})'
         if base in self.rows:
             pointer, subscript, bias = self.rows[base]
@@ -400,6 +458,8 @@ class Writer:
                                               if (o, s) != (at, size)):
             return None
         made = f'unk{at:X}'
+        while made in {name for _, name in self.structs[k].members}:  # (the look-alike's name for it, now at another offset)
+            made += '_'
         self.members.setdefault(k, set()).add((at, size, wanted, made))
         return made
 
@@ -478,16 +538,33 @@ class Writer:
                 out.append((lambda value=theirs[3], lo=lo, hi=hi, lead=lead: [(lo, hi, lead + self.write(value))],
                             *(lambda part=part, grown=grown: grown(part) for part in inside(theirs[3], shape(ours[3]))[:3])))
             elif i in self.ours.calls and j in self.passed and j in self.theirs.calls:
-                for n, (lo, hi) in enumerate(self._spans(i) or ()):
+                spans, line = self._spans(i), self.lines.get(i)
+                if spans == [] and self.passed[j] and line:  # (a call an edit added by name alone)
+                    called = re.escape(str(self.body.refs[i][1]))
+                    if m := re.search(rf'\b{called}\s*\(\s*\)', self.text[line - 1]):
+                        lo, hi = (self.starts[line - 1] + at for at in m.span())
+                        out.append((lambda j=j, lo=lo, hi=hi: [(lo, hi, self._statement(j)[:-1])],))
+                for n, (lo, hi) in enumerate(spans or ()):
                     ours, theirs = self.ours.calls[i].get(n), self.theirs.calls[j].get(n)
+                    text = theirs and self._literal(theirs, lo, hi)
+                    if text and text != self.source[lo:hi].strip():
+                        out.append((lambda lo=lo, hi=hi, text=text: [(lo, hi, ' ' * (self.source[lo:lo + 1] == ' ') + text)],))
+                        continue
                     if n not in self.passed[j] or theirs is None or ours is None or shape(ours) == shape(theirs) and ours[0] != 'param' or theirs == ours:
                         continue
                     out.append((lambda value=theirs, lo=lo, hi=hi: [(lo, hi, ' ' * (self.code[lo:lo + 1] == ' ') + self.write(value))],))
         return out
 
+    def _literal(self, value, lo, hi):
+        """The text at the address the target passes, where the C passes a literal."""
+        if value[0] == 'address' and isinstance(value[1], int) and self.source[lo:hi].strip().startswith('"') and self.read_text:
+            return self.read_text(value[1] + value[2])
+        return None
+
     def missing(self):
         """([writes a run of the target's own instructions as statements, with the guards around them], [writes one of them])"""
         runs, run, blocks, joined, singles = [], [], [], [], []
+        self.near = []
         words, have = self.target.words, {*self.back, *self._stores().values()}
         for j in range(len(words) + 1):
             if j < len(words) and j not in have:
@@ -510,11 +587,13 @@ class Writer:
             if lo > 1 and words[lo - 2] >> 26 == 2:
                 blocks.append([lambda lo=lo, hi=hi: self._otherwise(lo, hi)])
             blocks.append([lambda lo=lo, hi=hi, at=at: self._block(lo, hi, at) for at in spots])
+            if blocks[-1]:
+                self.near.append((lo, hi, blocks[-1]))
             joined.append([lambda lo=lo, hi=hi, at=at: self._joined(lo, hi, at) for at in spots])
             for j in range(lo, hi):
                 if j in self.theirs.stores or j in self.theirs.calls:
                     singles.append([lambda j=j, at=at: [(self.starts[at - 1], self.starts[at - 1], self._statement(j) + '\n')]
-                                    for at in self._spots(j, j + 1)])
+                                    for at in self._spots(j, j + 1)] + ([lambda j=j: self._leaving(j)] if j in self.theirs.stores else []))
         return [b for b in blocks if b], [j for j in joined if j], [s for s in singles if s]
 
     def together(self, *groups):
@@ -533,6 +612,8 @@ class Writer:
 
     def _spots(self, lo, hi):
         """The C lines a target run may go before: the one after what precedes it, the one of what follows."""
+        if hi == lo + 1 and lo and self.target.words[lo - 1] >> 26 == 3 and lo in self.theirs.stores:
+            lo, hi = lo - 1, lo - 1  # (a store in a call's slot is before the call)
         after = next((self.lines[self.back[k]] for k in range(hi, len(self.target.words)) if self.back.get(k) in self.lines), None)
         before = next((self.lines[self.back[k]] + 1 for k in range(lo - 1, -1, -1) if self.back.get(k) in self.lines), None)
         words = self.target.words  # (a jump right after belongs to what comes before; right before, to neither)
@@ -544,11 +625,111 @@ class Writer:
         first = self.code.count('\n', 0, self.code.find('{', self.span[0])) + 2
         return [n for n in dict.fromkeys((before, after, last if after is None else None)) if n and first <= n <= last]
 
+    def _leaving(self, j):
+        """The statement before every early `return;`: GCC keeps one copy of what the ways out share (`obj->state = 0; return;`)."""
+        text = self._statement(j)
+        place = text.split(' = ')[0]
+        edits = [(at, at, text + '\n') for at, before in self._ways_out() if not before.startswith(f'{place} = ')]
+        if not edits:
+            raise Unwritten
+        return edits
+
+    def _ways_out(self):
+        """[(where an early `return;`, or a `goto` to one, begins its line, the statement above it)]"""
+        out = []
+        for m in re.finditer(r'^[ \t]*(return|goto\s+\w+)\s*;[ \t]*$', self.code[self.span[0]:self.span[1]], re.M):
+            at = self.span[0] + m.start()
+            before = self.code[self.span[0]:at].rstrip().split('\n')[-1].strip()
+            if re.search(r'[{:;]$', before) and (m[1] == 'return' or re.search(rf'\b{m[1].split()[-1]}\s*:\s*return\s*;', self.code)):
+                out.append((at, before))
+        return out
+
+    def exits(self):
+        """[(rewrites what an `if` that leaves the function stores first)], where the target's way out stores something else."""
+        out, done = [], set()
+        for i, (test, _) in sorted(self.ours.tests.items()):
+            line, j = self.lines.get(i), self.body.pairs.get(i)
+            if j not in self.theirs.tests or not same(test, self.theirs.tests[j][0]):  # (a branch turned round pairs with nothing)
+                alike = [k for k, (other, _) in self.theirs.tests.items() if same(test, other)]
+                j = alike[0] if len(alike) == 1 and sum(same(test, t) for t, _ in self.ours.tests.values()) == 1 else None
+            if j is None or not line or line in done:
+                continue
+            turned = shape(self.theirs.tests[j][0]) == shape(negated(test))
+            m = re.match(r'\s*if\s*\((.*)\)\s*\{\s*$', self.text[line - 1])
+            if not m or (end := _closing(self.code, self.starts[line - 1] + m.end() - 1)) < 0:
+                continue
+            start = self.starts[line - 1] + m.end()
+            block, stop = self.code[start:end - 1], end - 1
+            if '{' in block:
+                continue
+            if not re.search(r'\b(?:return|goto\s+\w+)\s*;\s*$', block):  # (`if (a) { ...; break; } ...; return;`)
+                after = re.match(r'(?:(?!\b(?:case|default|break)\b)[^{}])*?\breturn\s*;', self.code[end:])
+                if not re.search(r'\bbreak\s*;\s*$', block) or not after:
+                    continue
+                start, stop = end, end + after.end()
+            sides = [(self.ours.way_out(i, taken), self.theirs.way_out(j, taken != turned)) for taken in (True, False)]
+            other = []
+            if [ours is None for ours, _ in sides] == [theirs is not None for _, theirs in sides]:  # (it leaves on the other side)
+                lo, hi = (self.starts[line - 1] + at for at in m.span(1))
+                other = [(lo, hi, opposite(self.source[lo:hi]))]
+                sides = [(ours, sides[1 - n][1]) for n, (ours, _) in enumerate(sides)]
+            for ours, theirs in sides:
+                if theirs is None or ours is None or not other and [s[:1] + s[2:] for s in ours] == [s[:1] + s[2:] for s in theirs]:
+                    continue
+                if any(s[1][0] == 'frame' for s in theirs):
+                    continue
+                done.add(line)
+                out.append([lambda lo=start, hi=stop, stores=theirs, other=other: [*other, (lo, hi, '\n' + ''.join(
+                    f'{self.place(base, offset, (size, True, real))} = {self.write(value)};\n'
+                    for (size, real), base, offset, value in stores) + 'return;\n')]])
+        return out
+
+    def leaving_values(self):
+        """[(writes the number set on one way out as another the target sets there)]: they share the store, so no pair says which."""
+        ways, held = defaultdict(list), defaultdict(set)
+        for i, (kind, base, offset, value) in self.ours.stores.items():
+            line = self.lines.get(i)
+            if line and base[0] != 'frame':
+                held[self.text[line - 1].split('=')[0].strip()].update(
+                    s[3][1] for s in self.theirs.stores.values() if s[0] == kind and s[2] == offset and s[3] and s[3][0] == 'int')
+                held[self.text[line - 1].split('=')[0].strip()].update(
+                    v for s in self.theirs.stores.values() if s[0] == kind and s[2] == offset and s[3] and s[3][0] == 'phi'
+                    for v in self._set_to())
+        for at, before in self._ways_out():
+            m = re.fullmatch(r'(.*\S)\s*=\s*(-?\w+)\s*;', before)
+            if not m or m[1] not in held or not re.fullmatch(r'-?\d+|0x[0-9a-fA-F]+', m[2]):
+                continue
+            end = self.code.rindex(before, 0, at) + len(before)
+            for value in sorted(held[m[1]] - {int(m[2], 0)}):
+                ways[m[1], value].append((end - 1 - len(m[2]), end - 1, _text(value)))
+        groups = []
+        for edits in ways.values():
+            groups += [[edit] for edit in edits]
+            groups += [[e for e in edits if e is not left] for left in ([None, *edits] if len(edits) > 2 else [None]) if len(edits) > 1]
+        return [[lambda group=group: group] for group in groups[:16]]
+
+    def dropped(self):
+        """[(removes an `if` and what it guards)], for a test the target doesn't make."""
+        out = []
+        for i, (test, _) in self.ours.tests.items():
+            line = self.lines.get(i)
+            if i in self.body.pairs or not line or sum(same(test, t) for t, _ in self.theirs.tests.values()) >= sum(
+                    same(test, t) for t, _ in self.ours.tests.values()):
+                continue
+            m = re.match(r'\s*if\s*\(.*\)\s*\{\s*$', self.text[line - 1])
+            if m and (end := _closing(self.code, self.starts[line - 1] + m.end() - 1)) > 0 and not re.match(r'\s*else\b', self.code[end:]):
+                out.append([lambda lo=self.starts[line - 1], hi=end: [(lo, hi, '')]])
+        return out[:4]
+
+    def _set_to(self):
+        """The small numbers the target puts in $v0 and $v1 on their way to a store the paths share."""
+        words = self.target.words
+        return {made[1] for j, (register, made) in self.theirs.defined.items() if register in (2, 3) and made and made[0] == 'int'
+                and -1 <= made[1] < 16 and not (words[j + 1] >> 26 in (4, 5, 20, 21) and reads(words[j + 1], register))}
+
     def _tested(self, condition):
         """Whether the C makes this test already, in instructions the alignment paired with nothing."""
-        both = {shape(condition), shape(negated(condition))}
-        both |= {(s[0], SWAPPED[s[1]], s[3], s[2]) for s in both if s[0] == 'op' and s[1] in SWAPPED}
-        return any(i not in self.body.pairs and shape(test) in both for i, (test, _) in self.ours.tests.items())
+        return any(i not in self.body.pairs and same(condition, test) for i, (test, _) in self.ours.tests.items())
 
     def _statement(self, j):
         if j in self.theirs.stores:
@@ -660,11 +841,12 @@ class Writer:
 
     def moved(self):
         """[(writes a store both have where the target has it)]"""
-        out = []
-        theirs = [(j, s) for j, s in sorted(self.theirs.stores.items()) if j not in self.back and s[1][0] != 'frame']
+        out, same = [], self._stores()
+        theirs = [(j, s) for j, s in sorted(self.theirs.stores.items())
+                  if s[1][0] != 'frame' and (j not in self.back or same.get(self.back[j]) != j)]
         for i, (size, base, offset, value) in sorted(self.ours.stores.items()):
             at = self.lines.get(i)
-            if i in self.body.pairs or base[0] == 'frame' or not at or not self._assignment(i):
+            if self.body.pairs.get(i, -1) == same.get(i) or base[0] == 'frame' or not at or not self._assignment(i):
                 continue
             j = next((j for j, s in theirs if s[0] == size and s[2] == offset and shape(s[3]) == shape(value)), None)
             if j is not None:
@@ -674,12 +856,25 @@ class Writer:
                             for spot in self._spots(j, j + 1) if spot not in (at, at + 1)])
         return [ways for ways in out if ways]
 
+    def unwanted(self):
+        """[(removes a store to a member the target never sets)], once the members lie where the target has them."""
+        held = {(s[0], s[2]) for s in self.theirs.stores.values()}
+        if len(held) < 4 or self._stores() == self.body.pairs and any(i in self.body.pairs and s[2] != self.theirs.stores.get(
+                self.body.pairs[i], (0, 0, s[2]))[2] for i, s in self.ours.stores.items() if s[1][0] != 'frame'):
+            return []
+        lines = {self.lines[i] for i, (size, base, offset, _) in self.ours.stores.items()
+                 if i in self.lines and base[0] not in ('frame', 'address') and (size, offset) not in held and self._assignment(i)}
+        return [[lambda n=n: [(self.starts[n - 1], self.starts[n] - 1, '')]] for n in sorted(lines)]
+
     def _joined(self, lo, hi, at):
         """A guard of the target's before a block the C reaches by an `if` of its own: one more way in (`if (a || b) {`)."""
         tests = [j for j in range(lo, hi) if j in self.theirs.tests]
         if len(tests) != 1 or any(j in self.theirs.calls or j in self.theirs.stores for j in range(lo, hi)):
             raise Unwritten
-        condition = self.write(negated(self.theirs.tests[tests[0]][0]))
+        test = negated(self.theirs.tests[tests[0]][0])
+        condition = self.write(test)
+        if any(same(test, t) for i, (t, _) in self.ours.tests.items() if self.lines.get(i) in (at, at - 1, at - 2)):
+            raise Unwritten  # (that line tests it already)
         for n in range(at, max(at - 3, 1), -1):
             m = re.match(r'(\s*)if\s*\((.*)\)\s*\{\s*$', self.text[n - 1])
             if not m:
@@ -692,10 +887,11 @@ class Writer:
                 rest = re.match(r'\s*\}', self.code[end:])
                 if rest:  # `if (p == 0) { p = find(); if (p == 0) { ... } }`: both ways to the same test
                     start = self.starts[max(n - 3, 0)] + found.start()
-                    return [(start, self.starts[n] - 1, f'if (({found[1]} == 0 && ({found[1]} = {found[2]}) == 0) || {condition}) {{'),
+                    called = self.source[self.starts[max(n - 3, 0)] + found.start(2):self.starts[max(n - 3, 0)] + found.end(2)]
+                    return [(start, self.starts[n] - 1, f'if (({found[1]} == 0 && ({found[1]} = {called}) == 0) || {condition}) {{'),
                             (end, end + rest.end(), '')]
             lo_ = self.starts[n - 1] + m.start(2)
-            return [(lo_, lo_ + len(m[2]), f'({m[2]}) || {condition}')]
+            return [(lo_, lo_ + len(m[2]), f'({self.source[lo_:lo_ + len(m[2])]}) || {condition}')]
         raise Unwritten
 
     def returned(self):
@@ -767,11 +963,33 @@ class Writer:
         for groups in ((first, [b[0] for b in blocks], [lambda: list(extra)]), (first, [b[-1] for b in blocks]), (first, [b[0] for b in blocks]), (first, [s[0] for s in singles], [lambda: list(extra)]),
                        (first, [s[0] for s in singles]), (first, [s[-1] for s in singles]), (first,)):
             self._try(out, lambda groups=groups: self.together(*groups))
-        moved = self.moved()
+        for k, (_, hi, ways) in enumerate(self.near):  # a run parted by an instruction both have (a store moved into a slot)
+            beside = [ways, *(w for lo, _, w in self.near[k + 1:k + 3] if lo - hi <= 8)]
+            if len(beside) > 1:
+                self._try(out, lambda beside=beside: self.together([w[0] for w in beside]))
+                self._try(out, lambda beside=beside: self.together([w[-1] for w in beside]))
+        calls = [lambda n=n: [(self.starts[n - 1], self.starts[n] - 1, '')] for n in sorted(
+            {self.lines[i] for i in self.ours.calls if i not in self.body.pairs and i in self.lines
+             and re.fullmatch(rf'\s*{NAME}\s*\([^;{{}}]*\)\s*;\s*', self.text[self.lines[i] - 1])})]
+        if calls:  # (a call to something else in its place)
+            self._try(out, lambda: self.together(calls, first))
+            self._try(out, lambda: self.together(calls, first, [b[0] for b in blocks]))
+            self.arrays = True
+            self._try(out, lambda: self.together(calls, first, [b[0] for b in blocks]))
+            self.arrays = False
+        exits, moved, unwanted = self.exits(), self.moved(), [u[0] for u in self.unwanted()]
+        if unwanted or moved:
+            self._try(out, lambda: self.together(unwanted, [m[0] for m in moved]))
+            self._try(out, lambda: self.together(unwanted, [m[0] for m in moved], first, [b[0] for b in blocks]))
+        if exits:
+            self._try(out, lambda: self.together(first, [b[0] for b in blocks], [e[0] for e in exits]))
+            self._try(out, lambda: self.together([e[0] for e in exits]))
+            for source in list(dict.fromkeys(out[-2:])):  # (what the ways out share changed, so may what the cases do)
+                out += turned(source, self.function)[:2]
         if moved:
             self._try(out, lambda: self.together([m[0] for m in moved], first))
             self._try(out, lambda: self.together([m[-1] for m in moved], first))
-        for ways in [*changed, *blocks, *joined, *moved, *singles]:
+        for ways in [*exits, *changed, *blocks, *joined, *moved, *singles[:8], *self.dropped(), *([u] for u in unwanted), *self.leaving_values()]:
             for write in ways:
                 self._try(out, write)
         return list(dict.fromkeys(out))[:LIMIT]

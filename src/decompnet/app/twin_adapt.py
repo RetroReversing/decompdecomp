@@ -7,7 +7,8 @@ C, lines it up with the target, and tries what the difference asks for (twin_evi
 twin_statements.py: what the target computes and this doesn't, written with its names; regional_edits.py: small edits on the line
 an instruction came from), keeping only what the judge scores lower.
 
-Bounded: BUDGET compiles for the first way of lining the two up, twice that for the second, and SECONDS, probes included. Only the caller records anything.
+Bounded: BUDGET compiles for the first way of lining the two up, three times that for the second (again from the
+first's best when it came no closer), and SECONDS, probes included. Only the caller records anything.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from ..network import NetworkError
 from . import regional_adapt, regional_edits, twin_evidence, twin_statements
 from .twin_evidence import Body
 
-BUDGET = 60      # compiles the first climb may spend, probes included (the second: twice that)
+BUDGET = 60      # compiles the first climb may spend, probes included (the second: three times that)
 SECONDS = 60     # and the time it may take (a compiler under wine is slower than the budget assumes)
 ROUNDS = 8       # edits kept, at most
 PER_ROUND = 16   # single edits tried a round
@@ -182,7 +183,8 @@ class Fit:
         return at if pairs is None else {i: at[j] for i, j in pairs.items() if j in at}
 
     def _writer(self, body):
-        return twin_statements.Writer(body, self.target, self.at, self.name_at, self.struct_sizes, self.fn['name'], self.flow, self.header)
+        return twin_statements.Writer(body, self.target, self.at, self.name_at, self.struct_sizes, self.fn['name'], self.flow, self.header,
+                                      self.read_text, self.syms.name_at)
 
     def parameters(self, body):
         self.at = {}
@@ -220,12 +222,18 @@ class Fit:
         keep = self.proj, self.debug, self.settings, self.with_g
         # Lined up by what the instructions are, then by what they compute (which finds the statements and members of a body
         # written longer or shorter, but takes a row of the same numbers for one that moved): each reaches some the other doesn't.
-        for self.computed in (False, True):
-            self.proj, self.debug, self.settings, self.with_g = keep
-            self.left = self.budget * (1 + self.computed)  # (it has more to propose)
-            self._climb(starts, fallback)
+        # What the first came closest with is then where the second goes on from.
+        first = at = None
+        for self.computed, again in ((False, False), (True, False), (True, True)):
+            if again and self.closest is not first:
+                break
+            self.left = self.budget * (3 if self.computed else 1)  # (it has more to propose)
+            self.proj, self.debug, self.settings, self.with_g = at if again else keep
+            self._climb([first.source] if again else starts, fallback)
             if self.closest is None or self.closest.exact:
                 break
+            if not self.computed:
+                first, at = self.closest, (self.proj, self.debug, self.settings, self.with_g)
         self.settings = self.closest_settings if self.closest else self.settings
         return self.closest
 

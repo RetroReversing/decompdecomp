@@ -25,3 +25,13 @@ def test_a_test_is_the_condition_its_branch_is_taken_on():
 
 def test_adding_numbers_folds_them():
     assert add(('int', 3), ('int', 4)) == ('int', 7)
+
+
+def test_a_way_out_is_followed_alone_to_what_it_stores():
+    # beqz $a1,+3 / li $v0,1; j 6 (own body) / sw $zero,0($a0); sw $v0,0($a0); jr $ra; nop
+    code = [0x10A00003, 0x24020001, 0x08000006, 0xAC800004, 0xAC820000, 0, 0x03E00008, 0]
+    flow = Flow(code, {}, 0)
+    [(size, base, offset, value)] = flow.way_out(0, True)
+    assert size == (4, False) and base == ('param', 0) and (offset, value) == (0, ('int', 1))
+    [(_, _, offset, value)] = flow.way_out(0, False)
+    assert (offset, value) == (4, ('int', 0))
