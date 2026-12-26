@@ -15,7 +15,7 @@ An 89-instruction N64 sound-channel update (a volume product, clamped and scaled
   f(.., vol);` (15 -> 0, the app's judge). A value set in several blocks is allocated by global.c, after the block's own
   temporaries, so it can't take the `$v0` the shift dies in.
 
-No help: 288 spellings with a second local of any integer type between the shift and the store (15 at best).
+No help: 480 spellings with a second local of any integer type between the shift and the store (15 at best).
 
 Controlled: decomp-repair `masked_byte_argument_in_dead_word_local` makes the second edit from the 15 and the judge gives 0;
 alone, on the saved best, 120.
