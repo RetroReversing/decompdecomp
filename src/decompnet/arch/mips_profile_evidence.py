@@ -53,6 +53,17 @@ def word_load_through_at(words) -> bool:
     return False
 
 
+def table_access_through_at(words) -> bool:
+    """An access to a symbol plus a register whose address was built in `$at`, whatever the register loaded: the compiler
+    left `lw $rT, X($rB)` to the assembler. A compiler that splits addresses writes both halves itself, in registers of
+    its own (GCC never allocates `$at`), so on such a pack it is a sign of `-mno-split-addresses`. A sign only: a table
+    at a literal address is left to the assembler either way."""
+    accesses = (*GPR_LOADS, 0x28, 0x29, 0x2B, 0x3F, 0x31, 0x35, 0x39, 0x3D)  # and sb sh sw sd lwc1 ldc1 swc1 sdc1
+    return any(lui >> 16 == 0x3C01 and add >> 26 == 0 and add & 63 in (0x21, 0x2D) and (add >> 11) & 31 == 1
+               and 1 in ((add >> 21) & 31, (add >> 16) & 31) and access >> 26 in accesses and (access >> 21) & 31 == 1
+               for lui, add, access in zip(words, words[1:], words[2:]))
+
+
 def moves_with_daddu(words) -> bool:
     """The register copies (`move`) written as 64-bit `daddu rd, rs, $zero`, never as `addu`/`or`: the assembler that
     built it expands `move` to daddu. KMC GCC 2.7.2's GNU as 2.6 expands it to addu under `-mgp32`, so no flag of that
