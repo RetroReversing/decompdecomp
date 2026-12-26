@@ -17,3 +17,6 @@ A 114-instruction N64 menu loop. The saved best (4118) was m2c's: `t = sel + f(0
 
 f typed `s32`, as its matched C has it, scored 200 more: the caller sign-extends the byte itself (`sll 24; sra 24`),
 so its file declared the function `s8`.
+
+From the saved best the library's chain (all families, `--combine 8`, 3000 variants) went 4118 -> 165 with no hand edit; the
+new rule `m2c_wrapped_step_in_place` gives 150 and `signed_byte_prototype_minus_one_unsigned` 0. A default cap of 400 stops at 2353.
