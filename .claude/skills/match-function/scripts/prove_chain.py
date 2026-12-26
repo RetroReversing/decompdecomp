@@ -53,6 +53,7 @@ import fast_judge  # noqa: E402
 from decompnet.app import row_coverage  # noqa: E402
 from decompnet.app.prove_chain import current_name as _current_name  # noqa: E402
 from decompnet.app.prove_chain import LOOK, first_round, room, second_look, survey, weak  # noqa: E402
+from decompnet.app.repair_companions import NEAR, closures  # noqa: E402
 from decomprepair import compose  # noqa: E402
 
 DEFAULT_STEPS = 8
@@ -162,6 +163,7 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
     chain, visited = [], {current}
     budget, look = Budget(max_judged), LOOK  # (one weak step's second look, which the cap does not count)
     log(f"start  score {best}" + (f", {best_bad} differing rows" if best_bad is not None else ""))
+    followed = False
     for step in range(1, steps + 1):
         if best == 0:
             break
@@ -174,6 +176,15 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
             if (families is None or family in families) and child not in seen:
                 seen.add(child)
                 options.append((family, child))
+        near = best <= NEAR and not followed
+        if near:  # once, before the step's own children: a dozen compiles
+            followed = True
+            if taken := _together(current, best, options, generate, families, score, budget):
+                best, family, current, best_bad = taken
+                visited.add(current)
+                chain.append((family, best))
+                log(f"step {step}  {family}  {best}  (repairs that help together)")
+                continue
         scored, cover, bad = [], {}, {}
         parent_rows = rows(current)[1] if rows and combine else None
         parent_bad = row_coverage.bad(parent_rows) if parent_rows else None
@@ -228,7 +239,9 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
                 log(f"step {step}  note: the cap of {budget.cap} judged variants was reached: "
                     f"{len(options) - offset} of {len(options)} children left unjudged")
         taken = None
-        if not improved and combine and scored:
+        if not improved and not near:
+            taken = _together(current, best, options, generate, families, score, budget)
+        if not improved and not taken and combine and scored:
             taken = _combined_step(step, current, best, best_bad, scored, cover, bad, parent_bad, generate, families,
                                    score, rows, combine, combine_limit, lookahead, lookahead_children, rank_signal,
                                    visited, log, budget)
@@ -249,6 +262,15 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
         log(f"step {step}  {family}  {result}  ({len(scored)} of {len(options)} children scored)")
     log("matched: score 0" if best == 0 else f"final score {best}")
     return current, best, chain
+
+
+def _together(current, best, options, generate, families, score, budget):
+    """(score, families, source, None) of the best repairs that only help together (repair_companions), or None."""
+    ends = closures(current, options, generate, families)[:budget.left()]
+    budget.judged += len(ends)
+    scored = [(result, family, child) for family, child in ends if (result := score(child)) is not None]
+    found = min(scored, key=lambda row: row[0], default=None)
+    return (*found, None) if found and found[0] < best else None
 
 
 def _judge(source, score, rows):

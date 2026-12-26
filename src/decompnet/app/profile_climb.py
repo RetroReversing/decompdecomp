@@ -509,8 +509,10 @@ def repair_chain(search, agent, proj, fn, source, score, profile, budget, check,
 
     batch_size = min(budget, max(CHAIN_CHILDREN, 160)) if budget > CHAIN_CHILDREN else max(1, budget)
     # (the budget as the chain's cap too: a step's survey then leaves half of it to the steps after, and no
-    # second look at a weak step: every compile here is the budget's)
-    final, best, taken, notes = chain(source, generate, judge, None, CHAIN_STEPS, batch_size, limit, max_judged=budget, look=0)
+    # second look at a weak step: every compile here is the budget's. No companions: they ask `generate` for one
+    # family at a time, and this one makes and keeps every family's children)
+    final, best, taken, notes = chain(source, generate, judge, None, CHAIN_STEPS, batch_size, limit, max_judged=budget, look=0,
+                                      companions=False)
     for family, result, scored, offered in taken:
         search.log(f'Under {key}: {result} ({family}; {scored} of {offered} children judged)')
     return final, best if best is not None else score, spent[0]

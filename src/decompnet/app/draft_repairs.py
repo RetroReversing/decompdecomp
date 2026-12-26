@@ -612,6 +612,20 @@ def pairs(texts, labels):
     return [(family, text) for text in texts for family in labels.names(text)]
 
 
+# (options only IDO's cc takes: its C and C++ front ends refuse GNU's extensions, and the families aren't told the compiler)
+_IDO_OPTIONS = ('-non_shared', '-Xcpluscomm', '-Wab,', '-Wo,', '-woff', '-fullwarn')
+_GNU_ONLY = re.compile(r'\b(?:__typeof__|typeof|__attribute__|__asm__)\b|\(\s*\{')
+
+
+def buildable(source, texts, flags):
+    """`texts` without those that add GNU C (`__typeof__`, a statement expression) to a `source` built by IDO: each was a
+    compile that had to fail."""
+    if not any(str(flag).startswith(_IDO_OPTIONS) for flag in flags or ()):
+        return texts
+    allowed = len(_GNU_ONLY.findall(source))
+    return [text for text in texts if len(_GNU_ONLY.findall(text)) <= allowed]
+
+
 def _worker_batch(request, check, handlers=None):
     import time
 
@@ -760,7 +774,7 @@ def _variants(source: str, name: str, arch: str, asm: str = '', flags=(), labels
     they add to an unlimited search (the Deep Permuter's beam, prove_chain) and fill a limit the raw ones leave."""
     labels = {} if labels is None else labels
     kwargs = dict(header=header, tables=tables, callees=callees, entry_scope=entry_scope, words=words)
-    raw = _spelled(source, name, arch, asm, flags, labels, limit=limit, **kwargs)
+    raw = buildable(source, _spelled(source, name, arch, asm, flags, labels, limit=limit, **kwargs), flags)
     by_source = getattr(_RUST_DRAFT, 'by_source', None)
     if isinstance(by_source, dict) and 'plain' in by_source:
         plain_edit = by_source['plain']
@@ -773,7 +787,7 @@ def _variants(source: str, name: str, arch: str, asm: str = '', flags=(), labels
     if written == source:
         return raw
     plain_labels = Labels()
-    plain = _spelled(written, name, arch, asm, flags, plain_labels, limit=limit, **kwargs)
+    plain = buildable(source, _spelled(written, name, arch, asm, flags, plain_labels, limit=limit, **kwargs), flags)
     merged = list(raw)
     if isinstance(labels, Labels):
         for text in plain:

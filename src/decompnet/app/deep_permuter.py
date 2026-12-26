@@ -1210,6 +1210,19 @@ class Search(Permuter):
             best, fn = reached, self.net._function(fn['name'], proj['slug'])
         return best
 
+    def companions_pass(self, agent, proj, fn, best, fork):
+        """The repairs that only help together, on a near-miss (repair_companions.py): the score reached, or `best`."""
+        from . import prove_chain, repair_companions
+        source = _candidate_source(fn, best)
+        if not best or best > repair_companions.NEAR or not source or fork:
+            return best
+        flags = compiler_for(self.net.cfg(proj), fn['vram'], fn).get('flags') or []
+        generate = prove_chain.generator(self.net, proj, fn, flags.split() if isinstance(flags, str) else flags)
+        candidates = repair_companions.closures(source, None, generate)
+        if candidates:
+            self.log(f'Trying repairs that only help together: {len(candidates)}.')
+        return self._first_better(agent, proj, fn, source, candidates, best, fork)
+
     def _first_better(self, agent, proj, fn, source, candidates, best, fork):
         """The score of the first of `candidates` ([(family, C)], made from `source`) that beats `best`, else `best`."""
         for family, candidate in self._trial_proposals(agent, proj, fn, candidates, fork):
@@ -3162,6 +3175,8 @@ def _run(net, slug, name, minutes, max_variants, log, compiler_profiles=1, *, la
                         fn = net._function(name, slug)
                     if baseline and not fork and (lane is None or lane.index == 0):
                         baseline = search.symbol_neighbours_pass(agent, proj, fn, baseline, fork)
+                        fn = net._function(name, slug)
+                        baseline = search.companions_pass(agent, proj, fn, baseline, fork)
                         fn = net._function(name, slug)
                     if prepass_only and baseline and not fork and not search.can_relabel_switch(fn):
                         # The Rust search knows only the function's own settings, and the Python passes after this return hold
