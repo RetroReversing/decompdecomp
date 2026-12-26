@@ -8,7 +8,7 @@ date: 2026-12-26
 
 What it looked like: in a straight run of global stores one byte flag is written through a register that holds its
 address (`lui $v1, %hi(G)`, `addiu $v1, $v1, %lo(G)`, `sb $zero, 0x0($v1)`), while its neighbours are written
-`lui $at; sb %lo(G)($at)`. Three other functions that touch the same flag, one of them a wait loop, build its address
+`lui $at; sb %lo(G)($at)`. Two other functions that touch the same flag, one of them a wait loop, build its address
 the same way.
 
 The rule: an array element (or `*(volatile u8 *)&G`) is expanded with its address in a register. For a plain store the
