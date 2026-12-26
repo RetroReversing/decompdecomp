@@ -6,20 +6,40 @@ folded. A 67-instruction N64 loop (KMC GCC 2.7.2) went 570 -> 970 -> 940 -> 940 
 and the greedy chain from the same C stopped at 480 after 400 judged children. Matching sessions and the learnings name
 such families in order; this follows them.
 
-A small beam: for each named family in turn, that family's first `CHILDREN` children of each of the `WIDTH` best sources
-of the step before are judged, and the `WIDTH` best children go on, better or worse. A family with no child here is
-passed over with the sources unchanged; one that is needed twice is named twice. The best source seen anywhere is the
+A small beam: for each named family in turn, `CHILDREN` of that family's children (`chosen`) of each of the `WIDTH`
+best sources of the step before are judged, and the `WIDTH` best children go on, better or worse. A family with no
+child here is passed over with the sources unchanged; one that is needed twice is named twice. The best source seen anywhere is the
 answer, never the last one because it is last, and it is saved only when it beats the saved best (prove_chain.report).
+A source the family has no child for keeps its place beside the others' children.
 
-Bound: at most `WIDTH * CHILDREN` compiles a family named, `MAX_FAMILIES` families, and the call's own `max_judged` and
-seconds. It runs only when an agent asks. Three such orders tried blindly on 96 open functions of N64 games reached a
-lower score than the greedy chain over the same families on one of them, and a higher one on 27, so nothing runs orders by itself
+Bound: at most `WIDTH * CHILDREN` compiles a family named (`WIDTH * LAST` for the last), `MAX_FAMILIES`
+families, and the call's own `max_judged` and seconds. It runs only when an agent asks. Three such orders tried
+blindly on 96 open functions of N64 games reached a lower score than the greedy chain over the same families on one of them, and a higher one on 27, so nothing runs orders by itself
 (docs/learnings/experiment/repair-orders-followed-blindly-against-the-greedy-chain.md)."""
+from collections import Counter
+
 WIDTH = 3
 CHILDREN = 6
+LAST = 32  # of the last family named: nothing is built on its children, so they don't multiply
 MAX_FAMILIES = 24
 HEADING = ('Library families applied in the order given, worse steps kept, judged with the exact judge (nothing recorded '
            'yet):')
+
+
+def chosen(parent, children):
+    """The `CHILDREN` of a family's children to judge: its first ones, and always the one that rewrites the most lines.
+    A family that does one site at a time offers all of them together too, but after the single ones: a 14-family order
+    of an N64 C++ function (IDO 5.3) stayed at 10957 on six of eighteen float literals, while the ninth child, every
+    literal at once, scored 150 and the rest of the order took it to 0."""
+    if len(children) <= CHILDREN:
+        return children
+    before = Counter(parent.splitlines())
+
+    def rewritten(child):
+        return sum((Counter(child.splitlines()) - before).values())
+    first = children[:CHILDREN]
+    most = max(children, key=rewritten)  # (the first of equals)
+    return first if most in first else [*first[:-1], most]
 
 
 def follow(source, generate, score, order, check=lambda: None, max_judged=None):
@@ -33,13 +53,16 @@ def follow(source, generate, score, order, check=lambda: None, max_judged=None):
     final, taken, notes = source, [], []
     beam, seen = [(best, source, [])], {source}
     for number, family in enumerate(order, 1):
-        children, offered, unjudged = [], 0, 0
+        children, kept, offered, unjudged = [], [], 0, 0
         try:
-            for _, parent, path in beam:
+            for value, parent, path in beam:
                 check()
-                fresh = [child for child in dict.fromkeys(generate(parent, family)) if child not in seen]
+                made = dict.fromkeys(generate(parent, family))
+                if not made:  # nothing of this family to do there: that source goes on as it is
+                    kept.append((value, parent, path))
+                fresh = [child for child in made if child not in seen]
                 offered += len(fresh)
-                fresh = fresh[:CHILDREN]
+                fresh = fresh[:LAST] if number == len(order) else chosen(parent, fresh)
                 batch = fresh[:int(min(len(fresh), left))]
                 unjudged += len(fresh) - len(batch)
                 left -= len(batch)
@@ -51,11 +74,13 @@ def follow(source, generate, score, order, check=lambda: None, max_judged=None):
             break
         if children:
             children.sort(key=lambda item: item[0])  # stable: the family's own order among equals
-            beam = [(value, child, path + [(family, value, len(children), offered)])
-                    for value, child, path in children[:WIDTH]]
-            notes.append(f'{family}: {beam[0][0]}')
-            if beam[0][0] < best:
-                best, final, taken = beam[0][0], beam[0][1], beam[0][2]
+            stepped = [(value, child, path + [(family, value, len(children), offered)])
+                       for value, child, path in children[:WIDTH]]
+            notes.append(f'{family}: {stepped[0][0]}')
+            # the best step always goes on, however much better a source that was passed over is
+            beam = stepped[:1] + sorted(stepped[1:] + kept, key=lambda item: item[0])[:WIDTH - 1]
+            if stepped[0][0] < best:
+                best, final, taken = stepped[0]
         elif not unjudged:
             notes.append(f"{family}: {'no child compiled' if offered else 'no child here'}, passed over")
         if unjudged:
