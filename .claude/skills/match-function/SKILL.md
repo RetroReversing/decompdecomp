@@ -322,6 +322,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   (`if (G & mask) return 1; return 0;`). With it: `!flag & (a != K)`, never `(flag ^ 1) & ..`; the switch's arms in the order of
   the target's blocks; one store an arm; a choice of `NULL` or a global written in the call. 6421 -> 650 at the first typed
   compile -> 0 (decomp-repair #7012's rules, docs/learnings/function/kmc-weapon-fire-state-bit-predicates-from-draft.md).
+- **KMC GCC 2.7.2, m2c's `G = G;` or `G = (f32) (s16) (s32) G;` after a chain of state tests, where the target loads and converts G before them:**
+  a matched setter of the same file, inlined with the globals it sets as its arguments: put its body in as `static inline` (its store order may
+  differ from its own match). A global read through `$s0` in one arm only is a block pointer after the other `&&` terms. 7972 -> 210 -> 0 (decomp-repair
+  #7068's rules take the draft to 0, docs/learnings/function/kmc-inlined-setters-arguments-read-before-guard.md).
 - **KMC GCC 2.7.2, a straight-line float matrix leaf (cofactors, inverse) whose m2c draft is 60 `spXX` and 70 `temp_*` locals:** write it from
   the maths, `f32 m00 = m[0]; ...` for every input (a store through the output makes GCC forget fields read in place), one statement a
   store, the statements in the order of their lowest spill slot, not of the `swc1`s (50867 -> 0 at the first compile;
