@@ -343,7 +343,7 @@ class Store:
 
 def lane(monkeypatch, body, *, best=100, judged=50, own=KMC, donor=KMC, stop=False):
     fn = {'id': 1, 'name': 'f', 'unit': 'u', 'vram': 0x80001000, 'target': b'\0' * 16, 'relocs': '[]', 'status': 'open',
-          'best_score': best, 'size': 16, 'rom_offset': 0}
+          'best_score': best, 'best_source': None, 'size': 16, 'rom_offset': 0}
     look = {'id': 2, 'name': 'g', 'unit': 'u', 'vram': 0x80002000, 'matched_source': 'void g(void) {}', 'rom_offset': 16}
     seen = SimpleNamespace(fits=[], recorded=[], quietly=[], fn=fn)
     store = Store(fn)
@@ -372,7 +372,7 @@ def lane(monkeypatch, body, *, best=100, judged=50, own=KMC, donor=KMC, stop=Fal
     monkeypatch.setattr(toolchains, 'installed', lambda t: True)
     monkeypatch.setattr(scoring, 'diff', lambda a, b: SimpleNamespace(score=judged, bytes_match=judged == 0))
     monkeypatch.setattr('decompnet.app.trial_bookkeeping.count', lambda s, sql, args, key, **kw: s.settings.update([args]))
-    proj = {'id': 1, 'slug': 'p', 'config': json.dumps({'compiler': own})}
+    proj = {'id': 1, 'slug': 'p', 'arch': 'mips', 'config': json.dumps({'compiler': own})}
     return seen, lambda: twin_fit_autopilot.run(net, None, proj, fn)
 
 
@@ -664,3 +664,23 @@ def test_a_look_alike_of_another_game_is_fitted_and_named_with_its_game(monkeypa
     assert run() is True and seen.fits == [other]
     [(config, _)] = seen.quietly
     assert config['compiler'] == KMC and 'compiler_ranges' not in config
+
+
+def test_the_function_s_own_saved_c_is_fitted_once(monkeypatch):
+    seen, run = lane(monkeypatch, near())
+    monkeypatch.setattr(twin_drafts, 'look_alikes', lambda *a, **kw: [])
+    assert run() is False and not seen.fits  # (nothing is saved)
+    seen.fn['best_source'] = 'void f(void) {}'
+    assert run() is False and [r[0] for r in seen.recorded] == [50] and 'its saved C fitted' in seen.recorded[0][1]
+    assert run() is False and len(seen.fits) == 1
+    seen.fn['best_source'] = seen.recorded[0][1]
+    assert run() is False and len(seen.fits) == 2  # (what came closer is a new start)
+
+
+def test_two_globals_exchanged_only_where_the_function_uses_them_itself(fitted):
+    text = HEAD + ('static __inline__ void pair(s32 a, s32 b) {\n    D_A = a;\n    if (a != 0) {\n        play(a);\n    }\n    D_B = b;\n    stop(b);\n}\n'
+                   'void f(s32 n) {\n    if (%s < 7) {\n        %s = (%s + n) & 7;\n        pair(D_A, D_B);\n    }\n}\n')
+    donor, truth = text % (('D_B',) * 3), text % (('D_A',) * 3)
+    made = twin_drafts.exchanged(donor, {'D_A': 'D_B', 'D_B': 'D_A'}, 'f')
+    assert made[1] == truth and 'D_A = a;' in made[0] and 'pair(D_B, D_A)' in made[0]
+    assert twin_drafts.exchanged(donor, {'D_A': 'D_C'}, 'f') == []
