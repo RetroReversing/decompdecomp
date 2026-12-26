@@ -88,7 +88,7 @@ def test_judging_from_packs(tmp_path, monkeypatch):
     assert packs.describe()["projects"] == ["game"]
     request = {"slug": "game", "function": {"name": "f1", "vram": 0x80001100, "target": bytes([1, 3, 0xE0, 8]).hex()},
                "compiler": {"toolchain": "gcc-2.7.2-kmc", "flags": []}, "source": "MATCH"}
-    assert packs.judge(request) == {"score": 0, "detail": "byte-identical"}
+    assert packs.judge(request) == {"score": 0, "detail": "byte-identical", "percent": 100.0}
     digest = hosted_pack.digest(folder / "game.sqlite3")
     trial = request | {"pack_sha256": digest, "header_sha256": hashlib.sha256(b"typedef int s32;").hexdigest()}
     assert packs.judge(trial)["pack_sha256"] == digest

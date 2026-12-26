@@ -36,4 +36,9 @@ From the untouched draft the library reaches 0 greedily, each step improving, wi
 3095, `halfword_argument_local_run_in_call` 800, `record_first_word_argument_read_lhu` 0. (The first three over all
 families, 700 variants judged; the rest limited to the families named here.)
 
-One function; the scores are from the isolated judge.
+The function right after it (765 instructions, the same screen for two saved games side by side, its best the draft at
+41793) was 0 at the first compile from this one's C. From its draft the same families reach 765 in 14 improving steps,
+then `halfword_argument_local_run_in_call` with a site for a pair of locals 0 (without that site
+`halfword_local_widened_cast_assign` twice: 345, 0).
+
+Two functions; the scores are from the isolated judge.
