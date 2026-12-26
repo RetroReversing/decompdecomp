@@ -188,3 +188,47 @@ def test_a_local_that_goes_on_from_a_parameter_is_that_parameter():
     assert twin_inlined.taken_over(source, 'f') == 'u8 *f(u8 *data) {\n    s32 n;\n    n = *data;\n    data += 1;\n    n += *data;\n    data += n;\n    return data;\n}\n'
     both = source.replace('return p;', 'return p - data;')
     assert twin_inlined.taken_over(both, 'f') == both
+
+
+RAY = 'typedef float f32;\ntypedef struct { f32 x; f32 y; f32 z; } V;\ntypedef struct { V a; V b; V d; f32 len; s32 kind; } Ray;\ns32 hit(Ray *, s32);\n'
+SETS = ''.join(f'    o->a.{c} = a[{k}];\n' for k, c in enumerate('xyz')) + ''.join(f'    o->b.{c} = b[{k}];\n' for k, c in enumerate('xyz')) \
+    + ''.join(f'    o->d.{c} = b[{k}] - a[{k}];\n' for k, c in enumerate('xyz')) + '    o->len = o->d.x * o->d.x + o->d.z * o->d.z;\n    o->kind = 3;\n'
+
+
+def test_a_record_on_the_caller_s_frame_is_one_local_of_the_donor_s_type(fitted, tmp_path, monkeypatch):  # noqa: F811
+    """m2c makes arrays of the frame's words, and none of them is the record the inlined function takes."""
+    monkeypatch.setitem(ADDRESSES, 'setRay', 0x80003000)
+    monkeypatch.setitem(ADDRESSES, 'hit', 0x80003500)
+    donor = _matched(tmp_path, HEAD + RAY + 'void setRay(Ray *o, f32 *a, f32 *b) {\n' + SETS + '}\n', 'setRay')
+    truth = HEAD + RAY + 'static __inline__ void setRay(Ray *o, f32 *a, f32 *b) {\n' + SETS + '}\n' \
+        's32 f(f32 *a, f32 *b) {\n    Ray r;\n    setRay(&r, a, b);\n    if (hit(&r, 1)) {\n        return 1;\n    }\n    return r.kind;\n}\n'
+    net = _linked(Net(tmp_path, truth))
+    net.project_store = lambda pid: SimpleNamespace(all=lambda sql, *a: [donor], one=lambda sql, *a: donor)
+    monkeypatch.setattr(twin_inlined, '_CACHE', type(twin_inlined._CACHE)())
+    saved = HEAD + 'typedef float f32;\ns32 hit(f32 *, s32);\ns32 f(f32 *arg0, f32 *arg1) {\n    f32 sp10[6];\n    f32 sp28[4];\n    s32 sp38;\n' \
+        + ''.join(f'    sp10[{k}] = arg0[{k}];\n' for k in range(3)) + ''.join(f'    sp10[{k + 3}] = arg1[{k}];\n' for k in range(3)) \
+        + ''.join(f'    sp28[{k}] = arg1[{k}] - arg0[{k}];\n' for k in range(3)) + '    sp28[3] = sp28[0] * sp28[0] + sp28[2] * sp28[2];\n    sp38 = 3;\n' \
+        '    if (hit(sp10, 1)) {\n        return 1;\n    }\n    return sp38;\n}\n'
+    fit = twin_adapt.Fit(net, net.proj, net.fn, '')
+    made = twin_inlined.sources(net, net.proj, net.fn, fit, saved, [donor])
+    assert made and 'Ray inlinedRecord;' in made[0] and 'setRay_inline(&inlinedRecord, arg0, arg1);' in made[0], made
+    assert 'sp10' not in made[0] and 'sp38' not in made[0] and 'if (hit(' in made[0], made[0]
+    body = fit.run(made)
+    assert body.exact, body.source
+
+
+def test_words_copied_one_by_one_into_a_member_are_one_assignment():
+    parts, place = [(0, 4, 's32', 'kind'), (0x24, 12, 'V', 'at')], '((f32 *) ((char *) &rec + 0x20))'
+    copies = [f'{place}[{k + 1}] = from[{k}]' for k in range(3)]
+    assert twin_inlined._copied(f'if (g(from), {", ".join(copies)}, 1)', 'rec', parts) == 'if (g(from), rec.at = *(V *) from, 1)'
+    assert twin_inlined._copied('; '.join(copies[:2]) + ';', 'rec', parts) == '; '.join(copies[:2]) + ';'  # (not all of it)
+    crossed = ', '.join([copies[0], copies[2], copies[1]])
+    assert twin_inlined._copied(crossed, 'rec', parts) == crossed
+
+
+def test_a_copy_that_returns_a_narrow_local_is_narrow_and_so_is_what_takes_it():
+    copy = 'static __inline__ s32 count_inline(u8 *p) {\n    s16 i;\n    for (i = 0; p[i]; i++) {\n    }\n    return i;\n}\n'
+    caller = 's32 f(u8 *p) {\n    s32 n;\n    s32 other;\n    n = count_inline(p);\n    other = n + 1;\n    return other;\n}\n'
+    made = twin_inlined.narrowed(copy + caller, 'f', 'count_inline')
+    assert 'static __inline__ s16 count_inline(' in made and '    s16 n;\n    s32 other;' in made
+    assert twin_inlined.narrowed(copy.replace('s16 i', 's32 i') + caller, 'f', 'count_inline') is None
