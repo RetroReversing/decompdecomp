@@ -226,8 +226,7 @@ def repair(search, agent, proj, fn, profile, parent, score, judge) -> tuple[int 
         if left <= 0:
             break
         try:
-            asm = fn["asm"] if "asm" in fn.keys() else ""
-            children = draft_repairs.variants(parent, fn["name"], arch, repair_asm.current(search.net, proj, asm, parent),
+            children = draft_repairs.variants(parent, fn["name"], arch, repair_asm.current(search.net, proj, fn, parent),
                                               flags=profile["flags"],
                                               **{**profile_climb.proposal_options(search, proj, fn, parent, header), "limit": left})
         except Exception:  # noqa: BLE001 - a repair family that fails leaves the draft as it was

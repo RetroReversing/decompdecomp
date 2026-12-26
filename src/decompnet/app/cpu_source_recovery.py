@@ -56,9 +56,10 @@ def proposals(net, proj, fn, source, header, measurement):
     rows=measurement.get('rows',[])
     marks={r[0] for r in rows if r[0]!=' '}
     if marks and marks<={'r','s'}:
+        from . import repair_asm
         from .draft_repairs import variants
         labels={}
-        candidates=variants(source,fn['name'],proj['arch'],(fn['asm'] or ''),
+        candidates=variants(source,fn['name'],proj['arch'],repair_asm.current(net,proj,fn,source),
                             labels=labels,header=header,limit=40)
         wanted={'local_declaration_order','spill_declaration_order','stack_padding','small_helper_expansion'}
         result += [('cpu-'+labels[s],s,header) for s in candidates if labels.get(s) in wanted][:2]

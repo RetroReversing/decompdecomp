@@ -273,15 +273,19 @@ class GameBoyAdvance(Console):
 
         return is_thunk(name)
 
-    def draft_call_names(self, asm: str, name_at, fn=None) -> str:
+    def code_listing(self, asm: str, name_at, fn=None) -> str:
         from .jump_tables import switch_listing
-        from .split import label_calls, thunk_calls
 
         code, address, entries = b"", 0, ()
         if fn is not None and {"target", "vram", "meta"} <= set(fn.keys()) and fn["target"]:
             code, address = bytes(fn["target"]), fn["vram"]
             entries = [p["vram"] for p in json.loads(fn["meta"] or "{}").get("joined_from") or []]
-        return thunk_calls(label_calls(switch_listing(asm, name_at, code, address, entries)), name_at)
+        return switch_listing(asm, name_at, code, address, entries)
+
+    def draft_call_names(self, asm: str, name_at, fn=None) -> str:
+        from .split import label_calls, thunk_calls
+
+        return thunk_calls(label_calls(self.code_listing(asm, name_at, fn)), name_at)
 
     def split_game(self, workdir: Path, picked: Picked, *, symbols: list[str] | None = None, log=print):
         """luvdis finds the functions; the candidate pass adds the code nothing calls directly (split.py)."""

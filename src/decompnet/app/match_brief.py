@@ -19,7 +19,7 @@ from collections import Counter
 from .. import seeds, similarity, toolchains
 from ..network import NetworkError
 from ..project import compiler_for
-from . import profile_attempts
+from . import profile_attempts, repair_asm
 
 PROFILES = 5  # the function's own, the project's default, then the ones most matched functions use
 SHORTLIST = 6  # by saved score per instruction, plus this many small ones that only have a draft
@@ -270,7 +270,7 @@ def brief(net, slug: str, name: str) -> dict:
     kept, alike = optional(trials), optional(twin, rows) or None
 
     return {"name": fn["name"], "vram": fn["vram"], "n_insns": fn["n_insns"], "status": fn["status"],
-            "target": bytes(fn["target"] or b"").hex(), "asm": net.rename_tokens(proj, fn["asm"] or ""),
+            "target": bytes(fn["target"] or b"").hex(), "asm": net.rename_tokens(proj, repair_asm.listing(net, proj, fn)),
             "best_score": fn["best_score"], "best": fn["best_source"] or "", "draft": draft(net, proj, fn),
             "profiles": profiles(net, proj, fn, rows, kept[:1] + ([alike] if alike else [])),
             "trials": kept, "twin": alike, "neighbours": optional(neighbours),

@@ -200,7 +200,7 @@ def run(twins, slug, job):
             if sdk_candidates:
                 from . import repair_asm
                 header = net._context(proj['id'], fn['unit'])['header']
-                asm = repair_asm.canonical(net, proj, fn['asm'] or '')
+                asm = repair_asm.canonical(net, proj, fn)
 
                 def stop():
                     return exhausted(job) or time.monotonic() >= phase_deadline

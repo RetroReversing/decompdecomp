@@ -135,7 +135,7 @@ def _try_local_repair(net, proj, fn, target, diff, check_cancel, limit=REPAIR_CA
     try:
         from decomprepair import registry
 
-        from . import library_registry
+        from . import library_registry, repair_asm
     except Exception:
         return None, '', 0
     context = net._context(proj['id'], fn.get('unit')) if hasattr(net, '_context') else None
@@ -146,7 +146,7 @@ def _try_local_repair(net, proj, fn, target, diff, check_cancel, limit=REPAIR_CA
         name=fn['name'],
         header=header,
         arch=arch,
-        asm=fn.get('asm') or '',
+        asm=repair_asm.current(net, proj, fn, source),
         flags=target[1],
     )
     seen = {source}

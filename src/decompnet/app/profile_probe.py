@@ -669,6 +669,7 @@ def gather(net, proj, fn, source, own=None) -> Facts | None:
     from . import profile_detection
     from .deep_profile_sweep import _ready
     cfg = net.cfg(proj)
+    from . import repair_asm
     row = dict(fn)
     own = own or compiler_for(cfg, row['vram'], fn)
     if own.get('cmd') or not own.get('toolchain'):
@@ -683,7 +684,7 @@ def gather(net, proj, fn, source, own=None) -> Facts | None:
     return Facts(own=own, words=words_of(bytes(row.get('target') or b''), big), arch=arch, big_endian=big,
                  rows=profile_detection.saved_rows(net, proj, fn, own) if arch in ('mips', 'arm') else [],
                  name=row['name'], vram=row['vram'] or 0, sdk=sdk, votes=votes, read=read, common=common, ready=_ready,
-                 asm=row.get('asm') or '', source=source, header=context['header'] if context else '',
+                 asm=repair_asm.listing(net, proj, row), source=source, header=context['header'] if context else '',
                  default=cfg.get('compiler'), score=row.get('best_score'), code=bytes(row.get('target') or b''),
                  class_table=class_table(net, proj, fn, own))
 
@@ -1253,7 +1254,7 @@ def judge_children(search, agent, proj, fn, texts, facts, planned, scores=None) 
         for text in dict.fromkeys(wanted):
             search.check()
             try:
-                asm, labels = repair_asm.current(search.net, proj, facts.asm, text), {}
+                asm, labels = repair_asm.current(search.net, proj, dict(fn) | {'asm': facts.asm}, text), {}
                 callees = capture_followup_repairs.callee_evidence(search.net, proj, fn, text) if sibling else ''
                 children = draft_repairs.variants(text, fn['name'], facts.arch, asm, flags=item['flags'],
                                                   header=facts.header, labels=labels, limit=None, callees=callees)

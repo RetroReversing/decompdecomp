@@ -709,7 +709,7 @@ def _run(twins, slug, job):
                 guided += similar_matches.literal_variants(source, compiled, fn, bool(proj['big_endian']))
             from . import draft_repairs, switch_tables
             # the families read the assembly under the names this source calls; the row keeps its stored text
-            read = dict(fn) | {'asm': repair_asm.current(net, proj, fn['asm'] or '', source)}
+            read = dict(fn) | {'asm': repair_asm.current(net, proj, fn, source)}
             targeted = targeted_variants(source, report, read, proj['arch'], settings.get('flags', []), header, switch_tables.read(net,proj,fn), draft_repairs.capture_followup_repairs.callee_evidence(net,proj,fn,source), tagged=True, selection=state.setdefault('proposal_cursors', {}), limit=8, pool_cache=pool_cache, entry_scope=draft_repairs.promoted_entry_repairs.scope(net,proj,fn))
             families = list(dict.fromkeys(family for family, _ in targeted))
             ordered = repair_selection.order(adaptive_repairs.order(net, proj, fn, report.get('rows') or [], families),

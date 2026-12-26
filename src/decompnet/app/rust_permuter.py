@@ -421,7 +421,7 @@ def engine_context(net, slug, fn):
 
     def asm():
         from . import repair_asm
-        return repair_asm.current(net, proj, dict(fn).get('asm') or '', source)
+        return repair_asm.current(net, proj, fn, source)
 
     piece('asm', asm)
 

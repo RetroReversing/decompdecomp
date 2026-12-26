@@ -320,7 +320,7 @@ def generator(net, proj, fn, flags):
 
     def generate(source):
         source = current_name(source, fn['name'], fn['vram'], fn['asm'] or '', _meta(fn))
-        asm = repair_asm.current(net, proj, fn['asm'] or '', source)
+        asm = repair_asm.current(net, proj, fn, source)
         callees = draft_repairs.capture_followup_repairs.callee_evidence(net, proj, fn, source)
 
         def library(name, entry_scope):

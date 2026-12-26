@@ -86,13 +86,13 @@ def test_brief_reads_only_first_forty_referenced_previews(tmp_path,monkeypatch):
         db.execute("INSERT INTO symbols(project_id,name,address,preview) VALUES(2,'data0',1000,'other project')")
     monkeypatch.setattr(net,'is_rom',lambda p:True);monkeypatch.setattr(net,'warm_briefs',lambda p:None)
     monkeypatch.setattr(net,'symbols',lambda p:SimpleNamespace(name_at=lambda a:(f'data{a-1000}',0),label=lambda a:f'data{a-1000}'))
-    monkeypatch.setattr(net,'xrefs',lambda p:{'calls':{},'called_by':{},'uses':{4096:list(range(1000,1050))}})
+    monkeypatch.setattr(net,'xrefs',lambda p,fn=None:{'calls':{},'called_by':{},'uses':{4096:list(range(1000,1050))}})
     for name in ('_debug_brief','_class_brief','_types_brief','_compiler_brief','_struct_brief'):monkeypatch.setattr(net,name,lambda *a:[])
     monkeypatch.setattr(net,'_twin_lines',lambda *a:[]);monkeypatch.setattr(net,'similar',lambda *a,**k:[])
     original=net.store.all;fetched=[]
     def read(sql,*args):
         rows=original(sql,*args)
-        if 'preview FROM symbols' in sql:fetched.extend(rows)
+        if 'preview' in sql and 'FROM symbols' in sql:fetched.extend(rows)
         return rows
     monkeypatch.setattr(net.store,'all',read)
     fn=dict(net._function('f','game'))|{'vram':4096,'rom_offset':0,'unit':'file.c'}

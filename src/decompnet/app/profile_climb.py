@@ -463,7 +463,7 @@ def repair_chain(search, agent, proj, fn, source, score, profile, budget, check,
     spent = [0]
     known = {source: score}
     args_for = lambda text: (text, fn['name'], proj['arch'],  # noqa: E731
-                             repair_asm.current(search.net, proj, fn['asm'] or '', text), profile['flags'])
+                             repair_asm.current(search.net, proj, fn, text), profile['flags'])
 
     generated = {}
 
@@ -560,7 +560,7 @@ def climb(search, agent, proj, fn, source, profile, score, seed=0, *, require_cl
         budget = spent + budget // CHAIN_SHARE  # (the half the climb always kept beside its chain)
     while spent < budget:
         improved = False
-        args = (best_source, fn['name'], proj['arch'], repair_asm.current(search.net, proj, fn['asm'] or '', best_source),
+        args = (best_source, fn['name'], proj['arch'], repair_asm.current(search.net, proj, fn, best_source),
                 profile['flags'])
         options = proposal_options(search, proj, fn, best_source, header)
         proposals, labels = _proposals(search, args, options, check)
