@@ -8,6 +8,7 @@ disassembly with relocations shown as %hi/%lo/symbols and branch targets turned 
 
 from __future__ import annotations
 
+import bisect
 import re
 import subprocess
 import tempfile
@@ -1112,6 +1113,59 @@ def cut_missing_label(asm_text: str, error: str) -> str | None:
     return cut if "\n.Loutside_branch:\n" in cut else cut + "\n.Loutside_branch:\njr $ra\nnop\n"
 
 
+_STACK_STORE = re.compile(r"\b(s[bhwd]|sw[lr]|s[wd]c1)\s+\$\w+,\s*(0x[0-9A-Fa-f]+|\d+)\(\$sp\)")
+_STACK_READ = re.compile(r"\b(?:l[bhwd]u?|l[wd][lr]|l[wd]c1)\s+\$\w+,\s*(0x[0-9A-Fa-f]+|\d+)\(\$sp\)"
+                         r"|\baddiu\s+\$(?!sp\b)\w+,\s*\$sp,\s*(0x[0-9A-Fa-f]+|\d+)")
+_STACK_INDEXED = re.compile(r"\bd?addu\s+\$(?!sp\b)\w+,\s*(?:\$sp,\s*\$(?!zero)\w+|\$\w+,\s*\$sp\b)")
+_CALL_LINE = re.compile(r"(?:\*/|^)\s*jalr?\s")
+_HAS_SLOT = re.compile(r"(?:\*/|^)\s*(?:jal|jalr|j|jr|b[a-z0-9.]*)\s")
+
+
+def narrow_stack_stores_are_locals(asm_text: str) -> str:
+    """MIPS: tell m2c where the frame's locals start when their first use is a byte or halfword store.
+
+    m2c takes the bottom of the frame for outgoing arguments, up to the first slot the function loads or takes the
+    address of. A record filled member by member and handed on by the address of a later member (`sb $a1, 0x18($sp)`,
+    `sh $t0, 0x1A($sp)`, then a call on `$sp + 0x1C`) starts below that, and so does an array only read by index
+    (`addu $v0, $sp, $s0`): the first stores became extra arguments of the next call, and the record lost them.
+
+    The conventions store a scalar argument as a whole word, but a small struct passed by value is copied to the
+    arguments' area byte by byte, so a narrow store alone proves nothing. It is a local's when the function indexes the
+    frame, or when some word between the arguments' start and the store is not stored for the same call: arguments
+    leave no gap.
+
+    m2c learns it from a load there, `lb $zero, 0x18($sp)`, which leaves nothing in the draft. It goes before the
+    store, or before the jump whose delay slot the store is in."""
+    if "jal" not in asm_text:
+        return asm_text  # (no call, no arguments)
+    lines = asm_text.split("\n")
+    found = [(m[1], int(m[2], 0), i) for i, line in enumerate(lines) if (m := _STACK_STORE.search(line))]
+    indexed = _STACK_INDEXED.search(asm_text)
+    narrow = ("sb", "sh", "swl", "swr") if indexed else ("sb", "sh")
+    # each call with its delay slot ends a run of code: arguments are stored in the run of the call they are for
+    ends = [slot for i, line in enumerate(lines) if _CALL_LINE.search(line)
+            for slot in [next((k for k in range(i + 1, len(lines)) if lines[k].strip()), i)]]
+    run = {i: bisect.bisect_left(ends, i) for _, _, i in found}
+    written = {(run[i], (offset + more) & ~3) for op, offset, i in found
+               for more in ((0, 4) if op in ("sd", "sdc1") else (0,))}
+
+    def is_local(offset, i):
+        return indexed or any((run[i], word) not in written for word in range(0x10, offset & ~3, 4))
+    # (below 0x10: the callee's homes of $a0 to $a3)
+    stores = [(offset, i) for op, offset, i in found if op in narrow and offset >= 0x10 and is_local(offset, i)]
+    if not stores:
+        return asm_text
+    offset, at = min(stores)
+    offset &= ~3
+    known = [int(m[1] or m[2], 0) & ~3 for m in _STACK_READ.finditer(asm_text)]
+    if min((k for k in known if k >= 0x10), default=offset + 4) <= offset:
+        return asm_text
+    before = next((i for i in range(at - 1, -1, -1) if lines[i].strip()), None)
+    if before is not None and _HAS_SLOT.search(lines[before]):
+        at = before
+    return "\n".join([*lines[:at], f"lb $zero, 0x{offset:X}($sp)", *lines[at:]])
+
+
 @compile_timing.timed('generation')
 def run_m2c(asm_text: str, name: str, target: str, context_header: str = "", data_asm: str | None = None,
             timeout: float = 20, valid: bool = False, strict: bool = False, options: tuple[str, ...] = ()) -> str | None:
@@ -1123,6 +1177,8 @@ def run_m2c(asm_text: str, name: str, target: str, context_header: str = "", dat
     if target.startswith('mips'):
         from .rom.split import masks_as_numbers
         asm_text = masks_as_numbers(asm_text)  # (a mask read as an address took a loop's `i += 1` for its low half)
+        if STACK_ARGUMENTS not in options:
+            asm_text = narrow_stack_stores_are_locals(asm_text)
     asm_text = float_unsigned_conversions(place_unlabelled_targets(asm_text))
     if (cut := cut_outside_branches(asm_text)) != asm_text:
         drafted = run_m2c(cut, name, target, context_header, data_asm, timeout, valid, strict, options)
@@ -1173,6 +1229,8 @@ _IRREGULAR_SWITCH = re.compile(r"/\*\s*(?:switch \d+;\s*)?irregular\s*\*/")
 
 # not m2c's: the draft with its irregular switches as m2c printed them, instead of again as gotos
 KEEP_SWITCHES = "--keep-switches"
+# not m2c's either: stores in the frame read as m2c reads them (narrow_stack_stores_are_locals left out)
+STACK_ARGUMENTS = "--stack-arguments"
 _COMPARED = re.compile(r"\b(\w+)\)? (?:[=!]=|[<>]=?) (-?(?:0x[0-9A-Fa-f]+|\d+))U?\b")
 
 
@@ -1188,9 +1246,10 @@ def may_be_a_switch(draft: str) -> bool:
 def _run_m2c(asm_text: str, name: str, target: str, context_header: str = "", data_asm: str | None = None,
              timeout: float = 20, valid: bool = False, strict: bool = False, options: tuple[str, ...] = (),
              whole_tails: bool = False) -> str | None:
-    if any(option not in ('--no-switches', '--no-stack-spill', '--gotos-only', '--stack-structs', KEEP_SWITCHES) for option in options):
+    if any(option not in ('--no-switches', '--no-stack-spill', '--gotos-only', '--stack-structs', KEEP_SWITCHES, STACK_ARGUMENTS)
+           for option in options):
         raise ValueError('Unsupported machine-draft option.')
-    keep_switches, options = KEEP_SWITCHES in options, tuple(option for option in options if option != KEEP_SWITCHES)
+    keep_switches, options = KEEP_SWITCHES in options, tuple(option for option in options if option not in (KEEP_SWITCHES, STACK_ARGUMENTS))
     if not available():
         return None
     original = asm_text
@@ -1266,4 +1325,6 @@ def _run_m2c(asm_text: str, name: str, target: str, context_header: str = "", da
             # a switch m2c could not structure leaves `case` labels outside any `switch`; as gotos it compiles
             return _run_m2c(original, name, target, context_header, data_asm, timeout, valid, strict,
                             (*options, "--no-switches"), whole_tails=whole_tails)
+        if "lb $zero, " in asm_text:  # (narrow_stack_stores_are_locals: the load's own statement, `sp18;`)
+            out = re.sub(r"^[ \t]*sp[0-9A-F]+;[ \t]*\n", "", out, flags=re.M)
         return m2c_types.repair(declare_unset_reads(drop_saved_register_reads(out), name)) if valid else out
