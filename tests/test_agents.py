@@ -337,6 +337,9 @@ def test_prompts_go_in_on_stdin_never_the_command_line(tmp_path, monkeypatch):
     cfg = json.loads((tmp_path / "agy2" / ".agents" / "mcp_config.json").read_text())
     assert cfg["mcpServers"]["decomp"] == {"serverUrl": "http://127.0.0.1:6464/mcp",
                                            "headers": {"Authorization": "Bearer tok"}}
+    settings_path = tmp_path / "agy2" / ".agents" / "settings.json"
+    assert "--settings" in cmd and cmd[cmd.index("--settings") + 1] == str(settings_path)
+    assert json.loads(settings_path.read_text()) == {"permissions": {"allow": [antigravity.AGY_ALLOW]}}
 
 
 def test_the_windows_stdin_gate_survives_an_empty_prompt_but_not_a_prompt_file(tmp_path, monkeypatch):
