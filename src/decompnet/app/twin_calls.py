@@ -347,14 +347,15 @@ def literal(fit, found):
     runs = [(min(c.pairs.values()), max(c.pairs.values()), None) for c in found]
     text = twin_inlined.constants(copy.donor['matched_source'], copy.theirs.flow, copy.side.flow, runs, fit.read, fit.syms, fit.big)
     span = csource.find(text, copy.name)
-    body = re.sub(r'(?m)^[ \t]*do\s*\{\s*\}\s*while\s*\(\s*0\s*\)\s*;[ \t]*\n', '', text[span[0]:span[1]])
-    body = re.sub(r'\bdo\s*\{\s*([^;{}]*;)\s*\}\s*while\s*\(\s*0\s*\)\s*;', r'\1', body)
-    for name in re.findall(rf'(?m)^[ \t]*{LOCAL}\s*;', regional_adapt._code_only(body)):
+    body = re.sub(r'(?m)^[ \t]*do\s*\{\s*\}\s*while\s*\(\s*0\s*\)\s*;[ \t]*\n|\bdo\s*\{\s*\}\s*while\s*\(\s*0\s*\)\s*;', '', text[span[0]:span[1]])
+    body = re.sub(r'\bdo\s*\{\s*((?:(?!\b(?:break|continue)\b)[^{}])*;)\s*\}\s*while\s*\(\s*0\s*\)\s*;', r'\1', body)
+    for name in re.findall(rf'(?:^|(?<=[;{{]))[ \t]*{LOCAL}\s*(?=;)', regional_adapt._code_only(body), re.M):
         made = re.findall(rf'(?<![\w.>&])(?:&\s*)?{name}\s*(?:[-+*/|&^]|<<|>>)?=(?!=)[^;]*;', body)
         number = re.fullmatch(rf'{name}\s*=\s*(\(?-?(?:0[xX][0-9a-fA-F]+|\d+(?:\.\d*)?(?:[eE][-+]?\d+)?[fF]?)\)?)\s*;', made[0]) if len(made) == 1 else None
         if number and not re.search(rf'&\s*{name}\b|\b{name}\s*(?:\+\+|--)|(?:\+\+|--)\s*{name}\b', body):
-            body = re.sub(rf'(?m)^[ \t]*{re.escape(made[0])}[ \t]*\n', '', body)
-            body = re.sub(rf'(?m)^[ \t]*[\w ]*\b{name}\s*;[ \t]*\n', '', body, count=1)
+            gone = re.escape(made[0]), rf'(?:(?:unsigned|signed|const)\s+)*{NAME}[ \t]+{name}\s*;'
+            for statement in gone:  # (on a line of its own, or beside others)
+                body = re.sub(rf'(?m)^[ \t]*{statement}[ \t]*\n|(?<![\w.>]){statement}', '', body, count=1)
             body = re.sub(rf'(?<![\w.>]){name}\b', number[1], body)
     return text[:span[0]] + body + text[span[1]:]
 
