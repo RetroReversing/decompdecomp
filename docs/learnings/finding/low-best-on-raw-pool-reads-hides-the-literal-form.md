@@ -83,6 +83,7 @@ score. Isolated judge; the final sources are the app's matches:
 | boss state step, 533 instructions | 4275 | 7875 | a typed rewrite (6155), byte stores after the flag update and an inline that sets the target position (4535), separate `s16` locals (2530), a narrow copy of the mode (0) | 0 |
 | object spawner, 445 instructions | 4505 | 5405 | a typed rewrite (14075), tables `const` and read by subscript (2980), the -1 local set after the stores (665) | 0 |
 | trail and flare drawer, 492 instructions | 5480 | 5630 | a typed rewrite with the switch labels from the ROM table (9340), `u32` alphas (6715), `points[i][j + 1]` (5920), an inline divide on its own parameter (3625) | 0 |
+| enemy update with a random patrol, 343 instructions | 9055 | not measured | a typed rewrite (1955), the paired halfword stores in the other order (1935), one call per arm for `f(c ? 25.0f : 17.0f)` (0) | 0 |
 
 Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
 load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900
