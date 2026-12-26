@@ -41,20 +41,40 @@ def test_a_byte_off_an_arguments_low_end_is_a_records():
     assert bv.Listing(FADE.replace('lbu        $t7, 0xD($sp)', 'lbu        $t7, 0x8($a0)')).returned() is None
 
 
+def test_a_results_address_kept_in_its_home_over_a_call():
+    spilled = """glabel place
+addiu      $sp, $sp, -0x28
+sw         $a0, 0x28($sp)
+jal        fill
+addiu      $a0, $sp, 0x18
+addiu      $t6, $sp, 0x18
+lw         $v0, 0x28($sp)
+lw         $at, 0x0($t6)
+sw         $at, 0x0($v0)
+lw         $t8, 0x4($t6)
+sw         $t8, 0x4($v0)
+jr         $ra
+addiu     $sp, $sp, 0x28
+"""
+    assert bv.Listing(spilled).returned()[:2] == (0x18, 8)
+    assert bv.Listing(spilled.replace('lw         $v0, 0x28($sp)', 'lw         $v1, 0x28($sp)').replace('($v0)', '($v1)')).returned() is None
+    assert bv.Listing(spilled.replace('0x4($v0)', '0x8($v0)')).returned() is None  # a gap: no whole record
+
+
 def test_m2c_reads_the_home_as_a_pointer_and_the_pointer_becomes_the_record():
     seen = []
 
     def generate(asm, context):
         seen.append((asm, context))
-        return ('void fade(s32 arg0, Rec_fade *arg1, s32 arg2) {\n    u8 sp4;\n    u8 sp5;\n\n    sp4 = arg1->m0 + arg2;\n'
-                '    sp5 = arg1->m1;\n}\n')
+        return ('void fade(void *arg0, Rec_fade *arg1, s32 arg2) {\n    u8 sp4;\n    u8 sp5;\n\n    sp4 = arg1->m0 + arg2;\n'
+                '    sp5 = arg1->m1;\n    *arg0 = M2C_UNALIGNED32(sp4);\n}\n')
     (family, source), = bv.candidates(FADE, 'fade', PLAIN, '', generate)
     asm, context = seen[0]
     assert family == bv.FAMILY and len(seen) == 1
-    assert 'lw $k0, 0xc($sp)\nlbu $t7, 0x1($k0)' in asm and 'swl' not in asm
-    assert re.search(r'\} Rec_fade;', context) and '(void * arg0, Rec_fade *arg1, s32 arg2);' in context
+    assert 'lw $k0, 0xc($sp)\nlbu $t7, 0x1($k0)' in asm and 'swl' in asm  # (m2c reads the copy)
+    assert re.search(r'\} Rec_fade;', context) and '(void *arg0, Rec_fade *arg1, s32 arg2);' in context
     assert 'Rec_fade fade(Rec_fade arg1, s32 arg2) {' in source
-    assert 'ret.m0 = arg1.m0 + arg2;' in source and 'ret.m1 = arg1.m1;' in source and source.rstrip().endswith('return ret;\n}')
+    assert 'arg0' not in source and 'ret.m0 = arg1.m0 + arg2;' in source and 'ret.m1 = arg1.m1;' in source and source.rstrip().endswith('return ret;\n}')
 
 
 def test_a_function_without_the_signs_runs_no_m2c():
