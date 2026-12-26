@@ -12,7 +12,7 @@ import re
 import struct
 import threading
 from array import array
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from difflib import SequenceMatcher
 
 from ..arch.mips_flow import Flow
@@ -28,6 +28,7 @@ RUN = 5           # instructions in a row that count as one piece of evidence
 CONTAINED = .55   # of its runs the target has
 ALIKE = .8        # of its instructions, in order, in the run
 DONORS = 3
+FEW = .15         # of them, past a call of the caller's own, that only happen to look alike
 REPEATS = 6       # times one function may be inlined in another
 STARTS = 16       # sources judged for one function
 PROJECTS = 2
@@ -88,7 +89,10 @@ def donors(net, proj, fn, words):
 def region(theirs, ours):
     """(first, last, {donor's instruction: the target's}) of the run of the target that is the donor's code, or None."""
     a, b = core(theirs), core(ours)
-    blocks = [m for m in SequenceMatcher(None, [k for _, k in a], [k for _, k in b], False).get_matching_blocks() if m.size >= 3]
+    every = SequenceMatcher(None, [k for _, k in a], [k for _, k in b], False).get_matching_blocks()
+    large = [m for m in every if m.size >= 3]
+    # (short runs count between the long ones only: a load the caller already has in a register parts them)
+    blocks = [m for m in every if m.size and large[0].a <= m.a <= large[-1].a] if large else []
     if not blocks or sum(m.size for m in blocks) < ALIKE * len(a):
         return None
     pairs = {a[m.a + k][0]: b[m.b + k][0] for m in blocks for k in range(m.size)}
@@ -98,7 +102,15 @@ def region(theirs, ours):
         near = next((k for k in range(at, max(-1, at - 3), -1) if b[k][1] == kind), None)
         if near is not None:
             pairs[i], at = b[near][0], near - 1
-    first, last = min(pairs.values()), b[blocks[-1].b + blocks[-1].size - 1][0]
+    # A call the donor doesn't make is the caller's: what few instructions look alike beyond it are not the donor's.
+    for j in [j for j in range(min(pairs.values()), max(pairs.values())) if ours[j] >> 26 == 3 and j not in pairs.values()]:
+        for beyond in ({i for i, at in pairs.items() if at > j}, {i for i, at in pairs.items() if at < j}):
+            if len(beyond) <= FEW * len(a):
+                pairs = {i: at for i, at in pairs.items() if i not in beyond}
+                break
+    if len(pairs) < ALIKE * len(a):
+        return None
+    first, last = min(pairs.values()), max(pairs.values())
     if sum(first <= i <= last for i, _ in b) > 1.3 * len(a):
         return None
     return first, last, pairs
@@ -120,14 +132,15 @@ def regions(theirs, ours):
 
 
 def arguments(donor, target, pairs, named):
-    """[the target's expressions for each of the donor's parameters, what it holds first at the front]."""
+    """[the target's expressions for each of the donor's parameters, what most of the pairs say at the front]."""
     votes = defaultdict(list)
 
     def unify(theirs, ours, added=0):
         if not theirs or not ours:
             return
         if theirs[0] in ('param', 'fparam'):
-            votes[theirs[:2]].append(ours if not added else ('op', '+', ours, ('int', added & 0xffffffff)))
+            here = ('frame', ours[1] + added) if ours[0] == 'frame' else ours if not added else ('op', '+', ours, ('int', added & 0xffffffff))
+            votes[theirs[:2]].append(here)
         elif theirs[0] == ours[0] == 'load' and theirs[1] == ours[1]:
             unify(theirs[2], ours[2], ours[3] - theirs[3])
         elif theirs[0] == ours[0] and theirs[0] in ('op', 'cast') and theirs[1] == ours[1]:
@@ -145,7 +158,7 @@ def arguments(donor, target, pairs, named):
             for n, value in donor.calls[i].items():
                 unify(value, target.calls[j].get(n))
     where = {name: key for key, name in places(named).items()}
-    return [list(dict.fromkeys(votes[where.get(name)])) for name, _ in named]
+    return [[value for value, _ in Counter(votes[where.get(name)]).most_common()] for name, _ in named]
 
 
 def _address(load):
@@ -202,6 +215,11 @@ def _lines(writer, first, last):
     lines = [n for n in lines if lo < n < hi]
     while lines and re.match(r'\s*return\b', writer.text[lines[-1] - 1]):
         lines.pop()  # (what the caller returns is its own)
+    # (nor is the call after the run, whose arguments the compiler sets among the run's last instructions)
+    after = {writer.lines[i] for j, i in writer.back.items() if j > last and i in writer.lines}
+    made = {writer.lines.get(writer.back.get(j)) for j in range(first, last + 1) if writer.target.words[j] >> 26 == 3}
+    while lines and lines[-1] in after - made and re.search(r'\w\s*\(', writer.text[lines[-1] - 1]):
+        lines.pop()
     if not lines:
         return None
     before = {writer.lines[i] for j, i in writer.back.items() if j < first and i in writer.lines}
@@ -234,7 +252,7 @@ def sources(net, proj, fn, fit, source, inside=None):
     if read is None:
         return []
     (body, writer), big, taken = read, bool(proj['big_endian']), []
-    held, symbols, each = _locals(writer), net.symbols(proj['id']), []
+    held, symbols, each, records = _locals(writer), net.symbols(proj['id']), [], []
     for donor in inside:
         words, copy = twin_evidence.words(donor['target'], big), f'{donor["name"]}_inline'
         signature, flow, edits = signed(donor['matched_source'], donor['name']), Flow(words, {}, donor['name']), []
@@ -245,12 +263,14 @@ def sources(net, proj, fn, fit, source, inside=None):
                 continue
             given = arguments(flow, fit.flow, pairs, signature[2])
             writer.members, writer.declared = {}, {}
+            own = _records(fit, writer, donor, signature[2], given)
             try:
                 call = f'{copy}({", ".join(_first(writer, values, held, lines) for values in given)});'
             except (Unwritten, RecursionError):
                 continue
             start, end = writer.starts[lines[0] - 1], writer.starts[lines[1]]
             taken.append(lines)
+            records += [r for r in own if r not in records]
             edits.append([(start, end, f'    {result}{call}\n') for result in _results(writer, start, end, signature[1])])
         # (one the last round already called is there; its other places can still become calls)
         there = re.search(rf'\b{re.escape(copy)}\b', body.source)
@@ -270,10 +290,20 @@ def sources(net, proj, fn, fit, source, inside=None):
                 copied, source = once(each[k][1], source, fn['name'], fit.header)
                 at = (signed(source, fn['name']) or (0,))[0]
                 source = source[:at] + copied + source[at:]
+        # (a type the copy had to rename: the caller has another of its name)
+        def typed(kind, source=source):
+            return f'{kind}_inline' if re.search(rf'\}}\s*{re.escape(kind)}_inline\s*;', source) else kind
+        source = framed(source, fn['name'], [(name, typed(kind), at, size, [(*part[:2], typed(part[2]), part[3]) for part in parts])
+                                             for name, kind, at, size, parts in records if re.search(rf'&{name}\b', source)])
         for over in (taken_over(source, fn['name']), source):
             for k in dict.fromkeys(k for k, _ in way):
                 over = direct(over, fn['name'], each[k][0])
             out.append(over)
+        out.append(source)
+    # and each of these with the copies narrow, the first of them first
+    for source in list(dict.fromkeys(out))[:STARTS // 2]:
+        for copy in dict.fromkeys(k[0] for k in each):
+            source = narrowed(source, fn['name'], copy) or source
         out.append(source)
     return list(dict.fromkeys(out))[:STARTS]
 
@@ -390,6 +420,98 @@ def _first(writer, values, held, lines):
         except Unwritten:
             continue
     raise Unwritten
+
+
+RECORD = 'inlinedRecord'
+WORDS = ('s32', 'int', 'long', 'u32', 'unsigned int')
+NARROW = r's16|u16|s8|u8|short|unsigned\s+short|unsigned\s+char|signed\s+char'
+SLOT = r'(?P<kind>(?:unsigned\s+|signed\s+|struct\s+)?[A-Za-z_]\w*\s*\**)\s*sp(?P<at>[0-9A-F]+)\s*(?:\[\s*(?P<count>\w+)\s*\])?\s*;'
+
+
+def _records(fit, writer, donor, named, given):
+    """[(the record's name, its type, where it starts above $sp, its size, its members)] for the record pointers of a donor that are given the caller's own
+    frame: m2c splits such a record into an array for each run of members, and none of them is the whole one the function takes."""
+    bottom = min((state[29][1] for state in writer.theirs.before if state and state.get(29, ('',))[0] == 'frame'), default=0)
+    items, out = regional_adapt.structs(donor['matched_source']), []
+    for (_, kind), values in zip(named, given):
+        pointed = re.fullmatch(r'(?:struct\s+)?([A-Za-z_]\w*)\s*\*', kind)
+        where = next((v[1] for v in values if v[0] == 'frame'), None)
+        k = next((k for k, item in enumerate(items) if pointed and item.type.split()[-1] == pointed[1]), None)
+        if where is None or k is None:
+            continue
+        sizes = fit.struct_sizes(donor['matched_source'], items)
+        if sizes:
+            name = f'{RECORD}{len(out) or ""}'
+            parts = [(at, size, re.sub(rf'\s*\b{re.escape(member)}\s*$', '', declared).strip(), member)
+                     for (at, size), (declared, member) in zip(sizes[k][0], items[k].members)]
+            out.append((name, items[k].type, where - bottom, sizes[k][1], parts))
+            writer.names['frame', where] = f'&{name}'
+    return out
+
+
+def narrowed(source, function, called):
+    """The source with a `static inline` copy that returns a narrow local (`s16 i; ... return i;` from an `s32` function) of that local's
+    type, and the caller's locals that take the result of it too, or None. Out of line the wider type only shows as an extension at the end;
+    inlined, the result is another value extended at each return, where the target keeps the local itself."""
+    span = csource.find(source, called)
+    code = regional_adapt._code_only(source)
+    m = span and re.search(rf'\bstatic\s+(?:__)?inline(?:__)?\s+([A-Za-z_][\w ]*?)\s+{re.escape(called)}\s*\(', code[span[0]:span[1]])
+    if not m or re.sub(r'\s+', ' ', m[1]) not in WORDS:
+        return None
+    returned = set(re.findall(r'\breturn\s*\(?\s*([A-Za-z_]\w*)\s*\)?\s*;', code[span[0]:span[1]]))
+    kinds = {name: re.search(rf'(?m)[{{;]\s*({NARROW})\s+(?:[A-Za-z_]\w*\s*,\s*)*{name}\s*[;,=]', code[span[0]:span[1]]) for name in returned}
+    found = {k[1] for k in kinds.values() if k}
+    if len(found) != 1 or None in kinds.values():
+        return None
+    kind = found.pop()
+    source = source[:span[0] + m.start(1)] + kind + source[span[0] + m.end(1):]
+    lo, hi = csource.find(source, function)
+    body = source[lo:hi]
+    for name in set(re.findall(rf'(?<![\w.>])([A-Za-z_]\w*)\s*=\s*{re.escape(called)}\s*\(', body)):
+        body = re.sub(rf'(?m)^(\s*)(?:{"|".join(WORDS)})(\s+{name}\s*;)', rf'\g<1>{kind}\g<2>', body, count=1)
+    return source[:lo] + body + source[hi:]
+
+
+def framed(source, function, records):
+    """The source with the frame words m2c made arrays of, `sp10[3]`, as words of the records they are part of."""
+    for name, kind, at, size, parts in records:
+        span = csource.find(source, function)
+        body, kinds = source[span[0]:span[1]], {}
+
+        def declared(m, at=at, size=size, kinds=kinds):
+            start = int(m['at'], 16)
+            if not at <= start < at + size or m['kind'].split()[0] in ('return', 'goto'):
+                return m[0]
+            kinds[m['at']] = m['kind'].strip(), start - at, bool(m['count'])
+            return ''
+        body = re.sub(rf'(?m)^[ \t]*{SLOT}[ \t]*$', declared, body)
+
+        def used(m, name=name, kinds=kinds):
+            if m['at'] not in kinds:
+                return m[0]
+            word, offset, array = kinds[m['at']]
+            place = f'(({word} *) ((char *) &{name} + {offset:#x}))'
+            return place if array else f'(&*{place})' if m[1] else f'(*{place})'
+        body = re.sub(r'(&\s*)?(?<![\w.>])sp(?P<at>[0-9A-F]+)\b', used, body)
+        if not kinds:
+            continue
+        body, opening = _copied(body, name, parts), body.index('{') + 1
+        source = source[:span[0]] + body[:opening] + f'\n    {kind} {name};' + body[opening:] + source[span[1]:]
+    return source
+
+
+def _copied(body, name, parts):
+    """The body with a member that is a record itself assigned as one where the draft copies its words one after another: GCC moves a record
+    through the general registers, the words of a float array through the float ones."""
+    word = rf'\(\(\w+ \*\) \(\(char \*\) &{name} \+ (0x[0-9a-f]+)\)\)\[(\w+)\] = ([A-Za-z_]\w*)\[(\w+)\]'
+    for m in reversed(list(re.finditer(rf'{word}(?:\s*([,;])\s*{word})+', body))):
+        words = [(int(a, 0) + 4 * int(b, 0), array, int(c, 0)) for a, b, array, c in re.findall(word, m[0]) if b.isdigit() and c.isdigit()]
+        part = next((p for p in parts if p[0] == words[0][0] and p[1] == 4 * len(words) and p[2]), None) if words else None
+        in_order = [(words[0][0] + 4 * k, words[0][1], words[0][2] + k) for k in range(len(words))]
+        if part and words == in_order and len(words) == len(re.findall(word, m[0])):
+            array, first = words[0][1:]
+            body = body[:m.start()] + f'{name}.{part[3]} = *({part[2]} *) {f"&{array}[{first}]" if first else array}' + body[m.end():]
+    return body
 
 
 def _results(writer, first, last, returns):
