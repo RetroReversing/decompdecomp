@@ -10,8 +10,8 @@ After its numbers, names and members are fitted (look-alike-fitted-by-its-own-co
 and an 80-97 % look-alike is mostly a statement: another sum stored, a store under a guard, a guard with one test more, a parameter or
 a returned value more. `arch/mips_flow.py` reads each store, call, test and result of the target as an expression over
 its parameters, loads and calls, across branches; `app/twin_statements.py` writes the ones with no counterpart in the look-alike's own
-names. In a sample of 80 matched functions treated as open (four N64 games, every donor another function), 22 instead of 19 came out exact,
-30 closer and none farther.
+names. In two samples of 180 matched functions in all, treated as open (four N64 games, every donor another function), 55 instead of 49 came
+out exact, 66 closer and none farther.
 
 Compiler facts the writer relies on, each a test in `tests/test_twin_fit.py`:
 
