@@ -125,3 +125,34 @@ def test_batch_summary_rescores_shifted_indexed_literals():
     shown, diff, clean = RustJudge._summary(row, rom, target)
     assert len(shown.relocs) == 2
     assert diff.score == scoring.PENALTY_INSERTION and not diff.bytes_match and not clean
+
+
+def unbased(words='3c010021 00000000 c420986c 46000800', symbol='D_0020986C'):
+    """A target of a module linked without its KSEG0 bit, and a candidate whose literal the linker placed at `symbol`."""
+    rom = match.RomTarget('f', 0x80001000, bytes.fromhex(words), [])
+    candidate = FunctionObj('f', 'mips', True, bytes.fromhex('3c010000 00000000 c4200000 46010000'),
+                            [Reloc(0, match.R_MIPS_HI16, symbol, 0), Reloc(8, match.R_MIPS_LO16, symbol, 0)])
+    return rom, match.canonical_target(rom, SymbolTable()), candidate
+
+
+def test_a_literal_at_an_address_the_target_has_as_numbers_is_no_difference():
+    rom, target, candidate = unbased()
+    shown = match._show_linked_literals(LinkResult(candidate, False, linked_code=b''), rom, SymbolTable()).candidate
+    assert not shown.relocs and shown.code == bytes.fromhex('3c010021 00000000 c420986c 46010000')
+    _, _, elsewhere = unbased(symbol='D_00209870')  # another datum is a difference
+    assert match.equivalent_literal_relocs(target, elsewhere) is elsewhere
+    assert scoring.score(target, elsewhere, native=False).score == scoring.score(target, shown, native=False).score + 300
+    row = {'code': candidate.code.hex(), 'relocs': [r.to_json() for r in candidate.relocs], 'exact': False, 'clean': True,
+           'score': 305, 'max_score': 300}
+    got, diff, _ = RustJudge._summary(row, rom, target)  # an older gateway's score is made again
+    assert not got.relocs and diff.score < 300
+
+
+def test_only_a_pair_that_makes_the_address_counts():
+    for words in ('3c010021 3c010000 c420986c 46000800',  # the register is set again
+                  '3c010021 00000000 c440986c 46000800'):  # another base
+        _, target, candidate = unbased(words)
+        assert match.equivalent_literal_relocs(target, candidate) is candidate
+    _, target, candidate = unbased()
+    named = replace(target, relocs=[Reloc(8, match.R_MIPS_LO16, 'D_0020986C', 0)])  # the listing has a symbol there
+    assert match.equivalent_literal_relocs(named, candidate) is candidate

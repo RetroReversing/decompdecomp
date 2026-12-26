@@ -46,8 +46,8 @@ def apply(asm: str, names: dict, source: str) -> str:
     """`asm` with each of `names` under the name `source` reads it by; unchanged otherwise."""
     if not asm:
         return ''
-    from ..rom.split import masks_as_numbers
-    asm = masks_as_numbers(asm)
+    from ..rom.split import masks_as_numbers, pool_loads_as_numbers
+    asm = pool_loads_as_numbers(masks_as_numbers(asm))
     words = set(re.findall(r'\b[A-Za-z_]\w*', source or ''))
     # a source still written with the old name keeps it
     spelled = {token: now for token, now in names.items()

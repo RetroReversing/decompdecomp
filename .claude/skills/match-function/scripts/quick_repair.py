@@ -43,7 +43,8 @@ MOST_MODULES = 400  # changed modules and those that use them; more than this an
 LABEL = "quick"
 FIXED = {"mod", "fmt", "helpers"}
 ENGINE = "decomprepair-engine"
-BATCH_TESTS = ("abs_idiom", "golden", "registry", "registry_extra", "rule_files", "service")
+# address_of only reads the modules' source, for a mistake the compiler can't see that stops every release
+BATCH_TESTS = ("abs_idiom", "address_of", "golden", "registry", "registry_extra", "rule_files", "service")
 
 
 def slots():

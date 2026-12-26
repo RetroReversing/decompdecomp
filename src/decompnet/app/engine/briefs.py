@@ -16,7 +16,7 @@ import struct
 import threading
 import time
 
-from ... import arch, classes, kits, m2c_shared_hi, seeds, similarity, toolchains
+from ... import arch, classes, kits, m2c_shared_hi, m2c_types, seeds, similarity, toolchains
 from ...network import NetworkError, state_text
 from ...project import compiler_for
 from ...read_cache import ReadPending, patiently
@@ -348,7 +348,9 @@ class BriefMixin:
         # a saved best whose switch lost its labels (lost_labels.py) makes the draft again; the mark stays on the key
         old = (fn['seed_key'] or '') if 'seed_key' in fn.keys() else ''
         relabel = '~labels' if '~labels' in old or 'best_source' in fn.keys() and lost_labels(fn['best_source']) else ''
-        return key + self._recovered_tables(fn, proj).replace('~labels', '') + relabel, own["toolchain"], context
+        calls = m2c_types.redraft_mark(fn['seed'] if 'seed' in fn.keys() else None, old)
+        tables = self._recovered_tables(fn, proj).replace('~labels', '').replace(m2c_types.REDRAFT_MARK, '')
+        return key + tables + relabel + calls, own["toolchain"], context
 
     def _recovered_tables(self, fn, proj) -> str:
         """What a draft's key adds when its switch was cut for want of a jump table (seeds.MISSING_SWITCH_NOTE) and the

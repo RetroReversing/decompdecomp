@@ -291,3 +291,25 @@ def test_a_constant_in_an_overlays_unmapped_pool_is_read_at_the_codes_own_offset
         return read
     net.reader = reader
     assert float_literal_words.read(net, PROJ, FN) == {'D_8000930C': 0x43FA0000}
+
+
+def test_a_pool_address_written_in_halves_is_read_as_its_numbers():
+    """spimdisasm's spelling for a module linked without its KSEG0 bit: 721 functions of one game had no float read."""
+    from decompnet.app import float_literal_words, repair_asm
+    from decompnet.rom.split import pool_loads_as_numbers
+    asm = '\n'.join([
+        'glabel f',
+        '/* 10 80100010 3C010010 */  lui        $at, (0x1005E0 >> 16)',
+        '/* 14 80100014 C42005E0 */  lwc1       $fv0, (0x1005E0 & 0xFFFF)($at)',
+        '/* 18 80100018 3C010021 */  lui        $at, (0x210000 >> 16)',
+        '/* 1C 8010001C D420B290 */  ldc1       $fv1, -0x4D70($at)',
+        '/* 20 80100020 3C013F80 */  lui        $at, (0x3F800000 >> 16)',
+        '/* 24 80100024 44810000 */  mtc1       $at, $f0',
+        '/* 28 80100028 3C010010 */  lui        $at, (0x102100 >> 16)',
+        '/* 2C 8010002C 8C222100 */  lw         $v0, (0x102100 & 0xFFFF)($at)',
+        'endlabel f'])
+    text = pool_loads_as_numbers(asm)
+    assert 'lui        $at, 0x10\n' in text and 'lwc1       $fv0, 0x5E0($at)' in text and 'lui        $at, 0x21\n' in text
+    assert '(0x3F800000 >> 16)' in text and '(0x102100 & 0xFFFF)($at)' in text  # neither is a float's address
+    assert float_literal_words.loads(asm) == {'D_001005E0': 4, 'D_0020B290': 8}
+    assert repair_asm.apply(asm, {}, 'void f(void) {}') == text  # what the library is given

@@ -29,6 +29,18 @@ def test_register_and_order_rows_are_judged_under_gcc_296_first(rows, score):
     assert first['lead']
 
 
+# a call's constants loaded in another order: the rows pair up as missing, changed and extra instructions
+CONSTANTS = [(' ', 'push {lr}', 'push {lr}'), ('<', 'movs r0, #0x90', ''), ('i', 'movs r2, #0xb0', 'movs r0, #0x90'),
+             (' ', 'lsls r0, r0, #4', 'lsls r0, r0, #4'), ('i', 'movs r1, #1', 'movs r2, #0xb0'), ('>', '', 'movs r1, #1')]
+
+
+def test_order_that_pairs_up_as_changed_rows_is_still_order():
+    found = planned(facts(CONSTANTS, 220))
+    assert [(p['toolchain'], p['children']) for p in found if p.get('children')] == [('camelot-gcc', 16), ('gcc-3.0-gba', 16)]
+    other = [*CONSTANTS[:-1], ('>', '', 'movs r1, #2')]
+    assert not [p for p in planned(facts(other, 220)) if p['toolchain'] in ('camelot-gcc', 'gcc-3.0-gba')]
+
+
 @pytest.mark.parametrize('marker', ['|', '<', '>', 'i'])
 def test_a_different_instruction_is_not_another_register_order(marker):
     assert not [p for p in planned(facts([*ORDER, (marker, 'adds r0, #1', 'adds r0, #2')])) if p['toolchain'] == 'camelot-gcc']

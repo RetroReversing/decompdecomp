@@ -57,10 +57,40 @@ def test_the_bound_on_compiles_holds():
         judged.extend(sources)
         return [100] * len(sources)
     repair_follow.follow('s', many, count, ['a', 'b', 'c'])
-    assert len(judged) == 1 + repair_follow.CHILDREN * (1 + 2 * repair_follow.WIDTH)
+    assert len(judged) == 1 + repair_follow.CHILDREN * (1 + repair_follow.WIDTH) + repair_follow.LAST * repair_follow.WIDTH
     judged.clear()
     _, _, _, notes = repair_follow.follow('s', many, count, ['a', 'b', 'c'], max_judged=8)
     assert len(judged) == 1 + 8 and any('cap of 8' in note and '1 later' in note for note in notes)
+
+
+def test_the_child_that_does_every_site_at_once_is_judged_though_it_comes_late():
+    lines = [f'x{n} = D_{n};' for n in range(9)]
+
+    def literals(source, family):
+        rows = source.split('\n')
+        single = ['\n'.join('1.0f;' if n == at else row for n, row in enumerate(rows)) for at in range(9)]
+        return [*single, '\n'.join(['1.0f;'] * 9)] if family == 'literals' and '1.0f' not in source else []
+
+    def count(sources):
+        return [text.count('D_') or 0 for text in sources]
+    children = literals('\n'.join(lines), 'literals')
+    assert repair_follow.chosen('\n'.join(lines), children) == [*children[:repair_follow.CHILDREN - 1], children[-1]]
+    assert repair_follow.follow('\n'.join(lines), literals, count, ['literals', 'more'])[1] == 0
+
+
+def test_a_source_a_family_has_nothing_for_goes_on_beside_the_others():
+    """The best source had no child of the next family, a worse one had: the best was lost with all it was good for."""
+    kids = {('start', 'a'): ['good', 'poor'], ('poor', 'b'): ['poor b'], ('good', 'c'): ['done']}
+    values = {'start': 500, 'good': 150, 'poor': 900, 'poor b': 890, 'done': 0}
+    found = repair_follow.follow('start', lambda s, f: kids.get((s, f), []), lambda s: [values[x] for x in s], ['a', 'b', 'c'])
+    assert found[:2] == ('done', 0) and [step[0] for step in found[2]] == ['a', 'c']
+
+
+def test_better_sources_passed_over_do_not_push_the_worse_step_out():
+    kids = {('start', 'a'): ['g1', 'g2', 'g3'], ('g3', 'b'): ['worse'], ('worse', 'c'): ['done']}
+    values = {'start': 500, 'g1': 10, 'g2': 11, 'g3': 12, 'worse': 700, 'done': 0}
+    assert repair_follow.follow('start', lambda s, f: kids.get((s, f), []), lambda s: [values[x] for x in s],
+                                ['a', 'b', 'c'])[1] == 0
 
 
 def test_out_of_time_keeps_what_was_found():
