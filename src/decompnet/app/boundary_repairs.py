@@ -284,7 +284,10 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
             if row['id']==fn['id'] or row['rom_offset'] is None or json.loads(row['meta'] or '{}').get('gone'):continue
             if row['rom_offset']<finish and start<row['rom_offset']+row['size']:
                 raise NetworkError(f'{row["name"]} covers these bytes now. An archived entry comes back only where no function does.')
-    elif any(p['status']=='matched' for p in pieces):raise NetworkError('The repair would change an existing matched function.')
+    # (discovery compiles nothing: it leaves every matched piece alone; a decision asked for judges it first)
+    stale=[p['name'] for p in _stale_matches(net,proj,[p for p in pieces if p['status']=='matched'])] if retain and action!='restore' else []
+    if action!='restore' and any(p['status']=='matched' and p['name'] not in stale for p in pieces):
+        raise NetworkError('The repair would change an existing matched function.')
     if any(image[p['rom_offset']:p['rom_offset']+p['size']]!=p['target'] for p in pieces):
         raise NetworkError('A proposed piece differs from the original image. Review/reimport before joining.')
     ids=[p['id'] for p in pieces]
@@ -302,6 +305,7 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
     return {'function':name,'owner':fn['name'],'action':action,'end':newend,'start':address,'entry':entry if action=='split_gap' else None,
             'old_size':fn['size'],'old_end':fn['vram']+fn['size'],'new_size':len(raw),'affected':[{'id':p['id'],'name':p['name'],'size':p['size'],'start':p['vram'],'end':p['vram']+p['size']} for p in pieces],
             'warning':'Safety checks reverify existing matches and guard mappings, overlaps and changed inputs. They do not prove the proposed boundary. Sources, attempts and notes are retained. Resized functions need a fresh match.',
+            **({'stale_matches':stale} if stale else {}),
             'pieces':pieces,'raw':raw,'unit':fn['unit'],'rom':start}
 
 
@@ -494,6 +498,22 @@ def _verify_matches(net, proj, log, only=None):
     return net.regression_test(proj,None,only=only,header_for=lambda f:net._context(proj['id'],f['unit'])['header'],progress=progress)
 
 
+NOT_A_MATCH = 'compiles but no longer matches'  # regression_test's verdict that is about the bytes, not the build
+
+
+def _stale_matches(net, proj, matched):
+    """Those of these matched pieces whose C does not match the bytes they hold now, judged with their own compiler.
+
+    An N64 game had four one-word pieces (a function's `addiu $sp`, cut off by a split) matched with the C of the whole
+    routine: a room's host had it matched at its full size. They refused the very join that repairs the cut. C that
+    does not build says nothing about the bytes (a missing compiler, a changed header), so that piece stays protected."""
+    if not matched:return []
+    store=net.project_store(proj['id'])  # (a preview's rows hold the layout only, not the C)
+    matched=[dict(store.one('SELECT * FROM functions WHERE id=?',p['id'])) for p in matched]
+    broken={name for name,why in _verify_matches(net,proj,lambda *_:None,only=matched) if why==NOT_A_MATCH}
+    return [p for p in matched if p['name'] in broken]
+
+
 def _referring(net, proj, spans):
     """The matched functions whose relocations point into any of `spans` ([lo, hi) addresses): the only matched code
     a boundary change can relink (a resized or new symbol, an archived piece). Everything else links as before, so a
@@ -523,7 +543,8 @@ def apply(net, slug, name, action, revision, image_hash, end=None, note='', log=
             plan=preview(net,slug,name,action,end,entry=entry)
             if {k:v for k,v in public(plan).items() if k!='revision'}!={k:v for k,v in first.items() if k!='revision'} or plan['image']!=image_hash:
                 raise NetworkError('The project or original image changed. Preview again.')
-        matched=_referring(net,proj,_spans(plan))
+        # (a piece whose match is stale is reopened by the decision; there is nothing of it to protect)
+        matched=[m for m in _referring(net,proj,_spans(plan)) if m['name'] not in plan.get('stale_matches',())]
         # A match kept on an archived entry counts again once restored, so it is judged again first.
         if action=='restore':matched=[*(m for m in matched if m['id']!=plan['pieces'][0]['id']),*(p for p in plan['pieces'] if p['status']=='matched')]
         log(f'Reverifying {len(matched)} existing match{"" if len(matched)==1 else "es"} that refer into the changed extent…')
@@ -559,6 +580,8 @@ def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic
     # goes there too (read before the row is changed: a kept profile attempt is tied to the old target).
     handed=_body_sources(net,proj,head) if action=='trim_start' else []
     carried_to=None
+    # A stale piece's C was written for another extent, usually the whole routine this decision puts together: judge it.
+    stale=[p for p in rows if p['name'] in plan.get('stale_matches',())]
     with net.project_store(proj['id']).tx() as db:
         if _revision(net,proj,[p['id'] for p in rows])!=revision:raise NetworkError('Project inputs changed while checking matches. Preview again.')
         if _digest(_image(net,proj)[0])!=image_hash:raise NetworkError('The original image changed. Preview again.')
@@ -579,6 +602,7 @@ def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic
             for child in rows[1:]:
                 childmeta=json.loads(child['meta'] or '{}');childmeta.update(gone=True,boundary_absorbed_by=head['name'])
                 db.execute('UPDATE functions SET meta=? WHERE id=?',(json.dumps(childmeta),child['id']))
+                if child in stale:db.execute("UPDATE functions SET status='open',best_score=NULL WHERE id=?",(child['id'],))
             # Rebuild relocation/assembly targets through the same console adapter as import, keeping the split's
             # data references (_lines).
             carried=_data_relocs(rows)
@@ -644,6 +668,9 @@ def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic
         net._event(db,proj['id'],None,'boundary',f"{action}: {name}. {note[:600]}")
     _invalidate(net,proj)
     out={'key':key,'function':plan['owner'],'action':action}
+    if stale and not carried_to:
+        out['carried']={'function':head['name'],'sources':[{'source':_renamed(p['matched_source'],p['name'],head['name']),'score':None}
+                                                           for p in stale if (p['matched_source'] or '').strip()]}
     if carried_to:out['carried']={'function':carried_to,'sources':[{**c,'source':_renamed(c['source'],head['name'],carried_to)} for c in handed]}
     return out
 

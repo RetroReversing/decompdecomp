@@ -1056,3 +1056,26 @@ def test_a_repository_worker_timer_never_makes_a_preview_stale(game,key):
     result=repair.apply(net,'game','head','delay_slot',plan['revision'],plan['image'],note='evidence')
     tick(3);repair.undo(net,'game',result['key'])
     assert net._function('head','game')['size']==4
+
+
+@pytest.mark.parametrize('verdict',['stale','no build','exact'])
+def test_a_piece_whose_match_is_not_one_of_its_bytes_joins_and_hands_over_its_c(game,monkeypatch,verdict):
+    net,_=game
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET status='matched',matched_source='void head(void) { head(); }',best_score=0 WHERE name='head'")
+    before=dict(net._function('head','game'))
+    why={'stale':'compiles but no longer matches','no build':'no longer compiles: error','exact':None}[verdict]
+    monkeypatch.setattr(net,'regression_test',lambda *args,only=(),**kwargs:[(f['name'],why) for f in only if why and f['name']=='head'])
+    tried=[];monkeypatch.setattr(net,'attempt',lambda agent,name,source,slug:tried.append((name,source)) or {'matched':False})
+    start=net._function('head','game')['vram']
+    if verdict!='stale':
+        with pytest.raises(NetworkError,match='matched'):repair.preview(net,'game','tail','extend_start',entry=start)
+        return
+    plan=repair.preview(net,'game','tail','extend_start',entry=start)
+    assert plan['stale_matches']==['head']
+    result=repair.apply(net,'game','tail','extend_start',plan['revision'],plan['image'],note='evidence',entry=start)
+    assert net._function('tail','game')['size']==8 and tried==[('tail','void tail(void) { tail(); }')]
+    head=net._function('head','game')
+    assert head['gone_mark'] is not None and head['status']=='open' and head['matched_source']==before['matched_source']
+    repair.undo(net,'game',result['key'])
+    assert dict(net._function('head','game'))==before

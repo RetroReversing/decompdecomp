@@ -40,7 +40,9 @@ def test_room_inputs_and_results_select_the_original_overlay(tmp_path):
     assert a['unit']=='first' and net._context(1,b['unit'])['header']=='private second declarations'
     room_matches.sync_inputs(net,'demo',{'function_contexts':[{'vram':4096,'header':'ambiguous legacy header'}]})
     assert net._context(1,b['unit'])['header']=='private second declarations'
-    net.apply_remote_match('demo',4096,'second source','remote',rom_offset=4)
+    net.apply_remote_match('demo',4096,'the whole routine','remote',rom_offset=4,size=128)  # cut to one word here
+    assert net._function('second','demo')['status']=='open'
+    net.apply_remote_match('demo',4096,'second source','remote',rom_offset=4,size=4)
     net.apply_remote_best('demo',4096,7,'first source',rom_offset=0)
     assert net._function('second','demo')['matched_source']=='second source'
     assert net._function('first','demo')['status']=='open'
