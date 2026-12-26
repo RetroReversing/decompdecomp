@@ -547,6 +547,41 @@ fn indexed_literal_load_address(sequence: &[u8], big_endian: bool) -> Option<u32
     Some((high << 16).wrapping_add(low as i16 as u32))
 }
 
+/// Instructions a `lui` and its low half may be apart (`rom.match._REACH`).
+const REACH: usize = 8;
+
+fn word_at(code: &[u8], at: usize, big_endian: bool) -> u32 {
+    let bytes: [u8; 4] = code[at..at + 4].try_into().unwrap();
+    if big_endian { u32::from_be_bytes(bytes) } else { u32::from_le_bytes(bytes) }
+}
+
+/// The addresses the target makes with a `lui` and an offset the listing left as plain numbers, with the two halves
+/// (`rom.match._raw_addresses`).
+fn raw_addresses(function: &Function, raw: &[u8]) -> HashMap<u32, (u16, u16)> {
+    let named: HashSet<i64> = function.relocs.iter().map(|reloc| reloc.0 / 4).collect();
+    let words: Vec<u32> = (0..raw.len() / 4).map(|i| word_at(raw, i * 4, function.big_endian)).collect();
+    let mut found = HashMap::new();
+    for (at, high) in words.iter().enumerate() {
+        let register = (high >> 16) & 31;
+        if high >> 26 != 15 || register == 0 || named.contains(&(at as i64)) {
+            continue;
+        }
+        for (later, low) in words.iter().enumerate().skip(at + 1).take(REACH) {
+            if low >> 26 == 15 && (low >> 16) & 31 == register {
+                break; // (set again)
+            }
+            // addiu, loads and stores add their immediate to a register
+            if (low >> 26 == 9 || low >> 26 >= 32) && (low >> 21) & 31 == register {
+                if !named.contains(&(later as i64)) {
+                    found.insert((high << 16).wrapping_add(*low as i16 as u32), (*high as u16, *low as u16));
+                }
+                break;
+            }
+        }
+    }
+    found
+}
+
 const MAX_CODE: usize = 8192 * 4;
 
 pub struct PreparedComparison {
@@ -562,6 +597,7 @@ pub struct PreparedComparison {
     left_mnemonics: Vec<u32>,
     left_offsets: HashMap<i64, usize>,
     has_literal_relocs: bool,
+    raw_addresses: HashMap<u32, (u16, u16)>,
 }
 
 impl PreparedComparison {
@@ -595,7 +631,9 @@ impl PreparedComparison {
         let has_literal_relocs = function.relocs.iter().any(|Reloc(offset, kind, symbol, addend)| {
             matches!(kind, 5 | 6) && is_literal_symbol(symbol) && *addend == 0 && *offset >= 0 && *offset % 4 == 0
         });
+        let raw_addresses = raw_addresses(&function, &raw);
         Ok(Some(Self {
+            raw_addresses,
             function,
             raw,
             code,
@@ -612,6 +650,29 @@ impl PreparedComparison {
 
     pub fn from_value(value: &Value) -> Result<Option<Self>, String> {
         Self::new(serde_json::from_value(value.clone()).map_err(|error| error.to_string())?)
+    }
+
+    /// The candidate's own pool words as the numbers they link to, where the target has the same address as numbers: a
+    /// module linked without its KSEG0 bit (`rom.match._raw_literal_words`).
+    fn raw_literal_words(&self, code: &mut [u8], relocs: &mut Vec<Reloc>) {
+        if self.raw_addresses.is_empty() || code.len() % 4 != 0 || self.raw.len() % 4 != 0 {
+            return;
+        }
+        relocs.retain(|Reloc(offset, kind, symbol, addend)| {
+            if !matches!(kind, 5 | 6) || *addend != 0 || *offset < 0 || offset % 4 != 0
+                || *offset as usize + 4 > code.len() || !is_literal_symbol(symbol)
+                || self.function.relocs.iter().any(|named| named.2 == *symbol)
+            {
+                return true;
+            }
+            let address = u32::from_str_radix(&symbol[2..], 16).unwrap_or(0);
+            let Some(&(high, low)) = self.raw_addresses.get(&address) else { return true };
+            let half = if *kind == 5 { high } else { low };
+            let at = *offset as usize;
+            let word = word_at(code, at, self.function.big_endian) & 0xffff_0000 | u32::from(half);
+            code[at..at + 4].copy_from_slice(&if self.function.big_endian { word.to_be_bytes() } else { word.to_le_bytes() });
+            false
+        });
     }
 
     /// Match the ROM linker's annotations. A lone word still needs a clean link
@@ -685,6 +746,7 @@ impl PreparedComparison {
         {
             return Ok(None);
         }
+        self.raw_literal_words(&mut code, &mut relocs);
         self.equivalent_literals_bytes(&code, &mut relocs, clean);
         disasm::mask(&mut code, &relocs, self.function.big_endian);
         relocs.sort_unstable();
@@ -848,6 +910,25 @@ mod tests {
             relocs.push(real.clone());
             prepared.equivalent_literals_bytes(&words(&shifted), &mut relocs, false);
             assert_eq!(relocs, [real]);
+        }
+    }
+
+    #[test]
+    fn a_literal_at_an_address_the_target_has_as_numbers_is_no_difference() {
+        for endian in [true, false] {
+            // lui $at, 0x21; nop; lwc1 $f0, -0x6794($at); add.s $f0, $f1, $f0
+            let target = [0x3c01_0021, 0, 0xc420_986c, 0x4600_0800];
+            let request = functions(&target, &target, endian);
+            let prepared = PreparedComparison::from_value(&request["target"]).unwrap().unwrap();
+            let code: Vec<u8> = [0x3c01_0000u32, 0, 0xc420_0000, 0x4601_0000]
+                .iter()
+                .flat_map(|word| if endian { word.to_be_bytes() } else { word.to_le_bytes() })
+                .collect();
+            let score = |symbol: &str| {
+                let relocs = vec![Reloc(0, 5, symbol.into(), 0), Reloc(8, 6, symbol.into(), 0)];
+                prepared.score_bytes(&code, relocs, true, true).unwrap().unwrap()
+            };
+            assert_eq!(score("D_0020986C") + 300, score("D_00209870"));
         }
     }
 

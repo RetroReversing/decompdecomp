@@ -1047,6 +1047,39 @@ def listing_instructions(text: str) -> list[tuple[int, str]]:
     return [(int(m[2], 16), f"{m[4]} {m[5]}".strip()) for line in text.splitlines() if (m := _INSN.match(line))]
 
 
+_LITERAL_HIGH = re.compile(r"\$at, \((0x[0-9A-Fa-f]+) >> 16\)$")
+_LITERAL_LOW = re.compile(r"(\$\w+), (?:\((0x[0-9A-Fa-f]+) & 0xFFFF\)|(-?(?:0x[0-9A-Fa-f]+|\d+)))\(\$at\)$")
+
+
+def pool_loads_as_numbers(text: str) -> str:
+    """MIPS: a float loaded through `$at` from an address the listing writes in halves,
+    `lui $at, (0x1005E0 >> 16)` then `lwc1 $f0, (0x1005E0 & 0xFFFF)($at)`, with the halves as plain numbers.
+
+    spimdisasm writes it so for a module linked without its KSEG0 bit, where no symbol is, and the readers of pool
+    literals (float_literal_words, the library's float_literal_global) know only `lui $at, 0x10` with
+    `lwc1 $f0, 0x5E0($at)`. One N64 game had 721 such functions and no float of theirs was ever offered. A `lui`
+    of a constant (`(0x3F800000 >> 16)` for `mtc1`) stays as it is: rules read those."""
+    if " >> 16)" not in text or "($at)" not in text:
+        return text
+    lines = text.splitlines()
+    high = None
+    for i, line in enumerate(lines):
+        if not (m := _INSN.match(line)):
+            continue
+        if m[4] == "lui" and m[5].startswith("$at,"):
+            high = (i, upper[1]) if (upper := _LITERAL_HIGH.match(m[5])) else None
+        elif m[4] in ("lwc1", "ldc1") and high and (low := _LITERAL_LOW.match(m[5])):
+            at, address = high
+            if low[2] and low[2] != address:
+                continue
+            lines[at] = lines[at].replace(f"({address} >> 16)", f"0x{int(address, 16) >> 16:X}")
+            if low[2]:
+                lines[i] = line.replace(f"({address} & 0xFFFF)", f"0x{int(address, 16) & 0xFFFF:X}")
+        elif re.match(r"\$at\b", m[5]):
+            high = None  # (the register holds something else now)
+    return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+
+
 _UPPER = re.compile(r"(\$\w+), %hi\(([^()]+)\)$")
 _REGISTER = re.compile(r"\$\w+")
 
