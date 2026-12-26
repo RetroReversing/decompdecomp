@@ -502,6 +502,57 @@ def test_deep_jump_table_evidence_reads_rom_without_assembly_labels():
 
 
 @pytest.mark.parametrize('order', ['big', 'little'])
+def test_a_complete_table_address_may_follow_a_filled_guard_slot(order):
+    vram = 0x80001000
+    targets = [vram + 10 * 4, vram + 12 * 4]
+
+    def recognize(slot):
+        words = [0x2c620002, 0x1040000a, slot, 0x3c020020, 0x24422158,  # sltiu; beqz; slot; lui v0; addiu v0
+                 0x00031880, 0x00621821, 0x8c620000, 0x00400008, 0,
+                 0x03e00008, 0, 0x03e00008, 0]
+        code = b''.join(word.to_bytes(4, order) for word in words)
+        data = b''.join(address.to_bytes(4, order) for address in targets)
+        return jump_table(code, 0, len(code), vram, 8 * 4, order,
+                          reader=lambda at, size: data if (at, size) == (0x202158, 8) else None)
+
+    assert recognize(0)['targets'] == targets
+    assert recognize(0x24060087)['targets'] == targets  # li a2, 0x87: the default's own work
+    assert recognize(0x24020001)['targets'] == targets  # the bound's result is dead here
+    assert recognize(0x24030001) is None  # the index is not
+
+
+@pytest.mark.parametrize('order', ['big', 'little'])
+@pytest.mark.parametrize('early_return', [False, True])
+def test_saved_switch_base_can_be_loaded_through_a_temporary(order, early_return):
+    """GCC loads the base it moved out of a loop as lui $v0; addiu $s5,$v0,%lo: that switch had no table."""
+    vram = 0x80001000
+    before = [0x0c001000, 0, 0x1080000c, 0] if early_return else [0, 0, 0, 0]
+    base = [0x3c020022, 0x24558a50]  # lui v0; addiu s5,v0
+    words = [*before, *base,
+             0x2c62002f & ~0x2f | 2, 0x10400007,  # bound and default branch
+             0x00031080, 0x00551021, 0x8c420000, 0x00400008, 0,
+             0x1000fff8, 0,  # a case loops to the guard
+             0x03e00008, 0]
+    destinations = [vram + 13 * 4, vram + 15 * 4]
+
+    def recognize(words):
+        code = b''.join(word.to_bytes(4, order) for word in words)
+        data = b''.join(address.to_bytes(4, order) for address in destinations)
+        return jump_table(code, 0, len(code), vram, 11 * 4, order,
+                          reader=lambda at, size: data if (at, size) == (0x218a50, 8) else None,
+                          allow_saved_base=True)
+
+    table = recognize(words)
+    assert table['table_address'] == 0x218a50 and table['targets'] == destinations
+    # the low half added to another register than the one the high half went to
+    assert recognize([*before, base[0], 0x24758a50, *words[6:]]) is None
+    # something between the halves
+    assert recognize([*before[1:], base[0], 0, base[1], *words[6:]]) is None
+    # the base written again before the switch
+    assert recognize([*before[:2], *base, 0x24150000, 0, *words[6:]]) is None
+
+
+@pytest.mark.parametrize('order', ['big', 'little'])
 def test_saved_switch_base_can_follow_an_early_return(order):
     vram = 0x80001000
     words = [

@@ -34,6 +34,18 @@ def _guard(image,at,order,scheduled,gap):
     return at-28-gap,bound,branch,delay,scale,hi,add,load,jump,slot
 
 
+def _base_pair(image, at, end, order, register):
+    """The address the LUI/ADDIU pair at `at` puts in `register`, or None. The LUI may go through another register:
+    GCC loads the high half of a base it moved out of a loop into a temporary (lui $v0; addiu $s5,$v0,%lo)."""
+    if at + 8 > end:
+        return None
+    high, low = (int.from_bytes(image[p:p + 4], order) for p in (at, at + 4))
+    temporary = (high >> 16) & 31
+    if high >> 21 != 0x3c00 >> 5 or not temporary or low >> 16 != 0x2400 | temporary << 5 | register:
+        return None
+    return ((high & 0xffff) << 16) + signed(low)
+
+
 def _saved_base(image,start,guard,order,register):
     """Resolve a callee-saved base initialized before the first transfer."""
     import rabbitizer
@@ -48,21 +60,17 @@ def _saved_base(image,start,guard,order,register):
         ins = rabbitizer.Instruction(word)
         if not ins.isValid():
             return None
+        pair = _base_pair(image, at, guard, order, register)
+        if pair is not None and not transferred:
+            value = pair
+            paired_low = at+4
+            continue
         if ins.hasDelaySlot():
             transferred = True
         if not ((ins.modifiesRt() and (word>>16)&31==register)
                 or (ins.modifiesRd() and (word>>11)&31==register)):
             continue
-        if transferred:
-            return None
-        if word>>16 == 0x3c00|register and at+8<=guard:
-            low = int.from_bytes(image[at+4:at+8],order)
-            if low>>16 != 0x2400|register<<5|register:
-                return None
-            value = ((word&0xffff)<<16)+signed(low)
-            paired_low = at+4
-        else:
-            return None
+        return None
     return value
 
 
@@ -88,7 +96,7 @@ def _saved_base_after_early_returns(image, start, end, vram, guard, jump, order,
     import rabbitizer
 
     pairs = [pc for pc in range(start, guard - 4, 4)
-             if int.from_bytes(image[pc:pc + 4], order) >> 16 == 0x3c00 | register]
+             if _base_pair(image, pc, guard, order, register) is not None]
     if len(pairs) != 1:
         return None
     pair = pairs[0]
@@ -164,9 +172,6 @@ def _ido_register_guard(image,start,at,order):
         words = [int.from_bytes(image[p:p+4],order) for p in range(guard,at+8,4)]
         if not scheduled:
             delay = words.pop(2)
-            move = delay&0xfc1f07ff in (0x21,0x25)
-            if delay and delay>>21!=0x57d and not move:  # sw to the current stack frame
-                continue
         bound,branch,hi,lo,scale,add,load,jump,slot = words
         index, condition, count = (bound>>21)&31, (bound>>16)&31, bound&0xffff
         high, base, scaled = (hi>>16)&31, (lo>>16)&31, (scale>>11)&31
@@ -179,7 +184,8 @@ def _ido_register_guard(image,start,at,order):
                 or not destination or load!=0x8c000000|scaled<<21|destination<<16
                 or jump!=destination<<21|8 or slot):
             continue
-        if not scheduled and move and (delay>>11)&31==index:
+        # The condition is dead after the branch, so only the index must survive its slot.
+        if not scheduled and not _guard_slot(delay, index, index):
             continue
         return guard,branch,count,(((hi&0xffff)<<16)+signed(lo))&0xffffffff
     return None
