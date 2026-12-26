@@ -35,7 +35,7 @@ first, and each takes the lowest free one. Values that live in one block are pla
 
 Failed on the way: moving the second pointer's sum into a temporary before a call fixes the swap but computes the
 arguments in the wrong order (20); stepping either pointer in the call's arguments, 375-725; one inner `return` and
-one `break` for the nested guard, 1470-2400 unless the default leaves the same way.
+one `break` for the nested guard, 1120-2400 unless the default leaves the same way.
 
 Rules (decomp-repair): `thumb_walk_cursor_copied_at_its_loop`, `thumb_case_guard_goto_default_arm_copied`,
 `thumb_countdown_started_in_its_dead_parameter`, `thumb_and_or_guard_exit_as_nested_returns`,
