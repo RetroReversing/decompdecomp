@@ -27,7 +27,7 @@ Failed experiments that would otherwise be repeated:
 - the inline rotate helper over the point array: 6665, the same as without it; an inline vertex writer over the array: 9719
 - `viewX + o->x + dx`: 7521; `D * 16 + (u32) &V[frame * 16]`: 3430; the operands of the inner sum swapped: unchanged
 - fourteen single edits at 2470 (declaration order, the helper bodies' temporaries, the operand and grouping order of the
-  sums): one exact, nine unchanged, four worse
+  sums): one exact, eight unchanged, five worse
 
 One function's match. The array rewrite is decomp-repair's `rotated_corner_array_to_address_scalars` (it pays off from
 the source without search scaffolding: 14281 -> 6476), and `commute_factor` finds the last step by itself.
