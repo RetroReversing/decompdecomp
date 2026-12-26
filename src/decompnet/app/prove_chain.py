@@ -250,6 +250,7 @@ def generator(net, proj, fn, flags):
         draft_repairs,
         float_literal_words,
         library_registry,
+        local_array_initializers,
         register_partition,
         repair_asm,
         spill_slots,
@@ -258,6 +259,7 @@ def generator(net, proj, fn, flags):
     )
     ctx = net._context(proj['id'], fn['unit'])
     words = float_literal_words.read(net, proj, fn)
+    arrays = local_array_initializers.read(net, proj, fn)
     header = ctx['header'] if ctx else ''
     tables = switch_tables.read(net, proj, fn)
     scope = draft_repairs.promoted_entry_repairs.scope(net, proj, fn)
@@ -275,6 +277,7 @@ def generator(net, proj, fn, flags):
         # every family of a source: `families` may name any of them
         found = [*symbol_neighbours.proposals(net, proj, fn, source, asm, header), *spill_slots.measured(net, proj, fn, source),
                  *register_partition.measured(net, proj, fn, source),
+                 *local_array_initializers.variants(source, fn['name'], arrays, bool(dict(proj).get('big_endian', True))),
                  *library(fn['name'], scope)]
         # A family edits the function it is given, so the static helpers the target inlines are asked for too, as the Deep
         # Permuter does: with four vectors set in a helper, the function's own children stopped at 1465, the helper's reach 0.
