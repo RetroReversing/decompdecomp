@@ -411,6 +411,9 @@ def make_worktree(repo, root, remote="origin"):
     run(["git", "-C", str(repo), "worktree", "add", "-q", "--detach", str(root / "repo"), f"{remote}/main"])
 
 
+OLD_LIBRARY = "The pinned Rust repair library is not built on this machine yet."  # how make_venv finds the line in its log
+
+
 def make_venv(root, log):
     """`uv sync` inside the session's worktree into the session's own venv, so the pins (decomprepair above all) are the
     worktree's, never an older checkout's. The environment is always the private one: the primary's .venv is never synced."""
@@ -440,13 +443,25 @@ def make_venv(root, log):
                  "    sys.exit('The decomprepair package is outside the private matching environment.')\n"
                  "if not native.ensure_repair_library(package, compile_it=False):\n"
                  "    older = native.install_newest_built(package)\n"
-                 "    print('The pinned Rust repair library is not built on this machine yet; '\n"
-                 "          + (f'using the one built for {older[:12]}.' if older else 'Rust-only families are missing.'))"],
+                 "    built = ''\n"
+                 "    if older:\n"
+                 "        import time\n"
+                 "        library = native._repair_library_cache(native.repair_library_pin()).parent / older / native._rust_lib_name()\n"
+                 "        built = time.strftime(' on %Y-%m-%d', time.localtime(library.stat().st_mtime))\n"
+                 f"    print({OLD_LIBRARY!r} + ' '\n"
+                 "          + (f'This session uses the one built for {older[:12]}{built}, so prove_chain.py leaves out newer '\n"
+                 "             'families and rules (its `note:` lines name the rules): that they give no child here says nothing about them.'\n"
+                 "             if older else 'Rust-only families are missing from this session.'))"],
                 cwd=repo, env=env, stdout=out, stderr=subprocess.STDOUT, check=True,
             )
         except (OSError, subprocess.CalledProcessError) as error:
             detail = str(error)
         else:
+            # Said on the terminal too: in sync.log alone nobody read it, and matchers reported families as missing or
+            # rules as not firing when their session only had a library weeks old.
+            for line in Path(log).read_text(errors="replace").splitlines():
+                if line.startswith(OLD_LIBRARY):
+                    print(f"WARNING: {line}", flush=True)
             return
     # the failure itself, not just where it was logged: a bare "see sync.log" hid why the venv was missing
     tail = "\n".join(Path(log).read_text(errors="replace").strip().splitlines()[-15:])
