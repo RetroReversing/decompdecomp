@@ -1575,6 +1575,8 @@ def fetch_game(link: str, folder: Path, log=print, client: httpx.Client | None =
     room = link.split("#room=", 1)[1] if "#room=" in link else ""
     http = client or httpx.Client(timeout=httpx.Timeout(60, connect=15))
     folder.mkdir(parents=True, exist_ok=True)
+    phase = "Copying the game from your other computer"
+    _join_progress(log, phase)
     try:
         with http.stream("GET", f"{url}/collab/game", params={"room": room}) as r:
             if r.status_code != 200:
@@ -1594,7 +1596,7 @@ def fetch_game(link: str, folder: Path, log=print, client: httpx.Client | None =
                     done += len(chunk)
                     if time.time() - shown > 1:
                         shown = time.time()
-                        _join_progress(log, "Copying the game from your other computer", done=done, total=total)
+                        _join_progress(log, phase, done=done, total=total, unit="bytes")
     except httpx.HTTPError:
         raise NetworkError("can't reach that computer: is its decompdecomp open and sharing the room?") from None
     return dest
@@ -1632,6 +1634,7 @@ def join_room(net, link: str, name: str, rom: bytes | Path, log=print, client: h
     _join_progress(log, "Opening your local project")
     slug = net.import_rom(rom, toolchain=hello["compiler"]["toolchain"], flags=hello["compiler"]["flags"],
                           confirmed=True, log=log)
+    _join_progress(log, "Joining the project")
     try:
         # What travels is worked out before the join: a corrupt progress folder, an unknown compiler or a disk
         # error must not leave a member on the host and an imported project here (#80).

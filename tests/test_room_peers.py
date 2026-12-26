@@ -5,6 +5,7 @@ import json
 import subprocess
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from starlette.testclient import TestClient
 
@@ -367,3 +368,33 @@ def test_a_refusal_is_told_apart_from_an_empty_list(monkeypatch):
     assert room_peers.ask("studio.ts.net") is room_peers.REFUSED
     replies["value"] = SimpleNamespace(status_code=200, json=lambda: {"rooms": []})
     assert room_peers.ask("studio.ts.net") == []
+
+
+def test_opening_says_what_it_is_doing_from_the_first_moment(tmp_path, monkeypatch):
+    """Asking the other computer and starting the copy reported nothing, so a click looked like a hang."""
+    two_computers(monkeypatch, {}, [], tmp_path)
+    seen = []
+
+    class Log:
+        progress = staticmethod(seen.append)
+
+        def __call__(self, *_):
+            pass
+
+    room_peers.open_project(SimpleNamespace(store=SimpleNamespace(all=lambda sql: [])), tmp_path / "uploads",
+                                 "studio.tail.ts.net", "demo", log=Log(), status=status(),
+                                 ask=lambda address: [{"room": "demo", "sha1": "ab", "kind": "rom", "shared": False}])
+    assert [p["phase"] for p in seen] == ["Asking studio for the project", "Waiting for studio to share the project"]
+
+
+def test_the_game_copy_reports_bytes(tmp_path):
+    seen = []
+
+    class Log:
+        progress = staticmethod(seen.append)
+
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
+        200, content=b"G" * 5000, headers={"content-disposition": 'attachment; filename="g.z64"'})))
+    assert collab.fetch_game("http://studio:6481/join/code#room=demo", tmp_path / "in", log=Log(), client=client).stat().st_size == 5000
+    assert "done" not in seen[0]  # before the other computer answers
+    assert (seen[1]["done"], seen[1]["total"], seen[1]["unit"]) == (5000, 5000, "bytes")

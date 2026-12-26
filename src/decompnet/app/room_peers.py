@@ -90,6 +90,7 @@ def open_project(net, uploads: Path, computer: str, room: str, *, merge: bool = 
     peers = {c["address"]: c["name"] for c in lend.own_computers(status)}
     if computer not in peers:
         raise NetworkError("That computer isn't online on your tailnet right now.")
+    collab._join_progress(log, f"Asking {peers[computer]} for the project")
     item = next((r for r in ask(computer) or [] if r["room"] == room), None)
     if item is None:
         raise NetworkError(f"{peers[computer]} isn't showing that project right now. Is decompdecomp open there?")
@@ -99,7 +100,10 @@ def open_project(net, uploads: Path, computer: str, room: str, *, merge: bool = 
     local = games.get(item.get("sha1") or "")
     if local and item.get("kind") != "fork" and not merge:
         raise NetworkError("This computer has its own project of this game. Open it from the list to join the two.")
-    link = invite(computer, item) or collab.request_share(f"http://{computer}:{ROOM_PORT}", room)
+    link = invite(computer, item)
+    if not link:
+        collab._join_progress(log, f"Waiting for {peers[computer]} to share the project")
+        link = collab.request_share(f"http://{computer}:{ROOM_PORT}", room)
     me = suggested_name((status.get("Self") or {}).get("DNSName") or "") or "my-computer"
     game, copied = None, uploads / uuid.uuid4().hex[:8]
     try:

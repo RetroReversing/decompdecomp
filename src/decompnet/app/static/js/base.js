@@ -365,6 +365,7 @@ function updateWorkProgress(log, progress) {
     + (progress.confirmed != null ? ` · ${progress.confirmed} matches confirmed` : "")
     + (progress.submitted != null ? ` · ${progress.submitted} better attempts submitted` : "");
   bar.setAttribute("aria-label", phase);
+  if (counted && !stepped && progress.unit === "bytes") log._workStatus.textContent = `${phase} · ${bytes(finished)} of ${bytes(total)} (${percent}%)`;
   const measured = counted || stepped;
   bar.className = measured ? "workbar counted" : "workbar";
   if (measured) {
@@ -531,7 +532,7 @@ const S = {
   projects: [], agents: null,
   gen: 0, primed: false, openedAt: 0,  // which opening of a project polls belong to, its first poll done, and when
 };
-const VIEWS = ["home", "catalog", "project", "agentsPage", "toolsPage", "settingsPage", "backgroundPage"];
+const VIEWS = ["home", "catalog", "project", "remoteProject", "agentsPage", "toolsPage", "settingsPage", "backgroundPage"];
 /* Project views. Local CPU searches share Local Matching; configuration stays in Settings. */
 const TABS = ["overview", "functions", "globals", "rom", "docs", "porting", "modding", "matching", "agents", "variants", "settings"];
 
@@ -605,7 +606,8 @@ function route() {
     openProject(m[1], m[2] || "overview");
   } else {
     leaveProject();
-    if (h === "#/catalog") showCatalog();
+    if (h.startsWith("#/remote/")) showRemoteProject();
+    else if (h === "#/catalog") showCatalog();
     else if (h === "#/agents") showAgentsPage();
     else if (h === "#/tools") showToolsPage();
     else if (h === "#/settings") showSettingsPage();

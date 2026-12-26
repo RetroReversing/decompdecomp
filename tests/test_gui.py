@@ -137,6 +137,15 @@ def test_a_big_games_map_redraws_what_changed_and_polls_dont_pile_up():
                    capture_output=True, text=True, encoding='utf-8', timeout=GUI_TIMEOUT_SECONDS)
 
 
+def test_another_computers_project_opens_its_page_at_once_with_progress():
+    """A click on another computer's project only changed small text in its row for the minutes the copy and split take,
+    which looked like a hang (tests/gui_remote_project.js)."""
+    if NODE is None:
+        pytest.skip("needs node to run the GUI's scripts")
+    subprocess.run([NODE, str(Path(__file__).with_name("gui_remote_project.js"))], check=True,
+                   capture_output=True, text=True, encoding='utf-8', timeout=GUI_TIMEOUT_SECONDS)
+
+
 def test_deep_permuter_results_and_navigation():
     """The function drawer's Deep permuter tab (upstream's deep-permuter.js): its scores, gain, progress and chart, a
     stopped search's state, and an old function's search never painting another function's tab."""

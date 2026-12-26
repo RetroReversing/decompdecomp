@@ -302,6 +302,13 @@ def names_from(lookup):
         _published_names.reset(token)
 
 
+def _stage(log, phase: str) -> None:
+    """Say which step of an import runs now: the last one that counted left its finished "100%" on screen for all the
+    steps after it, which looked like a hang."""
+    if hasattr(log, "progress"):
+        log.progress({"phase": phase})
+
+
 class ImportMixin:
     def import_rom(self, data: bytes | Path, *, toolchain: str | None = None, flags: list[str] | None = None,
                    confirmed: bool = False, name: str = "", log=print, scope: str | None = None,
@@ -945,6 +952,7 @@ class ImportMixin:
             self.surveys.pop(slug, None)
             self.twins.stop(slug)
             self.permuter.stop(slug)
+        _stage(log, "Checking where functions start and end")
         # Starts and ends the bytes prove wrong are fixed before anything is drafted or claimed, so no agent works
         # on an extent no C can match (boundary_repairs.apply_entry_fixes; each fix undoable in Review boundaries).
         from ..boundary_repairs import apply_entry_fixes, replay_decisions
@@ -978,6 +986,7 @@ class ImportMixin:
         # Reprove it against the final stored split before a helper can claim it.
         from ..boundary_review import refresh_shared_entries
         refresh_shared_entries(self, self.project_row(slug), console, res.segments, res.functions, rom)
+        _stage(log, "Recognizing SDK code")
         from ..sdk_assembly import discover_placed
         discover_placed(self, self.project_row(slug))  # with the final functions: their neighbours prove them
         console.after_import(self, slug, chosen=chosen, log=log)
@@ -985,6 +994,7 @@ class ImportMixin:
         sdk_globals.apply_project(self, slug, allow_rename=True)
         from .. import sdk_functions
         sdk_functions.apply_project(self, slug)
+        _stage(log, "Naming data and finding known libraries")
         from .. import string_names, third_party
         string_names.name_strings(self, slug, log)
         third_party.refresh(self, self.project_row(slug), log)

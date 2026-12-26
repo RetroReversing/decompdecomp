@@ -3,11 +3,17 @@
 /* The page's CSP allows no inline style attributes: widths are set through the DOM instead. */
 function setWidths(root) { root.querySelectorAll("[data-w]").forEach((el) => { el.style.width = el.dataset.w + "%"; }); }
 
+/* The page of another computer's project until it is open here (computers.js): "@computer/room" <-> its address. */
+function remoteHash(slug) { return `#/remote/${slug.slice(1).split("/").map(encodeURIComponent).join("/")}`; }
+function remoteSlug(hash) {
+  const m = hash.match(/^#\/remote\/([^/]+)\/([^/]+)$/);
+  try { return m ? `@${decodeURIComponent(m[1])}/${decodeURIComponent(m[2])}` : null; } catch { return null; }
+}
 function markNav() {
   const h = location.hash || "#/";
-  const route = h.startsWith("#/p/") ? "project" : (h.replace("#/", "") || "home");
+  const remote = remoteSlug(h), route = h.startsWith("#/p/") ? "project" : (h.replace("#/", "") || "home");
   document.querySelectorAll(".nav [data-route]").forEach((a) => a.classList.toggle("on", a.dataset.route === route));
-  document.querySelectorAll(".nav-proj").forEach((a) => a.classList.toggle("on", (a.dataset.slug === S.slug || (S.projects.find(p => p.slug === a.dataset.slug)?.variants || []).some(v => v.project === S.slug)) && route === "project"));
+  document.querySelectorAll(".nav-proj").forEach((a) => a.classList.toggle("on", (a.dataset.slug === S.slug || (S.projects.find(p => p.slug === a.dataset.slug)?.variants || []).some(v => v.project === S.slug)) && route === "project" || a.dataset.slug === remote));
 }
 /* One ask at a time: when the list took longer than 5 s (11 s with two projects whose game file was gone), the
    timer's asks piled up and kept the app's workers busy. One asked for meanwhile (a project renamed) goes after it. */
@@ -181,7 +187,7 @@ function renderNav() {
     if (!el) {
       el = document.createElement("a");
       el.className = "nav-proj";
-      el.href = item.p.remote ? "#/" : `#/p/${slug}`;  // (a click on another computer's project: computers.js)
+      el.href = item.p.remote ? remoteHash(slug) : `#/p/${slug}`;
       el.dataset.slug = slug;
     }
     const sig = `${spec.broken ? 1 : 0}\u0000${spec.title}\u0000${spec.inner}`;

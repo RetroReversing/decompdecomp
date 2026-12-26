@@ -1944,7 +1944,9 @@ both), and are remembered. A computer that misses an answer or goes to sleep kee
 answering" after two minutes; they go when it says it shares none or leaves the account. A click opens one here:
 that computer shares it if it hadn't, the game file is copied over the tailnet when this computer has no project of it
 (`/collab/game`, same account only; the join still checks it is the host's game, and the copy is removed once imported),
-and the row shows the progress (click it again for the log and Stop). From then on it is a normal project here, so its
+and the click goes straight to the project's page, which shows how far it is (what it is doing, the megabytes copied,
+the time so far, the log and Stop) and turns into the project when it is done; the row shows the same in short, and the
+rest of the app stays usable meanwhile. From then on it is a normal project here, so its
 agents, matchers and the Deep Permuter run on this computer's processors while the other checks every match. There is
 one ROM project per game on a computer, so when this one already has its own project of the game the app asks before
 joining the two.
