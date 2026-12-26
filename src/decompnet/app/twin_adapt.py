@@ -195,6 +195,18 @@ class Fit:
         found = twin_evidence.pooled(body, self.target, self.flow, self.read, self.fn['name'], self.big)
         return [found] if found else []
 
+    def described(self, source):
+        """(the source's Body with its flow, a Writer of it) for a step that starts from a whole source, or None."""
+        self.computed, self.left = True, self.budget
+        try:
+            body = self.build(twin_statements.one_name_each(source))
+            if body is None or not body.flow:
+                return None
+            self.at = self.lines(body)
+            return body, self._writer(body)
+        except Spent:
+            return None
+
     def _writer(self, body):
         return twin_statements.Writer(body, self.target, self.at, self.name_at, self.struct_sizes, self.fn['name'], self.flow, self.header,
                                       self.read_text, self.syms.name_at, self.syms.resolve,
