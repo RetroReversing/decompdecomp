@@ -7,6 +7,8 @@ what only it tells:
   for both uses, gets it once in a register. A graphics task builder's `end - start` size ended where the next section
   begins: the end label and that section's start are two symbols at one address (1545 -> 405). Each use is given the
   other name in turn: the project's own second symbol there, else the address's plain `data_<ADDRESS>`.
+  Where the first use left the address in $a0 for a call whose argument the draft lost, the uses up to that call and the
+  argument take it together, in one child.
 - `cursor_bound_of_previous_buffer`: a cursor compared with its own address, `if (cur >= (u8 *) &cur)`, is what m2c makes of
   the end of the buffer that lies just before the cursor: `&buf[SIZE]` (a loader with ten such tests, 25155 -> 0). IDO
   and GCC keep `&cur` in a register for the loads and write the bound out again.
@@ -227,7 +229,10 @@ def second_name(source, clean, start, body, asm, addresses, header, rows=()):
     out = []
     for name in dict.fromkeys(re.findall(r'\b[A-Za-z_]\w*', clean[slice(*body)])):
         at = addresses.get(name)
-        if at is None or written.count(at) < 2 or rows and target.count(at) <= ours.count(at):
+        if at is None or written.count(at) < 2:
+            continue
+        lost = _lost_argument(clean, body, name, asm, source[:start], header)
+        if not lost and rows and target.count(at) <= ours.count(at):
             continue
         declared = _declaration(name, source[:start], header)
         if declared is None:
@@ -242,10 +247,34 @@ def second_name(source, clean, start, body, asm, addresses, header, rows=()):
         if other is None:
             continue
         line = _line_start(source, start)
+        early = [(body[0] + site.start(), body[0] + site.end()) for site in sites if lost and body[0] + site.end() < lost]
+        if early and len(early) < len(sites):
+            out.append((SECOND_NAME, _edited(source, [(a, b, source[a:b].replace(name, other)) for a, b in early] + [
+                (lost, lost, other if declared['array'] else '&' + other), (line, line, extern)])))
+        if rows and target.count(at) <= ours.count(at):
+            continue
         for site in sites[:SITES]:
             a, b = body[0] + site.start(), body[0] + site.end()
             out.append((SECOND_NAME, _edited(source, [(a, b, source[a:b].replace(name, other)), (line, line, extern)])))
     return out
+
+
+def _lost_argument(clean, body, name, asm, above, header):
+    """Where `f()` lost `name`'s address as its argument (the place between the parentheses), or None: the target forms it
+    in $a0, reads a member through it and calls `f` with $a0 as it was, which m2c takes for the read's base alone. The
+    argument and the second name only pay together (one screen: 295 with either, 0 with both): one name for this and the
+    later uses keeps the address in a saved register."""
+    straight = r'(?:(?!.*\bjal\b)(?!\s*\.L)(?!.*\b\w+\s+\$a0,).*\n)*?'
+    held = re.search(rf'\baddiu\s+\$a0,\s*\$\w+,\s*%lo\({re.escape(name)}\).*\n{straight}.*\(\$a0\).*\n{straight}'
+                     r'.*\bjal\s+(\w+).*\n(?!.*\b\w+\s+\$a0,)', asm)
+    if held is None:
+        return None
+    callee = re.escape(held[1])
+    # (declared with no parameter list, as a draft does: a prototype would refuse the argument)
+    if re.search(rf'\b{callee}\s*\(\s*\)\s*;', above + '\n' + (header or '')) is None:
+        return None
+    call = re.compile(rf'(?<![\w.>]){callee}\s*\(\s*(?=\))').search(clean, *body)
+    return call.end() if call else None
 
 
 def _other_name(name, at, declared, above, clean, header, addresses):

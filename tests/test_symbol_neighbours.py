@@ -73,6 +73,50 @@ def test_an_address_written_out_twice_is_given_its_second_name_at_one_use():
     assert symbol_neighbours.variants(value, 'build', twice, addresses) == []
 
 
+LOST = '''typedef struct { s32 pad[4]; s32 round; } Match;
+extern char gMatch[];
+s32 isOver();
+void draw(void *);
+
+void show(void) {
+    s32 n = ((Match *) gMatch)->round;
+    if (n == 9) {
+        n = isOver() != 0;
+    }
+    while (n--) {
+        draw(gMatch);
+    }
+}
+'''
+LOST_ASM = '''lui $v0, %hi(gMatch)
+addiu $a0, $v0, %lo(gMatch)
+lw $t0, 0x10($a0)
+bne $t0, $v0, .L1
+sw $t0, 0x18($sp)
+jal isOver
+nop
+.L1:
+lui $a0, %hi(gMatch)
+jal draw
+addiu $a0, $a0, %lo(gMatch)
+'''
+
+
+def test_the_argument_a_call_lost_takes_the_second_name_with_the_read_before_it():
+    addresses = {'gMatch': 0x80003010}
+    # one name keeps the address in a register, so the target writes it out no more often than the C does
+    same = [('r', 'addiu $a0, $v0, %lo(gMatch)', 'addiu $s1, $v0, %lo(gMatch)')]
+    [child] = only(symbol_neighbours.variants(LOST, 'show', LOST_ASM, addresses, rows=same), symbol_neighbours.SECOND_NAME)
+    assert 'extern char data_80003010[];\nvoid show' in child
+    assert '((Match *) data_80003010)->round' in child and 'isOver(data_80003010) != 0' in child
+    assert 'draw(gMatch);' in child
+    # $a0 written again on the way, or a callee declared to take nothing: no argument was lost
+    again = LOST_ASM.replace('jal isOver\n', 'addu $a0, $zero, $zero\njal isOver\n')
+    assert symbol_neighbours.variants(LOST, 'show', again, addresses, rows=same) == []
+    void = LOST.replace('s32 isOver();', 's32 isOver(void);')
+    assert symbol_neighbours.variants(void, 'show', LOST_ASM, addresses, rows=same) == []
+
+
 TRACK = '''typedef struct { s16 v[3]; } Point;
 extern u16 gCount;
 extern Point *gPoints;
