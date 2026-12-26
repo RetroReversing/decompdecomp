@@ -50,6 +50,7 @@ class Fit:
         self.syms = net.symbols(proj['id'])
         self.target = Body('', twin_evidence.words(fn['target'] or b'', self.big),
                            {int(r[0]) // 4: (int(r[1]), int(r[2]), 0) for r in json.loads(fn['relocs'] or '[]') if len(r) >= 3})
+        self.target.refs.update(twin_evidence.unrecorded(self.target.words, self.target.refs, fn['vram']))
         self.flow = Flow(self.target.words, self.target.refs, fn['vram'])
         self.debug = self._debug(settings)
         self.hint = getattr(processors.get(proj['arch']), 'edit_hint', None)
@@ -114,6 +115,12 @@ class Fit:
     def name_at(self, address, call=False):
         known = self.syms.by_addr.get(address)
         return known.name if known is not None else f"{'func' if call else 'D'}_{address:08X}"
+
+    def read(self, address, size):
+        try:
+            return self.net.reader(self.proj, self.fn)(address, size)
+        except (NetworkError, OSError):
+            return None
 
     def read_text(self, address):
         """The C literal for the text at an address, or None when there is none."""
@@ -184,9 +191,14 @@ class Fit:
         at = {k: line for lo, hi, line in spans for k in range(lo // 4, hi // 4)}
         return at if pairs is None else {i: at[j] for i, j in pairs.items() if j in at}
 
+    def pooled(self, body):
+        found = twin_evidence.pooled(body, self.target, self.flow, self.read, self.fn['name'], self.big)
+        return [found] if found else []
+
     def _writer(self, body):
         return twin_statements.Writer(body, self.target, self.at, self.name_at, self.struct_sizes, self.fn['name'], self.flow, self.header,
-                                      self.read_text, self.syms.name_at)
+                                      self.read_text, self.syms.name_at, self.syms.resolve,
+                                      self.read if self.big else None)
 
     def parameters(self, body):
         self.at = {}
@@ -316,7 +328,8 @@ class Fit:
     def _round(self):
         """Every evidence step once, then the first single edit that helps. False when nothing did."""
         moved = False
-        for step in (self.symbols, self.strings, self.records, self.strides, self.vectors, self.exchanged, self.layouts, self.numbers, self.parameters):
+        for step in (self.symbols, self.strings, self.records, self.strides, self.vectors, self.exchanged, self.layouts, self.numbers,
+                     self.pooled, self.parameters):
             before = self.best
             for source in step(before):
                 if self._try(step.__name__, source, sideways=self.best is before):

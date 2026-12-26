@@ -186,6 +186,12 @@ def create_index() -> tuple[int, int] | None:
     return epoch, int(reply["index"])
 
 
+def alive(epoch: int) -> bool:
+    """Whether the worker that made an index in `epoch` is still running."""
+    proc = _WORKER._proc
+    return epoch == _WORKER._epoch and proc is not None and proc.poll() is None
+
+
 def drop_index(epoch: int, index_id: int) -> None:
     _WORKER.queue_drop(epoch, index_id)
 

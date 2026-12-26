@@ -129,7 +129,7 @@ def memory_diagnostics(net, *, jobs=None, manager=None) -> dict:
     prog = getattr(net, 'progress', None)
     file_cache = getattr(prog, 'file_cache', None)
     from .. import payload_storage
-    from . import context_trim, reuse_donors, similar_matches
+    from . import context_trim, donor_library, reuse_donors, similar_matches
     from . import progress as progress_mod
     from . import twins as twins_mod
 
@@ -211,7 +211,7 @@ def memory_diagnostics(net, *, jobs=None, manager=None) -> dict:
         },
         'global_caches': {
             'reuse_donors_shapes': _len_of(getattr(reuse_donors, '_SHAPES', None)),
-            'reuse_donors_raw_targets': _len_of(getattr(reuse_donors, '_RAW_TARGETS', None)),
+            'donor_library': sum(len(one.have) for one in donor_library._LIBRARIES.values()),
             'similar_matches_priorities': _len_of(getattr(similar_matches, '_PRIORITIES', None)),
             'context_trim_entries': _len_of(getattr(context_trim, '_VERIFY_CACHE', None)),
             'context_trim_bytes': int(getattr(context_trim, '_VERIFY_CACHE_BYTES', 0) or 0),

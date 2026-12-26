@@ -132,6 +132,10 @@ class ShingleIndex:
             epoch, index_id = self._rust
             weakref.finalize(self, rust_similarity.drop_index, epoch, index_id)
 
+    def alive(self) -> bool:
+        """Whether the Rust worker still holds this index (one that ended took it along, and answers nothing)."""
+        return self._rust is not None and rust_similarity.alive(self._rust[0])
+
     def _slot(self, key) -> int | None:
         if key in self._key_to_slot:
             return None

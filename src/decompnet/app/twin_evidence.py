@@ -12,11 +12,14 @@ MIPS words are read here (the alignment the drafts use, similar_matches, is MIPS
 from __future__ import annotations
 
 import re
+import struct
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
+from .. import elfobj
 from ..arch import mips_immediates, mips_values
+from ..arch.mips_flow import Flow
 from ..forks import csource
 from . import lookalike_profiles as literal_text
 from . import regional_adapt
@@ -24,6 +27,7 @@ from . import regional_adapt
 STACK = {28, 29, 30}
 MEMORY = {32, 33, 34, 35, 36, 37, 38, 40, 41, 42, 43, 46, 49, 53, 55, 57, 61, 63}
 LO16, HI16, JUMP = 6, 5, 4
+RAM = 0x80000000, 0x80800000
 SHIFTS = (0x400, 0x800, 0x1000, 0x2000)  # one per struct; a sum says a struct inside another
 STRINGS = re.compile(r'"(?:\\.|[^"\\\n])*"')
 MARKS = 40
@@ -47,6 +51,23 @@ class Body:
 def words(code: bytes, big: bool) -> list[int]:
     order = 'big' if big else 'little'
     return [int.from_bytes(code[i:i + 4], order) for i in range(0, len(code) - 3, 4)]
+
+
+def unrecorded(words_, refs, own) -> dict[int, tuple]:
+    """{instruction: (relocation type, address, 0)} for the addresses the target forms with no relocation recorded, as a function
+    just split off has it: `lui $v0, 0x8008; lh $v0, -0x15AC($v0)` is a global like any other."""
+    flow, out, last = Flow(words_, refs, own), {}, {}
+    for i, word in enumerate(words_):
+        op, rs = word >> 26, word >> 21 & 31
+        if op == 15 and i not in refs:
+            last[word >> 16 & 31, word & 0xffff] = i
+        held = (flow.before[i] or i and flow.before[i - 1] or {}).get(rs)  # (a jump's slot has the state the jump had)
+        if i in refs or op != 9 and op not in MEMORY or not held or held[0] != 'int' or held[1] & 0xffff or (rs, held[1] >> 16) not in last:
+            continue
+        address = held[1] + _low(word)
+        if RAM[0] <= held[1] and address < RAM[1]:
+            out[last[rs, held[1] >> 16]], out[i] = (HI16, address, 0), (LO16, address, 0)
+    return out
 
 
 def _low(word):
@@ -471,6 +492,43 @@ def numbers(body: Body, target, compile_, shared=False):
         if text is not None and text != body.source[literal[0]:literal[1]]:
             edits.append((literal[0], literal[1], text))
     return replace(body.source, edits) if edits else None
+
+
+NUMBER = re.compile(r'(?<![\w.])((?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|\d+[eE][+-]?\d+)([fF]?)(?![\w.])')
+
+
+def pooled(body: Body, target, flow, read, function, big=True):
+    """The C with each number the compiler keeps in memory (every double, and SN's floats) the one the target reads there, in the
+    target's precision: a library routine's `1.99996` is `1.99996f` in the game that has a float there."""
+    votes = defaultdict(Counter)
+    for i, data in elfobj.literal_pool(body.obj, function).items():
+        j = body.pairs.get(i)
+        if j not in flow.loads or body.words[i] >> 26 not in (49, 53) or target.words[j] >> 26 not in (49, 53):
+            continue
+        base, offset = flow.loads[j][1:3]
+        address = base[1] + base[2] + offset if base[0] == 'address' and isinstance(base[1], int) else base[1] + offset if base[0] == 'int' else None
+        old, new = (4 if w >> 26 == 49 else 8 for w in (body.words[i], target.words[j]))
+        there = bytes(read(address, new) or b'') if address else b''
+        if len(there) == new:
+            votes[_number(data[:old], big), old][_number(there, big), new] += 1
+    span, edits = csource.find(body.source, function), []
+    for (value, width), counts in votes.items():
+        goal = counts.most_common(1)[0][0]
+        if len(counts) != 1 or goal == (value, width) or not goal[0] == goal[0] or abs(goal[0]) == float('inf'):
+            continue
+        for m in NUMBER.finditer(regional_adapt._code_only(body.source), *(span or ())):
+            minus = literal_text._unary_minus(body.source, m.start())
+            written = float(m[1]) if width == 8 else _number(struct.pack('>f', float(m[1])), True)
+            if bool(m[2]) != (width == 4) or (written if minus is None else -written) != value:
+                continue
+            text = repr(goal[0]) if goal[1] == 8 else literal_text._float_text(int.from_bytes(struct.pack('>f', goal[0]), 'big'), 'f')
+            start = m.start() if minus is None else minus
+            edits.append((start, m.end(), ' ' + text if text.startswith('-') and body.source[:start].endswith('-') else text))
+    return replace(body.source, edits) if edits else None
+
+
+def _number(data, big):
+    return struct.unpack(('>' if big else '<') + ('f' if len(data) == 4 else 'd'), data)[0]
 
 
 # ------------------------------------------------------------------ statements: values stored and passed, lines the target lacks

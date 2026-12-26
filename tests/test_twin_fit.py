@@ -7,7 +7,15 @@ from types import SimpleNamespace
 import pytest
 
 from decompnet import scoring, toolchains
-from decompnet.app import twin_adapt, twin_drafts, twin_evidence, twin_fit_autopilot, twin_shapes, twin_statements
+from decompnet.app import (
+    twin_adapt,
+    twin_drafts,
+    twin_elsewhere,
+    twin_evidence,
+    twin_fit_autopilot,
+    twin_shapes,
+    twin_statements,
+)
 from decompnet.arch import mips_values
 from decompnet.compiler import compile_source
 from decompnet.elfobj import extract_function
@@ -360,6 +368,7 @@ def lane(monkeypatch, body, *, best=100, judged=50, own=KMC, donor=KMC, stop=Fal
     monkeypatch.setattr(twin_adapt, 'Fit', Fit)
     monkeypatch.setattr(twin_drafts, 'look_alikes', lambda *a, **kw: [(look, .8, ['void f(void) {}'], '')])
     monkeypatch.setattr(twin_shapes, 'donors', lambda *a: [])
+    monkeypatch.setattr(twin_elsewhere, 'closest', lambda *a: [])
     monkeypatch.setattr(toolchains, 'installed', lambda t: True)
     monkeypatch.setattr(scoring, 'diff', lambda a, b: SimpleNamespace(score=judged, bytes_match=judged == 0))
     monkeypatch.setattr('decompnet.app.trial_bookkeeping.count', lambda s, sql, args, key, **kw: s.settings.update([args]))
@@ -602,3 +611,56 @@ def test_the_same_stores_in_other_places_are_moved_together(fitted):
     text = HEAD + FLOATS + 'void f(f32 *m, f32 a) {\n    f32 s = roll();\n    f32 zero = 0.0f;\n    m[%d] = s;\n    m[%d] = a;\n    m[%d] = -s;\n    m[%d] = zero;\n    m[%d] = zero;\n}\n'
     fit, body = fitted(text % (5, 6, 9, 0, 1), text % (0, 1, 4, 5, 9))
     assert body.exact, (fit.log, body.source)
+
+
+def test_an_address_with_no_relocation_recorded_is_a_global_like_any_other():
+    code = [0x3c028010, 0x10400002, 0x84430010, 0x24040001, 0x3c050012, 0x8ca60004]  # lui; beqz; lh in its slot; li; a lui of no RAM; lw
+    found = twin_evidence.unrecorded(code, {}, 0x80001000)
+    assert found == {0: (twin_evidence.HI16, 0x80100010, 0), 2: (twin_evidence.LO16, 0x80100010, 0)}
+    assert twin_evidence.unrecorded(code, {0: (5, 1, 0), 2: (6, 1, 0)}, 0x80001000) == {}
+
+
+def test_a_number_the_compiler_keeps_in_memory_is_read_from_the_target_s(fitted, monkeypatch):
+    import struct
+    text = HEAD + CAR + 'void f(Car *car) {\n    car->x = car->y * %s;\n}\n'
+    monkeypatch.setattr(Net, 'reader', lambda self, proj, fn: lambda address, size: struct.pack('>d', 0.7)[:size])
+    monkeypatch.setitem(ADDRESSES, '.rodata', 0x80100040)
+    fit, body = fitted(text % '0.3', text % '0.7')
+    assert '0.7' in body.source and ('pooled', 0) in fit.log or body.exact, (fit.log, body.source)
+
+
+def test_the_result_the_target_keeps_is_stored(fitted):
+    text = HEAD + CAR + 's32 find(s32);\nvoid f(Car *car, s32 n) {\n    play(n);\n    %sfind(4);\n    stop(n);\n}\n'
+    fit, body = fitted(text % '', text % 'car->id = ')
+    assert body.exact, (fit.log, body.source)
+
+
+def test_a_parameter_stored_before_anything_else_is_no_saved_register(fitted):
+    text = HEAD + 'void f(s32 a, s32 b) {\n%s    play(a);\n    stop(b);\n    wait(a);\n}\n'
+    fit, body = fitted(text % '', text % '    D_A = a;\n')
+    assert body.exact, (fit.log, body.source)
+
+
+def test_numbers_added_to_a_global_s_address_change_together(fitted, tmp_path):
+    text = HEAD + 'void both(u8 *, u8 *);\nvoid f(s32 n) {\n    play(n);\n    both((u8 *) &D_A + %s, (u8 *) &D_A + %s);\n}\n'
+    net = Net(tmp_path, text % ('0x438', '0x4B0'))
+    fit = twin_adapt.Fit(net, net.proj, net.fn, '')
+    fit.computed, fit.left, fit.ends = True, 9, float('inf')
+    body = fit.build(text % ('0x420', '0x498'))
+    fit.at = fit.lines(body)
+    [(edits,)] = fit._writer(body).addends()
+    assert '+ 0x438, (u8 *) &d_a + 0x4b0);' in twin_evidence.replace(body.source, edits()).lower()
+
+
+def test_a_look_alike_of_another_game_is_fitted_and_named_with_its_game(monkeypatch):
+    seen, run = lane(monkeypatch, near(0))
+    monkeypatch.setattr(twin_drafts, 'look_alikes', lambda *a, **kw: [])
+    donor = {'id': 9, 'name': 'far', 'unit': 'u', 'vram': 0, 'matched_source': 'void far(void) {}', 'rom_offset': 0, 'project': {'name': 'Another Game'}}
+    other = {**KMC, 'flags': [*KMC['flags'], '-g']}
+    monkeypatch.setattr(twin_elsewhere, 'closest', lambda net, proj, fn, count: [(donor, .95)])
+    monkeypatch.setattr(twin_elsewhere, 'options', lambda *a: [(None, 1), (other, 1.5)])
+    monkeypatch.setattr(twin_elsewhere, 'look_alike', lambda *a: (donor, .95, ['void f(void) {}'], ''))
+    monkeypatch.setattr(twin_elsewhere, 'closest_settings', lambda *a: other)
+    assert run() is True and seen.fits == [other]
+    [(config, _)] = seen.quietly
+    assert config['compiler'] == KMC and 'compiler_ranges' not in config
