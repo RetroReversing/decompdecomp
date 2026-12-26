@@ -253,6 +253,8 @@ def main(argv=None):
                 with open(path + ".ncc", "w") as out:
                     out.write(reply["as_cpp"]["source"])
                 print(f"as C++: {reply['as_cpp']['score']}  ({path}.ncc)")
+            if not a.diff and "compiled as C++" in (reply.get("detail") or "").split("\n", 1)[0]:
+                print(reply["detail"].split("\n", 1)[0])  # not valid C: the C error, and why the score may mislead
             if a.diff:
                 for line in diff_report(reply):
                     print(line)

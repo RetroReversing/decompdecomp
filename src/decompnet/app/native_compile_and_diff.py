@@ -68,6 +68,17 @@ def _plain_miss(reply, best) -> bool:
     return best is not None and score >= best
 
 
+def _compiles_as_cpp(net, proj, ctx, source) -> bool:
+    """A source with a prototype that conflicts with the header's, for a toolchain that then compiles it as C++: the
+    native judge does the same and doesn't say so."""
+    from ..network import Network
+    from .call_signatures import conflicting
+    try:
+        return bool(Network._invocation(proj, None)[1].cplusplus and conflicting(source, ctx['header']))
+    except Exception:  # noqa: BLE001 - only decides who judges
+        return False
+
+
 def attempt(net, agent, fn, proj, ctx, source) -> dict | None:
     """The attempt's result when the native judge answers it as a plain miss (recorded), else None (the app judges)."""
     if not _SCOPE.get() or not enabled() or fn['status'] != 'open' or fn['best_score'] is None:
@@ -75,6 +86,8 @@ def attempt(net, agent, fn, proj, ctx, source) -> dict | None:
     from . import native_agent_judge
     if not native_agent_judge._eligible_project(net, proj):
         return None
+    if _compiles_as_cpp(net, proj, ctx, source):
+        return None  # the app's own compile says so, with the C error
     store = net.project_store(fn['project_id'])
     try:
         if _already_compiled(store, fn, agent, source):

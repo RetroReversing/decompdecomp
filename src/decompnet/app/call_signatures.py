@@ -144,6 +144,38 @@ def prototypes(text):
     return out
 
 
+_QUALIFIERS = {'const', 'register', 'extern', 'static', 'inline', '__inline', '__inline__'}
+_TYPE_WORDS = {'unsigned', 'signed', 'struct', 'union', 'enum', 'long', 'short', 'volatile'}
+
+
+def _written_type(param):
+    """A parameter's type as written, without its name: `Pft *x` and `Pft *` are both `Pft *`."""
+    words = [w for w in re.findall(r'\w+|\*|\[[^]]*\]|\S', param) if w not in _QUALIFIERS]
+    arrays = ['*' for w in words if w.startswith('[')]
+    words = [w for w in words if not w.startswith('[')]
+    if len(words) > 1 and re.match(r'[A-Za-z_]', words[-1]) and words[-2] not in _TYPE_WORDS \
+            and words[-1] not in ('int', 'char', 'float', 'double', *_TYPE_WORDS):
+        words.pop()
+    return ' '.join(words + arrays)
+
+
+def conflicting(source, header):
+    """The functions `source` declares with other types than `header` does, sorted: an error in C, an overload in C++.
+    Types are compared as written, so a typedef's two names count as a difference; an empty parameter list only
+    disagrees by what it returns."""
+    def written(text):
+        out = {}
+        for hit in DECL.finditer(_strip_comments(text or '')):
+            ret = [w for w in re.findall(r'\w+|\*', hit[1]) if w not in _QUALIFIERS]
+            if hit[2] not in KEYWORDS and ret and ret[-1] not in KEYWORDS | {'else'}:
+                params = [_written_type(p) for p in _split_args(hit[3])] if hit[3].strip() else None
+                out[hit[2]] = ' '.join(ret), params
+        return out
+    mine, theirs = written(source), written(header)
+    return sorted(name for name, (ret, params) in mine.items() if name in theirs
+                  and (ret != theirs[name][0] or None not in (params, theirs[name][1]) and params != theirs[name][1]))
+
+
 def _close(text, open_at):
     depth = 0
     for i in range(open_at, len(text)):
