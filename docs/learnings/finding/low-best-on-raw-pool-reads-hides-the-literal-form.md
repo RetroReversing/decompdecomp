@@ -52,6 +52,11 @@ score. Isolated judge; the final sources are the app's matches:
 | particle ring, 323 instructions | 135 | 7677 | the literals and the global's address out of their locals, two zero stores as one chain (`loop_held_float_literals_and_global_alias_direct`) | 0 |
 | sprite list drawer, 282 instructions | 350 | 650 | every packet written as its macro's block, in cursor order, the palette load whole in both arms (45 with only the palette region), and the mode flag set after its packets | 0 |
 | pickup update, 282 instructions | 635 | 1835 | a typed rewrite: the conversions as `(u32) f` into a `u8` local (an `s32` or `u32` local 2015), the global chain store in one statement | 0 |
+| record position copy, 64 instructions | 255 | 255 (exact literal) | each float and halfword loaded into a local and stored by its own statement, in the target's order (a 12-statement move-one climb; reading the record in place 440) | 0 |
+| fall test over two slot lists, 194 instructions | 235 | 835 | rewritten: `for` loops over the slots, the second record through a pointer set inside its guard, `return 1;` in the guard and after it (without the second one 1460, pointer set above the guard 950) | 0 |
+| fading reticle, 220 instructions | 745 | 745 | rewritten: conversions as `(u32)`, two scalar externs for neighbouring words (as one record 645), one local stepped in place, `t -= 100.0f;` (165 without) | 0 |
+| moving platform, 300 instructions | 755 | 2255 | rewritten: search as a `for`, its value as a ternary, `v = T[i].id != -1 ? T[i].sound : 0;` (as an `if`/`else` 2005), one counter for all three loops (an inline search helper 2535) | 0 |
+| wrapped menu text, 206 instructions | 835 | 1285 | rewritten: the best passed an unset local where the target keeps 100; `s16` parameters, the halfword table read through a cursor stepped in the `for` header (780 without) (`global_table_read_twice_header_cursor`) | 0 |
 
 Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
 load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900
