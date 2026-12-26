@@ -1455,6 +1455,10 @@ says the fix and the library families it names; try those families with `prove_c
   20 -> 2080 (`resolve_dead_test_shared_addresses`) -> 630 (`static_helper_opened`, so its locals are the function's) -> 375.
   What the search missed there was one value: an arm's constant through a word used later, with a never-true test (rules
   `thumb_arm_constant_kept_by_dead_test` and `..._next`), which gives 475, and the plain solver 0. So look for the value first.
+  `prove_chain`, `try_local_repairs` (family `fence_depth_plan`) and the Deep Permuter solve plain plans themselves, and
+  `prove_chain` and the Deep Permuter first settle the resolve spellings with the fewest non-register rows
+  (`app/register_settle.py`, at most 300 judged). A new repair that only makes the C ready for a resolve form (far worse
+  alone) goes in its `PREPARE`; use this script for other `--repairs`, `--levels 2` and `--search`.
   `alloc_roles.py` does the MIPS side.
 
 ## 3b. Out of hand-written shapes? Trace the compiler instead of guessing

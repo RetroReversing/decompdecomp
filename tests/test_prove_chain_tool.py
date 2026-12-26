@@ -105,7 +105,7 @@ def test_a_call_judges_400_variants_unless_the_caller_asks_up_to_the_maximum(mon
             return False
 
         def _project(self, slug):
-            return {}
+            return {'arch': 'mips'}
 
         def cfg(self, proj):
             return {}

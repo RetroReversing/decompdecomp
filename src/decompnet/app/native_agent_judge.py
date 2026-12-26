@@ -261,6 +261,23 @@ class BatchScorer:
                 chunk_scores[local_idx] = fb_score
         return chunk_scores
 
+    def rows_many(self, sources: list[str]) -> list[tuple[int | None, list[tuple]]]:
+        """[(score, the judge's rows)] of each source (None, [] when it did not compile)."""
+        self.check()
+        replies = None if self._native_failed else self.native.score_batch(
+            sources, detail=True, timeout=max(1.0, self.deadline - time.monotonic()))
+        out = []
+        for source, reply in zip(sources, replies or [None] * len(sources), strict=True):
+            kind = reply.get('result') if isinstance(reply, dict) else None
+            if kind == 'scored' and isinstance(reply.get('score'), int):
+                out.append((0 if reply.get('exact') else max(1, reply['score']), [tuple(row) for row in reply.get('rows') or ()]))
+            elif kind in ('failed', 'rejected'):
+                out.append((None, []))
+            else:
+                self.check()
+                out.append(self._get_pool().judge_rows(source))
+        return out
+
     def ensure_error(self, source: str) -> None:
         if self.errors:
             return
