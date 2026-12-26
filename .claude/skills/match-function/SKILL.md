@@ -1440,6 +1440,11 @@ says the fix and the library families it names; try those families with `prove_c
   place, then a replay of global.c) and judges the few plans that put every value in the target's register: three
   functions went 185, 215 and 65 -> 0 with two to six fences where no single fence led there. When it says no register is
   wrong, or finds no plan, the C lacks a value: change that first, even for a worse score, and run it on the result.
+  `--repairs thumb_handle_resolve_forms` does that for a relocated-handle resolve (any module or `rule:ID` works): it
+  solves the children with the fewest rows that are not registers, whatever they score, because the right instructions in
+  the wrong registers often score far worse than the draft (230 -> 1400 -> 0). `--levels 2` for several resolves.
+  `--search 200` then anneals fences and never-true tests (`--moves`) together: one resolve that needed its dead test went
+  20 -> 2080 (`resolve_dead_test_shared_addresses`) -> 630 (`static_helper_opened`, so its locals are the function's) -> 375.
   `alloc_roles.py` does the MIPS side.
 
 ## 3b. Out of hand-written shapes? Trace the compiler instead of guessing
