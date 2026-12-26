@@ -246,7 +246,15 @@ def current_name(source, name, vram, asm='', meta=None):
 
 
 def generator(net, proj, fn, flags):
-    from . import draft_repairs, float_literal_words, library_registry, repair_asm, spill_slots, switch_tables, symbol_neighbours
+    from . import (
+        draft_repairs,
+        float_literal_words,
+        library_registry,
+        repair_asm,
+        spill_slots,
+        switch_tables,
+        symbol_neighbours,
+    )
     ctx = net._context(proj['id'], fn['unit'])
     words = float_literal_words.read(net, proj, fn)
     header = ctx['header'] if ctx else ''
