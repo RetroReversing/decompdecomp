@@ -70,6 +70,12 @@ score. Isolated judge; the final sources are the app's matches:
 | ribbon trail drawer, 244 instructions | 2917 | 5907 | a typed rewrite: elements read by the counters, not through cursors (11182 to 3713), the inner loop's bound copied inside its guard, `if (n) { m = n; do { .. } while (j < m); }` (265 to 0) | 0 |
 | sphere-mapped texture coordinates, 253 instructions (`-ffast-math`) | 2950 | 10331 | a typed rewrite: every step of a float product in a local of its own, set once (3435 with one local stepped in place) | 0 |
 | logo screen, 182 instructions | 3055 | 3355 | a typed rewrite: the matched callee's own `s16`/`u8` prototype (6185 to 4526), the read table `const` (870), the default alpha set below the test (0) | 0 |
+| list-node builder, 188 instructions | 1505 | not judged alone | a typed rewrite with the insertion tail written in each case and `default: ret = 0;` (515), the found flag and the result `u8` (0) | 0 |
+| trail renderer, 431 instructions | 2173 | not judged alone | a typed rewrite: walked vertex pointer 14517, `v[k]` 11482, `verts[count + k]` 30, `count += 4` in the loop header (0) | 0 |
+| menu page, 453 instructions | 2515 | not judged alone | a typed rewrite with `T[index]` written out (1335), the else call in both nested arms (0) | 0 |
+| state switch, 395 instructions | 2755 | not judged alone | a typed rewrite with 14 case labels corrected from the ROM table (1780), a clear moved between two tests (0) | 0 |
+| spheres against faces, 405 instructions | 3518 | not judged alone | a typed rewrite (5690), the model pointer set before the vector difference and the matrix read through a pointer (1975), class and callback locals above the stores (0) | 0 |
+| display-list loader, 407 instructions | 1090 | none there | the SDK packet macros on one cursor (460), `&((Gfx *)texels)[offset / 8]` (85), the `~7` mask set in a local before the allocation (0) | 0 |
 
 Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
 load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900
