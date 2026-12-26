@@ -22,7 +22,7 @@ and 6, so m2c writes a cursor at a member and a word counter masked at each use,
 **A free-slot search, 38 instructions (draft 1755, best 180/210).** 16 register rows, the parameter in `$a0` where the target copies it to `$a3`.
 
 - `for (i = 0; e[i].a != 0; i++)` with an `s16 i`: 0, with or without a word copy of the index. The guarded do-while that steps the
-  counter in each arm is 210, with or without the copy and the fences. The library's `typed_record_loops` already does this from the best.
+  counter in each arm is 210, with or without the copy (180 with the search's two fences). The library's `typed_record_loops` already does this from the best.
 - From m2c's draft that family stopped at 200: m2c had written the loop's `lhu` as `*(s32 *)((i * 0x14) + arg0)` though `arg0` is a `u16 *`.
   decomp-repair rules `m2c_element_first_member_word_read_pointee_width` (before it) and
   `typed_record_first_member_width_from_guard` (after it): 0.
