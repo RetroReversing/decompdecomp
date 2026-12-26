@@ -253,6 +253,7 @@ def generator(net, proj, fn, flags):
         local_array_initializers,
         register_partition,
         repair_asm,
+        rodata_literal,
         spill_slots,
         switch_tables,
         symbol_neighbours,
@@ -260,6 +261,7 @@ def generator(net, proj, fn, flags):
     ctx = net._context(proj['id'], fn['unit'])
     words = float_literal_words.read(net, proj, fn)
     arrays = local_array_initializers.read(net, proj, fn)
+    literals = rodata_literal.read(net, proj, fn)
     header = ctx['header'] if ctx else ''
     tables = switch_tables.read(net, proj, fn)
     scope = draft_repairs.promoted_entry_repairs.scope(net, proj, fn)
@@ -276,6 +278,7 @@ def generator(net, proj, fn, flags):
             return draft_repairs.pairs(texts, labels)
         # every family of a source: `families` may name any of them
         found = [*symbol_neighbours.proposals(net, proj, fn, source, asm, header), *spill_slots.measured(net, proj, fn, source),
+                 *rodata_literal.variants(source, fn['name'], literals),
                  *register_partition.measured(net, proj, fn, source),
                  *local_array_initializers.variants(source, fn['name'], arrays, bool(dict(proj).get('big_endian', True))),
                  *library(fn['name'], scope)]

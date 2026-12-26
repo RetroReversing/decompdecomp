@@ -25,7 +25,7 @@ Requests:
   "header" (the project's typedefs and externs the judge prepends),
   "compiler": {"toolchain", "flags"} (this function's own profile), "tables" ([[low, [targets...]], ...]: its jump
   tables, as switch_tables.read), "callees" (its callees' matched C, capture_followup_repairs.callee_evidence) and
-  "entry_scope" (promoted_entry_repairs.scope), "words" ({symbol: word} of its float constants, float_literal_words.read), "arrays" (local_array_initializers.read), "addresses" ({symbol: address} of its data, symbol_neighbours.read): the context the app's draft path hands draft_repairs.variants}: everything a local search needs to judge without being told the function's bytes
+  "entry_scope" (promoted_entry_repairs.scope), "words" ({symbol: word} of its float constants, float_literal_words.read), "arrays" (local_array_initializers.read), "literals" (rodata_literal.read), "addresses" ({symbol: address} of its data, symbol_neighbours.read): the context the app's draft path hands draft_repairs.variants}: everything a local search needs to judge without being told the function's bytes
   (the match-function skill's fast_judge.py).
 - {"op": "passes", "slug", "name", "source", "flags" (optional: flags added to the function's profile for this compile,
   as the judge request's compiler flags; the skill's --flags), "toolchain" and "replace_flags" (optional: another compiler,
@@ -201,6 +201,7 @@ def function_info(net, request: dict) -> dict:
         float_literal_words,
         local_array_initializers,
         repair_asm,
+        rodata_literal,
         switch_tables,
         symbol_neighbours,
     )
@@ -218,6 +219,7 @@ def function_info(net, request: dict) -> dict:
             "entry_scope": draft_repairs.promoted_entry_repairs.scope(net, proj, fn),
             "words": float_literal_words.read(net, proj, fn),
             "arrays": local_array_initializers.read(net, proj, fn),
+            "literals": rodata_literal.read(net, proj, fn),
             # where the data it names lies, and its neighbours (symbol_neighbours.variants)
             "addresses": symbol_neighbours.read(net, proj, fn, fn["best_source"] or ""),
             "compiler": {"toolchain": profile.get("toolchain"), "flags": list(profile.get("flags") or [])}}

@@ -167,6 +167,8 @@ class BriefMixin:
             inputs.append('draft jump-table aliases')
         if target.startswith('mips') and m2c_shared_hi.applies(fn['asm'] or '', target):
             inputs.append('globals and doubles as the code reaches them')  # (only drafts that had one wrong)
+        if target.startswith('mips') and seeds.m2c_unaligned_symbols.applies(fn['asm'] or ''):
+            inputs.append('unaligned words of globals')  # (these had no draft)
         if target.startswith('mips-') and seeds.fence_guests_lost(fn['asm'] or ''):
             inputs.append('float-to-unsigned fences with other instructions inside')
         if own["toolchain"] == 'ido-7.1':
