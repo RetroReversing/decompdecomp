@@ -11,8 +11,8 @@ A 44-instruction N64 function that appends an object and its squared distance to
 $v1, 1; sw $v1`), before both stores. The saved best (250) stepped it into a second register, ahead of the index.
 
 The two symbols lie 4 bytes apart and the list ends where its counter begins, so they are members of one record array:
-`extern Rec T[]; .. T[n].obj = p; T[n].dist = d; n++;` is exact (250 -> 0 in the app's judge). The compiler can tell that
-a store to a declared array does not change the counter, so it reads the counter once and moves the step above the stores.
+`extern Rec T[]; .. T[n].obj = p; T[n].dist = d; n++;` is exact (250 -> 0 in the app's judge). Probably (not
+read in the dumps) a store to a declared array's member is known not to change the counter, so it is read only once.
 
 Failed (isolated judge), each half alone: the counter stepped last with the stores still through casts of the scalar
 symbols, 910; the same with `((Row *) &A)[n].w0`, 1175 to 1285; word arrays `A[n * 3]`, 1175; the record array indexed by
