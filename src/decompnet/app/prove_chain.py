@@ -246,7 +246,7 @@ def current_name(source, name, vram, asm='', meta=None):
 
 
 def generator(net, proj, fn, flags):
-    from . import draft_repairs, float_literal_words, repair_asm, switch_tables, symbol_neighbours
+    from . import draft_repairs, float_literal_words, repair_asm, spill_slots, switch_tables, symbol_neighbours
     ctx = net._context(proj['id'], fn['unit'])
     words = float_literal_words.read(net, proj, fn)
     header = ctx['header'] if ctx else ''
@@ -262,7 +262,8 @@ def generator(net, proj, fn, flags):
                                        callees=draft_repairs.capture_followup_repairs.callee_evidence(net, proj, fn, source),
                                        entry_scope=scope, words=words)
         # every family of a source: `families` may name any of them
-        return [*symbol_neighbours.proposals(net, proj, fn, source, asm, header), *draft_repairs.pairs(texts, labels)]
+        return [*symbol_neighbours.proposals(net, proj, fn, source, asm, header), *spill_slots.measured(net, proj, fn, source),
+                *draft_repairs.pairs(texts, labels)]
     return generate
 
 

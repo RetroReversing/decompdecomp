@@ -444,6 +444,8 @@ def generator(judge, name, families=None):
         # diff-gated lane would offer (boolean_guard_operands' sink, measured_* repairs).
         from decompnet.app import diff_gated_repairs
         _, rows = judge.rows(source) if hasattr(judge, "rows") else (None, [])
+        from decompnet.app import spill_slots  # the spilled locals in the order of the target's stack slots
+        found += spill_slots.variants(source, name, judge.header, judge.compiler, rows, judge.arch)
         seen = set(found)
         try:
             gated = diff_gated_repairs.proposals(

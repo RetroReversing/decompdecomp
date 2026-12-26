@@ -109,7 +109,7 @@ not confirmed). Measured on KMC GCC 2.7.2 `-O2 -G0 -mips3`; the passes are the s
 
 ### Frame-size rows (`addiu $sp` and every `sp` offset differ)
 
-- **Each spilled pseudo takes an 8-byte slot** at the end of the locals, in pseudo-number (declaration) order.
+- **Each spilled pseudo takes an 8-byte slot** at the end of the locals, in pseudo-number (declaration) order. When a diff only exchanges slots between locals, `spilled_locals_in_slot_order` (try_local_repairs, prove_chain) declares them in the target's order.
 - **A dead pseudo can still take a slot**: a local cse folds away (`zero = 0; if (n > zero)`) keeps one from its stale
   reference count, emitting no code. It is scaffolding: report it. *observation (30 -> 0).*
 - Fix the frame before anything else: every other row shifts with it. Trim m2c's frame unions to the target's size.
