@@ -62,3 +62,57 @@ def test_callee_arity_trim_uses_only_proven_direct_callee():
     assert repairs(source.replace('external(u8 *,', 'external(f64,')) == []
     assert repairs(source.replace('s32 external', 'SomeStruct external')) == []
     assert repairs(source.replace('return external', 'external(ptr, 1); return external')) == []
+
+
+def test_unused_second_argument_with_first_argument_home_and_restore():
+    prologue = 0x27BDFFE0  # addiu sp, sp, -32
+    restore = 0x27BD0020  # addiu sp, sp, 32
+    save_first = 0xAFA40020  # sw a0, 32(sp)
+    save_second = 0xAFA50024  # sw a1, 36(sp)
+    assert unused_second_argument(code(prologue, save_first, restore, RETURN, NOP), True)
+    assert not unused_second_argument(code(prologue, save_second, restore, RETURN, NOP), True)
+    assert not unused_second_argument(code(prologue, save_first, restore, RETURN, 0x8FA20004), True)
+
+
+def test_duplicate_word_locals_require_signed_halfword_target_evidence():
+    class Store:
+        def all(self, _query, *args):
+            return [{'name': 'start', 'vram': 0x80001234, 'target': code(CALL, WRITE_A1, RETURN, NOP)}]
+
+    assembly = """sll $a1, $v0, 16
+sra $t0, $a1, 16
+sll $a0, $t0, 16
+sra $t1, $a0, 16
+or $a0, $t1, $zero
+or $a1, $t0, $zero
+jal start
+sw $t0, 0x20($sp)
+lw $a1, 0x20($sp)
+jal consume
+addiu $a0, $zero, 0x1"""
+    source = """void start(s16, s16);
+void consume(s32, s32);
+
+void run(u16 *ptr) {
+    s32 index;
+    s32 copy;
+    index = *ptr - 1;
+    copy = (s32)index;
+    start(index, index);
+    consume(1, copy);
+}
+"""
+
+    def repair(text, asm):
+        context = '\n'.join(callee_arity_evidence.evidence(Store(), 1, True, {'asm': asm}, ['start']))
+        return dict(capture_followup_repairs.variants(text, 'run', callees=context)).get(callee_arity_evidence.FAMILY)
+
+    result = repair(source, assembly)
+    assert 'void start(s16);' in result
+    assert 's32 copy;' not in result
+    assert 'index = *ptr - 1;' in result
+    assert 'start(index);\n    consume(1, (s16)index);' in result
+    assert repair(source, assembly.replace('sra $t0', 'srl $t0')) is None
+    assert repair(source, assembly.replace('lw $a1, 0x20', 'lw $a1, 0x24')) is None
+    assert repair(source.replace('start(index, index)', 'start(index, index++)'), assembly) is None
+    assert repair(source.replace('consume(1, copy);', 'consume(1, copy);\n    *ptr = index;'), assembly) is None
