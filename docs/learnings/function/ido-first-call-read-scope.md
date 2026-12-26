@@ -27,3 +27,12 @@ Changing the pointer declarations or the aggregate view preserved 45
 without the wrapper. These are measured code-generation effects for
 one function. The exact C retains that scope around the first
 assignment.
+
+A sister transform also matched **45 → 0** with `parameter_read_scope`
+under the same profile. It differs in the result-field offsets and the
+placement of the negative term. A single `do { ... } while (0)` or
+`if (1)` around any one of the first three call-result assignments
+scored zero in that function. Wrapping the last assignment in either
+form scored 120. Bare braces around any assignment, or a scoped
+`f32` local for the first result, scored 45. The submitted match uses
+the single first-assignment `do { ... } while (0)`.
