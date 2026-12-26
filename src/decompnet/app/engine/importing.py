@@ -44,6 +44,15 @@ def _retained_join_metadata(fn, old, target, previous, heads):
             if key in previous}
 
 
+def _absorber_gone(fn, meta, functions):
+    """Whether a piece archived as part of another function is on its own again: the fresh split lists it, and no
+    function of that split holds its code any more. Its archive mark used to be carried over with its unchanged
+    bytes while the function that took it in was cut short again, so its code belonged to nobody and no rule could
+    join it: an N64 game's reimport lost two matches of 320 and 364 bytes that way."""
+    return bool(meta.get('boundary_absorbed_by')) and not any(
+        other is not fn and other.rom <= fn.rom and other.rom + other.size >= fn.rom + fn.size for other in functions)
+
+
 def _same_or_extended_analysis(project, image, digest):
     """Keep verified old entries when a new analysis only appends programs."""
     info = json.loads(project['config']).get('rom', {})
@@ -730,6 +739,9 @@ class ImportMixin:
                     # Identical targets keep operator decisions and naming provenance too.
                     # Re-analysis facts may refresh, but must not erase unrelated saved metadata.
                     meta_data = previous_meta if same_target else {}
+                    if _absorber_gone(fn, meta_data, res.functions):
+                        # (joined again below when it still is part of it: apply_entry_fixes, replay_decisions)
+                        meta_data = {k: v for k, v in meta_data.items() if k not in ('gone', 'boundary_absorbed_by')}
                     # A join re-proven against the same bytes remains an
                     # operator decision even if symbolic relocations changed.
                     if not same_target:
