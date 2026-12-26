@@ -388,6 +388,24 @@ def test_a_matching_session_takes_a_built_library_and_never_compiles_one(release
     assert not nl.ensure_repair_library(package, compile_it=False) and releases.runs == 1
 
 
+def test_a_matching_session_takes_the_last_library_built_while_the_new_one_is_missing(releases, package):
+    """Sessions started just after a pin moved had no compiled library, so `prove_chain.py --families all` left out every
+    Rust-only family (five matchers of one pool)."""
+    first = releases.install("a")
+    other = package.parent.parent / "app" / "decomprepair"
+    (other / "bin").mkdir(parents=True)
+    assert nl.install_newest_built(package) is None  # nothing was ever built here
+    assert nl.ensure_repair_library(other)
+    second = releases.install("b", src__lib_rs=b"fn changed() {}")
+    assert not nl.ensure_repair_library(package, compile_it=False)
+    assert nl.install_newest_built(package) == first["ref"] and releases.runs == 1
+    installed, mark = package / "bin" / nl._rust_lib_name(), package / "bin" / nl.REPAIR_LIBRARY_MARK
+    assert installed.is_file() and mark.read_text().strip() == first["ref"]
+    assert nl.repair_library_outdated(package)  # it says what it is, so the pinned one still replaces it
+    assert nl.install_newest_built(package) is None  # and one already there is left alone
+    assert nl.ensure_repair_library(package) and mark.read_text().strip() == second["ref"]
+
+
 def test_two_checkouts_on_different_pins_keep_both_libraries(releases, package):
     first = releases.install("a")
     assert nl.ensure_repair_library(package)

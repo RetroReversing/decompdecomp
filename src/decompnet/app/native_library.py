@@ -742,6 +742,26 @@ def ensure_repair_library(package: Path | None = None, compile_it: bool = True, 
     return _install(library, package, pin["ref"])
 
 
+def install_newest_built(package: Path | None = None) -> str | None:
+    """Give a package without a Rust library the newest one an earlier pin left built on this machine, and return that pin's
+    ref (None: nothing to install, or it already has a library).
+
+    For a matching session, which never compiles: after a pin moves, the app builds the new library for a quarter of an hour, and
+    every session started meanwhile had no compiled library at all, so `prove_chain.py --families all` left out the Rust-only
+    families. The mark names the ref it really is, so the next `ensure_repair_library` replaces it with the pinned one."""
+    if any(os.environ.get(name) == "0" for name in ("DECOMP_NATIVE_LIBRARY", "DECOMP_RUST_CORE", "DECOMP_BUILD_RUST")):
+        return None
+    package = package or package_folder()
+    pin = repair_library_pin()
+    if package is None or pin is None or (package / "bin" / _rust_lib_name()).is_file():
+        return None
+    for folder in _ref_folders(_repair_library_cache(pin).parent):
+        library = folder / _rust_lib_name()
+        if library.is_file():
+            return folder.name if _install(library, package, folder.name) else None
+    return None
+
+
 def build_pinned() -> Path | None:
     """Build the pinned library into its cache folder, without installing it: what `uv sync` runs (build_backend.py), so the
     app finds it ready and only copies it in. None when it couldn't (no cargo, no network); the app then builds it itself."""

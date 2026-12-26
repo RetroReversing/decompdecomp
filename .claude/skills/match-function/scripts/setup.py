@@ -439,7 +439,9 @@ def make_venv(root, log):
                  "if package is None or not package.resolve().is_relative_to(Path(sys.prefix).resolve()):\n"
                  "    sys.exit('The decomprepair package is outside the private matching environment.')\n"
                  "if not native.ensure_repair_library(package, compile_it=False):\n"
-                 "    print('The pinned Rust repair library is not built on this machine; using the bundled one.')"],
+                 "    older = native.install_newest_built(package)\n"
+                 "    print('The pinned Rust repair library is not built on this machine yet; '\n"
+                 "          + (f'using the one built for {older[:12]}.' if older else 'Rust-only families are missing.'))"],
                 cwd=repo, env=env, stdout=out, stderr=subprocess.STDOUT, check=True,
             )
         except (OSError, subprocess.CalledProcessError) as error:
