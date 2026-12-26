@@ -369,7 +369,7 @@ class Room:
         if first or fresh or names:
             narrowed = not (first or fresh)
             condition = " AND f.name IN (SELECT value FROM json_each(?))" if narrowed else ""
-            rows = self._credited("SELECT f.name,f.vram,f.rom_offset,f.matched_source,f.matched_agent_id AS agent_id "
+            rows = self._credited("SELECT f.name,f.vram,f.rom_offset,f.size,f.matched_source,f.matched_agent_id AS agent_id "
                                  "FROM functions f WHERE f.project_id=? AND f.status='matched'" + condition,
                                  pid, *([json.dumps(sorted(names))] if narrowed else []))
             out["matched"] = [dict(r) for r in rows]
@@ -1208,7 +1208,7 @@ class Link:
             net.apply_remote_context(slug, st["context"]["header"], st["context"]["version"])
             self.cursor["v"] = st["context"]["version"]
         _in_batches(net, st.get("matched") or [], lambda m: net.apply_remote_match(
-            slug, m["vram"], m["matched_source"], m["agent"] or "host",rom_offset=m.get('rom_offset')), project=slug)
+            slug, m["vram"], m["matched_source"], m["agent"] or "host",rom_offset=m.get('rom_offset'),size=m.get('size')), project=slug)
         _in_batches(net, st.get("best") or [], lambda b: net.apply_remote_best(slug, b["vram"], b["score"], b["source"],rom_offset=b.get('rom_offset')), project=slug)
         _in_batches(net, st.get("notes") or [], lambda n: net.apply_remote_note(
             slug, n["id"], n["vram"], n["text"], n["agent"] or "host", n["created_at"], n.get("score_before"), n.get("score_after"), n.get("handoff_inputs")), project=slug)

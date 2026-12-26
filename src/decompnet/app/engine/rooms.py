@@ -197,7 +197,10 @@ class RoomMixin:
             db.execute("INSERT INTO events(project_id,agent_id,kind,detail,created_at) VALUES(?,?,?,?,?)",
                        (project_id, aid, kind, detail, created_at))
 
-    def apply_remote_match(self, slug: str, vram: int, source: str, agent_name: str, *, rom_offset=None) -> None:
+    def apply_remote_match(self, slug: str, vram: int, source: str, agent_name: str, *, rom_offset=None,
+                           size=None) -> None:
+        """The host's match, judged there on the same ROM. `size`: the bytes it was judged against (an older host sends
+        none); a function cut differently here holds other bytes, so the host's verdict says nothing about it."""
         store = self.project_store(slug)
         proj = self._project(slug)
         aid = self._remote_agent(agent_name)
@@ -207,6 +210,13 @@ class RoomMixin:
             if row is None or row["status"] == "matched":
                 return
             full = db.execute("SELECT * FROM functions WHERE id=?", (row["id"],)).fetchone()
+            if size is not None and size != full["size"]:
+                said = (f"{full['name']}: matched in the room at {size} bytes, not kept here where it is {full['size']}: "
+                        "its boundary differs from the host's")
+                if db.execute("SELECT 1 FROM events WHERE project_id=? AND kind='boundary' AND detail=?",
+                              (proj["id"], said)).fetchone() is None:
+                    self._event(db, proj["id"], None, "boundary", said)
+                return
             # (the host asked its agent for evidence; here the user's switch decides, as for a saved match)
             with asm_allowance.submitted_by(asm_allowance.SAVED):
                 why = asm_allowance.refusal(self, proj, full, source)
