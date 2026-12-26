@@ -2,7 +2,7 @@
 title: GCC 3.0 Thumb, a byte-pair word is a u16 local, known zeros are literals, and a passed member address is held
 kind: finding
 compiler: gcc-3.0-gba -Os -mthumb
-evidence: match
+evidence: verified
 date: 2026-12-26
 ---
 
