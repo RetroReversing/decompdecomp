@@ -33,5 +33,5 @@ A typed record array and the original byte-stride address expression
 both reached zero with the last form. Addressing the word parameter
 home via a big-endian halfword pointer scored 375. The prebuilt
 `signed_halfword_lookup_reuses_parameter` rule emitted one child from
-the draft, which scored zero in the isolated judge and byte-identical
-to the submitted match.
+the draft. Its C was byte-identical to the submitted match, and the
+isolated judge scored it zero.
