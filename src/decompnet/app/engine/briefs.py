@@ -568,6 +568,7 @@ class BriefMixin:
             review += '\n\n' + split_note
         if fn['status'] == 'open' and self.is_rom(proj):
             from ..profile_probe import (
+                class_table_hint,
                 float_profile_hint,
                 ido_isa_hint,
                 ido_release_hint,
@@ -579,6 +580,8 @@ class BriefMixin:
             own = compiler_for(self.cfg(proj), fn['vram'], fn)
             if release_hint := ido_release_hint(proj['arch'], own, fn['target'] or b'', bool(proj['big_endian'])):
                 review += '\n\n' + release_hint
+            if table_hint := class_table_hint(self, proj, fn, own):
+                review += '\n\n' + table_hint
             if wrong_compiler := refuted_hint(self.console(proj), proj['arch'], own, fn['target'] or b'', bool(proj['big_endian'])):
                 review += '\n\n' + wrong_compiler
             if float_hint := float_profile_hint(proj['arch'], own, fn['target'] or b'', bool(proj['big_endian'])):

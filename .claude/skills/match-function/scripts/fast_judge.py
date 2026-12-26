@@ -249,6 +249,10 @@ def main(argv=None):
                 text = f.read()
             reply = judge.judge(text, diff=a.diff, rows=limit)
             print(reply.get("score") if len(a.source) == 1 else f"{path}: {reply.get('score')}")
+            if reply.get("as_cpp"):  # an -ncc compiler refused the C as written: what it scores in the form C++ takes
+                with open(path + ".ncc", "w") as out:
+                    out.write(reply["as_cpp"]["source"])
+                print(f"as C++: {reply['as_cpp']['score']}  ({path}.ncc)")
             if a.diff:
                 for line in diff_report(reply):
                     print(line)
