@@ -57,6 +57,13 @@ score. Isolated judge; the final sources are the app's matches:
 | fading reticle, 220 instructions | 745 | 745 | rewritten: conversions as `(u32)`, two scalar externs for neighbouring words (as one record 645), one local stepped in place, `t -= 100.0f;` (165 without) | 0 |
 | moving platform, 300 instructions | 755 | 2255 | rewritten: search as a `for`, its value as a ternary, `v = T[i].id != -1 ? T[i].sound : 0;` (as an `if`/`else` 2005), one counter for all three loops (an inline search helper 2535) | 0 |
 | wrapped menu text, 206 instructions | 835 | 1285 | rewritten: the best passed an unset local where the target keeps 100; `s16` parameters, the halfword table read through a cursor stepped in the `for` header (780 without) (`global_table_read_twice_header_cursor`) | 0 |
+| vertex clip classifier (two loops) | 610 | - | a typed rewrite (3057): the transform's six float locals at function scope, shared by both loops, and `s16` flag words (937), z's sum before x's (795), every step in the `for` header (250), one plain sum an axis in the second loop | 0 |
+| face facing and clip test | 610 | - | a typed rewrite with two inlines; the corner cursor stepped before each read, `b = c->v; c++; d = c->v;` (`c[1].v` 2385) (`corner_cursor_stepped_for_each_read`) | 0 |
+| lift update | 740 | 3260 | both one-sided clamps whole, each limit in place (80) (`limit_goto_arm_to_clamp_in_both_arms`), the sub-step loop as `for (i = 0; i < count; i++)` with its speeds in place (the `for` alone 1200) | 0 |
+| level start | 871 | 1771 | a typed rewrite (2510): neighbouring globals as one record (1390), `if (t[k].index != -1) i = t[k].index; else i = d[..];` (350) (`default_entry_table_reread_in_else`), the slot's address taken in the loop body (80 without) (`for_header_cursor_element_address_in_body`), a lone halfword global as a one-member struct (270 without) | 0 |
+| star field, three loop nests | 1115 | 2260 | a typed rewrite, exact on its first compile: `positions[k]` in counted loops, a 0x30-byte matrix record | 0 |
+| spot-light drawer, 253 instructions (`-ffast-math`) | 1145 | - | a typed rewrite (3887): `while (--n != -1)` (725), one float local for the squared distance, the squared projection and the falloff (430 with the last two in their own) and a counter for each loop (60), the count read before the pointer | 0 |
+| light set-up, 255 instructions | 1270 | - | a typed rewrite (8657): the centre loaded once into three floats (2845), its x and z sums held in locals and stored after z (`point_outer_components_stored_last`) | 0 |
 
 Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
 load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900
@@ -108,3 +115,7 @@ A right literal can still give a wrong word. The sine's pool holds 3de61246 1fff
 assembled as 3de61246 20000000; `1.6059044372074283e-10`, the decimal of the latter, gave the ROM's word. The isolated judge showed a score of 1 and no
 differing row, the app 4200 and "your data for D_... differs from the ROM". So when only data differs, try the decimals one unit in the last place
 either side, with 17 digits (request 1798254417-2187).
+
+The seven rows with a best of 610 to 1270 were added by a fifth session; all are the app's matches. At that distance the saved best was not patched, the
+lift update aside: a typed rewrite read off the target started worse than the best (up to 8657) and was exact after at most five edits. Library:
+the rules named in the rows (#6690, #6699).
