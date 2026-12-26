@@ -964,9 +964,9 @@ including early ECOFF conversion; the C++ pack also passes a class test. Physica
 x86 Linux and WSL verification remain gaps. macOS
 now has an optional shared local Linux runner, with real GNU compilation, engine
 byte checks, export-style builds and cancellation verified on Apple Silicon.
-All SGI packs build natively on macOS, with ido-static-recomp or (IDO 4.1) our own translator. Native Mac builds of
-the original GNU toolchains and automatic VM execution of arbitrary
-imported-project builds remain gaps; see [Linux VM coverage](docs/linux-compiler-vm.md). Experimental SGI/GCC 4.4 profiles are
+All SGI packs build natively on macOS, with ido-static-recomp or (IDO 4.1) our own translator. The original
+GNU toolchains (EGCS 1.1.2-4, GCC 4.4.0) are built natively from their sources too. Automatic VM execution of arbitrary
+imported-project builds remains a gap; see [Linux VM coverage](docs/linux-compiler-vm.md). Experimental SGI/GCC 4.4 profiles are
 explicit selections, excluded from routine installed-compiler comparisons.
 
 The website’s KMC GCC 2.7.2 demo compiles self-contained C to N64 assembly and ELF in a Web Worker.

@@ -20,8 +20,9 @@ reconstructed `gcc-egcs-2.91.66` profile. It needs the pinned i386 runtime.
 `gcc-4.4.0-n64` is an experimental later MIPS64 ELF compiler configured for
 the 32-bit big-endian N64 ABI, with pinned host GMP/MPFR libraries. Retail-era
 use is unconfirmed, so it is available explicitly but excluded from routine
-installed-profile comparisons. These two packs run on Linux, Windows via WSL, or macOS through the optional
-local Linux VM. They have no native macOS binaries. Do not substitute a different host build
+installed-profile comparisons. These two packs run on Linux and on Windows via WSL; a Mac builds both natively at
+install, from the sources the originals were built from, and checks the build against the original's object
+(docs/learnings/finding/egcs112-4-and-gcc440-native-on-macos.md). Do not substitute another host build
 and assume it has identical target code generation.
 
 For a narrow counter, `v = ++i` can schedule differently from incrementing a promoted

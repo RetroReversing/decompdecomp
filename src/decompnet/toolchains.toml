@@ -2794,15 +2794,42 @@ platform = "N64"
 arch = "mips"
 family = "gcc"
 license = "GPL-2.0-or-later"
-source = "https://github.com/AngheloAlf/egcs_1.1.2-4/releases/download/latest/egcs_1.1.2-4.tar.gz"
-description = "Linux executable pack; Windows through WSL; macOS through the optional local Linux VM. Explicit comparison does not establish retail N64 use."
+source = "https://github.com/AngheloAlf/egcs_1.1.2-4/releases/download/latest/egcs_1.1.2-4.tar.gz (on a Mac: its programs built here from the same GNU sources)"
+description = "Linux executable pack; Windows through WSL; macOS runs it natively, built on this computer at install (needs Xcode's command line tools). Explicit comparison does not establish retail N64 use."
 cc = ["{tc}/mips-linux-gcc", "-B{tc}/", "-c"]
 flags = ["-G0", "-mips3", "-mgp32", "-mfp32", "-mcpu=4300", "-O2", "-fno-PIC", "-mno-abicalls"]
 requires = ["runtime-i386"]
+# Its assembler moves a relaxed load over itself with memcpy, which only worked while memcpy copied forwards. The 32-bit
+# runtime's SSSE3 copy doesn't, and turned the `lui` of a switch's table load into an `lw`: glibc's plain copy does.
+cmd = ["/usr/bin/env", "GLIBC_TUNABLES=glibc.cpu.hwcaps=-SSSE3,-SSE2", "{tc}/mips-linux-gcc", "-B{tc}/", "-c", "{flags}", "-I{include}", "{src}", "-o", "{obj}"]
 [["gcc-egcs-1.1.2-4".parts]]
 url = "https://github.com/AngheloAlf/egcs_1.1.2-4/releases/download/latest/egcs_1.1.2-4.tar.gz"
 sha256 = "c8d0adeecbe655db1631df5dea58781f4aa738f9762b907f58a6e70740d1815a"
 platforms = ["linux-x86_64"]
+# On a Mac: the original's own headers, specs and libgcc, and its programs built from the same sources
+# (toolchains._build_egcs_1_1_2_4, docs/learnings/finding/egcs112-4-and-gcc440-native-on-macos.md)
+[["gcc-egcs-1.1.2-4".parts]]
+url = "https://github.com/AngheloAlf/egcs_1.1.2-4/releases/download/latest/egcs_1.1.2-4.tar.gz"
+sha256 = "c8d0adeecbe655db1631df5dea58781f4aa738f9762b907f58a6e70740d1815a"
+keep = {"include" = "include", "specs" = "specs", "libgcc.a" = "libgcc.a", "crtbegin.o" = "crtbegin.o", "crtbeginS.o" = "crtbeginS.o", "crtend.o" = "crtend.o", "crtendS.o" = "crtendS.o"}
+platforms = ["macos-x86_64", "macos-arm64"]
+[["gcc-egcs-1.1.2-4".parts]]
+url = "https://codeload.github.com/decompals/mips-gcc-egcs-2.91.66/tar.gz/ac3419e24f024dc41a737837b3934103a58e7bbd"
+sha256 = "5081e5f6ff068ebc8d4efec175a88b411c71b8b5e5f8294c3b2644a8e89a9164"
+file = "mips-gcc-egcs-2.91.66-ac3419e24f024dc41a737837b3934103a58e7bbd.tar.gz"
+subdir = "mips-gcc-egcs-2.91.66-ac3419e24f024dc41a737837b3934103a58e7bbd"
+build = "egcs-1.1.2-4"
+egcs_url = "https://gcc.gnu.org/pub/gcc/old-releases/egcs/egcs-1.1.2.tar.bz2"
+egcs_sha256 = "9d1dca503780ca9e92d9e7146f7f9427ec42893a711dff486c86959621e8fa4a"
+binutils_url = "https://codeload.github.com/decompals/mips-binutils-egcs-2.9.5/tar.gz/72a67a01ff1b56fe3a1016fdce4dabf532ad9992"
+binutils_sha256 = "613a2963bcd0ed786ca94c5a6fcb6c5e984411794486f0a5a4a6ae584c62b690"
+binutils_file = "mips-binutils-egcs-2.9.5-72a67a01ff1b56fe3a1016fdce4dabf532ad9992.tar.gz"
+binutils_subdir = "mips-binutils-egcs-2.9.5-72a67a01ff1b56fe3a1016fdce4dabf532ad9992"
+platforms = ["macos-x86_64", "macos-arm64"]
+["gcc-egcs-1.1.2-4".host]
+platforms = ["macos-x86_64", "macos-arm64"]
+cmd = []
+requires = []
 
 ["gcc-4.4.0-n64"]
 compiler_source = "gcc-4.4.0-source"
@@ -2812,8 +2839,8 @@ platform = "N64"
 arch = "mips"
 family = "gcc"
 license = "GPL-2.0-or-later"
-source = "https://github.com/devwizard64/gcc4.4.0-mips64-elf/releases/download/latest/gcc4.4.0-mips64-elf.tar.gz"
-description = "Linux executable pack; Windows through WSL; macOS through the optional local Linux VM. Explicit comparison does not establish retail N64 use."
+source = "https://github.com/devwizard64/gcc4.4.0-mips64-elf/releases/download/latest/gcc4.4.0-mips64-elf.tar.gz (on a Mac: its programs built here from the same GNU sources)"
+description = "Linux executable pack; Windows through WSL; macOS runs it natively, built on this computer at install (needs Xcode's command line tools). Explicit comparison does not establish retail N64 use."
 cc = ["{tc}/bin/mips64-elf-gcc", "-c"]
 flags = ["-G0", "-march=vr4300", "-mabi=32", "-mno-abicalls", "-fno-pic", "-O2"]
 requires = ["runtime-gcc-math"]
@@ -2822,6 +2849,32 @@ cmd = ["/usr/bin/env", "LD_LIBRARY_PATH={tc:runtime-gcc-math}", "{tc}/bin/mips64
 url = "https://github.com/devwizard64/gcc4.4.0-mips64-elf/releases/download/latest/gcc4.4.0-mips64-elf.tar.gz"
 sha256 = "d1a9815f730582ff65f8c14371c62436790655b20a21a5f8ee8b39b4fafa2f58"
 platforms = ["linux-x86_64"]
+# On a Mac: the release's own headers and libraries, and its programs built from the same sources, configured the same
+# (toolchains._build_gcc_4_4_0, docs/learnings/finding/egcs112-4-and-gcc440-native-on-macos.md)
+[["gcc-4.4.0-n64".parts]]
+url = "https://github.com/devwizard64/gcc4.4.0-mips64-elf/releases/download/latest/gcc4.4.0-mips64-elf.tar.gz"
+sha256 = "d1a9815f730582ff65f8c14371c62436790655b20a21a5f8ee8b39b4fafa2f58"
+keep = {"lib" = "lib", "mips64-elf/include" = "mips64-elf/include", "mips64-elf/lib" = "mips64-elf/lib"}
+platforms = ["macos-x86_64", "macos-arm64"]
+[["gcc-4.4.0-n64".parts]]
+url = "https://ftp.gnu.org/gnu/gcc/gcc-4.4.0/gcc-core-4.4.0.tar.bz2"
+sha256 = "619fadd010408b1f7ef09b3ffb5af01e5a2604109d762fdc1c66f0dc898e0f5c"
+subdir = "gcc-4.4.0"
+build = "gcc-4.4.0"
+binutils_url = "https://sourceware.org/pub/binutils/snapshots/binutils-2.19.51.tar.bz2"
+binutils_sha256 = "52f350e2844e87f9e3bb60ade650ad806d020aafa66248ec2a55313d62ed60e4"
+binutils_subdir = "binutils-2.19.51"
+gmp_url = "https://ftp.gnu.org/gnu/gmp/gmp-6.2.1.tar.xz"
+gmp_sha256 = "fd4829912cddd12f84181c3451cc752be224643e87fac497b69edddadc49b4f2"
+gmp_subdir = "gmp-6.2.1"
+mpfr_url = "https://ftp.gnu.org/gnu/mpfr/mpfr-4.1.0.tar.xz"
+mpfr_sha256 = "0c98a3f1732ff6ca4ea690552079da9c597872d30e96ec28414ee23c95558a7f"
+mpfr_subdir = "mpfr-4.1.0"
+platforms = ["macos-x86_64", "macos-arm64"]
+["gcc-4.4.0-n64".host]
+platforms = ["macos-x86_64", "macos-arm64"]
+cmd = []
+requires = []
 
 [runtime-gcc-math]
 linux_vm = true

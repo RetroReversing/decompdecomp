@@ -127,8 +127,8 @@ class Nintendo64(Console):
         Compiler("ido-6.0-tables4", "IDO 6.0 (four-case tables)", "IDO whose cfe tables four cases; per-function; Linux, WSL or native on macOS", automatic=False, released=1995),
         Compiler("ido-4.1", "IDO 4.1", "experimental early SGI comparison; Linux, WSL or native on macOS", automatic=False, released=1993),
         Compiler("mipspro-7.4.4", "MIPSpro 7.4.4", "experimental; retail N64 use unconfirmed; Linux, WSL or native on macOS", automatic=False, released=2001),
-        Compiler("gcc-egcs-1.1.2-4", "Original EGCS 1.1.2-4", "original Linux release; iQue toolchain comparison", released=1999),
-        Compiler("gcc-4.4.0-n64", "GCC 4.4.0 (MIPS64 ELF)", "experimental modern toolchain; Linux, WSL or macOS VM", automatic=False, released=2009),
+        Compiler("gcc-egcs-1.1.2-4", "Original EGCS 1.1.2-4", "original release, native on a Mac (built there at install); iQue toolchain comparison", released=1999),
+        Compiler("gcc-4.4.0-n64", "GCC 4.4.0 (MIPS64 ELF)", "experimental modern toolchain; Linux, WSL or a Mac (built there at install)", automatic=False, released=2009),
     )
     kits = ("own-n64",)  # another build of one of its compilers, the user's (kits/owncompiler.py)
     guides = ("mips",)
