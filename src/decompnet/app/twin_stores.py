@@ -21,7 +21,8 @@ WEIGHT = 12      # what the stores found have to compute, together: a function t
 COMPUTED = 3     # of them store something that is no number
 SEEDS = 2        # of the function's stores tried as the first one found
 WAYS = 400       # readings of one store followed
-STEPS = 1000000  # of the search for one function, at most
+STEPS = 2000000  # of the search in one function, at most
+EACH = 400000    # of them for one of the functions looked for (five products of 4x4 matrices in one caller take 270000)
 COPIES = 8       # of one function in another
 CONTAINED = .2   # of its runs of instructions the target has to have for a function to be looked for
 DONORS = 24      # looked for in one function
@@ -390,12 +391,12 @@ def copies(proj, fn, fit, inside):
             ours = Side(Deep(words, fit.target.refs, fn['vram']), _calls(words, fit.target.refs, fit.syms.resolve), fit.syms.resolve, fit.read, SHORT)
         named = {key: kind for (_, kind), key in zip(signature[2], places(signature[2]))}
         search = Search(theirs, ours)
-        search.left = left
+        search.left = each = min(left, EACH)
         for given, pairs, calls in search.copies(list(named)):
             if not taken & {j for j in pairs.values() if not search.ours.shared(j)}:
                 taken |= set(pairs.values())
                 found.append(Copy(donor, {key: ours.full(value) for key, value in given.items()}, pairs, set(calls.values()), _reach(theirs, named), theirs, ours))
-        left = search.left
+        left -= each - search.left
         if left <= 0:
             break
     return found
