@@ -1158,6 +1158,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Spilled locals declared in the order of the target's stack slots (`spilled_locals_in_slot_order`) | ✓ SN and KMC GCC | — | — | — | — | — | — | — | — | — | — | — | — |
 | Locals the target keeps in one register written as one local (`locals_by_target_register`) | ✓ GCC 2.x | ✓ GCC 2.x, not run yet | ✓ GCC 2.x, not run yet | — | — | ✓ GCC 2.x, not run yet | — ARM rows | — CodeWarrior writes no such dump | — Visual C++ writes no such dump | — | — | — | — |
 | A local array's initializer written with its values from the ROM (`local_array_initializer`) | ✓ IDO | — not IDO | — not IDO | — not IDO | — | — | — | — | — | — | — | — | — |
+| A string copied by the built-in memcpy, with its text from the ROM (`rodata_literal`) | ✓ GCC 2.x | — same code, not checked | — same code, not checked | — | — | — same code, not checked | — | — | — | — | — | — | — |
 | The autopilot gives a new near-miss a short run of the repair library (`library_round`) | ✓ ROM | ✓ ROM, not run yet | ✓ ROM, not run yet | — | — | ✓ ROM, not run yet | — | — judge worker is ROM-only | — judge worker is ROM-only | — | — | — judge worker is ROM-only | — judge worker is ROM-only |
 | Agents search the recorded matching evidence by symptom (`search_learnings`) | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout |
 | Agents search the original game for instructions or bytes (`search_rom`) | ✓ ROM | ✓ ROM | ✓ ROM | ✓ ROM | — project assembly not stored | ✓ ROM | ✓ ROM | — project assembly not stored | — project assembly not stored | — project assembly not stored | — project assembly not stored | — project assembly not stored | — project assembly not stored |
@@ -2817,6 +2818,8 @@ reuse the saved map. See [ROM Explorer](docs/ROM_EXPLORER.md) for support and li
   project-mode units compile through their own build. `score_permutations` needs a standalone objdiff judge worker
   for project mode (`app/score_permutations.py`, `app/compiler_passes.py`); `prove_chain` needs the same
   (`app/prove_chain.py`).
+- **String literals of a built-in memcpy on the PS1, PS2 and PSP.** `app/rodata_literal.py` reads any MIPS ROM project built
+  with GCC 2.x, but only N64 functions were tried; a little-endian pair names its last byte first, which it doesn't read.
 - **Local array initializers from other compilers.** `app/local_array_initializers.py` reads the values of IDO's copy only.
   GCC writes the same code for a copy from a symbol, which `symbol_stack_block_copy` gives; CodeWarrior's and Visual C++'s
   copies need a reader each, and project mode a way to read the unit's data.
