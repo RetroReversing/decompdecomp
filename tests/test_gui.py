@@ -807,6 +807,12 @@ def test_save_repository_setup_and_project_switches():
 
 
 @pytest.mark.skipif(not NODE, reason='node is not installed')
+def test_globals_tab_shows_rows_before_learning_types():
+    subprocess.run([NODE, str(Path(__file__).with_name('gui_globals_load.js'))], check=True,
+                   capture_output=True, text=True, timeout=GUI_TIMEOUT_SECONDS)
+
+
+@pytest.mark.skipif(not NODE, reason='node is not installed')
 def test_auto_push_preferences_defaults_errors_and_project_switches():
     subprocess.run([NODE, str(Path(__file__).with_name('gui_auto_push.js'))], check=True,
                    capture_output=True, text=True)

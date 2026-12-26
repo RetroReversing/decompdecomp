@@ -1,6 +1,6 @@
 /* The Globals tab: the game's data symbols, searchable by the name they have now or the D_ address name they started
    as (D_800A4DFC → sDirectKey). Read-only, like the Functions list; renames happen through the agents' rename_symbol. */
-const G = { slug: null, rows: [], supported: true, reason: "", q: "", filter: "all", sort: "address", dir: 1, limit: 500, request: 0, learned: new Set() };
+const G = { slug: null, rows: [], loaded: false, supported: true, reason: "", q: "", filter: "all", sort: "address", dir: 1, limit: 500, request: 0, learned: new Set() };
 const GLOBAL_ROWS = 500;
 // What each symbol kind means, in words. The raw kind (the section splat put the symbol in) is the tooltip.
 const GLOBAL_KINDS = {
@@ -18,29 +18,37 @@ const GLOBAL_COLUMNS = [["address", "Address"], ["name", "Name"], ["type", "Type
 
 async function loadGlobals(slug) {
   if (!slug) return;
-  if (G.slug !== slug) Object.assign(G, { slug, rows: [], q: "", filter: "all", limit: GLOBAL_ROWS });
+  if (G.slug !== slug) {
+    Object.assign(G, { slug, rows: [], loaded: false, q: "", filter: "all", limit: GLOBAL_ROWS });
+    $("globalsRows").innerHTML = "";  // the last project's rows
+  }
   const request = ++G.request;
-  $("globalsShown").textContent = "Loading globals…";
+  // opened before: the rows it had show at once, and the answer below replaces them
+  if (G.loaded) renderGlobals(); else $("globalsShown").textContent = "Loading globals…";
   try {
-    let data = await api(`/api/globals?slug=${encodeURIComponent(slug)}`);
+    const data = await api(`/api/globals?slug=${encodeURIComponent(slug)}`);
     if (request !== G.request || S.slug !== slug) return;  // another project or a newer answer
-    if (data.supported && !G.learned.has(slug)) {
-      // types and sizes from the code that already matched (app/global_types.py), once per project and session
-      G.learned.add(slug);
-      const learned = await api("/api/global-types/learn", { method: "POST", body: { slug } }).catch(() => ({ changed: 0 }));
-      if (learned.changed) data = await api(`/api/globals?slug=${encodeURIComponent(slug)}`);
-      if (request !== G.request || S.slug !== slug) return;
-    }
     G.supported = data.supported; G.reason = data.reason || "";
     G.tried = new Map((data.tried || []).map(([address, tries]) => [address, tries]));
     G.aside = new Map((data.aside || []).map(([address, reason]) => [address, reason]));
     G.working = new Map((data.working || []).map(([address, agent]) => [address, agent]));
     G.rows = data.rows.map((r) => Object.fromEntries(data.keys.map((k, i) => [k, r[i]])));
+    G.loaded = true;
     renderGlobals();
     if (typeof drawGlobalMap === "function") drawGlobalMap();
+    if (data.supported) learnGlobalTypes(slug);
   } catch (error) {
     if (request === G.request && S.slug === slug) $("globalsShown").textContent = `Could not load globals: ${error.message}`;
   }
+}
+
+/* Types and sizes from the code that already matched (app/global_types.py), once per project and session. A big project
+   takes many seconds to read, so the list never waits for it: it is asked for again if anything was learned. */
+async function learnGlobalTypes(slug) {
+  if (G.learned.has(slug)) return;
+  G.learned.add(slug);
+  const learned = await api("/api/global-types/learn", { method: "POST", body: { slug } }).catch(() => ({ changed: 0 }));
+  if (learned.changed && G.slug === slug && S.slug === slug) await loadGlobals(slug);
 }
 
 function renderGlobals() {
