@@ -324,6 +324,8 @@ def test_the_venv_is_synced_inside_the_worktree_into_the_private_environment_onl
     def fake_run(cmd, **kwargs):
         if cmd[1:3] == ["-I", "-c"]:
             assert "native.ensure_repair_library(package, compile_it=False)" in cmd[3]
+            assert "native.install_newest_built(package)" in cmd[3]  # while the pinned one is still being built
+            compile(cmd[3], "setup", "exec")
             assert kwargs["env"].get("DECOMP_BUILD_RUST") != "0"  # that would refuse a library already built too
             calls.append((cmd[:3], kwargs["cwd"], kwargs["env"]["UV_PROJECT_ENVIRONMENT"]))
             return subprocess.CompletedProcess(cmd, 0)
