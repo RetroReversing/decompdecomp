@@ -9,7 +9,8 @@ fences together are exact. This compiles the candidate once, then once per place
 to each value, replays `global.c` with every combination a beam search reaches (decomp-repair's `fence_depths`, which has
 the arithmetic), and judges only the few whose replay gives every value the target's register.
 
-    fence_solver.py CAND.c --slug SLUG --function FUNC [-o BEST.c] [--limit 24] [--rounds 2]
+    fence_solver.py CAND.c --slug SLUG --function FUNC [-o BEST.c] [--limit 24] [--rounds 2] [--seconds 120]
+                    [--repairs MODULE,rule:ID,... [--starts 6] [--levels 1]] [--search SECONDS [--moves MODULE,...]]
 
 It prints the values in the wrong register (pseudo number, its register, the target's), each plan it judged with its
 score, and the best C goes to `-o` (default: CAND.fenced.c beside the candidate). About 0.1 s a compile: 60 places take
@@ -21,15 +22,32 @@ in place): fix that first, even when the score gets worse, and run this again on
 has fences is solved from where they are, then, when that is no match, again with all of them opened (a fence around a
 whole `if (a && b)` weights `a` too, which no deeper fence takes back).
 
+`--repairs` gives it other starts: the children the named repairs make of the candidate, those with the fewest rows that
+are not register rows first, whatever they score. The right instructions with every register wrong often score worse than
+the draft (a handle resolve in the game's spelling: 230 -> 1400, then solved to 0), so a ranking by score never reaches
+them. `--levels 2` makes children of the best children too, for a function with several places to change.
+
+A row can also hang on a value the replay does not see (a block-local one, a reload). So when no plan is left, `climb`
+fences one statement at a time and keeps the best by the judge, and the solver runs again on that, for `--seconds` a start.
+
+`--search SECONDS` is for what no plan and no single fence reaches: an annealing search over fence depths and the children
+of `--moves` together (default: `never_true_arm`, tests that are never true, which give a value references and a longer
+life), worse steps taken on the way. Several fences and tests that each score worse alone were exact together (475 -> 0 in
+130 compiles). With `--moves thumb_handle_resolve_forms` it picks a spelling per place. It runs on every start's result.
+
 Nothing is recorded or claimed. Needs a `decomprepair` with `fence_depths` (`warm_repair.sh tool`, or `--tool PATH`), and
 the same `decomp` and DECOMP_HOME as fast_judge.py.
 """
 import argparse
 import json
+import math
 import os
+import random
+import re
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -66,6 +84,20 @@ class Library:
         line = "\t".join([name, *map(encode, args)]) + "\n"
         done = subprocess.run([self.tool], input=line, capture_output=True, text=True, timeout=300)
         return plain(json.loads(done.stdout)) if done.returncode == 0 and done.stdout.strip() else None
+
+    def children(self, repair, judge, source):
+        """The sources a repair module (or `rule:ID`) makes of `source`, with the function's assembly, header and flags."""
+        with tempfile.TemporaryDirectory(prefix="fences-") as folder:
+            files = {"c": source, "h": judge.header, "s": judge.asm}
+            for kind, text in files.items():
+                (Path(folder) / f"f.{kind}").write_text(text or "")
+            done = subprocess.run(
+                [self.tool, "run", repair, f"{folder}/f.c", "--function", judge.name, "--header", f"{folder}/f.h", "--asm",
+                 f"{folder}/f.s", "--arch", "arm", "--flags", " ".join(judge.compiler["flags"])],
+                capture_output=True, text=True, timeout=300)
+        if done.returncode:
+            raise SystemExit(f"{repair}: {done.stderr.strip() or 'the library refused it'}")
+        return [child["source"] for child in json.loads(done.stdout)]
 
 
 def find_tool(explicit=None):
@@ -169,6 +201,139 @@ def descend(library, dumps, judge, source, limit, rounds):
     return best
 
 
+def climb(library, judge, source, until, say=print):
+    """(score, C) after fencing the one statement the judge likes best, again and again while that improves."""
+    best = judge.score(source)
+    while best and time.monotonic() < until:
+        found = []
+        for site in range(len(library.call("fence_depths.sites", source, judge.name) or [])):
+            for depth in (1, 3):
+                fenced = library.call("fence_depths.apply", source, judge.name, [[site, depth]])
+                got = judge.score(fenced) if fenced else None
+                if got is not None:
+                    found.append((got, depth, site, fenced))
+        if not found or min(found)[0] >= best:
+            break
+        best, _, _, source = min(found)
+        say(f"  {best}: one more fence")
+    return best, source
+
+
+def settle(library, dumps, judge, source, limit, rounds, seconds):
+    """(score, C) of the solver and `climb` in turn, while either improves and at most about `seconds`."""
+    best, until = judge.score(source), time.monotonic() + seconds
+    while best:
+        before = best
+        for start in starts(library, source, judge.name):
+            if start != source:
+                print("with every fence opened:")
+            got, better = descend(library, dumps, judge, start, limit, rounds)
+            if better is not None and got < best:
+                best, source = got, better
+                break
+        if best:
+            got, better = climb(library, judge, source, until)
+            if got < best:
+                best, source = got, better
+        if best >= before or time.monotonic() >= until:
+            break
+    return best, source
+
+
+# what a search added and may take away again: a fence around one statement, a test that is never true
+ADDED = re.compile(r"do \{ ?(?P<kept>[^{}]*;) ?\} while \(0\);|if \(\(u(?:8|16)\) ?\([^;{}]*& 0x[0-9A-Fa-f]*00\) [^;{}]*;")
+
+
+class Moves:
+    """The single edits a search may make to a source: a fence around one statement, one of those (or of the tests that are
+    never true) taken away, or a child of one of `repairs`. A
+    module with `moves` gives all of them, the others their usual, capped children. Those of a source are kept while it is
+    the current one."""
+
+    def __init__(self, library, judge, repairs):
+        self.library, self.judge, self.repairs, self.kept = library, judge, repairs, {}
+        self.given = set()  # what the start came with is not taken away: without its dead test a resolve is the draft again
+
+    def of(self, repair, source):
+        if self.kept.get(repair, ("",))[0] != source:
+            found = self.library.call(f"{repair}.moves", source, self.judge.name, self.judge.header or "")
+            self.kept[repair] = source, found if found is not None else self.library.children(repair, self.judge, source)
+        return self.kept[repair][1]
+
+    def places(self, source):
+        if self.kept.get("", ("",))[0] != source:
+            self.kept[""] = source, len(self.library.call("fence_depths.sites", source, self.judge.name) or [])
+        return self.kept[""][1]
+
+    def draw(self, source, chance):
+        """`source` with one random edit, or None when the drawn kind has none here."""
+        repair = chance.choice(["", *self.repairs]) if chance.random() < 0.6 else ""
+        if repair:
+            found = self.of(repair, source)
+            # the likely ones stand first in a module's list
+            return found[min(chance.randrange(len(found)), chance.randrange(len(found)))] if found else None
+        if chance.random() < 0.3:
+            there = [hit for hit in ADDED.finditer(source) if hit[0] not in self.given]
+            hit = chance.choice(there) if there else None
+            # a test may be an `else` arm or a whole body: an empty statement keeps that C valid
+            return hit and source[:hit.start()] + (hit["kept"] or ";") + source[hit.end():]
+        places = self.places(source)
+        return self.library.call("fence_depths.apply", source, self.judge.name,
+                                 [[chance.randrange(places), chance.choice((1, 1, 1, 2, 3))]]) if places else None
+
+
+def search(moves, judge, source, seconds, seed=0, say=print):
+    """(score, C): annealing from `source` over `moves` for `seconds`; the same seed and speed give the same walk."""
+    chance, began = random.Random(seed), time.monotonic()
+    best = current = judge.score(source)
+    moves.given = {hit[0] for hit in ADDED.finditer(source)}
+    kept, scores = source, {source: current}
+    warm = max(30, current / 20)
+    while best and time.monotonic() - began < seconds:
+        tried = source
+        for _ in range(chance.choice((1, 1, 1, 2, 2, 3))):
+            tried = tried and moves.draw(tried, chance)
+        if not tried or tried == source:
+            continue
+        if tried not in scores:
+            scores[tried] = judge.score(tried)
+        got = scores[tried]
+        heat = 1 + warm * (1 - (time.monotonic() - began) / seconds)
+        if got is None or got > current and chance.random() >= math.exp((current - got) / heat):
+            if chance.random() < 0.004:
+                source, current = kept, best  # lost: back to the best
+            continue
+        source, current = tried, got
+        if got < best:
+            best, kept = got, tried
+            say(f"  {best}: {round(time.monotonic() - began)} s, {len(scores)} judged")
+    return best, kept
+
+
+def structure_first(judge, sources):
+    """[(rows that are not register rows, score, C)] best first, one C for each distinct set of rows."""
+    seen = {}
+    for source in sources:
+        score, rows = judge.rows(source)
+        if score is not None:
+            other = sum(row[0].strip() not in ("", "r") for row in rows)
+            seen.setdefault(tuple(rows), (other, score, source))
+    return sorted(seen.values(), key=lambda row: row[:2])
+
+
+def repaired(library, judge, source, repairs, wide, levels):
+    """The candidate and the children of the named repairs, `structure_first`; each level repairs the `wide` best again."""
+    kept, done = structure_first(judge, [source]), set()
+    for _ in range(levels):
+        parents = [row[2] for row in kept[:wide] if row[2] not in done]
+        done.update(parents)
+        born = [child for parent in parents for repair in repairs for child in library.children(repair, judge, parent)]
+        kept = structure_first(judge, dict.fromkeys([row[2] for row in kept] + born))
+        if kept[0][:2] == (0, 0):
+            break
+    return kept
+
+
 def starts(library, source, name):
     """The candidate, and the candidate with its fences opened when it has any."""
     opened = library.call("scaffold_strip.unfence", source, name)
@@ -183,25 +348,40 @@ def main(argv=None):
     ap.add_argument("-o", "--out", help="where the best C goes (default: CAND.fenced.c)")
     ap.add_argument("--limit", type=int, default=24, help="plans to judge in a round (default 24)")
     ap.add_argument("--rounds", type=int, default=2, help="solve again from a better candidate, at most this often")
+    ap.add_argument("--seconds", type=int, default=120, help="time for the solver and the climb on one start (default 120)")
+    ap.add_argument("--repairs", default="", help="repair modules (or rule:ID) whose children are solved too, comma-separated")
+    ap.add_argument("--starts", type=int, default=6, help="with --repairs: how many of the children to solve (default 6)")
+    ap.add_argument("--search", type=int, default=0, metavar="SECONDS", help="then anneal fences and --moves together this long, a start")
+    ap.add_argument("--moves", default="never_true_arm", help="the repair modules --search takes edits from, comma-separated")
+    ap.add_argument("--seed", type=int, default=0, help="for --search: another walk")
+    ap.add_argument("--levels", type=int, default=1, help="with --repairs: repair the best children again, this deep")
     ap.add_argument("--tool", help="a built decomprepair")
     ap.add_argument("--home")
     a = ap.parse_args(argv)
+    sys.stdout.reconfigure(line_buffering=True)  # a run of minutes, often read from a file while it goes
     fast_judge.claimlost.warn()
     library = find_tool(a.tool)
     given, best, source = Path(a.source).read_text(), None, None
+    repairs = [name for name in a.repairs.split(",") if name]
     with fast_judge.Judge(a.slug, a.function, home=a.home) as judge:
-        dumps = Dumps(judge)
-        for start in starts(library, given, a.function):
-            if start != given:
-                print("with every fence opened:")
-            got, better = descend(library, dumps, judge, start, a.limit, a.rounds)
-            if better is not None and got < (judge.score(given) if best is None else best):
+        dumps, before = Dumps(judge), judge.score(given)
+        if before is None:
+            raise SystemExit("the candidate does not compile")
+        moves = Moves(library, judge, [name for name in a.moves.split(",") if name])
+        tried = repaired(library, judge, given, repairs, a.starts, a.levels)[:a.starts] if repairs else [(0, before, given)]
+        for other, score, start in tried:
+            if repairs:
+                print(f"start {score}, {other} rows that are not registers:")
+            got, better = settle(library, dumps, judge, start, a.limit, a.rounds, a.seconds)
+            if a.search and got:
+                got, better = search(moves, judge, better, a.search, a.seed)
+            if got < (before if best is None else best):
                 best, source = got, better
-            if best == 0:
+            if got == 0:
                 break
     if best is None:
         print("no plan is better than the candidate")
-        return 1
+        return 1 if before else 0
     out = Path(a.out) if a.out else Path(a.source).with_suffix(".fenced.c")
     out.write_text(source)
     print(f"best {best}: {out}")

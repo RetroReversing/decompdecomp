@@ -25,8 +25,15 @@ RECORD = 'cross_function_record'
 # added to the call and the prototype, one child per value it could be (call_signatures.unpassed_arguments). It lives
 # here, not in the library, because the gate is another function's assembly, which a library repair never sees.
 MISSING = 'callee_reads_unpassed_argument'
-FAMILIES = (CALL, RECORD, array_stride_repairs.FAMILY, MISSING)
+# The same for a callee whose matched C takes one argument more than the call passes: m2c writes `f();` where the value is
+# still in the register from the call before (`x = alloc(8); f();`). Any processor: the callee's C is the evidence.
+DROPPED = 'matched_callee_takes_another_argument'
+FAMILIES = (CALL, RECORD, array_stride_repairs.FAMILY, MISSING, DROPPED)
 MISSING_CHILDREN = 4  # per call
+DROPPED_CHILDREN = 24  # per function
+# a local's declaration, pointers included (integer_repair_support.locals_for lists the integers only)
+DECLARED = re.compile(r'^[ \t]*((?!(?:return|goto|else|case)\b)(?:(?:const|volatile|unsigned|signed|struct|union)\s+)*'
+                      r'[A-Za-z_]\w*[\s*]+)([A-Za-z_]\w*)[ \t]*[=;,]', re.M)
 MISSING_REACH = 480  # characters of the function's text before the call a candidate value must appear in
 
 
@@ -129,11 +136,11 @@ def record_variants(net, proj, fn, source):
     return result
 
 
-def add_argument(source, name, callee, index, value, ctype, header=''):
+def add_argument(source, name, callee, index, value, ctype, header='', declare=True):
     """`source` with `value` appended to the `index`th call of `callee` in `name` and a `ctype` parameter appended to
     `callee`'s prototype, or None when the edit is not plainly safe: the prototype must be the source's own single
     declaration (one the header owns cannot be changed from here, and a second declaration would contradict it), or
-    absent everywhere (an implicit declaration takes the argument as it is)."""
+    absent everywhere (an implicit declaration takes the argument as it is). Without `declare` only the call changes."""
     part = view(source, name)
     if not part:
         return None
@@ -143,6 +150,8 @@ def add_argument(source, name, callee, index, value, ctype, header=''):
     start, end = spans[index]
     inner = part.source[start:end]
     edits = [(start, end, f'{inner.rstrip()}, {value}' if inner.strip() else value)]
+    if not declare:
+        return edit(source, edits)
     declared = [m for m in re.finditer(rf'\b{re.escape(callee)}\s*\(([^(){{}};]*)\)\s*;', part.clean)
                 if not part.opening < m.start() < part.end]
     if len(declared) == 1:
@@ -211,11 +220,68 @@ def missing_argument_variants(net, proj, fn, source, header, asm):
     return result
 
 
+def dropped_argument_variants(net, proj, fn, source, header):
+    """The calls that pass one argument fewer than the callee's matched definition takes, with a local or parameter
+    named just before the call added: first the nearest value at every such call (each of them takes one, and alone an
+    argument often changes nothing the score sees), then that with another near value at one call. A value whose kind (a number, or a
+    pointer) is the parameter's comes before the others."""
+    part = view(source, fn['name'])
+    own = call_signatures.body(source, fn['name'])
+    if not part or not own:
+        return []
+    here = call_signatures.prototypes(source)
+    names = {c['callee'] for c in call_signatures.calls(own) if not (here.get(c['callee']) or {}).get('defined')}
+    if not names:
+        return []
+    takes = {}
+    for row in callees(net, proj, fn, source, max_source_chars=16000):
+        name = row['name']
+        defined = call_signatures.prototypes(row['matched_source']).get(name) or {}
+        if name in names and defined.get('defined') and defined['params'] and not defined['varargs']:
+            takes[name] = defined['types']
+    declared = list(DECLARED.finditer(part.clean, part.opening, part.end))
+    values = {hit[2]: ' '.join(hit[1].split()) for hit in declared}
+    unset = {hit.start(2) for hit in declared if hit[0][-1] != '='}  # `u8 *p;` is no value yet
+    signature = re.search(r'\b' + re.escape(fn['name']) + r'\s*\(([^()]*)\)\s*$', part.clean[:part.opening])
+    for start, end in split_args(signature[1]) if signature else ():
+        if parameter := re.fullmatch(r'\s*(.*[\s*])([A-Za-z_]\w*)\s*', signature[1][start:end], re.S):
+            values.setdefault(parameter[2], ' '.join(parameter[1].split()))
+    numbers = {name: call_signatures.CANON.get(kind) for name, kind in values.items()}
+    choices = []  # (callee, which of its calls, the parameter's C type, [value])
+    for name, types in takes.items():
+        for index, (start, end) in enumerate(call_spans(part, name)):
+            if len(split_args(part.clean[start:end])) != len(types) - 1:
+                continue
+            word = re.compile(r'[A-Za-z_]\w*')
+            seen = {hit[0]: hit.start() for hit in word.finditer(part.clean, max(part.opening + 1, start - MISSING_REACH), start)
+                    if hit[0] in values and hit.start() not in unset}  # the last mention of each
+            wanted = types[-1]
+            near = sorted(seen, key=lambda v: (bool(numbers[v]) != bool(wanted), -seen[v]))[:MISSING_CHILDREN]
+            if near:
+                choices.append((name, index, wanted or 'void *', near))
+
+    def child(picked):
+        made, declared = source, set()
+        for name, index, ctype, value in picked:
+            # the prototype takes the parameter once, however many of the callee's calls get the argument
+            made = add_argument(made, fn['name'], name, index, value, ctype, header, declare=name not in declared)
+            declared.add(name)
+            if made is None:
+                return None
+        return made
+    every = [(name, index, ctype, near[0]) for name, index, ctype, near in choices]
+    lists = [every] + [[*(row for row in every if row[:2] != (name, index)), (name, index, ctype, value)]
+                       for name, index, ctype, near in choices for value in near]
+    made = [child(sorted(picked, key=lambda row: row[:2])) for picked in lists[:DROPPED_CHILDREN] if picked]
+    return [(DROPPED, text) for text in dict.fromkeys(made) if text and text != source]
+
+
 def variants(net, proj, fn, source, header):
-    if proj['arch'] != 'mips' or not getattr(net, 'is_rom', lambda _: False)(proj):
+    if not getattr(net, 'is_rom', lambda _: False)(proj) or len(source)+len(header) > 64000 or not fn['asm']:
         return []
-    if len(source)+len(header) > 64000 or not fn['asm']:
-        return []
+    dropped = dropped_argument_variants(net, proj, fn, source, header)
+    if proj['arch'] != 'mips':
+        return dropped  # the rest reads MIPS assembly
     asm = net._asm_text(fn, proj)
     indexed = []
     if array_stride_repairs.ACCESS.search(source):
@@ -227,4 +293,5 @@ def variants(net, proj, fn, source, header):
             groups, _ = _indexed_fields(code, separate_accesses=True)
             indexed += array_stride_repairs.global_variants(source, fn['name'], header, groups)
     return (list(dict.fromkeys(indexed))[:4] + call_variants(net, proj, fn, source, header, asm)
-            + record_variants(net, proj, fn, source) + missing_argument_variants(net, proj, fn, source, header, asm))
+            + record_variants(net, proj, fn, source) + missing_argument_variants(net, proj, fn, source, header, asm)
+            + dropped)
