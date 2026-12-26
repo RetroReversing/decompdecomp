@@ -38,6 +38,7 @@ from .. import (
     coffobj,
     consoles,
     inline_asm,
+    m2c_types,
     similarity,
     source_rules,
     structs,
@@ -3854,13 +3855,14 @@ class ForkEngine:
         """m2c draft from the project's assembly for this function (Ghidra's from its target object where m2c can't
         read the code), cached in the database. A console with drafts of its own (Ghidra's: PC) keys it by the unit's
         target object: a join, a split or a repair of the analysis changes that, and the draft is made again."""
-        key = self._draft_key(cfg, unit, fp.root, project=fp)
+        calls = m2c_types.redraft_mark(fn["seed"], fn["seed_key"])
+        key = self._draft_key(cfg, unit, fp.root, project=fp) + calls
         if fn["seed"] is not None and fn["seed_key"] == key:
             return fn["seed"] or None
         # A new object fallback only changes failed drafts. Keep existing useful
         # seeds and migrate their key without regenerating them.
         legacy = self._draft_key(cfg, unit, fp.root, object_revision=False, project=fp)
-        if fn["seed"] and fn["seed_key"] == legacy:
+        if fn["seed"] and fn["seed_key"] == legacy and not calls:
             with self.net.project_store(proj['id']).tx() as db:
                 db.execute("UPDATE functions SET seed_key=? WHERE id=? AND seed_key=? AND seed=?",
                            (key, fn["id"], legacy, fn["seed"]))
@@ -3938,7 +3940,8 @@ class ForkEngine:
                     keys[r["unit"]] = self._draft_key(cfg, fp.unit(r["unit"]), fp.root, project=fp)
                 except (ForkError, KeyError):
                     keys[r["unit"]] = None
-        stale = [r["id"] for r in rows if r["seed"] is None or r["seed_key"] != keys[r["unit"]]]
+        stale = [r["id"] for r in rows if r["seed"] is None
+                 or r["seed_key"] != (keys[r["unit"]] and keys[r["unit"]] + m2c_types.redraft_mark(r["seed"], r["seed_key"]))]
         agent, _ = self.net.local_agent("autopilot")
         tried = {r["function_id"] for r in self.net.project_store(proj['id']).all(
             "SELECT DISTINCT a.function_id FROM attempts a JOIN functions f ON f.id=a.function_id WHERE "
