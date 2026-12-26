@@ -1,0 +1,814 @@
+"""Statements a look-alike's C lacks or has differently, written from the target's own instructions (app/twin_adapt.py).
+
+twin_evidence changes tokens: a number, a name, a member's place. What is left of a near twin is often a statement: another
+sum stored, a call with other arguments, a guard around a call, a value returned, a parameter more. The target's expressions
+(arch/mips_flow.py) are written in the look-alike's own words: its parameters by their place, its locals by the call or line
+that sets them, its pointers by the accesses both make, and members by the look-alike's structs (a member the struct lacks is
+added where it has only filler). Each writer proposes; the judge decides.
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+
+from ..arch import mips_values
+from ..arch.mips_flow import negated
+from ..forks import csource
+from . import regional_adapt
+from .twin_evidence import _arguments, _text, replace
+
+TYPES = {(1, True): 'signed char', (1, False): 'unsigned char', (2, True): 'short', (2, False): 'unsigned short',
+         (4, True): 'int', (4, False): 'unsigned int', (8, True): 'double'}
+SWAPPED = {'<': '>', '>': '<', '<=': '>=', '>=': '<=', '==': '==', '!=': '!='}
+LIMIT = 24       # sources one round proposes
+NAME = r'[A-Za-z_]\w*'
+
+
+class Unwritten(Exception):
+    """An expression with a value the look-alike's C has no words for."""
+
+
+def one_name_each(source):
+    """The C with `f32 a, b;` in a struct as two members: the readers of its layout take one name a declaration."""
+    def split(m):
+        body = re.sub(rf'(?m)^([ \t]*|.*;[ \t]*)((?:struct\s+)?{NAME}(?:\s+{NAME})?)\s+({NAME}(?:\s*\[[^\]]*\])*(?:\s*,\s*{NAME}(?:\s*\[[^\]]*\])*)+)\s*;',
+                      lambda d: d[1] + ' '.join(f'{d[2]} {name.strip()};' for name in d[3].split(',')), m[3])
+        return m[0][:m.start(3) - m.start()] + body + m[0][m.end(3) - m.start():]
+    for _ in range(4):
+        source, before = regional_adapt.STRUCT.sub(split, source), source
+        if source == before:
+            break
+    return source
+
+
+def signature(source, function):
+    """(start of the definition, its return type, [(name, type)] of its parameters, their span), or None."""
+    span = csource.find(source, function)
+    if not span:
+        return None
+    code = regional_adapt._code_only(source)
+    m = re.search(rf'\b{re.escape(function)}\s*\(', code[span[0]:span[1]])
+    if not m:
+        return None
+    opening = span[0] + m.end() - 1
+    spans = _arguments(code, opening)
+    if spans is None:
+        return None
+    named = []
+    for lo, hi in spans:
+        text = code[lo:hi].strip()
+        if text in ('void', ''):
+            continue
+        name = re.search(rf'\(\s*\*\s*({NAME})\s*\)|({NAME})\s*(?:\[[^\]]*\]\s*)*$', text)
+        if not name:
+            return None
+        named.append((name[1] or name[2], text[:name.start()].strip() + ('*' if name[1] or '[' in text else '')))
+    close = spans[-1][1] if spans else code.index(')', opening)
+    return span[0], code[span[0]:span[0] + m.start()].strip(), named, (opening + 1, close)
+
+
+def places(named):
+    """{the entry value of mips_flow: parameter name}, as o32 passes them: the first floats in $f12 and $f14, the rest by word."""
+    out, word, floats = {}, 0, True
+    for k, (name, kind) in enumerate(named):
+        real = re.search(r'\b(f32|float|f64|double)$', kind)
+        wide = real and real[1] in ('f64', 'double')
+        if wide:
+            word += word & 1
+        if real and floats and k < 2:
+            out['fparam', 12 + 2 * k] = name
+        else:
+            out['param', word] = name
+        floats = floats and bool(real)
+        word += 2 if wide else 1
+    return out
+
+
+def shape(value):
+    """An expression without its names: what it reads becomes only its kind."""
+    if not isinstance(value, tuple) or not value:
+        return value
+    if value[0] in ('phi', 'def', 'call'):
+        return 'value'
+    if value[0] in ('param', 'fparam', 'frame', 'address', 'high'):
+        return value[0]
+    if value[0] == 'load':
+        return 'load', value[1]
+    return tuple(shape(v) for v in value)
+
+
+def inside(value, wanted):
+    """The parts of `value` whose shape is `wanted`."""
+    if not isinstance(value, tuple) or value[0] not in ('op', 'cast'):
+        return []
+    return [found for part in value[2:] if isinstance(part, tuple) for found in ([part] if shape(part) == wanted else inside(part, wanted))]
+
+
+def likely(word):
+    """Whether a branch's delay slot runs only when it is taken (`bnel`, `bgezl`, `bc1tl`)."""
+    return word >> 26 in (20, 21, 22, 23) or word >> 26 == 1 and word >> 16 & 2 or word >> 26 == 17 and word >> 21 & 31 == 8 and word >> 17 & 1
+
+
+def kind(value):
+    """An expression's shape with any number for each number."""
+    if not isinstance(value, tuple) or not value:
+        return value
+    return 'number' if value[0] in ('int', 'float') else shape(value) if value[0] not in ('op', 'cast') else tuple(kind(v) for v in value)
+
+
+def alike(body, theirs):
+    """The pairs but those whose two instructions compute different things (`p + 0x18` beside `n - 5`): their numbers aren't one number changed."""
+    ours = body.flow.defined
+    return {i: j for i, j in body.pairs.items() if i not in ours or j not in theirs.defined or kind(ours[i][1]) == kind(theirs.defined[j][1])}
+
+
+def realigned(body, theirs):
+    """The pairs, with the stores through one pointer lined up by what they store and by how far their members moved. A
+    constructor clears twenty members: by instruction kind any `sw $zero` is any other, and one member fewer pairs all after it
+    with their neighbours. `theirs`: the target's Flow."""
+    ours = body.flow
+    bases = defaultdict(Counter)
+    for i, j in body.pairs.items():
+        a, b = ours.stores.get(i) or ours.loads.get(i), theirs.stores.get(j) or theirs.loads.get(j)
+        if a and b and a[1][0] not in ('frame', 'address') and b[1][0] not in ('frame', 'address'):
+            bases[a[1]][b[1]] += 1
+    pairs, back = dict(body.pairs), {j: i for i, j in body.pairs.items()}
+    for base, counts in bases.items():
+        there = counts.most_common(1)[0][0]
+        mine = [(i, s) for i, s in sorted(ours.stores.items()) if s[1] == base]
+        other = [(j, s) for j, s in sorted(theirs.stores.items()) if s[1] == there]
+        if not 4 <= len(mine) <= 60 or not 4 <= len(other) <= 60:
+            continue
+        for i, j in _lined_up(mine, other):
+            if pairs.get(i) == j:
+                continue
+            old = back.pop(j, None)
+            if old is not None and pairs.get(old) == j:
+                del pairs[old]
+            if i in pairs:
+                back.pop(pairs[i], None)
+            pairs[i], back[j] = j, i
+        wanted = dict(_lined_up(mine, other))
+        for i, _ in mine:
+            if i not in wanted and i in pairs:
+                back.pop(pairs.pop(i), None)
+    return pairs
+
+
+def _lined_up(mine, other):
+    """[(i, j)]: the most stores of the same size paired in order, equal values first, with the fewest changes of how far they moved."""
+    shapes = [[shape(s[3]) for _, s in stores] for stores in (mine, other)]
+    best = [[{} for _ in range(len(other) + 1)] for _ in range(len(mine) + 1)]  # [taken of each]{the last move: (score, came from)}
+    best[0][0][None] = (0, None)
+
+    def reach(a, b, delta, score, came):
+        if score > best[a][b].get(delta, (-1, None))[0]:
+            best[a][b][delta] = (score, came)
+    for a in range(len(mine) + 1):
+        for b in range(len(other) + 1):
+            for delta, (score, _) in sorted(best[a][b].items(), key=lambda x: -x[1][0])[:6]:
+                if a < len(mine):
+                    reach(a + 1, b, delta, score, (a, b, delta))
+                if b < len(other):
+                    reach(a, b + 1, delta, score, (a, b, delta))
+                if a < len(mine) and b < len(other) and mine[a][1][0] == other[b][1][0]:
+                    moved = other[b][1][2] - mine[a][1][2]
+                    gain = (14 if shapes[0][a] == shapes[1][b] else 6) - (0 if moved == delta or delta is None and not moved else 6)
+                    reach(a + 1, b + 1, moved, score + gain, (a, b, delta))
+    a, b = len(mine), len(other)
+    delta = max(best[a][b], key=lambda d: best[a][b][d][0])
+    out = []
+    while (came := best[a][b][delta][1]) is not None:
+        if (a, b) == (came[0] + 1, came[1] + 1):
+            out.append((mine[came[0]][0], other[came[1]][0]))
+        a, b, delta = came
+    return out[::-1]
+
+
+def chained(body, theirs, name):
+    """[the C with two assignments of zero in a row made one, `a = b = 0.0f;`], when the target stores a float zero from a
+    register: GCC writes `a = 0.0f;` as an integer store of $zero, and only the second of a chain keeps the float."""
+    zero = ('float', 0)
+    if sum(s[0] == (4, True) and s[3] == zero for s in theirs.stores.values()) <= sum(
+            s[0] == (4, True) and s[3] == zero for s in body.flow.stores.values()):
+        return []
+    lo, hi = (csource.find(body.source, name) or (0, len(body.source)))[:2]
+    place, zeroed = r'([^=;{}\n]*[^=;{}\s!<>+\-*/&|^%])', r'\s*=\s*0(?:\.0*f?)?;'
+    pattern = re.compile(r'^([ \t]*)' + place + zeroed + r'[ \t]*\n\s*' + place + zeroed, re.M)
+    return [body.source[:m.start()] + f'{m[1]}{a} = {b} = 0.0f;' + body.source[m.end():]
+            for m in pattern.finditer(body.source, lo, hi) for a, b in ((m[2], m[3]), (m[3], m[2]))][:6]
+
+
+class Writer:
+    def __init__(self, body, target, lines, name_at, sizes, function, flow, header=''):
+        self.body, self.target, self.lines, self.name_at, self.function = body, target, lines, name_at, function
+        self.source, self.header = body.source, header
+        self.code = regional_adapt._code_only(self.source)
+        self.text = self.code.split('\n')
+        self.starts = [0]
+        for line in self.text:
+            self.starts.append(self.starts[-1] + len(line) + 1)
+        self.ours, self.theirs = body.flow, flow  # (`flow`: the target's)
+        self.passed = mips_values.read(target.words, target.refs)[1]  # (which argument registers a call was given)
+        self.structs = [s for s in regional_adapt.structs(self.source)][:4]
+        self.sizes = sizes(self.source, self.structs) if self.structs else None
+        self.signature = signature(self.source, function)
+        self.span = csource.find(self.source, function) or (0, len(self.source))
+        self.back = {j: i for i, j in body.pairs.items()}
+        self.names, self.pointers, self.rows = {}, {}, {}
+        self.members, self.declared = {}, {}
+        self._learn()
+
+    # ---------------------------------------------------------------- the look-alike's words for the target's values
+
+    def _line(self, i):
+        """(start, text) of the C line instruction `i` of the look-alike came from."""
+        n = self.lines.get(i)
+        return (self.starts[n - 1], self.text[n - 1]) if n and n <= len(self.text) else (0, '')
+
+    def _struct(self, pointer):
+        """The index of the struct a pointer of the function points at, when the C defines it."""
+        for k, item in enumerate(self.structs):
+            if self.sizes and re.search(rf'\b{re.escape(item.type)}\s*\*\s*(?:const\s+)?{re.escape(pointer)}\b', self.code[self.span[0]:self.span[1]]):
+                return k
+        return None
+
+    def _offset(self, pointer, member):
+        k = self._struct(pointer)
+        if k is None:
+            return None
+        return next((self.sizes[k][0][n][0] for n, (_, name) in enumerate(self.structs[k].members) if name == member), None)
+
+    def _learn(self):
+        if self.signature:
+            self.names.update(places(self.signature[2]))
+        bottom = [min((state[29][1] for state in flow.before if state and state.get(29, ('',))[0] == 'frame'), default=0)
+                  for flow in (self.ours, self.theirs)]
+        for i, given in self.ours.calls.items():  # a local's address: the locals sit as far above $sp in both
+            for n, (lo, hi) in enumerate(self._spans(i) or ()):
+                value, text = given.get(n), self.source[lo:hi].strip()
+                if n < 4 and value and value[0] == 'frame' and re.fullmatch(rf'&?\s*{NAME}', text):
+                    self.names.setdefault(('frame', value[1] - bottom[0] + bottom[1]), text)
+        for i, j in sorted(self.body.pairs.items()):
+            _, line = self._line(i)
+            if i in self.ours.calls and j in self.theirs.calls:
+                made = re.match(rf'\s*({NAME})\s*=(?!=)[^;]*\b{NAME}\s*\(', line)
+                if made:
+                    self.names.setdefault(('call', j, False), made[1])
+                    self.names.setdefault(('call', j, True), made[1])
+                for n, (lo, hi) in enumerate(self._spans(i) or ()):
+                    value, text = self.theirs.calls[j].get(n), self.source[lo:hi].strip()
+                    if n < 4 and value and value[0] not in ('int', 'float', 'param', 'fparam', 'address') and re.fullmatch(rf'&?\s*{NAME}', text):
+                        self.names.setdefault(value, text)
+            ours, theirs = self.ours.defined.get(i), self.theirs.defined.get(j)
+            made = re.match(rf'\s*({NAME})\s*=(?!=)[^;]*;\s*$', line)
+            if ours and theirs and made and ours[1] and theirs[1][0] in ('phi', 'def', 'load') \
+                    and max((k for k, n in self.lines.items() if n == self.lines.get(i)), default=i) == i:
+                self.names.setdefault(theirs[1], made[1])
+            ours = self.ours.loads.get(i) or self.ours.stores.get(i)
+            theirs = self.theirs.loads.get(j) or self.theirs.stores.get(j)
+            if ours and theirs and ours[1][0] not in ('frame', 'address') and theirs[1][0] not in ('frame', 'address'):
+                self._pointer(i, line, ours, theirs)
+
+    def _pointer(self, i, line, ours, theirs):
+        """The pointer an access both make goes through, and by how much the compiler's register is off it."""
+        half = line
+        assigned = re.match(r'([^=]*[^=!<>+\-*/&|^%])=(?!=)(.*)', line)
+        if assigned:
+            half = assigned[1] if i in self.ours.stores else assigned[2]
+        found = re.findall(rf'(?<![\w.>])({NAME})\s*->\s*({NAME})((?:\s*\[[^\]]*\])*)', half)
+        through = re.findall(rf'\*\s*({NAME}\s*->\s*{NAME})(?!\s*(?:->|\.|\[|\w))', half)
+        if ours[1][0] == 'load' and through:  # `*p->list`: the member is the pointer
+            if len(through) == 1 == len(found) or self.ours.loads.get(i, (0, 0, 1))[2] == 0 and len(set(through)) == 1:
+                self.pointers.setdefault(theirs[1], (through[0], ours[2]))
+            return
+        if len(found) == 1:
+            pointer, member, subscript = found[0]
+            at = self._offset(pointer, member)
+            if subscript and not re.fullmatch(r'\s*\[\s*\d+\s*\]', subscript):
+                if at is not None and len(re.findall(r'\[', subscript)) == 1:
+                    self.rows.setdefault(theirs[1], (pointer, subscript, ours[2] - at))
+            elif not subscript and re.search(rf'{NAME}\s*->\s*{re.escape(member)}\s*(?!\s*(?:->|\.|\w))', half):
+                self.pointers.setdefault(theirs[1], (pointer, 0 if at is None else ours[2] - at))
+        elif found and len({p for p, _, _ in found}) == 1 and not any(s for _, _, s in found) and ours[1][0] in ('param', 'call', 'load'):
+            self.pointers.setdefault(theirs[1], (found[0][0], 0))
+
+    def _spans(self, i):
+        """[(start, end)] of the C arguments of the call instruction `i` makes."""
+        ref, n = self.body.refs.get(i), self.lines.get(i)
+        if ref is None or n is None:
+            return None
+        for near in (n, n - 1, n - 2, n + 1):
+            if 1 <= near <= len(self.text):
+                found = list(re.finditer(rf'\b{re.escape(str(ref[1]))}\s*\(', self.text[near - 1]))
+                if len(found) == 1:
+                    return _arguments(self.code, self.starts[near - 1] + found[0].end() - 1)
+        return None
+
+    # ---------------------------------------------------------------- expressions
+
+    def write(self, value):
+        if value is None:
+            raise Unwritten
+        if value in self.names:
+            return self.names[value]
+        kind = value[0]
+        if kind == 'int':
+            return _text(value[1])
+        if kind == 'float':
+            text = _text(value[1], 'float')
+            if text is None:
+                raise Unwritten
+            return text
+        if kind == 'address':
+            name = self._global(value[1])
+            return f'&{name}' if not value[2] else f'(char *) &{name} + {value[2]:#x}'
+        if kind == 'load':
+            return self.place(value[2], value[3], value[1])
+        if kind == 'cast':
+            return f'({value[1]}) {self._part(value[2])}'
+        if kind == 'op':
+            if value[2] is None:
+                return f'-{self._part(value[3])}'
+            left, right = self._part(value[2]), self._part(value[3])
+            if value[1] in '+-' and value[2][0] in ('param', 'call', 'phi', 'load', 'address') and value[3][0] == 'int' and self._points(value[2], left):
+                left = f'(char *) {left}'
+            return f'{left} {value[1]} {right}'
+        if value in self.pointers and not self.pointers[value][1]:
+            return self.pointers[value][0]
+        if kind == 'phi':  # a register the paths join elsewhere in the two: the variable it holds wherever that is known
+            known = {name for where in (self.names, {k: p for k, (p, off) in self.pointers.items() if not off})
+                     for other, name in where.items() if other[0] == 'phi' and other[2] == value[2]}
+            if len(known) == 1 and isinstance(value[2], int) and value[2] % 32 in range(16, 31):
+                return known.pop()
+        raise Unwritten
+
+    def _part(self, value):
+        text = self.write(value)
+        return text if re.fullmatch(r'[\w.]+|[\w.>-]*\w(?:\[[^\[\]]*\])?', text) or re.fullmatch(r'\(.*\)', text) and _whole(text) else f'({text})'
+
+    def _points(self, value, text):
+        return value[0] == 'address' or value in self.pointers or bool(
+            re.search(rf'\*\s*{re.escape(text)}\b', self.code[self.span[0]:self.span[1]]))
+
+    def _global(self, address, kind=None):
+        name = self.name_at(address)
+        if not re.search(rf'\b{re.escape(name)}\b', self.code + self.header):
+            self.declared.setdefault(name, f'extern {kind or "char"} {name}{"" if kind else "[]"};')
+        return name
+
+    def place(self, base, offset, kind):
+        """The C for `size` bytes at `offset` from `base`. `kind`: (size, signed, float)."""
+        size, signed, real = kind
+        wanted = 'float' if real and size == 4 else TYPES[size, signed]
+        if base[0] == 'address':
+            offset += base[2]
+            fresh = not re.search(rf'\b{re.escape(self.name_at(base[1]))}\b', self.code + self.header)
+            name = self._global(base[1], wanted if not offset else None)
+            scalar = re.search(rf'^\s*extern\s+[\w ]+?\b{re.escape(name)}\s*;', self.code + '\n' + self.header, re.M)
+            return name if not offset and (fresh or scalar) else f'*({wanted} *) ((char *) &{name} + {offset:#x})'
+        if base in self.rows:
+            pointer, subscript, bias = self.rows[base]
+            k = self._struct(pointer)
+            for n, (decl, name) in enumerate(self.structs[k].members):
+                if self.sizes[k][0][n][0] == offset - bias and decl.count('[') == subscript.count('['):
+                    return f'{pointer}->{name}{subscript.strip()}'
+            raise Unwritten
+        pointer, bias = self.pointers.get(base, (None, 0))
+        if pointer is None:
+            pointer = self._part(base)
+        if re.fullmatch(NAME, pointer) and (k := self._struct(pointer)) is not None:
+            member = self._member(k, offset - bias, size, wanted)
+            if member:
+                return f'{pointer}->{member}'
+        return f'*({wanted} *) ((char *) {pointer} + {offset - bias:#x})'
+
+    def _member(self, k, at, size, wanted):
+        fields, whole = self.sizes[k]
+        for (offset, width), (decl, name) in zip(fields, self.structs[k].members):
+            if regional_adapt.FILLER.match(name):
+                continue
+            if offset == at and width == size:
+                return name
+            if offset <= at < offset + width:
+                count = re.search(r'\[\s*(\w+)\s*\]\s*$', decl)
+                if decl.count('[') == 1 and count and (at - offset) % size == 0 and re.fullmatch(r'\d+|0x[0-9a-fA-F]+', count[1]) \
+                        and int(count[1], 0) * size == width:
+                    return f'{name}[{(at - offset) // size}]'
+                return None
+        if at < 0 or at % min(size, 4) or any(o <= at < o + s or at <= o < at + size for o, s, _, _ in self.members.get(k, ())
+                                              if (o, s) != (at, size)):
+            return None
+        made = f'unk{at:X}'
+        self.members.setdefault(k, set()).add((at, size, wanted, made))
+        return made
+
+    # ---------------------------------------------------------------- sources
+
+    def made(self, edits):
+        """The source with the edits, and with the members and globals their expressions asked for."""
+        edits = list(edits)
+        for k, added in self.members.items():
+            item, (fields, size) = self.structs[k], self.sizes[k]
+            rows = [(decl, name, at, width) for (decl, name), (at, width) in zip(item.members, fields) if not regional_adapt.FILLER.match(name)]
+            rows += [(f'{kind} {name}', name, at, width) for at, width, kind, name in added]
+            rows.sort(key=lambda r: r[2])
+            text = regional_adapt.relaid(item, rows, max(size, max(r[2] + r[3] for r in rows)))
+            edits.append((item.match.start(), item.match.end(), text))
+        if self.declared:
+            at = self.signature[0] if self.signature else self.span[0]
+            edits.append((at, at, '\n'.join(self.declared.values()) + '\n'))
+        return replace(self.source, edits)
+
+    def _try(self, out, write):
+        """The source `write` proposes: it returns the edits, or raises Unwritten."""
+        self.members, self.declared = {}, {}
+        if len(out) >= LIMIT:
+            return
+        try:
+            edits = write()
+        except (Unwritten, RecursionError):
+            return
+        if edits and (source := self.made(edits)) != self.source and source not in out:
+            out.append(source)
+
+    def _assignment(self, i):
+        """(start of the right side's edit, its end, how the edit begins, the right side) of the line store `i` came from."""
+        start, line = self._line(i)
+        m = re.match(r'(\s*([^=;{}]*[^=!<>+\-*/&|^%\s])\s*)([+\-*/&|^%]|<<|>>)?=(?!=)\s*([^;]*?)\s*;\s*$', line)
+        if not m or re.match(r'\s*(?:if|for|while|return)\b', line) or '=' in re.sub(r'[=!<>]=', '', m[4]):
+            return None
+        if m[3]:
+            return start + m.end(1), start + m.end(4), '= ', f'{m[2].strip()} {m[3]} ({m[4]})'
+        return start + m.start(4), start + m.end(4), '', m[4]
+
+    def _stores(self):
+        """The pairs, with each store beside the one to the same member: another value is other instructions before it, and
+        the alignment then pairs it with its neighbour or with nothing."""
+        ours, theirs = defaultdict(list), defaultdict(list)
+        for stores, out in ((self.ours.stores, ours), (self.theirs.stores, theirs)):
+            for i, (kind, base, offset, _) in stores.items():
+                if base[0] not in ('frame', 'address'):
+                    out[kind, offset].append(i)
+        moved = Counter(b[2] - a[2] for i, j in self.body.pairs.items() for a, b in
+                        [(self.ours.stores.get(i) or self.ours.loads.get(i), self.theirs.stores.get(j) or self.theirs.loads.get(j))]
+                        if a and b and a[1][0] not in ('frame', 'address'))
+        if moved and moved.most_common(1)[0][0]:
+            return dict(self.body.pairs)  # (the structs are still laid out as the look-alike's)
+        same = {mine[0]: theirs[key][0] for key, mine in ours.items() if len(mine) == len(theirs[key]) == 1}
+        return {**{i: j for i, j in self.body.pairs.items() if j not in same.values()}, **same}
+
+    def changed(self):
+        """[(writes one edit, writes it another way)] of the stores and arguments the target computes otherwise."""
+        out = []
+        for i, j in sorted(self._stores().items()):
+            if i in self.ours.stores and j in self.theirs.stores:
+                ours, theirs = self.ours.stores[i], self.theirs.stores[j]
+                if ours[0] != theirs[0] or shape(ours[3]) == shape(theirs[3]) or ours[1][0] == 'frame' or not (at := self._assignment(i)):
+                    continue
+                lo, hi, lead, right = at
+
+                def grown(part, value=theirs[3], lo=lo, hi=hi, lead=lead, right=right):
+                    keep, self.names = self.names, {**self.names, part: f'({right})'}
+                    try:
+                        return [(lo, hi, lead + self.write(value))]
+                    finally:
+                        self.names = keep
+                # what the C writes and more (its own words for what it has), or all of it from the target
+                out.append((lambda value=theirs[3], lo=lo, hi=hi, lead=lead: [(lo, hi, lead + self.write(value))],
+                            *(lambda part=part, grown=grown: grown(part) for part in inside(theirs[3], shape(ours[3]))[:3])))
+            elif i in self.ours.calls and j in self.passed and j in self.theirs.calls:
+                for n, (lo, hi) in enumerate(self._spans(i) or ()):
+                    ours, theirs = self.ours.calls[i].get(n), self.theirs.calls[j].get(n)
+                    if n not in self.passed[j] or theirs is None or ours is None or shape(ours) == shape(theirs) and ours[0] != 'param' or theirs == ours:
+                        continue
+                    out.append((lambda value=theirs, lo=lo, hi=hi: [(lo, hi, ' ' * (self.code[lo:lo + 1] == ' ') + self.write(value))],))
+        return out
+
+    def missing(self):
+        """([writes a run of the target's own instructions as statements, with the guards around them], [writes one of them])"""
+        runs, run, blocks, joined, singles = [], [], [], [], []
+        words, have = self.target.words, {*self.back, *self._stores().values()}
+        for j in range(len(words) + 1):
+            if j < len(words) and j not in have:
+                run.append(j)
+            elif run and not (j < len(words) and words[j] == 0):  # (a nop both have doesn't part them)
+                runs.append((run[0], run[-1] + 1))
+                run = []
+        parts = []
+        for lo, hi in runs:  # (a jump ends an arm: what follows it is reached from elsewhere)
+            for j in range(lo, hi - 2):
+                if words[j] >> 26 == 2:
+                    parts.append((lo, j + 2))
+                    lo = j + 2
+            parts.append((lo, hi))
+        for lo, hi in parts:
+            spots = self._spots(lo, hi)
+            if lo > 1 and words[lo - 2] >> 26 == 2 and any(words[k] >> 26 == 2 for k in (hi - 2, hi - 1) if k >= lo):
+                blocks.append([lambda lo=lo, hi=hi: self._otherwise(lo, hi)])
+                continue  # (an arm of its own)
+            if lo > 1 and words[lo - 2] >> 26 == 2:
+                blocks.append([lambda lo=lo, hi=hi: self._otherwise(lo, hi)])
+            blocks.append([lambda lo=lo, hi=hi, at=at: self._block(lo, hi, at) for at in spots])
+            joined.append([lambda lo=lo, hi=hi, at=at: self._joined(lo, hi, at) for at in spots])
+            for j in range(lo, hi):
+                if j in self.theirs.stores or j in self.theirs.calls:
+                    singles.append([lambda j=j, at=at: [(self.starts[at - 1], self.starts[at - 1], self._statement(j) + '\n')]
+                                    for at in self._spots(j, j + 1)])
+        return [b for b in blocks if b], [j for j in joined if j], [s for s in singles if s]
+
+    def together(self, *groups):
+        """Writes every edit of the groups that can be written, the first of two on the same text."""
+        edits = []
+        for one in (write for group in groups for write in group):
+            keep = {k: set(v) for k, v in self.members.items()}, dict(self.declared)
+            try:
+                more = one()
+            except Unwritten:
+                self.members, self.declared = keep
+                continue
+            if not any(lo < b and a < hi for lo, hi, _ in edits if lo < hi for a, b, _ in more):
+                edits += more
+        return edits
+
+    def _spots(self, lo, hi):
+        """The C lines a target run may go before: the one after what precedes it, the one of what follows."""
+        after = next((self.lines[self.back[k]] for k in range(hi, len(self.target.words)) if self.back.get(k) in self.lines), None)
+        before = next((self.lines[self.back[k]] + 1 for k in range(lo - 1, -1, -1) if self.back.get(k) in self.lines), None)
+        words = self.target.words  # (a jump right after belongs to what comes before; right before, to neither)
+        if any(0 <= k < len(words) and words[k] >> 26 == 2 for k in (hi - 2, hi - 1, hi)) and before:
+            after = before
+        elif lo > 1 and words[lo - 2] >> 26 == 2 and after:
+            before = after
+        last = self.code.count('\n', 0, self.span[1] - 1) + 1
+        first = self.code.count('\n', 0, self.code.find('{', self.span[0])) + 2
+        return [n for n in dict.fromkeys((before, after, last if after is None else None)) if n and first <= n <= last]
+
+    def _tested(self, condition):
+        """Whether the C makes this test already, in instructions the alignment paired with nothing."""
+        both = {shape(condition), shape(negated(condition))}
+        both |= {(s[0], SWAPPED[s[1]], s[3], s[2]) for s in both if s[0] == 'op' and s[1] in SWAPPED}
+        return any(i not in self.body.pairs and shape(test) in both for i, (test, _) in self.ours.tests.items())
+
+    def _statement(self, j):
+        if j in self.theirs.stores:
+            (size, real), base, offset, value = self.theirs.stores[j]
+            if base[0] == 'frame':
+                raise Unwritten
+            return f'{self.place(base, offset, (size, True, real))} = {self.write(value)};'
+        name = self.name_at(self.target.refs[j][1], True) if j in self.target.refs else None
+        if name is None:
+            raise Unwritten
+        given, known = self.passed.get(j, {}), self._takes(name)
+        out = []
+        for n in range(min(max(given, default=-1) + 1, 4) if known is None else min(known, 4)):
+            try:
+                out.append(self.write(self.theirs.calls[j].get(n) or given.get(n)))
+            except Unwritten:
+                if known is not None:
+                    raise
+                break  # (a register set for something else long before the call)
+        return f"{name}({', '.join(out)});"
+
+    def _takes(self, name):
+        """How many arguments a function is declared or called with, or None."""
+        for text in (self.code, regional_adapt._code_only(self.header)):
+            for m in re.finditer(rf'\b{re.escape(name)}\s*\(', text):
+                spans = _arguments(text, m.end() - 1)
+                if spans and text[slice(*spans[0])].strip() != 'void':
+                    return len(spans)
+        return None
+
+    def _block(self, lo, hi, at):
+        """The run as C before line `at`; a branch past its end closes before the line it goes to."""
+        out, closes, tests, wraps = [], {}, [], []
+
+        def flush():
+            if tests:
+                out.append('if (' + ' && '.join(self._part(t) if len(tests) > 1 else self.write(t) for t in tests) + ') {')
+                closes[tests_end[0]] = closes.get(tests_end[0], 0) + 1
+                tests.clear()
+        tests_end = [0]
+        j = lo
+        while j < hi:
+            for _ in range(closes.pop(j, 0)):
+                flush()
+                out.append('}')
+            if self.target.words[j] >> 26 == 2:
+                if j + 1 < hi and j + 1 in self.theirs.stores:
+                    flush()
+                    out.append(self._statement(j + 1))
+                if j + 2 < hi:
+                    raise Unwritten
+                break
+            if j in self.theirs.tests:
+                condition, goes = self.theirs.tests[j]
+                if goes <= j + 1 or self._tested(condition):
+                    raise Unwritten
+                if likely(self.target.words[j]):  # (the slot runs only when the branch is taken)
+                    if goes == j + 2 and j + 1 in self.theirs.stores:
+                        flush()
+                        out.append(f'if ({self.write(condition)}) {{\n{self._statement(j + 1)}\n}}')
+                        j += 2
+                        continue
+                elif j + 1 < hi and (j + 1 in self.theirs.stores or j + 1 in self.theirs.calls):
+                    flush()
+                    out.append(self._statement(j + 1))
+                if tests and tests_end[0] != goes:
+                    flush()
+                tests_end[0] = goes
+                tests.append(negated(condition))
+                j += 2
+                continue
+            if j in self.theirs.stores and self.theirs.stores[j][1][0] != 'frame' or j in self.theirs.calls:
+                flush()
+                out.append(self._statement(j))
+            j += 1
+        flush()
+        if not out:
+            raise Unwritten
+        spot = self.starts[at - 1]
+        edits = []
+        for goes, count in sorted(closes.items()):
+            if goes <= hi or not any(k in self.back for k in range(hi, min(goes, len(self.target.words)))):
+                out += ['}'] * count
+            else:
+                wraps.append((goes, count))
+        for goes, count in wraps:
+            line = next((n for n in self._spots(goes, goes) if n > at), None)
+            if line is None or self.code[spot:self.starts[line - 1]].count('{') != self.code[spot:self.starts[line - 1]].count('}'):
+                raise Unwritten
+            edits.append((self.starts[line - 1], self.starts[line - 1], '}\n' * count))
+        return [(spot, spot, '\n'.join(out) + '\n'), *edits]
+
+    def _otherwise(self, lo, hi):
+        """The run as the `else` of the `if` that ends just before it."""
+        line = next((self.lines[self.back[k]] for k in range(lo - 1, -1, -1) if self.back.get(k) in self.lines), None)
+        if line is None:
+            raise Unwritten
+        depth = 0
+        for at in range(self.starts[line - 1], self.span[1]):
+            depth += (self.code[at] == '{') - (self.code[at] == '}')
+            if depth < 0:
+                if re.match(r'\s*else\b', self.code[at + 1:]) or re.search(r'\bswitch\s*\([^{}]*\)\s*$', self.code[:_opening(self.code, at)]):
+                    raise Unwritten
+                (_, _, text), *rest = self._block(lo, hi, line)
+                if rest:
+                    raise Unwritten
+                return [(at + 1, at + 1, ' else {\n' + text + '}')]
+        raise Unwritten
+
+    def moved(self):
+        """[(writes a store both have where the target has it)]"""
+        out = []
+        theirs = [(j, s) for j, s in sorted(self.theirs.stores.items()) if j not in self.back and s[1][0] != 'frame']
+        for i, (size, base, offset, value) in sorted(self.ours.stores.items()):
+            at = self.lines.get(i)
+            if i in self.body.pairs or base[0] == 'frame' or not at or not self._assignment(i):
+                continue
+            j = next((j for j, s in theirs if s[0] == size and s[2] == offset and shape(s[3]) == shape(value)), None)
+            if j is not None:
+                line = (self.starts[at - 1], self.starts[at] - 1)
+                out.append([lambda j=j, spot=spot, line=line: [(*line, ''), (self.starts[spot - 1], self.starts[spot - 1],
+                                                                              self.source[slice(*line)].strip() + '\n')]
+                            for spot in self._spots(j, j + 1) if spot not in (at, at + 1)])
+        return [ways for ways in out if ways]
+
+    def _joined(self, lo, hi, at):
+        """A guard of the target's before a block the C reaches by an `if` of its own: one more way in (`if (a || b) {`)."""
+        tests = [j for j in range(lo, hi) if j in self.theirs.tests]
+        if len(tests) != 1 or any(j in self.theirs.calls or j in self.theirs.stores for j in range(lo, hi)):
+            raise Unwritten
+        condition = self.write(negated(self.theirs.tests[tests[0]][0]))
+        for n in range(at, max(at - 3, 1), -1):
+            m = re.match(r'(\s*)if\s*\((.*)\)\s*\{\s*$', self.text[n - 1])
+            if not m:
+                continue
+            outer = '\n'.join(self.text[max(n - 3, 0):n - 1])
+            found = re.search(rf'if\s*\(\s*({NAME})\s*(?:==\s*(?:0|NULL)\s*)?\)\s*\{{\s*\1\s*=\s*([^;=]*);\s*$', outer)
+            null = re.fullmatch(rf'!?\s*({NAME})\s*(?:[!=]=\s*(?:0|NULL))?', m[2].strip())
+            end = _closing(self.code, self.starts[n - 1] + m.end() - 1)
+            if found and null and null[1] == found[1] and end > 0:
+                rest = re.match(r'\s*\}', self.code[end:])
+                if rest:  # `if (p == 0) { p = find(); if (p == 0) { ... } }`: both ways to the same test
+                    start = self.starts[max(n - 3, 0)] + found.start()
+                    return [(start, self.starts[n] - 1, f'if (({found[1]} == 0 && ({found[1]} = {found[2]}) == 0) || {condition}) {{'),
+                            (end, end + rest.end(), '')]
+            lo_ = self.starts[n - 1] + m.start(2)
+            return [(lo_, lo_ + len(m[2]), f'({m[2]}) || {condition}')]
+        raise Unwritten
+
+    def returned(self):
+        """The function returning what the target leaves in $v0, where the C returns nothing."""
+        if not self.signature or not re.search(r'\bvoid$', self.signature[1]):
+            return []
+        values = {v0 for v0, _ in self.theirs.returns.values()}
+        value = next(iter(values)) if len(values) == 1 else None
+        setters = [j for j, (register, made) in self.theirs.defined.items() if register == 2 and made == value and j not in self.back]
+        if not setters or value is None or value[0] in ('phi', 'def', 'high') or any(
+                reads(self.target.words[j], 2) for j in range(max(setters) + 1, len(self.target.words))):  # (a constant on its way to a store)
+            return []
+        out = []
+
+        def write():
+            text = self.write(value)
+            kind = next((k for n, k in self.signature[2] if n == text), 'int')
+            end = self.code.rindex('}', 0, self.span[1])
+            edits = [(end, end, f'return {text};\n')]
+            star = kind.endswith('*')
+            for m in re.finditer(rf'\bvoid(\s+){re.escape(self.function)}\s*\(', self.code):
+                edits.append((m.start(), m.end(1), (kind.replace('const', '').strip() + ('' if star else ' '))))
+            return edits
+        self._try(out, write)
+        return out
+
+    def parameters(self):
+        """The function with one parameter more, at each place it could be, when the target reads more than the C has."""
+        if not self.signature:
+            return []
+        read = set()
+
+        def seen(value):
+            if isinstance(value, tuple):
+                if value and value[0] == 'param':
+                    read.add(value)
+                else:
+                    for part in value:
+                        seen(part)
+        for (_, base, _, value) in self.theirs.stores.values():
+            if base[0] != 'frame':
+                seen(base), seen(value)
+        for condition, _ in self.theirs.tests.values():
+            seen(condition)
+        for j, given in self.passed.items():
+            for n in given:
+                seen(self.theirs.calls.get(j, {}).get(n))
+        named = self.signature[2]
+        have = places(named)
+        if not read or all(p in have for p in read) or len(named) >= 8:
+            return []
+        lo, hi = self.signature[3]
+        texts = [t for t in self.source[lo:hi].split(',')] if named else []
+        if len(texts) != len(named):
+            return []
+        fresh = next(n for n in (f'arg{len(named)}', 'added', 'extra') if not re.search(rf'\b{n}\b', self.code))
+        first = min(p[1] for p in read if p not in have)
+        order = sorted(range(len(named) + 1), key=lambda k: (abs(k - first), k))
+        return [replace(self.source, [(lo, hi, ', '.join(t.strip() for t in [*texts[:k], f'int {fresh}', *texts[k:]]))]) for k in order[:4]]
+
+    def sources(self, extra=()):
+        """Every proposal, the ones that settle the most first. `extra`: edits that drop what only the look-alike does."""
+        out = self.returned()
+        changed, (blocks, joined, singles) = self.changed(), self.missing()
+        first = [c[-1] for c in changed]
+        kept = {self.starts[self.lines[i] - 1] for i in self._stores() if i in self.lines and i in self.ours.stores}
+        extra = [e for e in extra if e[0] not in kept]
+        # (a member the look-alike sets elsewhere is another store, one more and one fewer: none of the three helps alone)
+        for groups in ((first, [b[0] for b in blocks], [lambda: list(extra)]), (first, [b[-1] for b in blocks]), (first, [b[0] for b in blocks]), (first, [s[0] for s in singles], [lambda: list(extra)]),
+                       (first, [s[0] for s in singles]), (first, [s[-1] for s in singles]), (first,)):
+            self._try(out, lambda groups=groups: self.together(*groups))
+        moved = self.moved()
+        if moved:
+            self._try(out, lambda: self.together([m[0] for m in moved], first))
+            self._try(out, lambda: self.together([m[-1] for m in moved], first))
+        for ways in [*changed, *blocks, *joined, *moved, *singles]:
+            for write in ways:
+                self._try(out, write)
+        return list(dict.fromkeys(out))[:LIMIT]
+
+
+def reads(word, register):
+    """Whether an instruction reads a general register."""
+    op, rs, rt = word >> 26, word >> 21 & 31, word >> 16 & 31
+    if op == 17:
+        return rs in (4, 5, 6) and rt == register
+    return rs == register or rt == register and (op in (0, 4, 5, 20, 21) or 40 <= op <= 46)
+
+
+def _whole(text):
+    """Whether one pair of parentheses encloses all of `text`."""
+    depth = 0
+    for at, char in enumerate(text):
+        depth += (char == '(') - (char == ')')
+        if depth == 0:
+            return at == len(text) - 1
+    return False
+
+
+def _opening(code, closing):
+    """The brace the one at `closing` closes, or 0."""
+    depth = 0
+    for at in range(closing, -1, -1):
+        depth += (code[at] == '}') - (code[at] == '{')
+        if depth == 0:
+            return at
+    return 0
+
+
+def _closing(code, opening):
+    depth = 0
+    for at in range(opening, len(code)):
+        depth += (code[at] == '{') - (code[at] == '}')
+        if depth == 0:
+            return at + 1
+    return -1

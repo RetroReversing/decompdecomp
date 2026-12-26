@@ -5,8 +5,8 @@ being worked on. twin_drafts judges a close look-alike's C renamed and nothing e
 members, store other constants or have a statement more or less, and need the settings the donor was built with, which are
 often its own (a file built with `-g` among files built without).
 
-DONORS look-alikes at least FLOOR similar, each fitted under its donor's settings: at most DONORS * twin_adapt.BUDGET compiles
-and a few to record. A function whose look-alikes, target and settings are those of an earlier try is skipped from its
+DONORS look-alikes at least FLOOR similar, each fitted under its donor's settings (and with `-g` when that comes closer): at
+most DONORS * 3 * twin_adapt.BUDGET compiles and a few to record. A function whose look-alikes, target and settings are those of an earlier try is skipped from its
 durable record. An exact result is recorded with the donor's settings for this one function, never a range; any other is an
 ordinary attempt under the function's own settings, saved only when it beats what is saved.
 
@@ -24,7 +24,7 @@ from . import lookalike_profiles, twin_adapt, twin_drafts, twin_evidence
 FLOOR = .7      # below this the donors measured shared a compiler's habits, not C
 RATIO = .6      # sizes at most this far apart
 DONORS = 2      # a third added one match in 200 for a fifth more compiles
-REVISION = 1    # bump when the fit learns something: functions tried before get it too
+REVISION = 2    # bump when the fit learns something: functions tried before get it too
 RECORD = 'twin-fit:'
 
 
@@ -68,6 +68,7 @@ def run(net, agent, proj, fn) -> bool:
             return False
         if body is None:
             continue
+        settings = fit.settings  # (the donor's, or those with `-g` where that was closer)
         logging.getLogger('decompdecomp').info('autopilot twin fit: %s from %s: %s in %s compiles', fn['name'], donor['name'],
                                                body.score, fit.spent)
         note = f'/* fitted from the matched look-alike {donor["name"]} ({similarity:.0%} similar) by autopilot'
