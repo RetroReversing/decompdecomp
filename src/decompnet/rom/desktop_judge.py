@@ -216,9 +216,10 @@ class RustJudge:
         # the ordinary ROM linker without requiring a gateway update.
         from . import match
         if type(target) is match.RomTarget:
-            shown = match.equivalent_literal_relocs(canonical, candidate, clean=row["clean"])
-            if shown is not candidate:
-                candidate = shown
+            linked = bytes.fromhex(row["linked"]) if "linked" in row else None
+            shown = match.equivalent_literal_relocs(canonical, candidate, clean=row["clean"], linked=linked)
+            relabelled, candidate = shown is not candidate, shown
+            if relabelled and linked is None:  # a gateway that sends the linked words scored them so itself
                 # The batch already holds a gateway slot. Do not request a second
                 # one: concurrent batches could otherwise exhaust the pool.
                 score = 0 if row["exact"] else max(1, scoring.score(canonical, candidate, native=False).score)

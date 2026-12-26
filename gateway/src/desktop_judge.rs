@@ -88,7 +88,7 @@ impl Judge {
                 mips_uso::link(&json!({"object": object, "name": request["target"]["name"],
                                       "target": request["target"]["code"], "info": request["overlay"]}))
             };
-            results.push(batch_summary(linked, &comparison, align));
+            results.push(batch_summary(linked, &comparison, align, reader.is_some()));
         }
         Ok(json!(results))
     }
@@ -147,7 +147,7 @@ impl Judge {
             };
             object[suffix] = old;
             results.push(json!({"status": "ready", "suffix": suffix,
-                                "judgment": batch_summary(linked, &comparison, align)}));
+                                "judgment": batch_summary(linked, &comparison, align, reader.is_some())}));
         }
         Ok(json!(results))
     }
@@ -163,6 +163,14 @@ impl Judge {
         match action.as_str() {
             Some("ping") => Ok(json!(4)),
             Some("compare_mips") => mips_diff::evidence(request),
+            // the batch judge's score of an already linked candidate (the test that both scorers agree)
+            Some("compare_linked") => {
+                let Some(comparison) = mips_diff::PreparedComparison::from_value(&request["comparison"])? else {
+                    return Ok(Value::Null);
+                };
+                comparison.summary(&request["code"], &request["relocs"], request["align_branches"] == true,
+                                   request["clean"] == true, &request["linked"])
+            }
             Some("link_uso") => mips_uso::link(request),
             Some("rom_data_mips") => {
                 mips_rom::link_data(request, &mut StdioReader { input, output }).await
@@ -185,13 +193,16 @@ fn batch_summary(
     linked: Result<Value, String>,
     comparison: &mips_diff::PreparedComparison,
     align: bool,
+    rom: bool,
 ) -> Value {
     match linked {
         Ok(link) if link["code"].is_string() => {
+            // Python shows only a ROM link's addresses as the target's numbers (RustJudge._summary), not an overlay's.
+            let words = if rom { &link["linked"] } else { &Value::Null };
             let clean = link["problems"].as_array().is_some_and(Vec::is_empty);
-            match comparison.summary(&link["code"], &link["relocs"], align, clean) {
+            match comparison.summary(&link["code"], &link["relocs"], align, clean, words) {
                 Ok(score) if score["score"].is_u64() => json!({
-                    "code": link["code"], "relocs": link["relocs"], "exact": link["exact"],
+                    "code": link["code"], "linked": link["linked"], "relocs": link["relocs"], "exact": link["exact"],
                     "clean": clean,
                     "score": score["score"], "max_score": score["max_score"],
                 }),

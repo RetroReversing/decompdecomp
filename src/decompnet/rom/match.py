@@ -893,45 +893,85 @@ def _indexed_literal_load_address(high: int, add: int, low: int) -> int | None:
 
 
 _BASED = frozenset((9, *range(32, 64)))  # opcodes that add their immediate to a register: addiu, loads and stores
-_REACH = 8  # instructions a `lui` and its low half may be apart (the scheduler puts a few between them)
+_SETS_RT = frozenset((*range(8, 16), *range(24, 28), *range(32, 40), 48, 52, 55))  # opcodes that write their rt
 
 
-def _raw_addresses(target: FunctionObj, order: str) -> dict[int, tuple[int, int]]:
-    """{address: (high half, low half)} of the addresses the target makes with a `lui` and an offset the listing left
-    as plain numbers: no relocation on either."""
+def _sets(word: int, register: int) -> bool:
+    """Whether an instruction gives `register` a new value. Adding an index to it (`addu $at, $at, $t0`) does not."""
+    op = word >> 26
+    if op == 0:
+        indexes = word & 0x3F in _ADDS and register in ((word >> 21) & 31, (word >> 16) & 31)
+        return (word >> 11) & 31 == register and not indexes
+    if op in (16, 17, 18):  # mfc0, dmfc1, cfc1...
+        return (word >> 21) & 31 < 3 and (word >> 16) & 31 == register
+    return op in _SETS_RT and (word >> 16) & 31 == register
+
+
+def _raw_addresses(target: FunctionObj, order: str) -> set[int]:
+    """The addresses the target makes with a `lui` and an offset the listing left as plain numbers: no relocation on
+    either. One `lui` may serve several offsets, any distance away, until its register is set again."""
     words = [int.from_bytes(target.code[at:at + 4], order) for at in range(0, len(target.code), 4)]
     named = {r.offset // 4 for r in target.relocs}
-    found = {}
+    found = set()
     for at, high in enumerate(words):
         register = (high >> 16) & 31
         if high >> 26 != 15 or not register or at in named:
             continue
-        for later in range(at + 1, min(at + 1 + _REACH, len(words))):
+        for later in range(at + 1, len(words)):
             low = words[later]
-            if low >> 26 == 15 and (low >> 16) & 31 == register:
-                break  # (set again)
-            if low >> 26 in _BASED and (low >> 21) & 31 == register:
-                if later not in named:
-                    half = low & 0xFFFF
-                    found[(((high & 0xFFFF) << 16) + half - ((half & 0x8000) << 1)) & 0xFFFFFFFF] = (high & 0xFFFF, half)
+            if low >> 26 in _BASED and (low >> 21) & 31 == register and later not in named:
+                found.add((((high & 0xFFFF) << 16) + mips.signed_immediate(low)) & 0xFFFFFFFF)
+            if _sets(low, register):
                 break
     return found
 
 
-def _raw_literal_words(target: FunctionObj, candidate: FunctionObj, order: str) -> FunctionObj:
-    """The candidate's own pool words shown as the numbers they link to, where the target has the same address as
+def _linked_pairs(candidate: FunctionObj, linked: bytes, order: str) -> list[tuple[Reloc, Reloc, int]]:
+    """(`%hi`, `%lo`, the address the linked words of the two make) of each of the candidate's pairs. A `%lo` belongs
+    to the symbol's `lui` of its own base register: two may be loaded before either is used."""
+    pairs, highs = [], {}
+    for r in sorted(candidate.relocs, key=lambda r: r.offset):
+        if r.offset < 0 or r.offset % 4 or r.offset + 4 > len(linked) or r.symbol.startswith("?"):  # (never resolved)
+            continue
+        if r.type == R_MIPS_HI16:
+            register = (int.from_bytes(linked[r.offset:r.offset + 4], order) >> 16) & 31
+            highs[r.symbol, register] = highs[r.symbol, None] = r
+        elif r.type == R_MIPS_LO16 and (r.symbol, None) in highs:
+            low = int.from_bytes(linked[r.offset:r.offset + 4], order)
+            high = highs.get((r.symbol, (low >> 21) & 31), highs[r.symbol, None])
+            top = int.from_bytes(linked[high.offset:high.offset + 4], order)
+            pairs.append((high, r, (((top & 0xFFFF) << 16) + mips.signed_immediate(low)) & 0xFFFFFFFF))
+    return pairs
+
+
+def _raw_literal_words(target: FunctionObj, candidate: FunctionObj, order: str,
+                       linked: bytes | None = None) -> FunctionObj:
+    """The candidate's own addresses shown as the numbers they link to, where the target has the same address as
     numbers. A module linked without its KSEG0 bit loads its floats from 0x2022D4: no symbol is there, so the split
     leaves `lui $at, 0x20`, and the candidate's `%hi(D_002022D4)` of the literal placed there counted as two wrong
     operands (300) though the linked words are the same. Every true literal of such a game scored worse than the read
-    through a cast pointer that it replaces."""
+    through a cast pointer that it replaces.
+
+    A function found after the split has no data relocation at all, so every address in it is numbers. `linked` (the
+    candidate's linked words) says what a pair's address is whatever its symbol is called: a renamed global, a field
+    of one, or an overlay's data named after the function before it (`%lo(func_803DD3C0+0x50)`). A soccer game's
+    function one register swap from its match scored 615 instead of 20. Both halves must make the address: a pair
+    with one half right, or that links to an address the target does not have, keeps its cost."""
+    recorded = {(r.type, r.symbol, r.addend) for r in target.relocs}
     named = {r.symbol for r in target.relocs}
-    relocs = [r for r in candidate.relocs
-              if r.type in (R_MIPS_HI16, R_MIPS_LO16) and not r.addend and r.offset % 4 == 0
-              and 0 <= r.offset <= len(candidate.code) - 4 and r.symbol not in named
-              and re.fullmatch(r'D_[0-9A-Fa-f]{8}', r.symbol)]
-    addresses = _raw_addresses(target, order) if relocs else {}
-    shown = {r.offset: addresses[int(r.symbol[2:], 16)][r.type == R_MIPS_LO16]
-             for r in relocs if int(r.symbol[2:], 16) in addresses}
+    addressed = [(r, int(r.symbol[2:], 16)) for r in candidate.relocs
+                 if r.type in (R_MIPS_HI16, R_MIPS_LO16) and not r.addend and r.offset % 4 == 0
+                 and 0 <= r.offset <= len(candidate.code) - 4 and r.symbol not in named
+                 and re.fullmatch(r'D_[0-9A-Fa-f]{8}', r.symbol)]
+    if linked is not None and len(linked) == len(candidate.code):
+        addressed += [(half, address) for high, low, address in _linked_pairs(candidate, linked, order)
+                      if not any((x.type, x.symbol, x.addend) in recorded for x in (high, low))
+                      for half in (high, low)]
+    if not addressed:
+        return candidate
+    raw = _raw_addresses(target, order)
+    shown = {r.offset: _hi_half(address) if r.type == R_MIPS_HI16 else address & 0xFFFF
+             for r, address in addressed if address in raw}
     if not shown:
         return candidate
     code = bytearray(candidate.code)
@@ -941,13 +981,14 @@ def _raw_literal_words(target: FunctionObj, candidate: FunctionObj, order: str) 
     return replace(candidate, code=bytes(code), relocs=[r for r in candidate.relocs if r.offset not in shown])
 
 
-def equivalent_literal_relocs(target: FunctionObj, candidate: FunctionObj, *, clean: bool = True) -> FunctionObj:
+def equivalent_literal_relocs(target: FunctionObj, candidate: FunctionObj, *, clean: bool = True,
+                              linked: bytes | None = None) -> FunctionObj:
     """Show an identical linked literal the way the target does: with its automatic symbol, or as plain numbers."""
     if (target.arch != 'mips' or candidate.arch != 'mips' or target.big_endian != candidate.big_endian
             or len(target.code) % 4 or len(candidate.code) % 4):
         return candidate
     order = 'big' if target.big_endian else 'little'
-    candidate = _raw_literal_words(target, candidate, order)
+    candidate = _raw_literal_words(target, candidate, order, linked)
     occupied = {r.offset // 4 for r in candidate.relocs}
     existing_symbols = {r.symbol for r in candidate.relocs}
     fixed = {
@@ -995,9 +1036,13 @@ def _show_linked_literals(result: LinkResult, target: RomTarget, symbols: Symbol
     # Most candidates have relocations for every eligible target symbol, and name nothing the target does not.
     existing_symbols = {r.symbol for r in candidate.relocs}
     addressed = {f'D_{addr:08X}' for _, kind, addr in target.relocs if kind in (R_MIPS_HI16, R_MIPS_LO16)}
-    if addressed - existing_symbols or any(AUTO_NAME.match(name) and name not in addressed for name in existing_symbols):
+    recorded = {addr for _, kind, addr in target.relocs if kind in (R_MIPS_HI16, R_MIPS_LO16)}
+    if (addressed - existing_symbols
+            or any(AUTO_NAME.match(name) and name not in addressed for name in existing_symbols)
+            or any(address not in recorded
+                   for _, _, address in _linked_pairs(candidate, result.linked_code or b"", target.order))):
         result.candidate = equivalent_literal_relocs(
-            canonical_target(target, symbols), candidate, clean=not result.problems)
+            canonical_target(target, symbols), candidate, clean=not result.problems, linked=result.linked_code)
     return result
 
 

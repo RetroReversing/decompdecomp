@@ -547,39 +547,70 @@ fn indexed_literal_load_address(sequence: &[u8], big_endian: bool) -> Option<u32
     Some((high << 16).wrapping_add(low as i16 as u32))
 }
 
-/// Instructions a `lui` and its low half may be apart (`rom.match._REACH`).
-const REACH: usize = 8;
-
 fn word_at(code: &[u8], at: usize, big_endian: bool) -> u32 {
     let bytes: [u8; 4] = code[at..at + 4].try_into().unwrap();
     if big_endian { u32::from_be_bytes(bytes) } else { u32::from_le_bytes(bytes) }
 }
 
-/// The addresses the target makes with a `lui` and an offset the listing left as plain numbers, with the two halves
+/// Whether an instruction gives `register` a new value; adding an index to it does not (`rom.match._sets`).
+fn sets(word: u32, register: u32) -> bool {
+    let (rs, rt, rd) = ((word >> 21) & 31, (word >> 16) & 31, (word >> 11) & 31);
+    match word >> 26 {
+        0 => rd == register && !(matches!(word & 0x3f, 0x20..=0x23 | 0x2c..=0x2f) && (rs == register || rt == register)),
+        16..=18 => rs < 3 && rt == register,
+        8..=15 | 24..=27 | 32..=39 | 48 | 52 | 55 => rt == register,
+        _ => false,
+    }
+}
+
+/// The addresses the target makes with a `lui` and offsets the listing left as plain numbers
 /// (`rom.match._raw_addresses`).
-fn raw_addresses(function: &Function, raw: &[u8]) -> HashMap<u32, (u16, u16)> {
+fn raw_addresses(function: &Function, raw: &[u8]) -> HashSet<u32> {
     let named: HashSet<i64> = function.relocs.iter().map(|reloc| reloc.0 / 4).collect();
     let words: Vec<u32> = (0..raw.len() / 4).map(|i| word_at(raw, i * 4, function.big_endian)).collect();
-    let mut found = HashMap::new();
+    let mut found = HashSet::new();
     for (at, high) in words.iter().enumerate() {
         let register = (high >> 16) & 31;
         if high >> 26 != 15 || register == 0 || named.contains(&(at as i64)) {
             continue;
         }
-        for (later, low) in words.iter().enumerate().skip(at + 1).take(REACH) {
-            if low >> 26 == 15 && (low >> 16) & 31 == register {
-                break; // (set again)
-            }
+        for (later, low) in words.iter().enumerate().skip(at + 1) {
             // addiu, loads and stores add their immediate to a register
-            if (low >> 26 == 9 || low >> 26 >= 32) && (low >> 21) & 31 == register {
-                if !named.contains(&(later as i64)) {
-                    found.insert((high << 16).wrapping_add(*low as i16 as u32), (*high as u16, *low as u16));
-                }
+            if (low >> 26 == 9 || low >> 26 >= 32) && (low >> 21) & 31 == register && !named.contains(&(later as i64)) {
+                found.insert((high << 16).wrapping_add(*low as i16 as u32));
+            }
+            if sets(*low, register) {
                 break;
             }
         }
     }
     found
+}
+
+/// (`%hi`, `%lo`, the address the linked words of the two make) of each of the candidate's pairs, by index in
+/// `relocs`; a `%lo` belongs to the symbol's `lui` of its own base register (`rom.match._linked_pairs`).
+fn linked_pairs(relocs: &[Reloc], linked: &[u8], big_endian: bool) -> Vec<(usize, usize, u32)> {
+    let mut order: Vec<usize> = (0..relocs.len()).collect();
+    order.sort_by_key(|&index| relocs[index].0);
+    let mut highs: HashMap<(&str, Option<u32>), usize> = HashMap::new();
+    let mut pairs = Vec::new();
+    for index in order {
+        let Reloc(offset, kind, symbol, _) = &relocs[index];
+        if *offset < 0 || offset % 4 != 0 || *offset as usize + 4 > linked.len() || symbol.starts_with('?') {
+            continue;
+        }
+        let word = word_at(linked, *offset as usize, big_endian);
+        if *kind == 5 {
+            highs.insert((symbol, Some((word >> 16) & 31)), index);
+            highs.insert((symbol, None), index);
+        } else if *kind == 6 {
+            let base = highs.get(&(symbol.as_str(), Some((word >> 21) & 31)));
+            let Some(&high) = base.or_else(|| highs.get(&(symbol.as_str(), None))) else { continue };
+            let (top, low) = (word_at(linked, relocs[high].0 as usize, big_endian), word);
+            pairs.push((high, index, (top << 16).wrapping_add(low as i16 as u32)));
+        }
+    }
+    pairs
 }
 
 const MAX_CODE: usize = 8192 * 4;
@@ -597,7 +628,7 @@ pub struct PreparedComparison {
     left_mnemonics: Vec<u32>,
     left_offsets: HashMap<i64, usize>,
     has_literal_relocs: bool,
-    raw_addresses: HashMap<u32, (u16, u16)>,
+    raw_addresses: HashSet<u32>,
 }
 
 impl PreparedComparison {
@@ -652,27 +683,48 @@ impl PreparedComparison {
         Self::new(serde_json::from_value(value.clone()).map_err(|error| error.to_string())?)
     }
 
-    /// The candidate's own pool words as the numbers they link to, where the target has the same address as numbers: a
-    /// module linked without its KSEG0 bit (`rom.match._raw_literal_words`).
-    fn raw_literal_words(&self, code: &mut [u8], relocs: &mut Vec<Reloc>) {
+    /// The candidate's own addresses as the numbers they link to, where the target has the same address as numbers: a
+    /// module linked without its KSEG0 bit, or a function found after the split, which has no data relocations.
+    /// `linked` (the candidate's linked words) gives a pair's address whatever its symbol is called
+    /// (`rom.match._raw_literal_words`).
+    fn raw_literal_words(&self, code: &mut [u8], relocs: &mut Vec<Reloc>, linked: Option<&[u8]>) {
         if self.raw_addresses.is_empty() || code.len() % 4 != 0 || self.raw.len() % 4 != 0 {
             return;
         }
-        relocs.retain(|Reloc(offset, kind, symbol, addend)| {
-            if !matches!(kind, 5 | 6) || *addend != 0 || *offset < 0 || offset % 4 != 0
-                || *offset as usize + 4 > code.len() || !is_literal_symbol(symbol)
-                || self.function.relocs.iter().any(|named| named.2 == *symbol)
+        let big_endian = self.function.big_endian;
+        let mut addressed: Vec<(usize, u32)> = Vec::new();
+        for (index, Reloc(offset, kind, symbol, addend)) in relocs.iter().enumerate() {
+            if matches!(kind, 5 | 6) && *addend == 0 && *offset >= 0 && offset % 4 == 0
+                && *offset as usize + 4 <= code.len() && is_literal_symbol(symbol)
+                && !self.function.relocs.iter().any(|named| named.2 == *symbol)
             {
-                return true;
+                addressed.push((index, u32::from_str_radix(&symbol[2..], 16).unwrap_or(0)));
             }
-            let address = u32::from_str_radix(&symbol[2..], 16).unwrap_or(0);
-            let Some(&(high, low)) = self.raw_addresses.get(&address) else { return true };
-            let half = if *kind == 5 { high } else { low };
+        }
+        if let Some(linked) = linked.filter(|linked| linked.len() == code.len()) {
+            let recorded = |index: usize| {
+                let Reloc(_, kind, symbol, addend) = &relocs[index];
+                self.function.relocs.iter().any(|named| named.1 == *kind && named.2 == *symbol && named.3 == *addend)
+            };
+            for (high, low, address) in linked_pairs(relocs, linked, big_endian) {
+                if self.raw_addresses.contains(&address) && !recorded(high) && !recorded(low) {
+                    addressed.extend([(high, address), (low, address)]);
+                }
+            }
+        }
+        let mut shown = HashSet::new();
+        for (index, address) in addressed {
+            if !self.raw_addresses.contains(&address) {
+                continue;
+            }
+            let Reloc(offset, kind, _, _) = &relocs[index];
+            let half = if *kind == 5 { address.wrapping_add(0x8000) >> 16 } else { address & 0xffff };
             let at = *offset as usize;
-            let word = word_at(code, at, self.function.big_endian) & 0xffff_0000 | u32::from(half);
-            code[at..at + 4].copy_from_slice(&if self.function.big_endian { word.to_be_bytes() } else { word.to_le_bytes() });
-            false
-        });
+            let word = word_at(code, at, big_endian) & 0xffff_0000 | half;
+            code[at..at + 4].copy_from_slice(&if big_endian { word.to_be_bytes() } else { word.to_le_bytes() });
+            shown.insert(*offset);
+        }
+        relocs.retain(|reloc| !shown.contains(&reloc.0));
     }
 
     /// Match the ROM linker's annotations. A lone word still needs a clean link
@@ -739,6 +791,7 @@ impl PreparedComparison {
         right_name: &str,
         options: &Options,
         clean: bool,
+        linked: Option<&[u8]>,
     ) -> Result<Option<CompareOutput>, String> {
         if code.len() > MAX_CODE
             || !right_name.is_ascii()
@@ -746,7 +799,7 @@ impl PreparedComparison {
         {
             return Ok(None);
         }
-        self.raw_literal_words(&mut code, &mut relocs);
+        self.raw_literal_words(&mut code, &mut relocs, linked);
         self.equivalent_literals_bytes(&code, &mut relocs, clean);
         disasm::mask(&mut code, &relocs, self.function.big_endian);
         relocs.sort_unstable();
@@ -780,11 +833,13 @@ impl PreparedComparison {
         relocs: &Value,
         align_branches: bool,
         clean: bool,
+        linked: &Value,
     ) -> Result<Value, String> {
+        let linked = if linked.is_string() { Some(bytes(linked)?) } else { None };
         let code = bytes(code)?;
         let relocs: Vec<Reloc> = serde_json::from_value(relocs.clone()).map_err(|e| e.to_string())?;
         let options = Options { align_branches, details: false, summary: true };
-        let Some(out) = self.compare_parts(code, relocs, &self.function.name, &options, clean)? else {
+        let Some(out) = self.compare_parts(code, relocs, &self.function.name, &options, clean, linked.as_deref())? else {
             return Ok(Value::Null);
         };
         Ok(self.compare_to_value(out, &options))
@@ -796,7 +851,7 @@ impl PreparedComparison {
         let code = bytes(code)?;
         let relocs: Vec<Reloc> = serde_json::from_value(relocs.clone()).map_err(|e| e.to_string())?;
         let options = Options { align_branches, details: true, summary: true };
-        let Some(out) = self.compare_parts(code, relocs, &self.function.name, &options, clean)? else {
+        let Some(out) = self.compare_parts(code, relocs, &self.function.name, &options, clean, None)? else {
             return Ok(Value::Null);
         };
         Ok(self.compare_to_value(out, &options))
@@ -806,12 +861,13 @@ impl PreparedComparison {
     pub(crate) fn detailed_bytes(
         &self,
         code: &[u8],
+        linked: &[u8],
         relocs: Vec<Reloc>,
         align_branches: bool,
         clean: bool,
     ) -> Result<Option<(i64, Vec<[String; 3]>)>, String> {
         let options = Options { align_branches, details: true, summary: true };
-        let Some(out) = self.compare_parts(code.to_vec(), relocs, &self.function.name, &options, clean)? else {
+        let Some(out) = self.compare_parts(code.to_vec(), relocs, &self.function.name, &options, clean, Some(linked))? else {
             return Ok(None);
         };
         Ok(Some((out.score as i64, out.rows)))
@@ -822,12 +878,13 @@ impl PreparedComparison {
     pub(crate) fn score_bytes(
         &self,
         code: &[u8],
+        linked: &[u8],
         relocs: Vec<Reloc>,
         align_branches: bool,
         clean: bool,
     ) -> Result<Option<i64>, String> {
         let options = Options { align_branches, details: false, summary: true };
-        let Some(out) = self.compare_parts(code.to_vec(), relocs, &self.function.name, &options, clean)? else {
+        let Some(out) = self.compare_parts(code.to_vec(), relocs, &self.function.name, &options, clean, Some(linked))? else {
             return Ok(None);
         };
         Ok(Some(out.score as i64))
@@ -926,9 +983,72 @@ mod tests {
                 .collect();
             let score = |symbol: &str| {
                 let relocs = vec![Reloc(0, 5, symbol.into(), 0), Reloc(8, 6, symbol.into(), 0)];
-                prepared.score_bytes(&code, relocs, true, true).unwrap().unwrap()
+                prepared.score_bytes(&code, &[], relocs, true, true).unwrap().unwrap()
             };
             assert_eq!(score("D_0020986C") + 300, score("D_00209870"));
+        }
+    }
+
+    /// lui $at, 0x8011; addu $at, $at, $a0; lh $v0, -0x7a44($at); 9 nops; lw $v1, -0x7a40($at); add.s $f0, $f1, $f0
+    fn raw_pair_target() -> Vec<u32> {
+        let mut words = vec![0x3c01_8011, 0x0024_0821, 0x8422_85bc];
+        words.extend([0; 9]);
+        words.extend([0x8c23_85c0, 0x4600_0800]);
+        words
+    }
+
+    #[test]
+    fn a_pair_at_an_address_the_target_has_as_numbers_costs_nothing_whatever_its_name() {
+        for endian in [true, false] {
+            let target = raw_pair_target();
+            let request = functions(&target, &target, endian);
+            let prepared = PreparedComparison::from_value(&request["target"]).unwrap().unwrap();
+            let pack = |words: &[u32]| -> Vec<u8> {
+                words.iter().flat_map(|word| if endian { word.to_be_bytes() } else { word.to_le_bytes() }).collect()
+            };
+            // the last instruction's registers differ, so nothing here is a match
+            let score = |symbol: &str, addend: i64, high: u32, low: u32, far: u32| {
+                let (mut code, mut linked) = (target.clone(), target.clone());
+                for at in [0, 2, 12] {
+                    code[at] &= 0xffff_0000;
+                }
+                (linked[0], linked[2], linked[12]) = (0x3c01_0000 | high, 0x8422_0000 | low, 0x8c23_0000 | far);
+                for words in [&mut code, &mut linked] {
+                    words[13] = 0x4601_0000;
+                }
+                let relocs = vec![Reloc(0, 5, symbol.into(), 0), Reloc(8, 6, symbol.into(), addend),
+                                  Reloc(48, 6, symbol.into(), addend + 4)];
+                prepared.score_bytes(&pack(&code), &pack(&linked), relocs, true, true).unwrap().unwrap()
+            };
+            let register = score("D_801085BC", 0, 0x8011, 0x85bc, 0x85c0);
+            assert!(register > 0 && register < 150);
+            assert_eq!(score("g_pads", 0, 0x8011, 0x85bc, 0x85c0), register); // renamed
+            assert_eq!(score("func_80108500", 0xbc, 0x8011, 0x85bc, 0x85c0), register); // symbol+offset
+            assert_eq!(score("g_pads", 0, 0x8011, 0x85bc, 0x85c4), register + 150); // one low wrong
+            assert_eq!(score("g_pads", 0, 0x8011, 0x85be, 0x85c4), register + 450); // the right upper half alone
+            assert_eq!(score("g_pads", 0, 0x8012, 0x85bc, 0x85c0), register + 450); // the right lower halves alone
+            assert_eq!(score("?g_pads", 0, 0x8011, 0x85bc, 0x85c0), register + 450); // never resolved
+        }
+    }
+
+    #[test]
+    fn a_low_half_belongs_to_the_lui_of_its_own_register() {
+        // lui $v0, 0x8011; lui $at, 0x8011; lw $a0, 4($v0); lw $a1, 8($at)
+        let linked: Vec<u8> = [0x3c02_8011u32, 0x3c01_8011, 0x8c44_0004, 0x8c25_0008]
+            .iter().flat_map(|word| word.to_be_bytes()).collect();
+        let relocs: Vec<Reloc> = [(0, 5, 0), (4, 5, 0), (8, 6, 4), (12, 6, 8)]
+            .map(|(at, kind, addend)| Reloc(at, kind, "g_pads".into(), addend)).into();
+        assert_eq!(linked_pairs(&relocs, &linked, true), [(0, 2, 0x8011_0004), (1, 3, 0x8011_0008)]);
+    }
+
+    #[test]
+    fn a_register_set_again_makes_no_address() {
+        for (between, found) in [(0x3c01_0000, false), (0x0085_0821, false), (0x4401_0000, false), (0x0025_0821, true)] {
+            let words = [0x3c01_8011u32, between, 0x8422_85bc];
+            let function = |relocs: Vec<Reloc>| Function { name: "f".into(), code: String::new(), big_endian: true, relocs };
+            let raw: Vec<u8> = words.iter().flat_map(|word| word.to_be_bytes()).collect();
+            assert_eq!(raw_addresses(&function(vec![]), &raw).contains(&0x8010_85bc), found, "{between:x}");
+            assert!(raw_addresses(&function(vec![Reloc(8, 6, "x".into(), 0)]), &raw).is_empty());
         }
     }
 
@@ -1009,21 +1129,21 @@ mod tests {
         target["relocs"] = json!([[0, 5, "D_A0000000", 0], [4, 6, "D_A0000000", 0]]);
         let prepared = PreparedComparison::from_value(&target).unwrap().unwrap();
         let code = request["candidate"]["code"].clone();
-        let shown = prepared.summary(&code, &json!([]), true, true).unwrap();
+        let shown = prepared.summary(&code, &json!([]), true, true, &Value::Null).unwrap();
         assert_eq!(shown["bytes_match"], true);
         assert_eq!(shown["score"], 0);
         assert_eq!(prepared.detailed(&code, &json!([]), true, true).unwrap()["score"], 0);
         // A link with problems (an unknown symbol, data that differs) keeps its plain words, as the app's judge does: +300.
-        assert_eq!(prepared.summary(&code, &json!([]), true, false).unwrap()["score"], 300);
+        assert_eq!(prepared.summary(&code, &json!([]), true, false, &Value::Null).unwrap()["score"], 300);
         assert_eq!(prepared.detailed(&code, &json!([]), true, false).unwrap()["score"], 300);
         // A different word, a symbol that is not a fixed address, or a candidate relocation of its own still differ.
         let other = functions(&words, &[0x3c03_a001, 0x8c62_0004], true);
-        assert_eq!(prepared.summary(&other["candidate"]["code"], &json!([]), true, true).unwrap()["score"], 300);
+        assert_eq!(prepared.summary(&other["candidate"]["code"], &json!([]), true, true, &Value::Null).unwrap()["score"], 300);
         target["relocs"] = json!([[0, 5, "gData", 0], [4, 6, "gData", 0]]);
         let named = PreparedComparison::from_value(&target).unwrap().unwrap();
-        assert_eq!(named.summary(&code, &json!([]), true, true).unwrap()["bytes_match"], false);
+        assert_eq!(named.summary(&code, &json!([]), true, true, &Value::Null).unwrap()["bytes_match"], false);
         let own = json!([[0, 5, "other", 0], [4, 6, "other", 0]]);
-        assert_eq!(prepared.summary(&code, &own, true, true).unwrap()["bytes_match"], false);
+        assert_eq!(prepared.summary(&code, &own, true, true, &Value::Null).unwrap()["bytes_match"], false);
     }
 
     #[test]
@@ -1102,7 +1222,7 @@ mod tests {
         let t0b = Instant::now();
         let mut last_typed_score = 0;
         for _ in 0..iters {
-            let (s, _rows) = prepared.detailed_bytes(&raw_bytes, raw_relocs.clone(), true, true).unwrap().unwrap();
+            let (s, _rows) = prepared.detailed_bytes(&raw_bytes, &[], raw_relocs.clone(), true, true).unwrap().unwrap();
             last_typed_score = s;
         }
         let typed_ms = t0b.elapsed().as_secs_f64() * 1000.0;
@@ -1115,7 +1235,7 @@ mod tests {
         let t0c = Instant::now();
         let mut last_score_only = 0;
         for _ in 0..iters {
-            last_score_only = prepared.score_bytes(&raw_bytes, raw_relocs.clone(), true, true).unwrap().unwrap();
+            last_score_only = prepared.score_bytes(&raw_bytes, &[], raw_relocs.clone(), true, true).unwrap().unwrap();
         }
         let score_only_ms = t0c.elapsed().as_secs_f64() * 1000.0;
         eprintln!(
@@ -1177,11 +1297,11 @@ mod tests {
             for align in [false, true] {
                 for clean in [false, true] {
                     let (detailed_score, _rows) = prepared
-                        .detailed_bytes(&cand_bytes, vec![], align, clean)
+                        .detailed_bytes(&cand_bytes, &[], vec![], align, clean)
                         .unwrap()
                         .unwrap();
                     let score_only = prepared
-                        .score_bytes(&cand_bytes, vec![], align, clean)
+                        .score_bytes(&cand_bytes, &[], vec![], align, clean)
                         .unwrap()
                         .unwrap();
                     assert_eq!(score_only, detailed_score, "parity mismatch (be={big_endian}, align={align}, clean={clean})");

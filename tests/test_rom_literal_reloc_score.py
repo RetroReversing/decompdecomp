@@ -1,6 +1,8 @@
 """A fixed ROM word must not be penalized just for its symbol spelling."""
 from dataclasses import replace
 
+import pytest
+
 from decompnet import scoring
 from decompnet.elfobj import FunctionObj, Reloc
 from decompnet.rom import desktop_judge, match
@@ -156,3 +158,95 @@ def test_only_a_pair_that_makes_the_address_counts():
     _, target, candidate = unbased()
     named = replace(target, relocs=[Reloc(8, match.R_MIPS_LO16, 'D_0020986C', 0)])  # the listing has a symbol there
     assert match.equivalent_literal_relocs(named, candidate) is candidate
+
+
+# A function found after the split has no data relocation: lui $at, 0x8011; addu $at, $at, $a0; lh $v0, -0x7a44($at);
+# 9 nops; lw $v1, -0x7a40($at); add.s $f0, $f1, $f0. One `lui` serves an indexed load and one twelve instructions on.
+FOUND = [0x3c018011, 0x00240821, 0x842285bc, *[0] * 9, 0x8c2385c0, 0x46000800]
+
+
+def found(symbol='g_pads', addend=0, high=0x8011, low=0x85bc, far=0x85c0, big_endian=True, **target):
+    """A target with its addresses as plain numbers, and a candidate (its last instruction's registers differ, so it is
+    no match) whose references to `symbol` linked to these halves."""
+    pack = lambda words: b''.join(w.to_bytes(4, 'big' if big_endian else 'little') for w in words)  # noqa: E731
+    rom = match.RomTarget('f', 0x80001000, pack(FOUND), target.get('relocs', []), big_endian)
+    code = [0x3c010000, 0x00240821, 0x84220000, *[0] * 9, 0x8c230000, 0x46010000]
+    linked = [code[0] | high, code[1], code[2] | low, *[0] * 9, code[12] | far, code[13]]
+    relocs = [Reloc(0, match.R_MIPS_HI16, symbol, 0), Reloc(8, match.R_MIPS_LO16, symbol, addend),
+              Reloc(48, match.R_MIPS_LO16, symbol, addend + 4)]
+    return rom, LinkResult(FunctionObj('f', 'mips', big_endian, pack(code), relocs), False, linked_code=pack(linked))
+
+
+def cost(rom, result):
+    shown = match._show_linked_literals(result, rom, SymbolTable())
+    assert not shown.exact  # only the diff changes
+    return scoring.score(match.canonical_target(rom, SymbolTable()), shown.candidate, native=False).score
+
+
+REGISTERS = 5  # what the last instruction costs
+
+
+def test_a_pair_at_an_address_the_target_has_as_numbers_costs_nothing_whatever_its_name():
+    for big_endian in (True, False):
+        assert cost(*found('g_pads', big_endian=big_endian)) == REGISTERS  # a renamed global
+        assert cost(*found('func_80108500', 0xBC, big_endian=big_endian)) == REGISTERS  # symbol+offset
+
+
+def test_a_wrong_or_half_right_address_still_costs():
+    assert cost(*found(far=0x85c4)) == REGISTERS + 150  # one field wrong: the right one is still free
+    assert cost(*found(low=0x85be, far=0x85c4)) == REGISTERS + 450  # only the upper half is right
+    assert cost(*found(high=0x8012)) == REGISTERS + 450  # only the lower halves are
+    assert cost(*found(low=0x85c0, far=0x85bc)) == REGISTERS + 300  # each reads the other's address
+    assert cost(*found('?g_pads')) == REGISTERS + 450  # never resolved
+    # no linked words of this code (an older gateway's row): as before
+    rom, result = found()
+    result.linked_code = None
+    assert cost(rom, result) == REGISTERS + 450
+
+
+def test_an_address_the_target_has_a_symbol_for_keeps_its_spelling():
+    address = 0x801085BC
+    rom, result = found('D_801085BC', relocs=[(0, 5, address), (8, 6, address)])
+    shown = match._show_linked_literals(result, rom, SymbolTable()).candidate
+    assert {r.offset for r in shown.relocs} >= {0, 8}
+
+
+def test_a_low_half_belongs_to_the_lui_of_its_own_register():
+    # lui $v0, 0x8011; lui $at, 0x8011; lw $a0, 4($v0); lw $a1, 8($at): crediting the later lui alone cost 150
+    code = bytes.fromhex('3c028011 3c018011 8c440004 8c250008')
+    relocs = [Reloc(at, kind, 'g_pads', addend) for at, kind, addend in ((0, 5, 0), (4, 5, 0), (8, 6, 4), (12, 6, 8))]
+    target, candidate = FunctionObj('f', 'mips', True, code), FunctionObj('f', 'mips', True, code, relocs)
+    assert not match.equivalent_literal_relocs(target, candidate, linked=code).relocs
+
+
+def test_a_register_set_again_makes_no_address():
+    for between, there in ((0x3c010000, False), (0x00850821, False), (0x44010000, False), (0x00250821, True)):
+        code = b''.join(w.to_bytes(4, 'big') for w in (0x3c018011, between, 0x842285bc))
+        assert (0x801085BC in match._raw_addresses(FunctionObj('f', 'mips', True, code), 'big')) is there
+
+
+def test_the_gateway_scores_the_same_pairs_the_same():
+    """Python's scorer and the gateway's own comparison of a candidate's code, relocations and linked words."""
+    import json
+    import subprocess
+
+    from decompnet.app import mcp_gateway
+    from decompnet.rom.verifier_link import comparison_input
+    program = mcp_gateway.built()
+    if program is None:
+        pytest.skip('no gateway built')
+    cases = [found(big_endian=e, **c) for e in (True, False) for c in (
+        {}, {'symbol': 'func_80108500', 'addend': 0xBC}, {'symbol': 'D_801085BC'}, {'far': 0x85c4},
+        {'low': 0x85be, 'far': 0x85c4}, {'high': 0x8012}, {'low': 0x85c0, 'far': 0x85bc}, {'symbol': '?g_pads'})]
+    requests = []
+    for rom, result in cases:
+        requests.append({'action': 'compare_linked', 'request': {
+            'comparison': comparison_input(match.canonical_target(rom, SymbolTable())),
+            'code': result.candidate.code.hex(), 'linked': result.linked_code.hex(), 'clean': True,
+            'relocs': [r.to_json() for r in result.candidate.relocs], 'align_branches': True}})
+    out = subprocess.run([str(program), 'desktop-judge'], input='\n'.join(map(json.dumps, requests)) + '\n',
+                         capture_output=True, text=True, timeout=60, check=True).stdout.splitlines()
+    replies = [json.loads(line) for line in out]
+    if 'error' in replies[0]:
+        pytest.skip('the gateway is older than this checkout')
+    assert [r['result']['score'] for r in replies] == [cost(*case) for case in cases]

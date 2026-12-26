@@ -38,7 +38,8 @@ PENALTY_DELETION = 100
 # saved before were thousands off either way (one saved at 9660 judged 11530, another at 9846 judged 7616).
 # 5: a fixed ROM literal with identical linked bytes no longer pays for an automatic symbol spelling.
 # 6: an identical indexed ROM load keeps its symbol spelling across insertions and deletions.
-SCORE_VERSION = 6
+# 7: a pair that links to an address the target has as plain numbers costs nothing, whatever its symbol's name.
+SCORE_VERSION = 7
 # Off, the score is version 2's: tests and the measurement of the change read both from the same pair of objects.
 ALIGN_BRANCH_TARGETS = True
 

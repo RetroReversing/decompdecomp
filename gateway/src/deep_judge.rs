@@ -2001,7 +2001,7 @@ impl Shared {
                 let clean = linked.problems.is_empty();
                 let output = fingerprint_linked(&linked.linked, &linked.relocs);
                 let (score, rows) = comparison
-                    .detailed_bytes(&linked.code, linked.relocs, align, clean)?
+                    .detailed_bytes(&linked.code, &linked.linked, linked.relocs, align, clean)?
                     .ok_or("the comparison produced no score")?;
                 Ok(Linked { exact: linked.exact, score, output, rows, problems: linked.problems })
             }) as Linker
@@ -2017,7 +2017,7 @@ impl Shared {
                 let clean = linked.problems.is_empty();
                 let output = fingerprint_linked(&linked.linked, &linked.relocs);
                 let score = comparison
-                    .score_bytes(&linked.code, linked.relocs, align, clean)?
+                    .score_bytes(&linked.code, &linked.linked, linked.relocs, align, clean)?
                     .ok_or("the comparison produced no score")?;
                 Ok(Linked { exact: linked.exact, score, output, rows: Vec::new(), problems: linked.problems })
             }) as Linker
@@ -2043,7 +2043,7 @@ impl Shared {
                     let clean = linked.problems.is_empty();
                     let output = fingerprint_linked(&linked.linked, &linked.relocs);
                     let (score, rows) = comparison
-                        .detailed_bytes(&linked.code, linked.relocs, align, clean)?
+                        .detailed_bytes(&linked.code, &linked.linked, linked.relocs, align, clean)?
                         .ok_or("the comparison produced no score")?;
                     Ok(Linked { exact: linked.exact, score, output, rows, problems: linked.problems })
                 })
