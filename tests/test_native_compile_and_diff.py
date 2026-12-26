@@ -3,10 +3,12 @@ native judge and recorded by the app; everything else goes to the app's judge (a
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 
 from decompnet.app import deep_judge_plan, native_compile_and_diff, rust_permuter, tools
+from decompnet.network import Network
 from tests.test_claims import _game
 from tests.test_deep_judge_plan import demo  # noqa: F401 - the module-scoped N64 demo fixture
 from tests.test_native_draft_judge import FakeJudgeServer
@@ -84,6 +86,27 @@ def test_everything_but_a_plain_miss_goes_to_the_app(tmp_path, monkeypatch, repl
         _compile(net, agent, SOURCE.replace('return 1', 'return 3'))
     assert 'AppJudged' in repr(caught.value) or isinstance(caught.value, AppJudged)
     assert server.evicted == [plan] and not stage.exists()
+
+
+def test_a_prototype_that_conflicts_with_the_header_goes_to_the_app(tmp_path, monkeypatch):
+    """The compiler takes it only as C++, and only the app's own compile says so."""
+    net, agent, server, *_ = _setup(tmp_path, monkeypatch, _miss(120))
+    with net.store.tx() as db:
+        db.execute("UPDATE context_versions SET header='void g(s32 *);'")
+    invocation = net._invocation
+    for cplusplus, scored in ((True, False), (False, True)):
+        def built(proj, fn=None, cplusplus=cplusplus):
+            cfg, found = invocation(proj, fn)
+            return cfg, replace(found, cplusplus=cplusplus)
+        monkeypatch.setattr(Network, '_invocation', staticmethod(built))
+        source = 'void g(u8 *);\n' + SOURCE.replace('return 1', 'return 4')
+        if scored:
+            assert '120' in str(_compile(net, agent, source))
+        else:
+            with pytest.raises(Exception) as caught:
+                _compile(net, agent, source)
+            assert 'AppJudged' in repr(caught.value) or isinstance(caught.value, AppJudged)
+            assert not server.batch_calls
 
 
 def test_the_same_source_again_is_the_apps_repeat(tmp_path, monkeypatch):

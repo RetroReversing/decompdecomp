@@ -921,7 +921,8 @@ class JudgeMixin:
         matched = verdict if verdict is not None else d.bytes_match
         if not evidence and not matched and proj['arch'] == 'mips':
             self._last_judge_checks = dict(self._candidate_checks(fn, proj, result.obj))
-        return matched, d, "\n".join(problems)
+        from ...compiler import cpp_note
+        return matched, d, "\n".join([*([note] if (note := cpp_note(result.log)) and not matched else []), *problems])
 
     def _source_of(self, fn) -> str | None:
         """A function's best C, else its latest attempt."""
