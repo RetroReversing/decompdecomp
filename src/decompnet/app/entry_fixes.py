@@ -79,7 +79,8 @@ class Fix:
     name: str
     vram: int
     kind: str  # 'trim_start' (the function starts at `at`), 'padding' (the whole piece), 'split_end' (a new function
-    # at `at`), 'keep' (a retained tail confirmed as an entry), 'join_previous' (the rest of the function at `at`)
+    # at `at`), 'keep' (a retained tail confirmed as an entry), 'join_previous' (the rest of the function at `at`),
+    # 'adjust' (the function ends at `at`: over the pieces after it, or before its leftover last words; cut_entries)
     at: int
     confidence: str  # 'auto' | 'suggest'
     evidence: list = field(default_factory=list)  # sentences, strongest first
@@ -94,6 +95,8 @@ class Fix:
             return f'{self.name} is leftover words between two functions; it is archived as padding'
         if self.kind == 'join_previous':
             return f'{self.name} is the rest of the function at 0x{self.at:08X}; it is joined to it'
+        if self.kind == 'adjust':
+            return f'{self.name} ends at 0x{self.at:08X}: its extent did not hold the whole function, or held words after it'
         if self.kind == 'keep':
             return f'{self.name} is a function from its first word; its review is cleared so agents can work on it'
         return f'{self.name} swallowed the next function: a new function starts at 0x{self.at:08X}'
