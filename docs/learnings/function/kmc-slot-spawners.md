@@ -6,7 +6,7 @@ evidence: verified
 date: 2026-12-26
 ---
 
-Two neighbouring N64 functions (442 and 422 instructions, their own profile, no change) that claim a slot of 0x2C bytes in a
+Two neighbouring N64 functions (398 and 422 instructions, their own profile, no change) that claim a slot of 0x2C bytes in a
 global table and fill it in. Both use one `static inline Slot *getFree(s16 *out)` (three calls in the first, two in the second):
 a `for` over the table that breaks on a free or reusable slot, `return NULL` at the end, `*out = i; return &T[i];`. Judged with
 the app's judge (`fast_judge`); both last sources were confirmed by the app: matched. Saved bests before: 17616 and 19185, m2c's
