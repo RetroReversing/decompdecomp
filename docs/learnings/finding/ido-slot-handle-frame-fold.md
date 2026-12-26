@@ -13,8 +13,7 @@ scored 986. With the saved source under the IDO 5.3 MIPS I profile, the score wa
 
 The `field_pointer_local_read_again` repair inlines the handle read in the test and call
 instead of keeping a separate local (3 to 2). In the source, this places the plain handle
-read after the disjoint byte-flag store. The linker matches the target's scheduled load
-order. Then `frame_copy_local_fold` writes the static array base and scaled parameter
+read after the disjoint byte-flag store. The final candidate emits the target's load order. Then `frame_copy_local_fold` writes the static array base and scaled parameter
 directly at the slot uses (2 to 0). The resulting frame and the address save and reload
 match the target. The app saved the exact source with the alternate profile.
 
