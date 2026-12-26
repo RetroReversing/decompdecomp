@@ -71,9 +71,11 @@ from typing import Callable
 
 from ..arch.mips_profile_evidence import (
     float_pool_through_at,
+    has_call,
     keeps_frame_pointer,
     reads_through_held_address,
     saves_before_parameter_moves,
+    stages_load_address,
     words_of,
 )
 
@@ -752,7 +754,12 @@ def marker_lead(net, proj, fn, own):
         unshown = None
     if unshown and not own.get('cmd'):
         # Old passes only judged the source there. The sibling now also judges close repairs.
-        lead = (lead, 'other isa' if '-mips3' in own.get('flags', ()) else 'other isa repairs')
+        if '-mips3' in own.get('flags', ()):
+            lead = (lead, 'other isa')
+        else:
+            lead = (lead, 'other isa repairs')
+            if stages_load_address(words):
+                lead = (lead, 'staged load')
     lead = _target_lead(net, proj, own, words, lead) if words else lead
     # (the GBA's sibling compilers, consoles/gba/profile_probes.py: passes finished before they were planned look again)
     lead = ((lead, 'gba siblings 3') if own.get('toolchain') in ('agbcc', 'old_agbcc', 'camelot-gcc', 'gcc-3.0-gba')
@@ -1208,6 +1215,18 @@ def cpp_first(child, labels) -> tuple:
     return not label.startswith(('ido_unit_as_ncc', 'cpp_', 'ncc_')), 'argument' not in label
 
 
+def sibling_child_order(label: str, stages_address: bool, has_calls: bool) -> tuple[int, bool]:
+    """Prefer call contracts when available, and staged loads the target actually uses."""
+    argument = 'argument' in label
+    if has_calls and label in ('forwarded_call_contracts', 'ido_integer_rom_start_argument'):
+        return 0, not argument
+    if stages_address and label == 'address_temporary':
+        return 1, False
+    if has_calls:
+        return 2, not argument
+    return 2, argument or label == 'forwarded_call_contracts'
+
+
 def judge_children(search, agent, proj, fn, texts, facts, planned, scores=None) -> bool:
     """The repair families' children of each text under each planned profile that asks for them (`children`: how many
     of each), for a source edit and a compiler that only pay off together: judged whatever the text itself scored there,
@@ -1219,6 +1238,9 @@ def judge_children(search, agent, proj, fn, texts, facts, planned, scores=None) 
         profile = {'toolchain': item['toolchain'], 'flags': item['flags']}
         best, cxx = None, cpp_adapt.applies(item['toolchain'])
         sibling = item.get('ido_isa_sibling')
+        staged_address = sibling and stages_load_address(facts.words)
+        # No load evidence means the sibling retains its usual call-first order.
+        has_calls = not staged_address or has_call(facts.words)
         budget = item.get('children', 0)
         if sibling:
             # The edited text can be worse at the configured ISA and exact at its sibling.
@@ -1235,10 +1257,12 @@ def judge_children(search, agent, proj, fn, texts, facts, planned, scores=None) 
                 callees = capture_followup_repairs.callee_evidence(search.net, proj, fn, text) if sibling else ''
                 children = draft_repairs.variants(text, fn['name'], facts.arch, asm, flags=item['flags'],
                                                   header=facts.header, labels=labels, limit=None, callees=callees)
-                # A call's prototype or ROM offset can be exact only at the sibling ISA.
-                first = {'forwarded_call_contracts', 'ido_integer_rom_start_argument'} if sibling else set()
-                children = sorted(children, key=lambda child: cpp_first(child, labels) if cxx else
-                                  (labels.get(child) not in first, 'argument' not in labels.get(child, '')))
+                if cxx:
+                    children = sorted(children, key=lambda child: cpp_first(child, labels))
+                elif sibling:
+                    children = sorted(children, key=lambda child: sibling_child_order(labels.get(child, ''), staged_address, has_calls))
+                else:
+                    children = sorted(children, key=lambda child: 'argument' not in labels.get(child, ''))
             except Exception:  # noqa: BLE001 - a repair family that fails leaves the text as judged
                 logging.getLogger('decompdecomp').info('profile probe: no repairs of %s', fn['name'], exc_info=True)
                 continue

@@ -770,6 +770,38 @@ def test_close_ido_isa_sibling_judges_call_repairs_without_climbing(
     assert judged == [(source, sibling['flags']) for source in wanted]
     assert evidence == (['PROVEN CALLEE'] if expected else [])
 
+@pytest.mark.parametrize(('prefix', 'load', 'winner'), [
+    ([], 0x84440000, 'STAGED'),  # lh a0, 0(v0)
+    ([], 0x84640000, None),  # lh a0, 0(v1): different base
+    ([0x0C000100, NOP], 0x84440000, 'ROM'),  # jal followed by its delay slot
+    ([0x0320F809, NOP], 0x84440000, 'ROM'),  # jalr t9 followed by its delay slot
+])
+def test_sibling_isa_ranks_a_target_supported_address_child(monkeypatch, prefix, load, winner):
+    from decompnet.app import deep_profiles, draft_repairs
+
+    words = [*prefix, 0x24620020, load, LUI_AT]  # addiu v0, v1, 0x20
+    target = facts(own=IDO_PROJECT, words=words)
+    sibling, = [item for item in profile_probe.level_probes(target) if item.get('ido_isa_sibling')]
+    search, _ = arrange(monkeypatch, {}, [sibling])
+    monkeypatch.setattr(profile_probe, 'gather', lambda *a: target)
+    judged = []
+    argument_children = [f'ARGUMENT {i}' for i in range(profile_probe.IDO_ISA_CHILDREN)]
+
+    def judge(search_, agent, proj, fn, source, profile, **kw):
+        judged.append(source)
+        search_.tested += 1
+        return 0 if source == winner else 260
+
+    def variants(source, name, arch, asm, *, labels, **kw):
+        labels.update(dict.fromkeys(argument_children, 'dead_debug_call_argument_area'),
+                      STAGED='address_temporary', ROM='ido_integer_rom_start_argument')
+        return [*argument_children, 'STAGED', *(['ROM'] if prefix else [])]
+
+    monkeypatch.setattr(deep_profiles, 'probe', judge)
+    monkeypatch.setattr(draft_repairs, 'variants', variants)
+    assert profile_probe.run(search, None, PROJ, {**FN, 'best_score': 140}, 'SAVED', climb=False) is (winner is not None)
+    assert judged == (['SAVED', winner] if winner else ['SAVED', *argument_children])
+
 
 def test_an_ido_function_is_judged_under_the_instruction_set_its_loads_show():
     """Five near-misses of one game were exact as they stood under `-mips1`, which no probe tried on a `-mips2` default."""

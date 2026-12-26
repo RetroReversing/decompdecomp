@@ -32,6 +32,25 @@ GPR_LOADS = (0x20, 0x21, 0x23, 0x24, 0x25, 0x27, 0x37)  # lb lh lw lbu lhu lwu l
 ACCESSES = (*GPR_LOADS, 0x28, 0x29, 0x2B, 0x3F, 0x31, 0x35, 0x39, 0x3D)  # and sb sh sw sd lwc1 ldc1 swc1 sdc1
 
 
+def stages_load_address(words) -> bool:
+    """A displacement added into a separate register, then loaded through at offset zero."""
+    for add, load in zip(words, words[1:]):
+        source, base = (add >> 21) & 31, (add >> 16) & 31
+        if (add >> 26 == 0x09 and add & 0xFFFF
+                and source not in (0, 1, base, 29, 30) and base not in (0, 1, 29, 30)
+                and load >> 26 in GPR_LOADS and (load >> 21) & 31 == base and not load & 0xFFFF):
+            return True
+    return False
+
+
+def has_call(words) -> bool:
+    """Whether the listing contains a MIPS direct, register-indirect, or branch-and-link call."""
+    return any(word >> 26 == 3
+               or (word >> 26 == 0 and word & 63 == 9 and (word >> 11) & 31)
+               or (word >> 26 == 1 and (word >> 16) & 31 in (16, 17, 18, 19))
+               for word in words)
+
+
 def word_load_through_at(words) -> bool:
     """An integer load from a symbol plus a register written by the assembler with `$at`, though the loaded register was
     free for it: `lui $at, %hi(X); addu $at, $at, $rB; lbu $rT, %lo(X)($at)` with `$rT` neither `$at` nor `$rB`. GNU as
