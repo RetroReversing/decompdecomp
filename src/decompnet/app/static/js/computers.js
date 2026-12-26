@@ -2,10 +2,12 @@
 /* ------------------------------------------------------------------ your other computers' projects
    The projects your other computers on the tailnet show are rows of the project list like any other (S.remote, drawn by
    sidebar.js). A click opens one here: that computer shares it, the game is copied if this computer hasn't got it, and
-   from then on it is a normal project whose work is kept in step with that computer (room_peers.open_project). */
+   from then on it is a normal project whose work is kept in step with that computer (room_peers.open_project). That can
+   take minutes, so the click goes straight to the project's page (#/remote/<computer>/<room>), which shows how far it
+   is and becomes the project when it's done. */
 const COMPUTERS_EVERY = 30000, COMPUTERS_RETRY = 300000;  // (the longer wait: no Tailscale here)
 let computersTimer = 0;
-const remoteJobs = new Map();  // row -> {job, text, failed}: being opened, or why it couldn't be
+const remoteJobs = new Map();  // row -> {p, job, text, failed, stopped, log, progress, since}: being opened, or how it ended
 
 function remoteRows(found) {
   const rows = [];
@@ -30,12 +32,14 @@ function joinedOn(found) {
   }
   return on;
 }
+const remoteBusy = (at) => !!at && !at.failed && !at.stopped;
 function drawRemote() {
   S.remote = (S.remote || []).map((p) => {
-    const at = remoteJobs.get(p.slug);
-    return { ...p, opening: at && !at.failed ? at.text : "", before: at?.before, failed: at?.failed || "" };
+    const at = remoteJobs.get(p.slug), busy = remoteBusy(at);
+    return { ...p, opening: busy ? at.text : "", before: busy ? at.before : null, failed: at?.failed || "" };
   });
   renderNav();
+  drawRemotePage();
 }
 
 async function loadComputers() {
@@ -46,6 +50,7 @@ async function loadComputers() {
       const found = await api("/api/collab/mine");
       S.remote = remoteRows(found);
       S.joinedOn = joinedOn(found);
+      S.remoteHere = new Map(found.computers.flatMap((c) => c.rooms.filter((r) => r.joined && r.project).map((r) => [`@${r.computer_address}/${r.room}`, r.project])));
       drawRemote();
       for (const p of S.remote) if (p.job && !remoteJobs.has(p.slug)) followRemote(p, p.job);
       if (!found.tailscale && !found.computers.length) wait = COMPUTERS_RETRY;
@@ -60,67 +65,127 @@ function openingText(progress) {
   const share = progress.total && progress.done !== undefined ? ` ${Math.floor((100 * progress.done) / progress.total)}%` : "";
   return `${progress.phase.replace(" from your other computer", "")}…${share}`;
 }
-/* Follow the job that opens a row, on the row itself; `from`: the page the click was made on, so that the project only
-   comes up if the user is still there. */
-async function followRemote(p, job, from = null) {
-  const at = { job, text: "Opening…", failed: "", before: job ? null : new Set(S.projects.map((x) => x.slug)) };
+/* The projects there were when a job began (kept through a reload), so that the one it is making isn't a second row. */
+function projectsBefore(job, slugs) {
+  try {
+    if (slugs) sessionStorage.setItem("openingRemote", JSON.stringify({ ...JSON.parse(sessionStorage.getItem("openingRemote") || "{}"), [job]: [...slugs] }));
+    const known = JSON.parse(sessionStorage.getItem("openingRemote") || "{}")[job];
+    return known ? new Set(known) : null;  // (another window's job: two rows until it's done)
+  } catch { return null; }
+}
+/* Follow the job that opens a project, on its row and on its page. The project comes up by itself when it's done if the
+   user is still on that page. */
+async function followRemote(p, job = null) {
+  const at = { p, job, text: "Opening…", failed: "", stopped: false, stopping: false, log: "", progress: null, since: Date.now(),
+    before: job ? projectsBefore(job) : new Set(S.projects.map((x) => x.slug)) };
   remoteJobs.set(p.slug, at);
   drawRemote();
   try {
-    if (!at.job) at.job = (await api("/api/collab/open", { method: "POST", body: { computer: p.computer_address, room: p.room, merge: !!p.merge } })).job;
-    const res = await followJob(at.job, null, (_log, state) => {
+    if (!at.job) {
+      at.job = (await api("/api/collab/open", { method: "POST", body: { computer: p.computer_address, room: p.room, merge: !!p.merge } })).job;
+      projectsBefore(at.job, at.before);
+    }
+    paintRemoteWork(at);
+    const res = await followJob(at.job, null, (log, state) => {
+      at.log = log.join("\n"); at.progress = state.progress;
+      if (state.t) at.since = Math.min(at.since, state.t * 1000);  // (found again after a reload)
       const text = openingText(state.progress);
       if (text !== at.text) { at.text = text; drawRemote(); }
+      paintRemoteWork(at);
     });
     remoteJobs.delete(p.slug);
     S.remote = S.remote.filter((r) => r.slug !== p.slug);
     (S.joinedOn ||= new Map()).set(res.slug, [p.computer]);
+    (S.remoteHere ||= new Map()).set(p.slug, res.slug);
     await loadNav();
     renderNav();
-    if (from !== null && location.hash === from) location.hash = `#/p/${res.slug}`;
+    if (remoteSlug(location.hash) === p.slug) drawRemotePage();
     else toast(`${esc(p.title)} is open.`, "match");
   } catch (e) {
-    if (e.job?.state === "cancelled") remoteJobs.delete(p.slug);
-    else { at.failed = e.message; toast(`${esc(p.title)}: ${esc(e.message)}`); }
+    if (e.job?.state === "cancelled") at.stopped = true;
+    else {
+      at.failed = e.message;
+      if (remoteSlug(location.hash) !== p.slug) toast(`${esc(p.title)}: ${esc(e.message)}`);
+    }
     drawRemote();
   }
 }
-function openRemote(p) {
-  const at = remoteJobs.get(p.slug);
-  if (at && !at.failed) return remoteProgress(p, at);
-  if (p.have && p.kind !== "fork") return confirmMerge(p);  // one project per game here: opening it joins the two
-  followRemote(p, null, location.hash);
+/* One project per game here: opening a ROM project of a game this computer has its own project of joins the two, which
+   is asked first (on its page). */
+const remoteAsks = (p) => !!p.have && p.kind !== "fork" && !p.merge;
+
+/* The page. It is drawn again only when its state changes; while it opens, paintRemoteWork fills in the progress. */
+let remoteTicker = 0;
+function showRemoteProject() {
+  $("remoteProject")._sig = null;
+  show("remoteProject");
+  drawRemotePage();
 }
-function confirmMerge(p) {
-  const body = dialog(`Open ${p.title} from ${p.computer}`, `<p>This computer already has its own project of this game. Opening ${esc(p.computer)}'s joins the two: they become one project kept in step on both computers.</p>
-    <p class="muted">Your matches and best attempts here are sent to ${esc(p.computer)}, which checks each one, and its work comes here. Names and headers follow ${esc(p.computer)}'s.</p>
-    <div class="row"><button class="primary" id="mergeGo" type="button">Join the two projects</button><button class="ghost" id="mergeKeep" type="button">Keep them separate</button></div>`);
-  body.querySelector("#mergeKeep").onclick = () => closeDialog();
-  body.querySelector("#mergeGo").onclick = () => { closeDialog(); followRemote({ ...p, merge: true }, null, location.hash); };
+function drawRemotePage() {
+  const slug = remoteSlug(location.hash), root = $("remoteProject");
+  if (!slug || root.hidden) return;
+  const at = remoteJobs.get(slug), p = at?.p || (S.remote || []).find((r) => r.slug === slug);
+  const here = !at && S.remoteHere?.get(slug);
+  if (here) { location.replace(`#/p/${here}`); return; }  // (replace: Back doesn't come to a page that is over)
+  const state = remoteBusy(at) ? "opening" : at?.failed ? "failed" : at?.stopped ? "stopped" : p ? (remoteAsks(p) ? "ask" : "closed") : S.remoteHere ? "gone" : "looking";
+  const sig = JSON.stringify([slug, state, at?.failed, p?.title, p?.computer]);
+  if (root._sig === sig) return;
+  root._sig = sig;
+  clearInterval(remoteTicker);
+  const computer = esc(p?.computer || slug.slice(1).split("/")[0].split(".")[0]);
+  const chips = [p?.platform_name && `<span class="plat">${esc(p.platform_name)}</span>`, p?.game_code && `<span class="chip-s mono">${esc(p.game_code)}</span>`, `<span class="chip-s">on ${computer}</span>`];
+  const body = {
+    opening: `<section class="panel"><div class="pad"><h2>Opening the project…</h2>
+      <p class="muted">The first time, the game is copied from ${computer} and set up on this computer, which can take several minutes. After that it opens at once. You can use the rest of the app meanwhile.</p>
+      <pre class="joblog" id="remoteLog" tabindex="0" aria-label="What it is doing"></pre>
+      <div class="row"><button class="ghost danger" id="remoteStop" type="button">Stop</button><span class="muted small" id="remoteElapsed"></span></div></div></section>`,
+    failed: `<section class="panel"><div class="pad"><h2>Couldn't open the project</h2><p class="err-msg" role="alert">${esc(at?.failed)}</p>
+      <div class="row"><button class="primary" id="remoteGo" type="button">Try again</button></div>${at?.log ? `<details><summary>What it did</summary><pre class="joblog">${esc(at.log)}</pre></details>` : ""}</div></section>`,
+    stopped: `<section class="panel"><div class="pad"><h2>Stopped</h2><p class="muted">The project wasn't opened on this computer. Nothing changed on ${computer}.</p>
+      <div class="row"><button class="primary" id="remoteGo" type="button">Open the project</button></div></div></section>`,
+    closed: `<section class="panel"><div class="pad"><h2>This project is on ${computer}</h2><p class="muted">Open it to work on it here. The two computers keep it in step.</p>
+      <div class="row"><button class="primary" id="remoteGo" type="button">Open the project</button></div></div></section>`,
+    ask: `<section class="panel"><div class="pad"><h2>Join it with your project of the same game?</h2><p>This computer already has its own project of this game. Opening ${computer}'s joins the two: they become one project kept in step on both computers.</p>
+      <p class="muted">Your matches and best attempts here are sent to ${computer}, which checks each one, and its work comes here. Names and headers follow ${computer}'s.</p>
+      <div class="row"><button class="primary" id="remoteMerge" type="button">Join the two projects</button><a class="ghost" href="#/p/${esc(p?.have)}">Keep them separate and open mine</a></div></div></section>`,
+    gone: `<section class="panel"><div class="pad"><h2>${computer} isn't showing this project right now</h2><p class="muted">Check that decompdecomp is open there and sharing its projects. This page looks again by itself.</p></div></section>`,
+    looking: `<section class="panel"><div class="pad"><h2 role="status">Looking for ${computer}…</h2><div class="workbar" role="progressbar" aria-label="Looking for ${computer}"><i></i></div></div></section>`,
+  }[state];
+  root.innerHTML = `<header class="phead"><div class="ph-row"><div class="ph-title"><div class="ph-chips">${chips.filter(Boolean).join("")}</div><div class="ph-name"><h1>${esc(p?.title || slug.split("/")[1])}</h1></div></div></div></header>${body}`;
+  const go = root.querySelector("#remoteGo"), merge = root.querySelector("#remoteMerge");
+  if (go) go.onclick = () => followRemote(p);
+  if (merge) merge.onclick = () => followRemote({ ...p, merge: true });
+  if (state !== "opening") return;
+  beginWork($("remoteLog"), `Asking ${p.computer} for the project`);
+  $("remoteStop").onclick = () => { at.stopping = true; paintRemoteWork(at); stopRemote(at); };
+  paintRemoteWork(at);
+  remoteTicker = setInterval(() => { if (root.hidden) clearInterval(remoteTicker); else paintRemoteElapsed(at); }, 1000);
 }
-/* A click on a row that is being opened: what it is doing, and Stop. */
-function remoteProgress(p, at) {
-  if (!at.job) return;
-  const body = dialog(`Opening ${p.title}`, `<p class="muted">From ${esc(p.computer)}. The first time takes a while: the game is copied and split here; after that it opens at once.</p>
-    <div class="row"><button class="ghost danger" id="remoteStop" type="button">Stop</button></div><pre class="joblog" id="remoteLog"></pre>`);
-  const log = body.querySelector("#remoteLog"), stop = body.querySelector("#remoteStop");
-  log._showJobProgress = true;
-  const finish = beginWork(log, "Opening the project", [], "Opened.");
-  const here = () => log.isConnected && $("dialogBody").contains(log);
-  stop.onclick = async () => {
-    stop.disabled = true; stop.textContent = "Stopping…";
-    try { await api("/api/job/cancel", { method: "POST", body: { id: at.job } }); }
-    catch (e) { stop.disabled = false; stop.textContent = "Stop"; showJobError(log, e.message); }
-  };
-  followJob(at.job, log, null, here).then((res) => { if (res && here()) closeDialog(); }, (e) => { if (here()) showJobError(log, e.message); })
-    .finally(() => { stop.disabled = true; finish(); });
+function paintRemoteElapsed(at) {
+  const el = $("remoteElapsed"), s = Math.max(0, Math.floor((Date.now() - at.since) / 1000));
+  if (el) el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} so far`;  // moving: it hasn't hung
+}
+function paintRemoteWork(at) {
+  const log = $("remoteLog"), stop = $("remoteStop");
+  if (!log || remoteSlug(location.hash) !== at.p.slug) return;
+  const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 32;
+  if (log.textContent !== at.log) { log.textContent = at.log; if (follow) log.scrollTop = log.scrollHeight; }
+  log.hidden = !at.log;
+  updateWorkProgress(log, at.progress);
+  stop.disabled = at.stopping || !at.job;  // (there is nothing to stop until the app has the job)
+  stop.textContent = at.stopping ? "Stopping…" : "Stop";
+  paintRemoteElapsed(at);
+}
+async function stopRemote(at) {
+  try { await api("/api/job/cancel", { method: "POST", body: { id: at.job } }); }
+  catch (e) { at.stopping = false; paintRemoteWork(at); toast(esc(e.message)); }
 }
 $("navProjects").addEventListener("click", (event) => {
   const slug = event.target.closest?.("[data-slug]")?.dataset.slug;
   const p = slug?.startsWith("@") && (S.remote || []).find((r) => r.slug === slug);
   if (!p) return;
-  event.preventDefault();
-  openRemote(p);
+  const at = remoteJobs.get(slug);  // the row's link then shows its page; one that failed or was stopped is tried again
+  if (!remoteBusy(at) && (at || !remoteAsks(p))) followRemote(at?.p || p);
 });
 loadComputers();
 

@@ -1524,6 +1524,8 @@ details.more[open] > summary::before { content: "− "; }
 
 /* A selected identity must never label the previous view's data or controls. */
 .navigation-loading { padding: 24px; }
+#remoteProject .phead { padding-bottom: 14px; margin-bottom: 18px; }
+#remoteProject .panel .pad { display: grid; gap: 10px; }
 #project[data-loading] > :not(.navigation-loading) { display: none !important; }
 #drawer[data-loading] .drawer-body { display: none !important; }
 #drawer[data-loading] .drawer-head .row > :not([data-close]):not(#fnPrev):not(#fnNext) { visibility: hidden; pointer-events: none; }
