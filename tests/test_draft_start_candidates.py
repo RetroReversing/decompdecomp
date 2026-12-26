@@ -49,6 +49,24 @@ def test_a_look_alike_s_c_is_moved_with_this_function_s_names():
     assert twin_drafts.enabled({}) and not twin_drafts.enabled({'twin_drafts': False})
 
 
+def test_a_global_most_uses_share_keeps_its_name():
+    """One pair of uses that only stand in the same place renamed a list's cursor in every command."""
+    code = bytes(32)
+    syms = SymbolTable([Symbol('D_A', 0x80100000, 4, 'object'), Symbol('D_B', 0x80100010, 4, 'object')])
+    uses = [[at, 5, 0x80100000] for at in range(0, 24, 4)]
+    donor = _fn('donor', 0x80001000, code, [*uses, [24, 5, 0x80100000]], 'extern s32 D_A;\n\ns32 donor(void) {\n    return D_A;\n}\n')
+    target = _fn('f', 0x80002000, code, [*uses, [24, 5, 0x80100010]])
+    pa, pb = (rom_print(r, 'mips', True, syms.label) for r in (donor, target))
+    [source] = twin_drafts.transplant(donor, target, syms, pa, pb, [], [], '', '', True)
+    assert 's32 f(void)' in source and 'return D_A;' in source and 'D_B' not in source
+
+
+def test_a_start_leaves_out_what_the_header_declares():
+    source = 'extern void g(short);\nextern int D_A;\nvoid h(int);\nvoid h(char *);\ntypedef int s32;\nvoid f(void) {\n    int x;\n    g(1);\n    return;\n}\n'
+    bare = twin_drafts._undeclared(source, 'extern void g(int);\ntypedef int s32;\n')
+    assert 'g(short)' not in bare and 'h(char *)' not in bare and 'h(int)' in bare and 'extern int D_A;' in bare and 'typedef int s32;' in bare and '    int x;\n    g(1);\n    return;' in bare
+
+
 def test_a_name_that_would_mean_two_things_refuses_the_transplant():
     code = bytes(16)
     syms = SymbolTable([Symbol('D_A', 0x80100000, 4, 'object')])

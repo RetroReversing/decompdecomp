@@ -26,5 +26,13 @@ Failed experiments that would otherwise be repeated:
 - `x + -1 + 1` from a constant written as unsigned kept a texture load from being recognised; `x - 1` folds.
 
 What is controlled evidence and what is one function: the match is one function. On other open functions the step made some closer and some
-farther than the fit alone, so the autopilot keeps its result only when it is closer (numbers in the pull request). Not read: lines that are
-already macros (`gDPPipeSync(cur++);`), and a cursor written as a cast of another global.
+farther than the fit alone, so the autopilot keeps its result only when it is closer (numbers in the pull request).
+
+Second case, a matched look-alike (89 %) whose macros set other modes: 731 instructions, same compiler and flags. What it took, app judge:
+- The start had the cursor's global renamed to the flags' global, because pairs of uses with the same address were not counted: 53503 (fitted
+  43842). With the name most uses agree on: 19391.
+- The stretch of commands that differs, one `if` against the target's four, written whole from the last command both have to the next, guards
+  included: 3305, fitted 1695. Left to the fit's single steps the same stretch came out in pieces: 14310.
+- The macros' arguments: `x << 2` as `(x + 1) << 2`, the offsets read from the numbers that are new in the target's word: 150.
+- A number in the scissored rectangle macro that also belongs in the plain one: the compiler merged the two arms' last command, so its word is
+  seen through one of the two macros only: 0.

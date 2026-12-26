@@ -21,7 +21,7 @@ from .. import arch as processors
 from .. import elfobj, scoring, source_lines, toolchains
 from ..arch.mips_flow import Flow
 from ..network import NetworkError
-from . import regional_adapt, regional_edits, twin_arms, twin_evidence, twin_records, twin_statements
+from . import regional_adapt, regional_edits, twin_arms, twin_evidence, twin_packets, twin_records, twin_statements
 from .twin_evidence import Body
 
 BUDGET = 60      # compiles the first climb may spend, probes included (run says what the others may)
@@ -208,9 +208,11 @@ class Fit:
             return None
 
     def _writer(self, body):
-        return twin_statements.Writer(body, self.target, self.at, self.name_at, self.struct_sizes, self.fn['name'], self.flow, self.header,
-                                      self.read_text, self.syms.name_at, self.syms.resolve,
-                                      self.read if self.big else None)
+        writer = twin_statements.Writer(body, self.target, self.at, self.name_at, self.struct_sizes, self.fn['name'], self.flow, self.header,
+                                        self.read_text, self.syms.name_at, self.syms.resolve,
+                                        self.read if self.big else None)
+        writer.packets = twin_packets.statements(writer)
+        return writer
 
     def parameters(self, body):
         self.at = {}
@@ -249,6 +251,7 @@ class Fit:
         written = arms + self._writer(body).sources(extra) if body.flow else []
         written += self._writer(body).ordered() if body.flow else []
         written += twin_statements.chained(body, self.flow, self.fn['name']) if body.flow else []
+        written += twin_packets.arguments(writer) if body.flow and (writer := self._writer(body)).packets else []
         return ([moved] if moved else []) + written + [twin_evidence.replace(body.source, group) for group in out]
 
     def edits(self, body):

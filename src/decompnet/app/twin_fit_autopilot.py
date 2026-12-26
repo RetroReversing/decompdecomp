@@ -37,7 +37,7 @@ FLOOR = .7      # below this the donors measured shared a compiler's habits, not
 RATIO = .6      # sizes at most this far apart
 DONORS = 2      # a third added one match in 200 for a fifth more compiles
 ELSEWHERE = 2   # and this many more from the user's other games (twin_elsewhere.py)
-REVISION = 10   # bump when the fit learns something: functions tried before get it too
+REVISION = 11   # bump when the fit learns something: functions tried before get it too
 RECORD = 'twin-fit:'
 OWN = 'twin-own:'
 
@@ -137,8 +137,13 @@ def _look_alikes(net, agent, proj, fn, context, stop) -> bool:
             settings = None
         fit = twin_adapt.Fit(net, proj, fn, context['header'], settings, stop=stop)
         try:
-            body = fit.run([twin_evidence.undescribed(source, fn['name']) for source in sources],
-                           twin_evidence.undescribed(raw, fn['name']))
+            starts = [twin_evidence.undescribed(source, fn['name']) for source in sources]
+            body = fit.run(starts, twin_evidence.undescribed(raw, fn['name']))
+            if body is not None and not body.exact and twin_packets.wanted(fit):  # (the look-alike sets other modes before it draws)
+                again = twin_adapt.Fit(net, proj, fn, context['header'], settings, stop=stop)
+                made = again.run(lists) if (lists := twin_packets.sources(again, starts[0])) else None
+                if made is not None and (made.exact, -made.score) > (body.exact, -body.score):
+                    fit, body = again, made
         except (ValueError, IndexError, KeyError):  # C its readers can't take apart costs only this look-alike
             logging.getLogger('decompdecomp').warning('twin fit: %s from %s', fn['name'], donor['name'], exc_info=True)
             continue

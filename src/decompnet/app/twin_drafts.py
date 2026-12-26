@@ -48,6 +48,8 @@ def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, bi
         if not partial:
             return []
         names = {}  # one name is two things here: the fit renames each use by its own instruction (twin_evidence.symbols)
+    if syms_b is None:
+        names = {old: new for old, new in names.items() if not _stays(old, syms, used_a, used_b)}
     names = {**names, donor['name']: target['name']}
     words = set(re.findall(r'\b[A-Za-z_]\w*\b', source))
     names = {old: new for old, new in names.items() if old in words}
@@ -61,7 +63,35 @@ def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, bi
     out.append(prelude + moved)
     out += [prelude + v for v in exchanged(source, names, donor['name'])] if partial else []
     out += [prelude + v for v in literal_variants(moved, donor, target, big)]
+    if partial and (bare := _undeclared(moved, header_b)) != moved:
+        out.append(prelude + bare)
     return list(dict.fromkeys(out))
+
+
+def _stays(name, syms, used_a, used_b):
+    """Whether more of a global's uses are the same address in the target than another one. Where the two functions differ a pair of uses can be
+    two things that only stand in the same place, and rom_renames skips equal pairs: one such pair renamed a display list's cursor in all of
+    its fifty commands."""
+    own = {address for address, symbol in syms.by_addr.items() if symbol.name == name}
+    same = [a == b for a, b in zip(used_a, used_b) if a in own]
+    return sum(same) * 2 > len(same)
+
+
+def _undeclared(source, header):
+    """The source without its own one-line declarations of what this function's header declares, and with one of each name it declares twice:
+    another unit's prototype of a shared callee can differ, and so do those of two callees that both have one name now. Nothing of the
+    look-alike builds with either."""
+    line = re.compile(r'^(?:extern\s+)?[A-Za-z_][\w\s*]*?\b([A-Za-z_]\w*)\s*(?:\([^(){};]*\)|(?:\[[^\]\n]*\])*)\s*;[ \t]*$', re.M)
+    known = {m[1] for m in line.finditer(header)}
+
+    def kept(m):
+        if m[0].startswith(('typedef', 'return')):
+            return m[0]
+        if m[1] in known:
+            return ''
+        known.add(m[1])
+        return m[0]
+    return line.sub(kept, source)
 
 
 def exchanged(source, names, function):
