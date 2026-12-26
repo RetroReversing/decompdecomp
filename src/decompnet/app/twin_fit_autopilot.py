@@ -10,6 +10,9 @@ most DONORS * 11 * twin_adapt.BUDGET compiles and a few to record. A function wh
 durable record. An exact result is recorded with the donor's settings for this one function, never a range; any other is an
 ordinary attempt under the function's own settings, saved only when it beats what is saved.
 
+The function's own saved C is then fitted the same way, look-alike or not: the steps read only a source and the target. In 148 open
+functions of six games it made 79 closer and 6 exact, 2.6 s each.
+
 ROM mode, MIPS, as twin_drafts (ROADMAP).
 """
 import hashlib
@@ -25,8 +28,9 @@ FLOOR = .7      # below this the donors measured shared a compiler's habits, not
 RATIO = .6      # sizes at most this far apart
 DONORS = 2      # a third added one match in 200 for a fifth more compiles
 ELSEWHERE = 2   # and this many more from the user's other games (twin_elsewhere.py)
-REVISION = 5    # bump when the fit learns something: functions tried before get it too
+REVISION = 6    # bump when the fit learns something: functions tried before get it too
 RECORD = 'twin-fit:'
+OWN = 'twin-own:'
 
 
 def _settings(net, proj, fn):
@@ -43,7 +47,47 @@ def run(net, agent, proj, fn) -> bool:
     """True when `fn` was matched. The caller holds its claim."""
     if not twin_drafts.enabled(net.cfg(proj)):
         return False
-    context = net._context(proj['id'], fn['unit'])
+    context, stop = net._context(proj['id'], fn['unit']), net.autopilots.get(proj['slug'], {}).get('stop')
+    return _look_alikes(net, agent, proj, fn, context, stop) or _saved(net, agent, proj, fn, context, stop)
+
+
+def _saved(net, agent, proj, fn, context, stop) -> bool:
+    """The function's own best C fitted to it. One that came closer is tried again as the new best, until nothing helps."""
+    store = net.project_store(proj['id'])
+    row = store.one('SELECT status,best_score,best_source FROM functions WHERE id=?', fn['id'])
+    if proj['arch'] != 'mips' or row is None or row['status'] != 'open' or not row['best_score'] or not row['best_source'] or not fn['target'] \
+            or stop is not None and stop.is_set():
+        return False
+    name = OWN + str(fn['id'])
+    key = _key(fn, _settings(net, proj, fn), [({'name': '', 'matched_source': row['best_source']}, context['header'])])
+    tried = store.one('SELECT value FROM settings WHERE key=?', name)
+    if tried is not None and tried['value'] == key:
+        return False
+    fit = twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
+    try:
+        body = fit.run([twin_evidence.undescribed(row['best_source'], fn['name'])])
+    except (ValueError, IndexError, KeyError):  # C its readers can't take apart
+        logging.getLogger('decompdecomp').warning('twin fit: the saved C of %s', fn['name'], exc_info=True)
+        body = None
+    if stop is not None and stop.is_set():
+        return False
+    if body is not None and (body.exact or body.score < row['best_score']):
+        logging.getLogger('decompdecomp').info('autopilot twin fit: saved C of %s: %s, now %s in %s compiles', fn['name'],
+                                               row['best_score'], body.score, fit.spent)
+        if _save(net, agent, proj, fn, context, '/* its saved C fitted to the target by autopilot */\n' + body.source,
+                 fit.settings if body.exact else None):
+            return True
+    _remember(store, name, key)
+    return False
+
+
+def _remember(store, name, key):
+    from .trial_bookkeeping import count
+    count(store, 'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (name, key), 1,
+          immediate=True)
+
+
+def _look_alikes(net, agent, proj, fn, context, stop) -> bool:
     found = twin_drafts.look_alikes(net, proj, fn, context['header'], FLOOR, RATIO, DONORS, partial=True)
     # A mirror or the same routine in the other float width is no look-alike by its instructions: those come first.
     beside = twin_shapes.donors(net, proj, fn, context['header'])
@@ -60,7 +104,6 @@ def run(net, agent, proj, fn) -> bool:
     row = store.one('SELECT value FROM settings WHERE key=?', name)
     if row is not None and row['value'] == key:
         return False
-    stop = net.autopilots.get(proj['slug'], {}).get('stop')
     for (donor, similarity), tried in zip(elsewhere, options):
         if one := twin_elsewhere.look_alike(net, proj, fn, context['header'], donor, similarity):
             found.append(one)
@@ -88,9 +131,7 @@ def run(net, agent, proj, fn) -> bool:
             note += f'; {body.score} with the settings that one is built with: {settings["toolchain"]} {" ".join(settings["flags"])}'
         if _save(net, agent, proj, fn, context, note + ' */\n' + body.source, settings if body.exact else None):
             return True
-    from .trial_bookkeeping import count
-    count(store, 'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (name, key), 1,
-          immediate=True)
+    _remember(store, name, key)
     return False
 
 

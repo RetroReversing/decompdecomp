@@ -111,7 +111,7 @@ def look_alike(net, proj, fn, header, donor, score):
         logging.getLogger('decompdecomp').debug('twin elsewhere: %s from %s', fn['name'], donor['name'], exc_info=True)
         return None
     raw = twin_drafts.needed_types(donor['matched_source'], header_a, header, {donor['name']: fn['name']}, syms)
-    return (donor, score, [types + s for s in sources[:3]],
+    return (donor, score, [types + s for s in sources[:5]],
             raw + apply(donor['matched_source'], {donor['name']: fn['name']})) if sources else None
 
 

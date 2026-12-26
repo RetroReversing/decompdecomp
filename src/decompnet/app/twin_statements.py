@@ -950,6 +950,9 @@ class Writer:
         if name is None:
             raise Unwritten
         given, known = self.passed.get(j, {}), self._takes(name)
+        # (the look-alike's callee renamed: how many it was given says nothing once the target sets one register more)
+        if known is not None and known < 4 and all(n in given for n in range(known + 1)) and not self._declares(name):
+            known = next((n for n in range(4) if n not in given), 4)
         out = []
         for n in range(min(max(given, default=-1) + 1, 4) if known is None else min(known, 4)):
             try:
@@ -958,13 +961,21 @@ class Writer:
                 if known is not None:
                     raise
                 break  # (a register set for something else long before the call)
+        for n in range(4, known or 0):  # (on the stack, where only a declaration says how many there are)
+            out.append(self.write(self.theirs.calls[j].get(n)))
         return f"{name}({', '.join(out)});"
+
+    def _declares(self, name):
+        """Whether a declaration says what a function takes: `f();` does not."""
+        return bool(re.search(rf'^[ \t]*(?!return\b)[A-Za-z_][\w \t*]*[ \t*]{re.escape(name)}\s*\(\s*[^\s)]', regional_adapt._code_only(self.header) + '\n' + self.code, re.M))
 
     def _takes(self, name):
         """How many arguments a function is declared or called with, or None."""
         for text in (self.code, regional_adapt._code_only(self.header)):
             for m in re.finditer(rf'\b{re.escape(name)}\s*\(', text):
                 spans = _arguments(text, m.end() - 1)
+                if spans and text[slice(*spans[-1])].strip() == '...':
+                    return None  # (each call its own number)
                 if spans and text[slice(*spans[0])].strip() != 'void':
                     return len(spans)
         return None

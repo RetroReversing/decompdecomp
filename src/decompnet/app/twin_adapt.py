@@ -21,7 +21,7 @@ from .. import arch as processors
 from .. import elfobj, scoring, source_lines, toolchains
 from ..arch.mips_flow import Flow
 from ..network import NetworkError
-from . import regional_adapt, regional_edits, twin_evidence, twin_records, twin_statements
+from . import regional_adapt, regional_edits, twin_arms, twin_evidence, twin_records, twin_statements
 from .twin_evidence import Body
 
 BUDGET = 60      # compiles the first climb may spend, probes included (run says what the others may)
@@ -230,7 +230,8 @@ class Fit:
         out += [extra] if len(extra) > 1 else []
         out += [[edit] for edit in [*extra[:SINGLE], *missing[:SINGLE]]]
         moved = twin_evidence.named_members(body, self.target, self.at, self.struct_sizes)
-        written = self._writer(body).sources(extra) if body.flow else []
+        arms = twin_arms.sources(self._writer(body), self.read, 'big' if self.big else 'little') if body.flow and 'switch' in body.source else []
+        written = arms + self._writer(body).sources(extra) if body.flow else []
         written += self._writer(body).ordered() if body.flow else []
         written += twin_statements.chained(body, self.flow, self.fn['name']) if body.flow else []
         return ([moved] if moved else []) + written + [twin_evidence.replace(body.source, group) for group in out]
@@ -269,7 +270,10 @@ class Fit:
             # A function that never branches can also be written from the target alone, which is a start of its own.
             self.at, self.left = {}, self.budget * 2
             self.proj, self.debug, self.settings, self.with_g = at if self.closest is first else (self.proj, self.debug, self.settings, self.with_g)
-            self._climb(self._writer(self.closest).straight(), '')
+            try:
+                self._climb(self._writer(self.closest).straight(), '')
+            except Spent:  # (reading the struct sizes takes a compile, and the time was up)
+                pass
         self.settings = self.closest_settings if self.closest else self.settings
         return self.closest
 

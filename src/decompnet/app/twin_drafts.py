@@ -59,8 +59,33 @@ def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, bi
     out = [prelude + v for v in twin_fields.variants(source, names, list(zip(used_a, used_b)), donor, target, syms,
                                                      apply, big)] if syms_b is None else []
     out.append(prelude + moved)
+    out += [prelude + v for v in exchanged(source, names, donor['name'])] if partial else []
     out += [prelude + v for v in literal_variants(moved, donor, target, big)]
     return list(dict.fromkeys(out))
+
+
+def exchanged(source, names, function):
+    """[C with two globals exchanged only where the function uses them itself] when `names` exchanges some: the file's helpers keep
+    theirs, then also what the function passes those. A setter both share stores the same two globals in the same order."""
+    from ..forks import csource
+    from .twin_evidence import _arguments
+    from .twins import apply
+    turned = {old: new for old, new in names.items() if new in names or old in names.values()}
+    span = csource.find(source, function)
+    helpers = set(re.findall(r'\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*\{', source[:span[0]])) - {'if', 'for', 'while', 'switch'} if span and turned else ()
+    if not helpers:
+        return []
+    rest, (lo, hi) = {old: new for old, new in names.items() if old not in turned}, span
+    kept = [(arguments[0][0], arguments[-1][1]) for m in re.finditer(rf'\b(?:{"|".join(map(re.escape, helpers))})\s*\(', source[lo:hi])
+            if (arguments := _arguments(source, lo + m.end() - 1))]
+    out = []
+    for keep in ([], kept) if kept else ([],):
+        text, at = apply(source[:lo], rest), lo
+        for first, last in keep:
+            if first >= at:
+                text, at = text + apply(source[at:first], names) + apply(source[first:last], rest), last
+        out.append(text + apply(source[at:hi], names) + apply(source[hi:], rest))
+    return out
 
 
 def needed_types(source, header_a, header_b, names, syms):
@@ -116,7 +141,7 @@ def look_alikes(net, proj, fn, header, floor=FLOOR, ratio=RATIO, count=DONORS, p
         except Exception:  # noqa: BLE001 - a donor the alignment can't read costs only its candidate
             continue
         if sources:
-            out.append((donor, score, [types + s for s in sources[:3]], types + apply(donor['matched_source'], {donor['name']: fn['name']})))
+            out.append((donor, score, [types + s for s in sources[:5]], types + apply(donor['matched_source'], {donor['name']: fn['name']})))
     return out
 
 
