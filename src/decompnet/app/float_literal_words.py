@@ -8,6 +8,10 @@ cannot show. This reads it, read only, from the ROM: for each symbol the target'
   belongs to one function's pool, while a global another function reads or writes is a variable;
 - the word is a plausible float literal (the library's `literal`: normal, finite, not zero, magnitude 2**-32..2**32,
   so a pointer or a small integer is never offered).
+A symbol the function also stores to, or takes the address of, is a variable whatever its bytes say (`changed`). Bytes that
+no segment of the split maps are read at the code's own ROM offset, which past an image's data is another file's bytes: there a
+symbol known as .bss has no word, and a value nobody would write (`written`) needs a plainer constant of the same function
+near it. A racing game's globals had read as literals of up to 1e14, each of them one more child to judge.
 A symbol loaded with `ldc1` the same way is a double: its eight bytes are read and handed to decomprepair's
 double_literal_global (the same plausibility test: a normal finite double, not zero, magnitude 2**-64..2**64). So is a
 double IDO -mips1 loads as two `lwc1`, `%lo(S)` and `%lo(S + 0x4)` (`_split_doubles`), and a
@@ -17,6 +21,7 @@ destination registers, and an indexed table read has an `addu $at` between). A r
 may be 0.0 too, beside another of the function's raw words that is plainly a constant. A symbol loaded both ways is not a constant. Every MIPS ROM console with a float unit reaches it the same way (the N64, the PS2, the PSP); the PS1 has no float unit
 and no `lwc1`, so nothing is found there. Project-mode games read their constants from their own source, and the other
 processors (PowerPC's `lfs` from the small data, x86's `fld`) have no reader yet: ROADMAP.md."""
+import math
 import re
 import struct
 
@@ -121,12 +126,51 @@ def plausible(word: int, size: int = 4) -> bool:
     return literal(word) is not None
 
 
+_CHANGED = re.compile(r'\b(?:s[bhwd]|s[wd]c1|sw[lr]|sd[lr]|addiu)\s[^\n%]*%(?:lo|gp_rel)\(\s*([A-Za-z_]\w*)\s*\)')
+NEAR = 0x1000  # bytes between two constants of one pool (a file's constants lie together)
+
+
+def changed(asm: str) -> set[str]:
+    """The symbols `asm` stores to, takes the address of or reads by index (`lui $at, %hi(T)`, `addu $at, $at, $t3`, `lwc1
+    %lo(T)($at)`): variables and tables, though it also loads them as a constant is."""
+    out, high = set(_CHANGED.findall(asm or '')), None
+    for line in (asm or '').splitlines():
+        code = re.sub(r'/\*.*?\*/', ' ', line).strip()
+        if lui := _LUI_SYMBOL.match(code):
+            high = lui[1]
+        elif re.match(r'lui\s+\$at\b', code):
+            high = None
+        elif high and re.match(r'addu\s+\$at\s*,', code):
+            out.add(high)
+    return out
+
+
+def written(word: int, size: int = 4) -> bool:
+    """Whether this looks like a number somebody wrote in C: a few digits, a power of two, or such a number's reciprocal or
+    multiple of pi. About one in twenty of any other bytes does."""
+    if word & (0xFFF if size == 4 else 0xFFFFFFFF) == 0:
+        return True
+    value = abs(struct.unpack('>' + ('f' if size == 4 else 'd'), word.to_bytes(size, 'big'))[0])
+    if not value or not math.isfinite(value):
+        return False
+    close = 3e-7 if size == 4 else 1e-14
+    return any(abs(float(f'{v:.4e}') / v - 1) < close for v in (value, 1 / value, value / math.pi, math.pi / value))
+
+
+def _constants(found, size_of):
+    """The entries of `found` ({name: (address, word)}, read where no segment is mapped) that are constants and not another
+    file's bytes: those that look `written`, and those within NEAR of one that does."""
+    plain = [address for name, (address, word) in found.items() if word and written(word, size_of[name])]
+    return {name for name, (address, _) in found.items() if any(abs(address - other) <= NEAR for other in plain)}
+
+
 def read(net, proj, fn) -> dict[str, int]:
     """{symbol: word} for the float constants of `fn` (module docstring); {} when there are none or no way to read.
     Asked at every step of a search, so kept per function and assembly text (a few hundred entries at most)."""
     try:
         asm = dict(fn).get('asm') or ''
-        names = tuple(loads(asm).items())
+        variables = changed(asm)
+        names = tuple((name, size) for name, size in loads(asm).items() if name not in variables)
         if not names:
             return {}
         cache = net.__dict__.setdefault('_float_literal_words', {})
@@ -163,7 +207,8 @@ def _read(net, proj, fn, names, raw=frozenset()):
         endian = '>' if net.cfg(proj).get('big_endian', True) else '<'
     except Exception:  # (a project without its ROM or symbols: no words, never a failed draft)
         return {}
-    out, zeros = {}, {}
+    out, zeros, unmapped = {}, {}, {}
+    by_address = getattr(symbols, 'by_addr', {})
     for name, size in names:
         # An automatic name (D_800042C0) may have no symbol: data the import never listed, its address in its name.
         address = symbols.resolve(name)
@@ -175,15 +220,18 @@ def _read(net, proj, fn, names, raw=frozenset()):
             continue  # another bank may have the same runtime address
         try:
             data = reader(address, size)
-            if data is None and (own := getattr(reader, 'own_image', None)):
-                # constants between two code segments that no segment lists: the bytes loaded with this code, as the judge reads
-                data = own(address, size)
         except Exception:  # (an address several overlays cover: no guess)
             continue
         if data is None and (own := getattr(reader, 'own_image', None)) is not None:
             # An overlay's constants between its code and the next segment are mapped by nothing, but loaded with
             # that code: the judge checks them there (rom/match.py, data_read), so the draft reads them there too.
-            data = own(address, size)
+            if getattr(by_address.get(address), 'kind', None) == 'bss':
+                continue
+            try:
+                data = own(address, size)
+            except Exception:  # (as above)
+                continue
+            unmapped[name] = address
         if data is None or len(data) != size:
             continue
         word = struct.unpack(endian + ('I' if size == 4 else 'Q'), bytes(data))[0]
@@ -191,6 +239,10 @@ def _read(net, proj, fn, names, raw=frozenset()):
             out[name] = word
         elif word == 0 and name in raw:
             zeros[name] = word
+    if unmapped:
+        found = {name: (address, out[name]) for name, address in unmapped.items() if name in out}
+        kept = _constants(found, dict(names))
+        out = {name: word for name, word in out.items() if name not in found or name in kept}
     # A raw pool load (raw_loads) of 0.0: a zero word may as well be a variable, so only beside another raw one that is
     # plainly a constant (a Shadowman pow() loads 0.0 three times from its pool, and matched only with all three written).
     return out | zeros if any(name in raw for name in out) else out
