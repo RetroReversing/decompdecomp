@@ -53,6 +53,23 @@ def test_a_group_whose_steps_fit_anything_waits_for_the_family_that_tells():
     assert repair_companions.closures(START, generate(START), generate, {'drop_copy', 'order'}, told) == []
 
 
+def test_a_function_no_group_fits_is_asked_about_once():
+    from decompnet.app import repair_generation
+    asked = []
+
+    def counted(source):
+        asked.append((source, set(repair_generation.ACTIVE.get().families)))
+        return generate(source)
+    told = (*GROUPS, Group(('drop_copy',), ('order',), when=('tells',)))
+    assert repair_companions.closures('nothing here', None, counted, groups=told) == []
+    assert asked == [('nothing here', {'drop_copy', 'size_matrix', 'tells'})]
+    # the groups the app has, too: each family on its own made twelve requests for the same source
+    asked.clear()
+    assert repair_companions.closures('nothing here', None, counted, groups=repair_companions.GROUPS) == [] and len(asked) == 1
+    # what is found is the same as from children made before
+    assert repair_companions.closures(START, None, counted, groups=GROUPS)[0] == ('drop_copy+drop_copy+size_matrix+order', '- - = right')
+
+
 def test_a_chain_takes_what_only_helps_together(monkeypatch):
     monkeypatch.setattr(repair_companions.closures, '__defaults__', (None, GROUPS))
     monkeypatch.syspath_prepend(str(SCRIPTS))
