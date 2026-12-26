@@ -26,9 +26,9 @@ doublings and six moves (threshold 43):
 | Clear loop | Retry loop | `la` lifetime | Insns | Test | Score |
 | --- | --- | --- | --- | --- | --- |
 | `for` | preset | 14 | 139 | 602 >= 556, moves | 10 |
-| `for` | three arms | 14 | 142 | 602 >= 568, moves | 10 |
+| `for` | three arms | 14 | 141 | 602 >= 564, moves | 10 |
 | `do/while` | preset | 13 | 139 | 559 >= 556, moves | 10 |
-| `do/while` | three arms | 13 | 142 | 559 < 568, stays | 0 |
+| `do/while` | three arms | 13 | 141 | 559 < 564, stays | 0 |
 
 A `for` has one more note (the loop's virtual top) than a `do/while`, and the lifetime counts notes. So when a hoisted
 address is the last difference, work out this product first. A few insns anywhere in the outer loop, or one note in the

@@ -26,6 +26,6 @@ literal address (10 at best, 962 and worse as a literal), an element pointer in 
 a separate counter (450), C++ (10), zero locals, an unsigned compare (210), `do { } while (0)` fences.
 
 Solved since: a `do/while` clear loop with three arms in the retry loop, 10 -> 0. "It needs two more doublings" above was wrong:
-only the `la` has to stay, and three more insns do it (finding/sn272-clear-loop-address-stays-by-three-insns.md).
+only the `la` has to stay, and two more insns and a shorter lifetime do it (finding/sn272-clear-loop-address-stays-by-two-insns.md).
 
 What is controlled evidence and what is one function: one function.
