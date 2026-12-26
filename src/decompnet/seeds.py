@@ -31,6 +31,7 @@ from . import (
     scoring,
     toolchains,
 )
+from .arch import arm_frames
 from .elfobj import FunctionObj
 
 # What m2c's --valid-syntax output needs to compile: its unknown types and macros, defined the simplest way that
@@ -1272,6 +1273,8 @@ def _run_m2c(asm_text: str, name: str, target: str, context_header: str = "", da
         asm_text = re.sub(r"^\s*(?:non_word_aligned_)?thumb_func_start\s+(\w+)", r"glabel \1", asm_text, flags=re.M)
         asm_text = re.sub(r"^\s*arm_func_start\s+(\w+)", r"glabel \1", asm_text, flags=re.M)
         asm_text = re.sub(r"\bld(s[hb])\b", r"ldr\1", asm_text)
+    if target.startswith(("gba", "arm")):  # a frame `add sp, #imm` can't hold is written through a register
+        asm_text = arm_frames.large_frames_as_immediates(asm_text)
     m2c = toolchains.venv_bin(toolchains.path("m2c") / "venv", "m2c")
     with tempfile.TemporaryDirectory(prefix="decompnet-m2c-") as tmp:
         asm = Path(tmp) / f"{name}.s"
