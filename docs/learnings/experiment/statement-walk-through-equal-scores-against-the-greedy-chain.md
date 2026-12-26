@@ -24,3 +24,9 @@ lower on 11 functions and higher on 7, one exact match fewer. That is no gain wo
 three functions that suggested it, 500 compiles from the C before the fix matched none of them.
 
 What was not separated: greedy and walk were run once each, and the first three rows chose the gate the fourth tests.
+
+Splitting copies first does not change this. An N64 function (sn-n64-281) had gone from 255 to 0 by writing each component copy
+`o->a.x = T[i].x;` as a load and a store of its own before the walk. Of 55,750 open functions saved at 600 or less, 61 have three or more
+copies from memory to memory in a run. On the 25 closest built with GCC, with every copy split and 150 compiles each: 5 splits did not
+compile; on the other 20 the split alone was never better than the saved C, the walk got below the saved score on 2 (400 -> 315,
+420 -> 360), and none became exact. Not compared: a greedy chain on the same 20.
