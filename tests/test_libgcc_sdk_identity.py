@@ -72,6 +72,38 @@ def test_relocated_body_with_its_exact_relocations_is_identified(monkeypatch, na
     assert sdk_assembly.identify_libgcc(code, relocs, big_endian=False) is None
 
 
+def _link(code, relocs, address):
+    """The body with `address` in its lui/lo pairs, as a linked game's words hold it, and only its jumps recorded."""
+    code = bytearray(code)
+    for at, kind, _ in relocs:
+        if kind in (5, 6):
+            half = (address + 0x8000 >> 16) & 0xFFFF if kind == 5 else address & 0xFFFF
+            code[at + 2:at + 4] = half.to_bytes(2, 'big')
+    return code, [r for r in relocs if r[1] == 4]
+
+
+@pytest.mark.parametrize('name', ['__divdi3', '__moddi3', '__udivdi3', '__umoddi3'])
+@pytest.mark.parametrize('address', [0x800089D0, 0x80012340])  # (a low half that borrows from the lui, and one that doesn't)
+def test_a_body_found_after_the_split_is_identified_by_the_addresses_in_its_words(monkeypatch, name, address):
+    # split.function_from_bytes records the jumps alone: a game's __udivdi3 stayed open though its body was the table's
+    code, relocs, digest, size, offsets = _forge(monkeypatch, name)
+    monkeypatch.setattr(sdk_assembly, 'LIBGCC', {**sdk_assembly.LIBGCC, digest: (name, size, 'test', offsets)})
+    linked, jumps = _link(code, relocs, address)
+    assert len(jumps) == 8
+    found = sdk_assembly.identify_libgcc(bytes(linked), jumps)
+    assert found and found['name'] == name and found['from_c']
+    # still no identity: pairs that name two tables, some of the pairs recorded, a jump missing, another instruction
+    pairs = [r for r in relocs if r[1] != 4]
+    other = bytearray(linked)
+    other[pairs[3][0] + 3] ^= 0x10
+    assert sdk_assembly.identify_libgcc(bytes(other), jumps) is None
+    assert sdk_assembly.identify_libgcc(bytes(linked), sorted(jumps + pairs[:2])) is None
+    assert sdk_assembly.identify_libgcc(bytes(linked), jumps[:-1]) is None
+    changed = bytearray(linked)
+    changed[8:12] = b'\x00\x00\x00\x01'
+    assert sdk_assembly.identify_libgcc(bytes(changed), jumps) is None
+
+
 def test_unrelocated_or_unknown_bodies_are_not_identified():
     assert sdk_assembly.identify_libgcc(bytes(1412), []) is None
     assert sdk_assembly.identify(bytes(1412)) is None
