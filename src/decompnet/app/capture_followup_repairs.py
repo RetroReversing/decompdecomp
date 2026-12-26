@@ -8,9 +8,9 @@ from decomprepair.pattern_repairs import close
 
 from ..forks.csource import _blank, find
 from ..project import settings
-from . import lookalike_donors
+from . import callee_arity_evidence, lookalike_donors
 
-FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments')
+FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY)
 TYPE = rf'(?:{INTEGER}|void|float|double|f32|f64|{IDENT})(?:\s*\*)*'
 PARAM = re.compile(rf'\s*(?P<type>{TYPE})\s*\b(?P<name>{IDENT})\s*')
 
@@ -57,7 +57,7 @@ def callee_evidence(net, proj, fn, source):
         "AND status='matched' AND length(target)<=4096", proj['id'], json.dumps(names))} if names else {}
     from .. import consoles
     from .sdk_assembly import known_function_identity
-    console = consoles.of(cfg) if targets else None
+    console = consoles.of(cfg) if cfg.get('kind') == 'rom' else None
     parts = []
     for row in rows:
         text = row['matched_source'] or ''
@@ -69,16 +69,20 @@ def callee_evidence(net, proj, fn, source):
             text = re.sub(r'^(\s*(?:static\s+)?)(?:s8|u8|s16|u16|s32|u32|int|unsigned\s+int)\b',
                           lambda hit, result=proof['return_type']: hit[1] + result, text, count=1)
         if text and sum(map(len,parts))+len(text) <= 32000:
-            parts.append(text)
+            parts.append(callee_arity_evidence.without_markers(text))
     if dict(proj).get('arch') == 'mips' and 0 < (dict(fn).get('n_insns') or 0) <= 64:
         # Only short callers can currently use this evidence. A machine seed is
         # lower confidence than matched C, even when its arguments are observed.
         unmatched = sorted(set(_callee_names(fn, source)) - {row['name'] for row in rows})
-        for item in _mips_callee_seed_evidence(net.project_store(proj['id']), proj['id'], unmatched):
+        store = net.project_store(proj['id'])
+        records = _mips_callee_seed_evidence(store, proj['id'], unmatched)
+        if console and '-mabi=eabi' not in (console.as_flags or ()):
+            records += callee_arity_evidence.evidence(store, proj['id'], console.big_endian, fn, unmatched)
+        for item in records:
             if sum(map(len, parts)) + len(item) <= 32000:
                 parts.append(item)
     if cfg.get('kind') == 'rom' and (alike := lookalike_donors.evidence(net, proj, fn)):
-        parts.append(alike)
+        parts.append(callee_arity_evidence.without_markers(alike))
     return '\n'.join(parts)
 
 
@@ -135,8 +139,9 @@ def variants(source, name, header='', callees='', _masked=False):
         from decomprepair import macro_repairs
         safe_header,_,_ = macro_repairs.prepare(header+'\n'+callees)
         if safe_header is None:return []
-        return macro_repairs.variants(source,name,lambda masked:variants(masked,name,safe_header,'',True),header+'\n'+callees)
-    out = []
+        arity = callee_arity_evidence.markers(callees)
+        return macro_repairs.variants(source,name,lambda masked:variants(masked,name,safe_header,arity,True),header+'\n'+callees)
+    out = callee_arity_evidence.variants(source, part, name, header, callees)
     def add(family, edits):
         proposal = edit(source,edits)
         if proposal != source and (family,proposal) not in out:
