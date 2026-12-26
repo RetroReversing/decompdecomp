@@ -26,7 +26,7 @@ from collections import Counter
 from ..forks.csource import _blank, find
 from ..network import NetworkError
 from ..seeds import DraftError, HeaderIndex, c_only
-from . import call_signatures, callee_prototypes, xref_evidence
+from . import by_value_records, call_signatures, callee_prototypes, xref_evidence
 
 SETTING = 'matched_types'
 REVISION = 1       # bump when the drafts made here change, so functions with a verdict try the new ones
@@ -674,6 +674,23 @@ def prepare(net, proj, fn, asm, header, context, draft=''):
     return renamed_symbols(asm, places), text, declarations, types, layouts
 
 
+def _returners(net, proj, declarations):
+    """The matched callees of `declarations` that return their first parameter unchanged, a pointer they wrote through."""
+    names = re.findall(r'(?m)^\w[\w ]*\*+\s*(\w+)\([^;]*\);', declarations)
+    if not names:
+        return []
+    out = []
+    for row in net.project_store(proj['id']).all(
+            "SELECT name, matched_source FROM functions WHERE project_id=? AND status='matched' AND matched_source IS NOT NULL "
+            f"AND name IN ({','.join('?' * len(names))})", proj['id'], *names):
+        span = find(row['matched_source'], row['name'])
+        body = _blank(row['matched_source'][span[0]:span[1]]) if span else ''
+        first = re.search(r'\(\s*(?:\w+\s+)*?\w+[\s*]+(\w+)\s*[,)]', body)
+        if first and set(re.findall(r'\breturn\b\s*([^;]*);', body)) == {first[1]} and not re.search(rf'(?<![*\w)])\s{first[1]}\s*(?:[-+]?=(?!=)|\+\+)', body):
+            out.append(row['name'])
+    return out
+
+
 def candidates(net, proj, fn, asm, header, context, generate, draft=''):
     """[(family, source)]: the draft with the matched functions' types. `generate(asm, context)` runs m2c; `draft` is the
     plain one."""
@@ -689,6 +706,8 @@ def candidates(net, proj, fn, asm, header, context, generate, draft=''):
     draft = scaled(draft, fn['name'], types, layouts)
     declarations, draft = _completed(declarations, draft, fn['name'])
     source = declarations + '\n' + draft
+    # a record argument written word by word doesn't compile: the records whole
+    source = by_value_records.joined(source, fn['name'], layouts, _returners(net, proj, declarations)) or source
     out = [('matched_types', source)]
     if (fixed := _refined(source, fn['name'], proj['arch'], asm, header)) != source:
         out.append(('matched_types_refined', fixed))
@@ -705,7 +724,10 @@ def marked(plan, net, proj, fn, header, context):
         ready = prepare(net, proj, fn, net._asm_text(fn, proj), header, context, fn['seed'] or '')
     except (NetworkError, OSError):
         return plan
-    return plan + hashlib.sha256(f'{REVISION}{ready[1]}'.encode()).hexdigest() if ready else plan
+    if not ready:
+        return plan
+    records = f'records {by_value_records.REVISION}' if by_value_records.taken(ready[2], ready[4]) else ''
+    return plan + hashlib.sha256(f'{REVISION}{records}{ready[1]}'.encode()).hexdigest()
 
 
 def _completed(declarations, draft, name):
