@@ -444,7 +444,9 @@ def sync_inputs(net,slug,state):
         if profiles:
             cfg=json.loads(db.execute('SELECT config FROM projects WHERE id=?',(proj['id'],)).fetchone()['config'])
             before=json.dumps(cfg,sort_keys=True)
-            cfg['compiler']=profiles['compiler'];cfg['compiler_ranges']=profiles.get('compiler_ranges',[])
+            if (profiles.get('compiler') or {}).get('toolchain'):  # (a host that lost its own sends {}: keep ours)
+                cfg['compiler']=profiles['compiler']
+            cfg['compiler_ranges']=profiles.get('compiler_ranges',[])
             cfg['function_compilers']=profiles.get('function_compilers',{})
             if json.dumps(cfg,sort_keys=True)!=before:
                 db.execute('UPDATE projects SET config=? WHERE id=?',(json.dumps(cfg),proj['id']))

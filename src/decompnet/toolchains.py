@@ -21,6 +21,8 @@ import tempfile
 import threading
 import time
 import tomllib
+import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from importlib import resources
@@ -695,6 +697,12 @@ def _download(url: str, dest: Path, log) -> None:
         with urllib.request.urlopen(req, timeout=120, context=https.ssl_context()) as r, open(part, "wb") as f:
             shutil.copyfileobj(r, f)
         os.replace(part, dest)
+    except urllib.error.HTTPError as error:
+        raise ToolchainError(f"The download from {urllib.parse.urlsplit(url).hostname} was refused (HTTP {error.code}). "
+                             "Try again later.") from error
+    except urllib.error.URLError as error:  # (no network, no DNS: a job failed as a crash, saying only the errno)
+        raise ToolchainError(f"Couldn't reach {urllib.parse.urlsplit(url).hostname} to download it. Check this "
+                             f"computer's internet connection, then try again ({error.reason}).") from error
     finally:
         part.unlink(missing_ok=True)
 

@@ -64,6 +64,16 @@ def _lru_put(cache: OrderedDict, key, value, limit: int) -> None:
     while len(cache) > limit:
         cache.popitem(last=False)
 
+
+def _lru_touch(cache, key) -> None:
+    """Mark `key` as just used, unless another thread evicted it meanwhile (an error report: the compiler map of a
+    project failed with a KeyError of its id, evicted between the read and this)."""
+    try:
+        cache.move_to_end(key)
+    except (AttributeError, KeyError):  # a plain dict (tests), or gone: the value read is still good
+        pass
+
+
 class Core(Network):
     def sdk_functions(self, proj) -> dict:
         from ..sdk_identity import identify
@@ -756,7 +766,8 @@ def _slot_images(net, proj) -> list[tuple[int, int, int, int, int]]:
     cache = net.__dict__.setdefault("_slot_images", OrderedDict())
     rom_entry = net._rom(proj)[1]  # (as in _split_facts)
     key = proj["root"]
-    if cache.get(key, (None,))[0] is not rom_entry:
+    held = cache.get(key, (None,))  # (kept: another project's build can evict it before it is returned)
+    if held[0] is not rom_entry:
         import yaml
         banks = []
         for config in sorted(Path(proj["root"]).glob("*.yaml")):
@@ -790,9 +801,9 @@ def _slot_images(net, proj) -> list[tuple[int, int, int, int, int]]:
             _lru_put(cache, key, (rom_entry, banks), MAX_IMAGES)
         else:
             cache[key] = (rom_entry, banks)
-    elif isinstance(cache, OrderedDict):
-        cache.move_to_end(key)
-    return cache[key][1]
+        return banks
+    _lru_touch(cache, key)
+    return held[1]
 
 
 def _segment_scopes(net, project_id: int) -> dict[str, tuple[int, int]]:
@@ -821,7 +832,8 @@ def _split_facts(net, proj) -> tuple[list[tuple[int, int, int]], dict[str, tuple
     # gives a dropped entry's id to the next one, and the old split's images then passed for the new one's.
     rom_entry = net._rom(proj)[1]
     key = proj["root"]  # (a project's folder: every row the reader is given has one)
-    if cache.get(key, (None,))[0] is not rom_entry:
+    held = cache.get(key, (None,))  # (kept: another project's build can evict it before it is returned)
+    if held[0] is not rom_entry:
         import yaml
         images, scopes = [], {}
         for config in sorted(Path(proj["root"]).glob("*.yaml")):
@@ -841,6 +853,6 @@ def _split_facts(net, proj) -> tuple[list[tuple[int, int, int]], dict[str, tuple
             _lru_put(cache, key, (rom_entry, (images, scopes)), MAX_IMAGES)
         else:
             cache[key] = (rom_entry, (images, scopes))
-    elif isinstance(cache, OrderedDict):
-        cache.move_to_end(key)
-    return cache[key][1]
+        return images, scopes
+    _lru_touch(cache, key)
+    return held[1]

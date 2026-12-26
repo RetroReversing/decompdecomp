@@ -429,6 +429,12 @@ def _exec(cfg: CompilerConfig, work: Path, argv: list[str], timeout: float, cwd:
         return _exec_driver(cfg, work, argv, timeout, cwd, private_tmp=private_tmp, confine=confine, **stage)
 
 
+# The computer can be at its limit of processes for a moment (macOS allows a user a few thousand, and other programs
+# count too): a compile refused with EAGAIN is started again after these pauses, in seconds, before it fails (an error
+# report: an agent's try_compiler crashed on the first refusal).
+LAUNCH_PAUSES = (0.2, 0.5, 1.0)
+
+
 def _exec_driver(cfg: CompilerConfig, work: Path, argv: list[str], timeout: float, cwd: Path | None = None, *,
                  private_tmp: bool = True, confine: bool = True, **stage):
     """`stage`: in WSL, run on a copy in WSL's own file system (wsl.run's outputs, inputs and stage)."""
@@ -449,16 +455,22 @@ def _exec_driver(cfg: CompilerConfig, work: Path, argv: list[str], timeout: floa
         wrapped = _wrap(cfg, work, argv, confine=confine)
     with compile_timing.phase('process_launch'):
         # posix_spawn on macOS: forking the whole app per compile serialized concurrent compiles (spawner.py)
-        try:
-            proc = spawner.Popen(wrapped, cwd=cwd or work, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
-                                env={**os.environ, **(_private_tmp(cfg, work) if private_tmp else {}),
-                                     CALLER_TIMEOUT: str(timeout)},
-                                start_new_session=os.name != "nt")
-        except OSError as error:
-            from .spawn_diagnostics import record
-            record(error, 'compiler', active_compiles=_SLOTS.active, compile_limit=_SLOTS.limit)
-            raise
+        for pause in (*LAUNCH_PAUSES, None):
+            try:
+                proc = spawner.Popen(wrapped, cwd=cwd or work, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW,
+                                    env={**os.environ, **(_private_tmp(cfg, work) if private_tmp else {}),
+                                         CALLER_TIMEOUT: str(timeout)},
+                                    start_new_session=os.name != "nt")
+                break
+            except OSError as error:
+                from .spawn_diagnostics import record
+                record(error, 'compiler', active_compiles=_SLOTS.active, compile_limit=_SLOTS.limit)
+                if error.errno != errno.EAGAIN or pause is None:
+                    raise
+            if check:
+                check()
+            time.sleep(pause)
     limits.attach_job(proc)  # (Windows: so what the compiler starts is stopped with it)
     from . import compiler_processes
     compiler_processes.track(proc.pid)

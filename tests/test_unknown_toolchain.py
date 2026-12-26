@@ -124,3 +124,22 @@ def test_an_unknown_compiler_opens_and_leaves_folder_sources_unjudged(tmp_path, 
     assert ov["compiler"]["toolchain"] == UNKNOWN and ov["compiler"]["known"] is False
     summary = net.summary("game")
     assert summary["compiler"]["name"] == UNKNOWN and UNKNOWN in summary["progress_error"]
+
+
+def test_a_project_whose_compiler_setting_was_lost_opens(tmp_path):
+    """Error reports: `"compiler": {}` failed the project page, project_info, the compiler map and the briefs."""
+    from decompnet.app import tools
+    net = RomNetwork(tmp_path / "app.db", tmp_path)
+    (tmp_path / "game").mkdir()
+    config = {"kind": "rom", "platform": "n64", "rom": {"sha1": "demo"}, "compiler": {}}
+    with net.store.tx() as db:
+        pid = db.execute("INSERT INTO projects(slug,name,root,config,arch) VALUES('game','Game',?,?,'mips')",
+                         (str(tmp_path / "game"), json.dumps(config))).lastrowid
+        db.execute("INSERT INTO context_versions(project_id,version,header,created_at,unit) VALUES(?,1,'',0,'')", (pid,))
+        db.execute("INSERT INTO functions(project_id,name,vram,size,n_insns,status,unit,target) "
+                   "VALUES(?,'g',4100,8,2,'open','',X'03E0000800000000')", (pid,))
+    ov = net.overview("game")
+    assert ov["compiler"]["known"] is False and ov["compiler"]["flags"] == []
+    assert net.compiler_map(net._project("game"), fresh=True) is not None
+    assert tools._info_facts(net, "game")["compiler"]["flags"] == []
+    assert net.rangechecks.reopen("game") == 0

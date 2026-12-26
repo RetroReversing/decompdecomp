@@ -79,6 +79,12 @@ def settings(text: str) -> dict:
             pass  # (another thread evicted it meanwhile: the parse we hold is still this text's)
         return parsed
     parsed = json.loads(text)
+    if isinstance(parsed, dict) and parsed.get("kind") == "rom":
+        compiler = parsed.get("compiler")
+        if isinstance(compiler, dict) and not compiler.get("toolchain") and not compiler.get("cmd"):
+            # Settings whose compiler was lost ({}: error reports) still open, as a compiler this app doesn't have does
+            # (#118): the page says so and Settings lets the user pick one, instead of every read failing on a KeyError.
+            parsed["compiler"] = {"flags": [], **compiler, "toolchain": ""}
     with _settings_lock:
         if not _settings:
             _settings_bytes = 0  # (tests clear the cache directly)
@@ -120,6 +126,8 @@ def unknown_compiler_message(toolchain: str) -> str:
     """What a project whose config names a compiler decompdecomp doesn't have says wherever it surfaces (compiling,
     autopilot): what's wrong and the one thing to do about it. The registry's own "known: ..." list named 50 ids and
     no way out (#118: a project from another tool opened with that error)."""
+    if not toolchain:
+        return "this project has no compiler set: pick one in this project's Settings, then try again"
     return (f"this project's compiler {toolchain!r} isn't one decompdecomp has: pick a compiler in this project's "
             "Settings, then try again")
 
