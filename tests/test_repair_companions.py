@@ -115,6 +115,20 @@ def test_the_literals_come_with_what_undoes_the_search_around_the_raw_reads():
     assert repair_companions.closures('plain', [('fence_strip', 'x')], make) == []
 
 
+def test_a_double_store_run_gets_its_literals_its_zeros_and_no_wrapper_in_one_child():
+    """A camera's set-up, 958 with nothing better one step away: 835 with all four, 0 after two statement swaps."""
+    steps = {'raw': [('double_literal_global', 'one literal'), ('zero_word_pair_double_member', 'zeros')],
+             'one literal': [('double_literal_global', 'literals')], 'literals': [('zero_word_pair_double_member', 'both')],
+             'both': [('one_shot_unwrap', 'unwrapped')]}
+
+    def make(source):
+        return steps.get(source, [])
+    found = repair_companions.closures('raw', make('raw'), make)
+    assert ('double_literal_global+double_literal_global+zero_word_pair_double_member+one_shot_unwrap', 'unwrapped') in found
+    # (no word pairs of zeros: not that kind of function)
+    assert repair_companions.closures('unwrapped', [('padding_int_params_between_doubles', 'x')], make) == []
+
+
 def test_gnu_c_is_not_offered_to_ido():
     ido, gcc = ['-O2', '-mips2', '-G', '0', '-non_shared'], ['-O2', '-G0', '-mips3']
     source, texts = 'x = a;', ['x = b;', '__typeof__(a) t = a; x = t;', 'x = ({ a; });']
