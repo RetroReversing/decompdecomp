@@ -90,6 +90,19 @@ def test_a_group_names_rules_once():
         assert len(names) == len(set(names)) and group.last
 
 
+def test_the_literals_come_with_what_undoes_the_search_around_the_raw_reads():
+    """Each step alone is far worse than the saved best, so nothing that wants an improvement takes them."""
+    steps = {'raw fenced': [('float_literal_global', 'literals fenced')],
+             'literals fenced': [('void_address_fence_strip', 'literals held')],
+             'literals held': [('block_float_literal_inline', 'literals')], 'literals': [('fence_strip', 'exact')]}
+
+    def make(source):
+        return steps.get(source, [])
+    found = repair_companions.closures('raw fenced', make('raw fenced'), make)
+    assert ('float_literal_global+void_address_fence_strip+block_float_literal_inline+fence_strip', 'exact') in found
+    assert repair_companions.closures('plain', [('fence_strip', 'x')], make) == []
+
+
 def test_gnu_c_is_not_offered_to_ido():
     ido, gcc = ['-O2', '-mips2', '-G', '0', '-non_shared'], ['-O2', '-G0', '-mips3']
     source, texts = 'x = a;', ['x = b;', '__typeof__(a) t = a; x = t;', 'x = ({ a; });']
