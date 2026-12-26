@@ -1065,6 +1065,12 @@ class Console:
         reason = arch.get(self.arch).asm_reason
         return reason(code, self.big_endian, cpu=self.cpu_variant) if reason else None
 
+    def gcc_asm_reason(self, code: bytes) -> str | None:
+        """Why a function known to be built with a GCC can't come from it, or None. Not for the EABI consoles (PS2,
+        PSP): they pass arguments in the registers it takes for temporaries, and no game measured says it holds."""
+        reason = arch.get(self.arch).gcc_asm_reason
+        return reason(code, self.big_endian) if reason and "-mabi=eabi" not in (self.as_flags or ()) else None
+
     def boundary_reason(self, code: bytes) -> str | None:
         """Advisory target-extent warning where the processor has a reader."""
         reason=arch.get(self.arch).boundary_reason

@@ -310,11 +310,14 @@ def compiler_family(tid: str) -> str:
     return _registry_data().get(tid, {}).get("family", "")
 
 
+def is_gcc(tid: str) -> bool:
+    """Whether a pack the registry has is a GCC; no tools are installed to answer this."""
+    return tid in _registry_data() and (compiler_family(tid) == 'gcc' or 'gcc' in tid.split('-'))
+
+
 def diagnostic_flags(tid: str) -> tuple[str, ...]:
     """Warning switches for known GCC backends only; no tools are installed to answer this."""
-    spec = _registry_data().get(tid, {})
-    gcc = spec.get('family') == 'gcc' or 'gcc' in tid.split('-')
-    return ('-Wall', '-Wuninitialized') if gcc and spec else ()
+    return ('-Wall', '-Wuninitialized') if is_gcc(tid) else ()
 
 
 def data_dir() -> Path:

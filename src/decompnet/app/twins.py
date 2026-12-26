@@ -29,7 +29,7 @@ from io import BytesIO
 from itertools import chain
 from pathlib import Path
 
-from .. import arch, similarity
+from .. import arch, similarity, toolchains
 from ..elfobj import MASKS_BY_ARCH, Reloc, mask_relocs
 from ..network import NetworkError
 from ..project import compiler_for
@@ -58,6 +58,7 @@ SHORT_TRANSFER_BYTES = 1  # an explicit search can verify short C without transf
 FORK_PRINTS_TTL = 10 * 60  # a fork's target objects are looked at again after this long (they can be rebuilt)
 WHOLE_WORD = (0, 4, 0xFFFFFFFF)  # a relocation of a type MASKS_BY_ARCH doesn't know: its whole word is masked
 LABELS_BACK, LABEL_REACH = 64, 0x10000  # rom_renames looks this many labels down, at most this many bytes below
+GCC_KNOWN_AFTER = 20  # functions a GCC matched before a game's GCC profile is more than a guess (_gcc_asm_reasons)
 SQL_CHUNK = 500  # ids per IN (...): under SQLite's limit of variables in one statement
 PRINTS_OF_LIMIT = 256  # functions whose fingerprints are made on their own (Twins.prints_of); more: the whole set
 WHY_CHARS = 300  # how much of a compiler's message a miss keeps
@@ -891,7 +892,7 @@ class Twins:
             return why if why and self.net.forks.mark_asm(row, reason=why) else None
         console = self.net.console(proj)
         code = row['target'] or b''
-        why = console.asm_reason(code)
+        why = console.asm_reason(code) or self._gcc_asm_reasons(proj, console, [row]).get(row['id'])
         if not why:  # (asm_reason already refuses an incomplete target: that is not evidence of assembly)
             return None
         meta = json.dumps({**json.loads(row['meta'] or '{}'), 'asm_code': why})
@@ -928,10 +929,13 @@ class Twins:
         # only what is left goes by `asm_reason`.
         from .sdk_assembly import discover_known
         discover_known(self.net, proj)
-        marks = []
-        for r in self.net.project_store(proj['id']).all("SELECT id, target, meta FROM functions WHERE project_id=? AND status='open'", proj["id"]):
-            if '"reopened"' not in (r["meta"] or "") and (why := console.asm_reason(r["target"] or b"")):
-                marks.append((r, json.dumps({**json.loads(r["meta"] or "{}"), "asm_code": why})))
+        rows = [r for r in self.net.project_store(proj['id']).all(
+            "SELECT id, name, vram, rom_offset, target, meta FROM functions WHERE project_id=? AND status='open'", proj["id"])
+            if '"reopened"' not in (r["meta"] or "")]
+        reasons = {r["id"]: why for r in rows if (why := console.asm_reason(r["target"] or b""))}
+        reasons.update(self._gcc_asm_reasons(proj, console, [r for r in rows if r["id"] not in reasons]))
+        marks = [(r, json.dumps({**json.loads(r["meta"] or "{}"), "asm_code": reasons[r["id"]]}))
+                 for r in rows if r["id"] in reasons]
         marked = 0
         if marks:
             with self.net.project_store(proj['id']).tx() as db:
@@ -944,6 +948,24 @@ class Twins:
                         db.execute("DELETE FROM claims WHERE function_id=?", (row["id"],))
                         marked += 1
         return marked
+
+    def _gcc_asm_reasons(self, proj, console, rows) -> dict[int, str]:
+        """{function id: why} for the `rows` whose compiler is a GCC and whose code no GCC makes (Console.gcc_asm_reason).
+        Only in a game that GCC has matched functions of: a new project's compiler is a guess, and IDO's C has the same
+        look, so a wrong guess would hide functions agents can match."""
+        found = {r["id"]: why for r in rows if (why := console.gcc_asm_reason(r["target"] or b""))}
+        if not found:
+            return {}
+        cfg = self.net.cfg(proj)
+
+        def gcc(row) -> bool:
+            return toolchains.is_gcc(compiler_for(cfg, row["vram"], row).get("toolchain") or "")
+        found = {r["id"]: found[r["id"]] for r in rows if r["id"] in found and gcc(r)}
+        if not found:
+            return {}
+        matched = self.net.project_store(proj['id']).all(
+            "SELECT name, vram, rom_offset FROM functions WHERE project_id=? AND status='matched'", proj["id"])
+        return found if sum(map(gcc, matched)) >= GCC_KNOWN_AFTER else {}
 
     def visible_job(self, slug: str) -> Job | None:
         return self.manual_jobs.get(slug) or self.jobs.get(slug)
