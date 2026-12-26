@@ -200,3 +200,27 @@ def test_a_switch_whose_index_was_scaled_before_the_loop_reads_it_back():
     # a dispatch this can't read stays as it was
     unread = draft.replace("*(sp20 + &jtbl_80001000)", "*(*sp20 + &jtbl_80001000)")
     assert "goto switch2_0;" not in m2c_types.repair(unread)
+
+
+def test_a_call_through_a_pointer_at_a_literal_address_is_parenthesised():
+    line = "    *(M2C_UNK (**)(s32, s32, s32))0x03000140(temp_r0, 0x08000004, 0x2C);"
+    fixed = "    (*(M2C_UNK (**)(s32, s32, s32))0x03000140)(temp_r0, 0x08000004, 0x2C);"
+    assert m2c_types.repair(line) == fixed
+    assert m2c_types.repair(fixed) == fixed
+    assert m2c_types.repair("x = *(s32 (**)(void))0x3000140() + 1;") == "x = (*(s32 (**)(void))0x3000140)() + 1;"
+    nested = "t = *(void *(**)(s32 (*)(s32), s32))0x3000144(f, *(s32 (**)(s32))0x3000148((a + 1) * 2));"
+    assert m2c_types.repair(nested) == ("t = (*(void *(**)(s32 (*)(s32), s32))0x3000144)(f, "
+                                        "(*(s32 (**)(s32))0x3000148)((a + 1) * 2));")
+    for plain in ("x = *(s32 *)0x3000140;", "cb = *(s32 (**)(s32))0x3000140;"):  # loads, not calls
+        assert m2c_types.repair(plain) == plain
+
+
+def test_a_stored_draft_with_that_call_is_made_again_once():
+    broken = "void f(void) { *(M2C_UNK (**)())0x3000140(); }"
+    mark = m2c_types.redraft_mark(broken, "abc")
+    assert mark == m2c_types.REDRAFT_MARK
+    # the mark stays on the key, so neither the fixed draft nor one the repair missed is made over and over
+    assert m2c_types.redraft_mark(m2c_types.repair(broken), "abc" + mark) == mark
+    assert m2c_types.redraft_mark(broken, "abc" + mark) == mark
+    assert m2c_types.redraft_mark("void f(void) {}", "abc") == ""
+    assert m2c_types.redraft_mark(None, None) == ""

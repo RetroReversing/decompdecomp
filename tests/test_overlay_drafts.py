@@ -296,3 +296,19 @@ def test_a_draft_still_cut_with_its_table_is_not_made_again_and_again(network, m
         raise FileNotFoundError('rom.z64')
     monkeypatch.setattr(net, '_jtbl_asm', away)
     net.stale_drafts(proj)  # a ROM that is away stops nothing
+
+
+def test_a_stored_draft_with_a_literal_address_call_is_made_again(network, monkeypatch):
+    """#9829: a draft stored under today's key that never compiled: the update remakes it by itself, once."""
+    net, proj, fn = network
+    monkeypatch.setattr(seeds, 'available', lambda: True)
+    monkeypatch.setattr(seeds, 'generate_from_asm', lambda *a, **k: 'void f(void) { (*(s32 (**)())0x3000140)(); }')
+    key = net._draft_plan(fn, proj)[0]
+    with net.store.tx() as db:
+        db.execute('UPDATE functions SET seed=?, seed_key=? WHERE id=?',
+                   ('void f(void) { *(s32 (**)())0x3000140(); }', key, fn['id']))
+    assert net.stale_drafts(proj) == [fn['id']]
+    broken = net.store.one('SELECT * FROM functions WHERE id=?', fn['id'])
+    assert '(*(s32 (**)())0x3000140)();' in net._seed_for(broken, proj)
+    assert net.store.one('SELECT seed_key FROM functions WHERE id=?', fn['id'])['seed_key'] == key + '~calls'
+    assert not net.stale_drafts(proj)

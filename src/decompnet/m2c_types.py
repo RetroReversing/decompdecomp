@@ -10,6 +10,7 @@ stayed out of the Deep Permuter. On one N64 game these were 60 of the 406 functi
 - `*(&table + i)(args);`: a call through a table entry m2c typed as a number.
 - `(u32) (&D_200500 + &D_A9F14)`: two addresses added, which C only allows as numbers.
 - `&sp10[0]`: a stack buffer m2c indexes but never declared.
+- `*(T (**)(s32))0x03000140(x);`: a call through the pointer stored at an address, which C reads as calling the number.
 
 Only the spelling changes: the same instructions are meant, and what the search scores decides the rest. The module
 reads C text only; it never compiles or judges.
@@ -173,6 +174,30 @@ def _literal_calls(source: str) -> str:
     return re.sub(r"(?<![\w)])\((\w[\w ]*) \(\*\)\(\)\)(0x[0-9A-Fa-f]+)\(", r"((\1 (*)())\2)(", source)
 
 
+def _literal_pointer_calls(source: str) -> str:
+    """`*(T (**)(args))0x03000140(x)` calls the pointer stored at an address (a GBA routine kept in work RAM, #9829);
+    a call binds tighter than the cast, so C reads it as calling the number: the load goes in parentheses."""
+    if "(**)" not in source:
+        return source
+    # from the last: a call among another's arguments is rewritten first, which leaves the earlier positions alone
+    for match in reversed(list(re.finditer(r"\*\((?=\w[\w *]*\(\*\*\)\()", source))):
+        end = _balanced(source, match.start() + 1)
+        address = end and re.compile(r"0x[0-9A-Fa-f]+(?=\()").match(source, end)
+        if address:
+            source = f"{source[:match.start()]}({source[match.start():address.end()]}){source[address.end():]}"
+    return source
+
+
+REDRAFT_MARK = "~calls"
+
+
+def redraft_mark(seed: str | None, key: str | None) -> str:
+    """What a stored draft's key adds when the draft was made before `_literal_pointer_calls` and never compiled for
+    want of it, so that draft is made again. The mark stays on the key: the new draft no longer has the shape, and one
+    this can't fix is made once, not on every look."""
+    return REDRAFT_MARK if REDRAFT_MARK in (key or "") or _literal_pointer_calls(seed or "") != (seed or "") else ""
+
+
 _LIBC_ARITY = {"memcpy": 3, "memmove": 3, "memset": 3, "memcmp": 3, "strncpy": 3, "strcpy": 2, "strcmp": 2,
                "strcat": 2, "strlen": 1}
 
@@ -320,6 +345,7 @@ def repair(source: str) -> str:
     if not source:
         return source
     for step in (_dispatched_switches, _void_dereferences, _integer_dereferences, _scalar_dereferences, _table_calls, _literal_calls,
+                 _literal_pointer_calls,
                  _address_sums, _library_calls, _pointer_calls, _unknown_pointer_words, _missing_halves, _array_pointers,
                  _default_in_else, _stray_labels, _call_prototypes):
         source = step(source)
