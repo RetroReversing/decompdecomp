@@ -444,12 +444,13 @@ def _instructions(code, address, capstone):
 
 
 def analyse(image, segments, functions, symbols, *, big_endian=True, progress=lambda _: None, check=lambda: None, ranges=(), assets=(),
-            header=(), capstone=None, bss=None):
+            header=(), capstone=None, bss=None, loose=None):
     """Partition the entire image, retaining overlapping mappings rather than choosing an overlay.
 
     `header` is the console's fixed layout at the image's start ((start, end, label), Console.rom_header: the N64's
     cartridge header and IPL3), bytes the console reads and the game never does: recorded, not unknown.
-    `capstone` is the processor's (architecture, mode), to tell loose code inside a segment from data.
+    `capstone` is the processor's (architecture, mode), to tell loose code inside a segment from data; `loose` is the
+    console's own reading of bytes between functions (Console.loose_bytes), asked first.
 
     Large anonymous spans are display pages, not inferred asset boundaries. Function
     references use imported relocation targets, including interior addresses.
@@ -634,7 +635,12 @@ def analyse(image, segments, functions, symbols, *, big_endian=True, progress=la
             # Inside a segment, so loaded with the program: a 9 MB N64 game left its entry routine, a function the
             # list missed and a few hundred bytes of floats and pointers between functions as unknown.
             segment = maps[0]['segment']
-            if _instructions(image[lo:hi], maps[0]['address'], capstone):
+            read = loose(image, lo, hi) if loose else None
+            if read == 'padding':
+                kind, confidence = 'padding', 'validated'
+                evidence.append(dict(label='Alignment', confidence='validated',
+                                     reason='Filler instructions that only align what follows them.'))
+            elif read == 'code' or _instructions(image[lo:hi], maps[0]['address'], capstone):
                 kind, confidence = 'code', 'tentative'
                 evidence.append(dict(label='Instructions no function covers', confidence='tentative',
                                      reason=f'Every byte decodes as instructions, with jumps or branches, inside {segment}. '

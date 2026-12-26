@@ -3,6 +3,8 @@
 Ideas from the N64-Decomp-Kit's byte ledger (GPL-3.0): every byte has a class, fill is padding, and two claims on one
 range are reported rather than one silently winning.
 """
+import struct
+
 from decompnet import consoles
 from decompnet.rom import explorer
 
@@ -66,3 +68,31 @@ def test_a_function_over_a_validated_asset_is_a_conflict():
 def test_n64_names_its_header_and_other_consoles_none():
     assert consoles.get('n64').rom_header == HEADER
     assert consoles.get('ps1').rom_header == ()
+    assert consoles.get('gba').rom_header[0][:2] == (0, 0xC0)
+
+
+def test_a_gba_games_loose_thumb_code_and_alignment_are_not_data():
+    """A cheat cartridge's 16-byte routines, copied to RAM from between its functions, and the halfword that aligns a
+    function were "data": its project says ARM, and only ARM instructions were looked for."""
+    # push {r0-r3, lr}; ldr r0, [pc, #0]; bx r0; then the literal's halfwords
+    routine = struct.pack('<4H', 0xb50f, 0x4800, 0x4700, 0)
+    table = struct.pack('<4H', 1, 2, 3, 4)
+    image = bytes(0x100) + routine + b'\x70\x47' * 3 + b'\xc0\x46' + b'\x70\x47' * 4 + table + bytes(0x100)
+    fn = [dict(name=f'sub_{at:X}', rom_offset=at, size=size, vram=0x08000000 + at, relocs=[])
+          for at, size in ((0xf0, 0x10), (0x108, 6), (0x110, 8))]
+    segment = dict(name='rom', rom_start=0, rom_end=len(image), vram=0x08000000)
+    gba = consoles.get('gba')
+    report = explorer.analyse(image, [segment], fn, [], big_endian=False, header=gba.rom_header, loose=gba.loose_bytes)
+    assert _row(report, 0)['kind'] == 'rom header'
+    assert [(_row(report, at)['kind'], _row(report, at)['confidence']) for at in (0x100, 0x10e, 0x118)] == [
+        ('code', 'tentative'), ('padding', 'validated'), ('data', 'tentative')]
+    assert consoles.get('n64').loose_bytes(image, 0x100, 0x108) is None  # its processor's own check decides
+
+
+def test_a_checksum_table_is_named_on_every_console():
+    from decompassets import crc_tables
+    from decompnet.rom import resource_catalog
+
+    table = struct.pack('>256I', *crc_tables.entries(32, 0xedb88320, True))
+    found, = resource_catalog.regions(bytes(range(64)) + table + bytes(64))
+    assert (found['offset'], found['size'], found['confidence']) == (64, 1024, 'validated')

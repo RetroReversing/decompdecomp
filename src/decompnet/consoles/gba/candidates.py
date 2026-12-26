@@ -112,7 +112,7 @@ def _table_targets(rom: bytes, ins) -> list[int]:
     return out
 
 
-def _prologue(rom: bytes, off: int) -> bool:
+def opens(rom: bytes, off: int) -> bool:
     """A Thumb `push {..., lr}`: the first instruction of a function that has something to return from."""
     return off + 1 < len(rom) and ((rom[off] | rom[off + 1] << 8) & 0xFF00) == 0xB500
 
@@ -291,6 +291,6 @@ def candidates(rom: bytes, known: list[int]) -> list[int]:
                 and not inside_known(target) and plausible_function(rom, target):
             # A pointer found in data only proves code when what it points at has a real prologue; otherwise a
             # random word in graphics that lands on a return-like pattern would add a function.
-            if target in pointed or _prologue(rom, target):
+            if target in pointed or opens(rom, target):
                 out.add(BASE + target)
     return sorted(out)
