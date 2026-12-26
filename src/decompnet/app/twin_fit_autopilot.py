@@ -19,12 +19,13 @@ from .. import scoring, toolchains
 from ..network import NetworkError
 from ..project import compiler_for
 from ..repair_feedback import trial as repair_trial
-from . import lookalike_profiles, twin_adapt, twin_drafts, twin_evidence, twin_shapes
+from . import lookalike_profiles, twin_adapt, twin_drafts, twin_elsewhere, twin_evidence, twin_shapes
 
 FLOOR = .7      # below this the donors measured shared a compiler's habits, not C
 RATIO = .6      # sizes at most this far apart
 DONORS = 2      # a third added one match in 200 for a fifth more compiles
-REVISION = 4    # bump when the fit learns something: functions tried before get it too
+ELSEWHERE = 2   # and this many more from the user's other games (twin_elsewhere.py)
+REVISION = 5    # bump when the fit learns something: functions tried before get it too
 RECORD = 'twin-fit:'
 
 
@@ -47,17 +48,24 @@ def run(net, agent, proj, fn) -> bool:
     # A mirror or the same routine in the other float width is no look-alike by its instructions: those come first.
     beside = twin_shapes.donors(net, proj, fn, context['header'])
     found = beside + [one for one in found if one[0]['name'] not in [b[0]['name'] for b in beside]]
-    if not found:
+    elsewhere = twin_elsewhere.closest(net, proj, fn, ELSEWHERE)
+    if not found and not elsewhere:
         return False
     own = _settings(net, proj, fn)
     profiles = [_settings(net, proj, donor) for donor, *_ in found]
     store = net.project_store(proj['id'])
-    key, name = _key(fn, own, [(donor, s) for (donor, *_), s in zip(found, profiles)]), RECORD + str(fn['id'])
+    options = [twin_elsewhere.options(net, proj, fn, donor) for donor, _ in elsewhere]
+    key = _key(fn, own, [(donor, s) for (donor, *_), s in zip(found, profiles)] + [(d, s) for (d, _), s in zip(elsewhere, options)])
+    name = RECORD + str(fn['id'])
     row = store.one('SELECT value FROM settings WHERE key=?', name)
     if row is not None and row['value'] == key:
         return False
     stop = net.autopilots.get(proj['slug'], {}).get('stop')
-    for (donor, similarity, sources, raw), settings in zip(found, profiles):
+    for (donor, similarity), tried in zip(elsewhere, options):
+        if one := twin_elsewhere.look_alike(net, proj, fn, context['header'], donor, similarity):
+            found.append(one)
+            profiles.append(twin_elsewhere.closest_settings(net, proj, fn, one[2], tried))
+    for (donor, similarity, sources, raw), settings in sorted(zip(found, profiles), key=lambda one: -one[0][1]):
         if settings == own or settings is None or not toolchains.installed(settings['toolchain'] or ''):
             settings = None
         fit = twin_adapt.Fit(net, proj, fn, context['header'], settings, stop=stop)
@@ -74,7 +82,8 @@ def run(net, agent, proj, fn) -> bool:
         settings = fit.settings  # (the donor's, or those with `-g` where that was closer)
         logging.getLogger('decompdecomp').info('autopilot twin fit: %s from %s: %s in %s compiles', fn['name'], donor['name'],
                                                body.score, fit.spent)
-        note = f'/* fitted from the matched look-alike {donor["name"]} ({similarity:.0%} similar) by autopilot'
+        where = f' in {donor["project"]["name"]}' if 'project' in donor.keys() else ''
+        note = f'/* fitted from the matched look-alike {donor["name"]}{where} ({similarity:.0%} similar) by autopilot'
         if settings and not body.exact:
             note += f'; {body.score} with the settings that one is built with: {settings["toolchain"]} {" ".join(settings["flags"])}'
         if _save(net, agent, proj, fn, context, note + ' */\n' + body.source, settings if body.exact else None):

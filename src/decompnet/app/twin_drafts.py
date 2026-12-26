@@ -26,9 +26,11 @@ def enabled(cfg) -> bool:
     return bool((cfg or {}).get(SETTING, True))
 
 
-def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, big, partial=False):
+def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, big, partial=False,
+               syms_b=None, renamed=None):
     """[source] for `target` from `donor`'s matched C (rows with name, target, relocs, matched_source), or [] when
-    the names can't be mapped consistently. `pa`/`pb`: their prints (twins.rom_print), `ops_*` their mnemonics."""
+    the names can't be mapped consistently. `pa`/`pb`: their prints (twins.rom_print), `ops_*` their mnemonics.
+    `syms_b`: the target's names when it is in another game; `renamed`: a dictionary given what was renamed."""
     from . import twin_fields
     from .similar_matches import _aligned_prints, literal_variants, relocations
     from .twins import _declared, apply, rom_renames
@@ -41,7 +43,7 @@ def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, bi
     else:
         left, right = _aligned_prints(donor, target, pa, pb, ops_a, ops_b)
     used_a, used_b = left.addrs, right.addrs
-    names = rom_renames(syms, source, left, right, donor['name'], target['name'])
+    names = rom_renames(syms, source, left, right, donor['name'], target['name'], syms_b)
     if names is None:
         if not partial:
             return []
@@ -49,11 +51,13 @@ def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, bi
     names = {**names, donor['name']: target['name']}
     words = set(re.findall(r'\b[A-Za-z_]\w*\b', source))
     names = {old: new for old, new in names.items() if old in words}
+    if renamed is not None:
+        renamed.update(names)
     prelude = _declared(header_a, header_b, names, donor['name'])
     moved = apply(source, names)
     # another field of the same table, or a literal where the donor loads a global (app/twin_fields.py)
     out = [prelude + v for v in twin_fields.variants(source, names, list(zip(used_a, used_b)), donor, target, syms,
-                                                     apply, big)]
+                                                     apply, big)] if syms_b is None else []
     out.append(prelude + moved)
     out += [prelude + v for v in literal_variants(moved, donor, target, big)]
     return list(dict.fromkeys(out))

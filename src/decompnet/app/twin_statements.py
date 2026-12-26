@@ -9,12 +9,14 @@ added where it has only filler). Each writer proposes; the judge decides.
 from __future__ import annotations
 
 import re
+import struct
 from collections import Counter, defaultdict
 
 from ..arch import mips_values
 from ..arch.mips_flow import FLOATS, negated
 from ..arch.mips_values import _signed
 from ..forks import csource
+from . import lookalike_profiles as literal_text
 from . import regional_adapt
 from .twin_evidence import _arguments, _text, replace
 
@@ -170,7 +172,9 @@ def realigned(body, theirs):
         for i, _ in mine:
             if i not in wanted and i in pairs:
                 back.pop(pairs.pop(i), None)
-    return pairs
+    # A register saved on entry and a store the look-alike lacks are both a `sw`: one is not the other changed.
+    return {i: j for i, j in pairs.items() if i not in ours.stores or j not in theirs.stores
+            or (ours.stores[i][1][0] == 'frame') == (theirs.stores[j][1][0] == 'frame')}
 
 
 def _lined_up(mine, other):
@@ -236,7 +240,8 @@ def turned(source, name):
 
 
 class Writer:
-    def __init__(self, body, target, lines, name_at, sizes, function, flow, header='', read_text=None, within=None):
+    def __init__(self, body, target, lines, name_at, sizes, function, flow, header='', read_text=None, within=None, resolve=None, read=None):
+        self.resolve, self.read = resolve, read  # (a global's address, the bytes at one)
         self.read_text, self.within = read_text, within  # (the text at an address, the symbol it lies in)
         self.body, self.target, self.lines, self.name_at, self.function = body, target, lines, name_at, function
         self.source, self.header = body.source, header
@@ -289,7 +294,7 @@ class Writer:
         for i, j in sorted(self.body.pairs.items()):
             _, line = self._line(i)
             if i in self.ours.calls and j in self.theirs.calls:
-                made = re.match(rf'\s*({NAME})\s*=(?!=)\s*(?:\([^()]*\)\s*)?{NAME}\s*\([^;]*\)\s*;\s*$', line)
+                made = re.match(rf'\s*({NAME}(?:\s*->\s*{NAME})?)\s*=(?!=)\s*(?:\([^()]*\)\s*)?{NAME}\s*\([^;]*\)\s*;\s*$', line)
                 if made:
                     self.names.setdefault(('call', j, False), made[1])
                     self.names.setdefault(('call', j, True), made[1])
@@ -362,7 +367,7 @@ class Writer:
             name = self._global(value[1])
             return f'&{name}' if not value[2] else f'(char *) &{name} + {value[2]:#x}'
         if kind == 'load':
-            return self.place(value[2], value[3], value[1])
+            return self._constant(value) or self.place(value[2], value[3], value[1])
         if kind == 'cast':
             return f'({value[1]}) {self._part(value[2])}'
         if kind == 'op':
@@ -370,6 +375,8 @@ class Writer:
                 return f'-{self._part(value[3])}'
             if self.arrays and value[1] == '+' and (text := self._element(value)):
                 return text
+            if value[1] in SWAPPED and (value[2][0] in ('int', 'float') or value[2][0] == 'load' and self._constant(value[2])):
+                value = ('op', SWAPPED[value[1]], value[3], value[2])  # (`x > 2.0f`: the other way round loads the number first)
             left, right = (f'(char *) {self._part(side)}' if value[1] in '+-' and side[0] == 'address' else self._part(side) for side in value[2:4])
             if value[1] in '+-' and value[2][0] in ('param', 'call', 'phi', 'load') and value[3][0] == 'int' and self._points(value[2], left):
                 left = f'(char *) {left}'
@@ -382,6 +389,16 @@ class Writer:
             if len(known) == 1 and isinstance(value[2], int) and value[2] % 32 in range(16, 31):
                 return known.pop()
         raise Unwritten
+
+    def _constant(self, value):
+        """The number a float load from a bare address reads (a module loaded elsewhere has its constants at such ones), or None."""
+        (size, _, real), base, offset = value[1:]
+        if not real or base[0] != 'int' or not self.read:
+            return None
+        data = bytes(self.read(base[1] + offset, size) or b'')
+        if len(data) != size:
+            return None
+        return _text(int.from_bytes(data, 'big'), 'float') if size == 4 else repr(struct.unpack('>d', data)[0])
 
     arrays = False   # sums over a global's address are written as elements of rows of bytes
 
@@ -527,7 +544,15 @@ class Writer:
         if moved and moved.most_common(1)[0][0]:
             return dict(self.body.pairs)  # (the structs are still laid out as the look-alike's)
         same = {mine[0]: theirs[key][0] for key, mine in ours.items() if len(mine) == len(theirs[key]) == 1}
-        return {**{i: j for i, j in self.body.pairs.items() if j not in same.values()}, **same}
+        pairs = {**{i: j for i, j in self.body.pairs.items() if j not in same.values()}, **same}
+        # and the same value at the same offset of another pointer, where nothing else is left that could be it
+        left = [defaultdict(list), defaultdict(list)]
+        for flow, taken, out in ((self.ours, pairs, left[0]), (self.theirs, set(pairs.values()), left[1])):
+            for i, (kind, base, offset, value) in flow.stores.items():
+                if i not in taken and base[0] != 'frame':
+                    out[kind, offset, shape(value)].append(i)
+        pairs.update((mine[0], left[1][key][0]) for key, mine in left[0].items() if len(mine) == len(left[1].get(key, ())) == 1)
+        return pairs
 
     def changed(self):
         """[(writes one edit, writes it another way)] of the stores and arguments the target computes otherwise."""
@@ -571,6 +596,41 @@ class Writer:
                     out.append((*self._where_made(self.code[lo:hi].strip(), lo, ours, theirs),
                                 lambda value=theirs, lo=lo, hi=hi: [(lo, hi, ' ' * (self.code[lo:lo + 1] == ' ') + self.write(value))]))
         return out
+
+    def through(self):
+        """[(writes a store through the pointer the target's goes through)]: `child->frame = n;` where the look-alike has `actor->frame = n;`."""
+        out = []
+        for i, j in sorted(self._stores().items()):
+            ours, theirs = self.ours.stores.get(i), self.theirs.stores.get(j)
+            if not ours or not theirs or ours[0] != theirs[0] or 'frame' in (ours[1][0], theirs[1][0]) or not (at := self._assignment(i)):
+                continue
+            left = self._line(i)[0]
+            place = self.code[left:at[0]]
+            if at[2] or shape(ours[1]) == shape(theirs[1]) and (ours[1][0] != 'load' or ours[1][3] == theirs[1][3]) or not place.rstrip().endswith('='):
+                continue
+            (size, real), base, offset, _ = theirs
+            out.append((lambda left=left, end=at[0], base=base, offset=offset, kind=(size, True, real): [(left, end, f'{self.place(base, offset, kind)} = ')],))
+        return out
+
+    def addends(self):
+        """[(writes every number added to a global's address in an argument as the target's)]: `f(buf + 0x420, buf + 0x498)`. The compiler
+        keeps `buf + 0x420` in a register and makes the second from it, so its instruction holds neither number."""
+        edits = []
+        for i, j in sorted(self._stores().items()):
+            for n, (lo, hi) in enumerate(self._spans(i) or ()) if i in self.ours.calls and j in self.theirs.calls else ():
+                ours, theirs = self.ours.calls[i].get(n), self.theirs.calls[j].get(n)
+                if not ours or not theirs or ours[0] != 'address' or theirs[0] != 'address' or not isinstance(theirs[1], int) or not ours[2]:
+                    continue
+                base = self.resolve(ours[1]) if self.resolve and isinstance(ours[1], str) else None
+                if base is None or not -0x8000 <= (added := theirs[1] + theirs[2] - base) < 0x8000 or added == ours[2]:
+                    continue
+                for literal in literal_text.literals(self.source[lo:hi]):
+                    scale = ours[2] // literal[5] if literal[5] and ours[2] % literal[5] == 0 else 0
+                    text = literal_text._written(literal, added // scale) if scale in (1, 2, 4, 8) and added % scale == 0 else None
+                    if text is not None:
+                        edits.append((lo + literal[0], lo + literal[1], text))
+                        break
+        return [(lambda: edits,)] if edits else []
 
     def _where_made(self, name, before, ours, theirs):
         """[writes what the target adds to a local the call is passed where the C sets it]: `b = (0.5f - r()) * 0.5f;`"""
@@ -761,6 +821,17 @@ class Writer:
             ways = [lambda write=write: write(False, True)] if after else []  # (the result kept is the next call's)
             out.append([*ways, *([lambda write=write: write(True, False)] if m[1] else []), lambda write=write: write(False, False)])
         return out[:4]
+
+    def kept(self):
+        """[(stores the result of a call whose result the look-alike drops, where the target does)]: `p->scale = makeScale(a, b);`"""
+        out = []
+        for j, ((size, real), base, offset, value) in sorted(self.theirs.stores.items()):
+            line = value and value[0] == 'call' and base[0] != 'frame' and j not in self.back and self.lines.get(self.back.get(value[1]))
+            m = line and re.fullmatch(rf'(\s*){NAME}\s*\([^=]*\)\s*;\s*', self.text[line - 1])
+            if m:
+                at = self.starts[line - 1] + m.end(1)
+                out.append([lambda at=at, base=base, offset=offset, kind=(size, True, real): [(at, at, f'{self.place(base, offset, kind)} = ')]])
+        return out
 
     def _leaving(self, j):
         """The statement before every early `return;`: GCC keeps one copy of what the ways out share (`obj->state = 0; return;`)."""
@@ -1223,7 +1294,7 @@ class Writer:
     def sources(self, extra=()):
         """Every proposal, the ones that settle the most first. `extra`: edits that drop what only the look-alike does."""
         out = [*self.returned(), *self.frame()]
-        changed, (blocks, joined, singles) = self.changed(), self.missing()
+        changed, (blocks, joined, singles) = [*self.addends(), *self.changed(), *self.through()], self.missing()
         first = [c[-1] for c in changed]
         kept = {self.starts[self.lines[i] - 1] for i in self._stores() if i in self.lines and i in self.ours.stores}
         extra = [e for e in extra if e[0] not in kept]
@@ -1257,7 +1328,11 @@ class Writer:
         if moved:
             self._try(out, lambda: self.together([m[0] for m in moved], first))
             self._try(out, lambda: self.together([m[-1] for m in moved], first))
-        for ways in [*self.placed(), *exits, *changed, *blocks, *joined, *moved, *singles[:8], *self.escapes(), *self.guarded(), *self.swapped(), *self.shifted(), *self.dropped(), *([u] for u in unwanted), *self.leaving_values()]:
+        kept = self.kept()
+        if kept:
+            self._try(out, lambda: self.together([k[0] for k in kept]))
+            self._try(out, lambda: self.together([k[0] for k in kept], first))
+        for ways in [*kept, *self.placed(), *exits, *changed, *blocks, *joined, *moved, *singles[:8], *self.escapes(), *self.guarded(), *self.swapped(), *self.shifted(), *self.dropped(), *([u] for u in unwanted), *self.leaving_values()]:
             for write in ways:
                 self._try(out, write)
         return list(dict.fromkeys(out))[:LIMIT]

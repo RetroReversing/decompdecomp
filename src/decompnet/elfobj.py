@@ -434,6 +434,30 @@ def extract_function(data: bytes, name: str) -> FunctionObj | None:
     return FunctionObj(name=name, arch=arch, big_endian=big_endian, code=code, relocs=relocs)
 
 
+def literal_pool(data: bytes, name: str) -> dict[int, bytes]:
+    """{instruction: the (up to) eight bytes it reads} for a MIPS function's loads from the constants its own object holds."""
+    elf = candidate_elf(data, ELFFile)
+    found = _function_symbols(elf).get(name)
+    if found is None:
+        return {}
+    shndx, start, size = found
+    code, out = elf.get_section(shndx).data(), {}
+    for section in elf.iter_sections():
+        if not isinstance(section, RelocationSection) or section["sh_info"] != shndx:
+            continue
+        symbols = elf.get_section(section["sh_link"])
+        for rel in section.iter_relocations():
+            off = rel["r_offset"]
+            symbol = symbols.get_symbol(rel["r_info_sym"]) if start <= off < start + size and rel["r_info_type"] == 6 else None
+            if symbol is None or not isinstance(symbol["st_shndx"], int) or symbol["st_shndx"] == shndx:
+                continue
+            low = rel["r_addend"] if rel.is_RELA() else _sext16(int.from_bytes(code[off:off + 4], "big" if elf.little_endian is False else "little") & 0xFFFF)
+            held, at = elf.get_section(symbol["st_shndx"]), symbol["st_value"] + low
+            if held["sh_type"] == "SHT_PROGBITS" and 0 <= at < held["sh_size"]:
+                out[(off - start) // 4] = held.data()[at:at + 8]
+    return out
+
+
 _GCC2_MANGLED = re.compile(r"([A-Za-z_]\w*?)__(?:[FQCtH]|\d)")  # GCC 2.9x: Update__4CPedi, func_00123456__Fi
 # SN's SNC (PSP): __0, what the name is (f a method, F a function), then each identifier after a letter that says its
 # length, A-Z 0 to 25 and a-z 26 to 51: __0fEMathNfunc_08804388iii. shortcut: longer identifiers aren't read; they'd
