@@ -1,0 +1,131 @@
+"""Conservative entry-register evidence for a MIPS o32 callee."""
+
+from . import mips
+from .mips_profile_evidence import JR_RA, words_of
+
+SECOND_ARG = 5
+SP = 29
+FP = 30
+MAX_WORDS = 128
+_STACK_WIDTH = {0x20: 1, 0x21: 2, 0x23: 4, 0x24: 1, 0x25: 2, 0x27: 4,
+                0x28: 1, 0x29: 2, 0x2B: 4, 0x31: 4, 0x35: 8, 0x37: 8,
+                0x39: 4, 0x3D: 8, 0x3F: 8}
+_STACK_INTEGER_STORES = (0x28, 0x29, 0x2B, 0x3F)
+_PARTIAL_LOADS = (0x1A, 0x1B, 0x22, 0x26)  # ldl, ldr, lwl, lwr retain part of rt
+_REGISTER_ALU = frozenset((0, 2, 3, 4, 6, 7, *range(0x20, 0x30)))
+
+
+def _immediate(word):
+    return (word & 0x7FFF) - (word & 0x8000)
+
+
+def _registers(words):
+    """Reject unknown instructions and access to the caller's frame or its argument homes."""
+    frame = -_immediate(words[0]) if words[0] >> 16 == 0x27BD else 0
+    if frame < 0 or frame % 4:
+        return None
+    decoded = []
+    for index, word in enumerate(words):
+        uses = mips._mips_uses(word)
+        if uses is None:
+            return None
+        reads, writes = uses
+        op, rs, rt = word >> 26, (word >> 21) & 31, (word >> 16) & 31
+        if op in _PARTIAL_LOADS:
+            reads = reads | {rt}
+        offset = _immediate(word)
+        if FP in reads | writes:
+            return None
+        if SP in writes:
+            prologue = index == 0 and word >> 16 == 0x27BD
+            epilogue = index > 0 and words[index - 1] == JR_RA and word >> 16 == 0x27BD and offset == frame
+            if not (prologue or epilogue):
+                return None
+        elif SP in reads:
+            width = _STACK_WIDTH.get(op)
+            if (rs != SP or width is None or not 0 <= offset <= frame - width
+                    or (rt == SP and op in _STACK_INTEGER_STORES)):
+                return None
+        # Only count immediate ALU writes here. MIPS I loads and coprocessor
+        # moves can leave the old argument visible to the next instruction.
+        immediate_write = 8 <= op <= 15 or (op == 0 and word & 63 in _REGISTER_ALU)
+        decoded.append((reads, immediate_write and SECOND_ARG in writes))
+    return decoded
+
+
+def _branches(words):
+    """Decode bounded relative branches. A branch may enter another branch's data-only slot."""
+    destinations, delayed = {}, set()
+    for index, word in enumerate(words):
+        op, rs, rt, funct = word >> 26, (word >> 21) & 31, (word >> 16) & 31, word & 63
+        relative = op in (1, 4, 5, 6, 7, 0x14, 0x15, 0x16, 0x17) or (op == 0x11 and rs == 8)
+        if relative:
+            target = index + 1 + _immediate(word)
+            if (not 0 <= target < len(words) or words[target] >> 16 == 0x27BD
+                    or (op == 1 and rt not in (0, 1, 2, 3))):
+                return None
+            destinations[index] = target
+        if relative or op == 3 or word == JR_RA:
+            delayed.add(index)
+        elif op in (2, 0x1D) or (op == 0 and funct in (8, 9, 0x0C)):
+            return None
+    if any(index + 1 >= len(words) or index + 1 in delayed for index in delayed):
+        return None
+    return destinations
+
+
+def _annuls_delay(word):
+    op, rs, rt = word >> 26, (word >> 21) & 31, (word >> 16) & 31
+    return op in (0x14, 0x15, 0x16, 0x17) or (op == 1 and rt in (2, 3)) or (op == 0x11 and rs == 8 and rt & 2)
+
+
+def unused_second_argument(code: bytes, big_endian: bool) -> bool:
+    """Whether every path reads a1 only after replacing its incoming value.
+
+    Follow only paths that still carry entry a1. A call may consume it after
+    its delay slot. A likely branch runs the slot only when taken.
+    """
+    if not code or len(code) % 4 or len(code) > MAX_WORDS * 4:
+        return False
+    words = words_of(code, big_endian)
+    destinations = _branches(words)
+    if JR_RA not in words or destinations is None:
+        return False
+    registers = _registers(words)
+    if registers is None:
+        return False
+
+    pending, seen = [0], set()
+    while pending:
+        index = pending.pop()
+        if not 0 <= index < len(words):
+            return False
+        if index in seen:
+            continue
+        seen.add(index)
+        reads, kills = registers[index]
+        if SECOND_ARG in reads:
+            return False
+        if kills:
+            continue
+        word = words[index]
+        op = word >> 26
+        if index not in destinations and op != 3 and word != JR_RA:
+            pending.append(index + 1)
+            continue
+        if index + 1 >= len(words):
+            return False
+        slot_reads, slot_kills = registers[index + 1]
+        if SECOND_ARG in slot_reads:
+            return False
+        survives_slot = not slot_kills
+        if op == 3 and survives_slot:
+            return False
+        if index in destinations:
+            if survives_slot:
+                pending.append(destinations[index])
+            # An unconditional branch is beq with equal registers.
+            always_taken = op == 4 and (word >> 21) & 31 == (word >> 16) & 31
+            if not always_taken and (survives_slot or _annuls_delay(word)):
+                pending.append(index + 2)
+    return True
