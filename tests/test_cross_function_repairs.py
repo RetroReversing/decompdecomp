@@ -68,6 +68,41 @@ def test_an_argument_the_unmatched_callee_reads_is_added_to_the_call_and_the_pro
                                              MISSING_SOURCE, "", MISSING_ASM) == []
 
 
+DROPPED_SOURCE = """extern void *alloc(s32);
+extern void clear();
+extern void fill(void);
+void f(u16 id) {
+    u8 *grid;
+    s32 *names;
+    s32 count;
+    grid = alloc(8);
+    clear();
+    names = alloc(4);
+    count = id;
+    clear();
+    fill();
+}
+"""
+
+
+def test_an_argument_the_matched_callee_takes_is_added_to_every_call_that_dropped_it(monkeypatch):
+    matched = {"clear": "void clear(void *p) { *(u8 *)p = 0; }", "fill": "s32 seen;\nvoid fill(u16 n) { seen = n; }",
+               "alloc": "void *alloc(s32 size) { return 0; }"}
+    monkeypatch.setattr(repairs, "callees", lambda *_a, **_k: [{"name": n, "matched_source": c} for n, c in matched.items()])
+    net, fn = SimpleNamespace(is_rom=lambda _: True), {"id": 1, "name": "f", "asm": "f:"}
+    children = repairs.variants(net, {"id": 1, "arch": "arm"}, fn, DROPPED_SOURCE, "")
+    assert {family for family, _ in children} == {repairs.DROPPED} and repairs.DROPPED in repairs.FAMILIES
+    # each call takes the nearest value of the parameter's kind: a pointer for `void *`, a number for u16
+    first = children[0][1]
+    assert "grid = alloc(8);\n    clear(grid);" in first and "count = id;\n    clear(names);\n    fill(id);" in first
+    assert "extern void clear(void *);" in first and "extern void fill(u16);" in first
+    assert any("clear(names);\n    fill(count);" in text for _, text in children)
+    assert len(children) <= repairs.DROPPED_CHILDREN and all("alloc(8)" in text for _, text in children)
+    # a callee whose C takes what the call passes, or is not matched, gives nothing
+    matched.update(clear="void clear(void) {}", fill="void fill(void) {}")
+    assert repairs.variants(net, {"id": 1, "arch": "arm"}, fn, DROPPED_SOURCE, "") == []
+
+
 def test_the_prototype_is_only_changed_where_the_source_owns_it():
     add = repairs.add_argument
     assert add("s32 g(s32);\nvoid f(s32 a) { g(a); }\n", "f", "g", 0, "a", "s32") == (

@@ -31,6 +31,20 @@ score. Isolated judge; the final sources are the app's matches:
 | distance test, 22 instructions | 40 | - | a plain rewrite, `if (d < r * r) return d; return -1.0f;` (`d = -1.0f; return d;` 915, the ternary 870) | 0 |
 | swept-sphere test, 242 instructions | 45 | 945 | the table entry's three pointers read as record members, not casts on a byte cursor (also 0 on the raw reads) | 0 |
 | door state machine, 350 instructions | 60 | 960 | real `switch` statements, labels read from the ROM's jump tables, and `s32 groups[2] = {1, 4};` as an initialiser | 0 |
+| object constructor, 37 instructions | 60 | 960 | the byte just stored read back as the call's argument, `f(p->id, p)` for `f(arg0 & 0xFF, p)`, and its neighbour's zero store next to it (the first alone 120; also 0 on the raw reads) | 0 |
+| sin() in double, 70 instructions | 60 | 365 | the locals holding `0.0`, `1/pi` and `-0.5` written inline; one coefficient respelled (below) | 0 |
+| moving object update, 110 instructions | 60 | 550 | each sum set to `0.0f` and the counter started in the `for` (520 alone), the third component's local dropped and the components in x, y, z order (45 alone) | 0 |
+| platform state machine, 272 instructions | 60 | 360 | the guarded do-while on a copied bound as `for (i = 0; i < D_80052774; i++)`, the word its own scalar extern (as `D_80052770[1]` 3175) | 0 |
+| two copies of a nearest-object search, 129 instructions | 80 | 355 | the local holding the last literal written inline | 0 |
+| ground effect, 89 instructions | 70 | 70 | the pointer global read by address as an `extern` (10 alone), the hand-expanded conversion as `(u32) f` (60 alone); also 0 on the raw reads | 0 |
+| lowest vertex test, 95 instructions | 80 | 355 | the test after the `if`/`else` written in both arms on the literal, `if (h < -0.8f) { f(); break; }` (once, inline, 565) | 0 |
+| path row picker, 133 instructions | 85 | 985 | the sum stepped: `p = path->list; p += path->index;` (`float_sum_stepped_in_place` reaches it) | 0 |
+| collision box set-up, 75 instructions | 90 | 390 | the fence opened, each vector's stores together, one zero store last (each alone 560 to 1955; decomp-repair `fenced_vector_stores_grouped_zero_last`) | 0 |
+| beam drawer, 284 instructions | 90 | 4040 | two vector address locals and the local holding `1.0f` written at their uses (`address_locals_and_float_literal_argument_direct`) | 0 |
+| credits scroller, 124 instructions | 100 | 400 | the default moved into an else arm (default-in-else-arm-leaves-a-jump-over-nothing.md) | 0 |
+| animation chooser, 197 instructions | 100 | 700 | a position read as `*(s32 *)` beside a float comparison read as `f32` (`float_word_access_type`) | 0 |
+| push-back with two distances, 264 instructions | 100 | 4300 | the second distance's squares in its sum, not in place, and its fence opened (10), the angle's first two terms in one statement (90 alone) (`fenced_squares_written_in_sum`) | 0 |
+| two decision functions, 88 and 82 instructions | 110 | 900 | the local holding `150.0f` written inline (1685 alone) and the fence round it opened (725 alone) (`fenced_literal_limit_local_direct`) | 0 |
 
 Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
 load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900
@@ -72,3 +86,13 @@ through the raw tables with labels in the wrong order (event 3 is the default, n
 `narrowed_call_difference_block_local` (#6358), `call_table_argument_above_store_const` (#6369), `byte_cursor_entry_pointers_record_members`
 (#6397), `frame_array_constant_stores_initialiser` (#6404), `squared_distance_sum_order_two_returns` (#6437); the conversions are on the repair
 list (1798248179-2bc6). The door state machine was exact in the isolated judge only when this was written.
+
+The rows from the object constructor down were added by a fourth session; all are the app's matches. Two reads of one literal in a loop, one in each
+arm, are hoisted together in their own place and the arms' tests are joined afterwards, which a single read or a local does not give. Library:
+`stored_byte_member_reread_as_masked_argument` (#6445), `absolute_pointer_word_read_as_extern`, `float_test_after_if_else_into_arms_hoisted_literal`,
+`guarded_global_bound_do_while_scalar_for` and `damped_components_zero_sums_split_literals` (#6483).
+
+A right literal can still give a wrong word. The sine's pool holds 3de61246 1fffffff, and `1.605904437207428e-10`, that value's own decimal, was
+assembled as 3de61246 20000000; `1.6059044372074283e-10`, the decimal of the latter, gave the ROM's word. The isolated judge showed a score of 1 and no
+differing row, the app 4200 and "your data for D_... differs from the ROM". So when only data differs, try the decimals one unit in the last place
+either side, with 17 digits (request 1798254417-2187).
