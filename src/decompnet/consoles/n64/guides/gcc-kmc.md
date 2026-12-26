@@ -1771,3 +1771,11 @@ An unaligned word copied from a symbol with `lui $at; lwl $v0, %lo(S)($at); lui 
 lwr $v0, %lo(S+3)($at)` and no `addiu` is the built-in `memcpy` or `strcpy` of a
 four-byte string literal (`memcpy(p->id, "ABC", 4)`), whose bytes are at S. A struct
 copy or `memcpy` from an `extern` symbol forms the address in a register first.
+
+## A constant that joins the wrong sum
+
+`y += p->a + p->b + 1` steps y by the constant first (`addiu $v1, $t3, 1`). Where the target makes the whole sum and then
+adds it (`addu; addiu 1; addu $t3, $t3`), give the sum a statement of its own (`{ s32 n = p->a + p->b + 1; y += n; }` or a
+`static inline` that returns it); parentheses do nothing. `return (s16) (sum - (y - 1))` whose target has `addiu $v1, $s2, -1;
+subu` needs the cast in place: `- (s16) (y - 1)`. decomp-repair `compound_two_reads_and_constant_as_own_sum`,
+`return_difference_stepped_halfword_kept` (docs/learnings/finding/kmc-272-constant-in-a-step-or-return-stays-in-its-own-sum.md).
