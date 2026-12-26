@@ -21,6 +21,9 @@ game needed a profile of its own, and each had a tell in the target:
   SN 2.7.2's 0006 build. Hardly any C under the function's own pack can be exact (5 of 113,057 matched ones), so these
   are `refuted` probes: the search goes on under them even where the saved C, tuned to the wrong compiler, scores no
   better (of 50 such near-misses of KMC games, 36 were closer as they stood under one of the two);
+- a table indexed through `$at` on an SN GCC 2.8.1 function (`table_access_through_at`): 2.8.1 splits addresses itself
+  by default, so the same flags with `-mno-split-addresses` (of the matched functions built with that option 7 of 203
+  show it, of the 36,000 built without it 23; an audio library's switch went 510 -> 0 with no source edit);
 - one access to a table whose address sits in a register of its own (`builds_table_address`), on a KMC function at
   -O2: SN GCC 2.8.1, then SN 2.7.2's 0004 build with `-G8 -mips2` (37 of 40 such near-misses were closer under an SN
   compiler, against 19 of 40 KMC near-misses without it; one queue function went 200 -> 0 with one array rewrite
@@ -52,6 +55,7 @@ SN_272 = ('sn-n64-272-0001', 'sn-n64-272-0004', 'sn-n64-272-0006')
 SN_272_FLAGS = (['-G8', '-mips2', '-O2'], ['-G0', '-mips3', '-O2', '-mgas', '-meb', '-mhard-float'])
 SN_281_FLAGS = ['-G0', '-mips3', '-O2', '-mgas', '-meb', '-mcpu=VR4300', '-mhard-float', '-mfp64']
 KMC_LIBRARY_FLAGS = ['-G0', '-mips3', '-O2', '-mgp32', '-mfp32']
+NO_SPLIT = '-mno-split-addresses'
 AS0004 = 'sn-n64-272-0001-as0004'  # 0001's compiler, 0004's assembler: the one that writes `ldc1`
 # the pack's flag sets, in the order to judge them: the game's own, then the two older SN 2.7.2 ones
 SN_AS_281 = 'gcc-2.8.1-pm-sn-as'
@@ -125,7 +129,7 @@ def compiler_addresses(facts) -> list[dict]:
 def probes(facts) -> list[dict]:
     own = facts.own['toolchain']
     out = library(own, facts.words) if facts.sdk else []
-    out += compiler_addresses(facts)
+    out += compiler_addresses(facts) + unsplit_addresses(facts)
     if rules.uses_ldc1(facts.words):
         # A double loaded with `ldc1` (2.7.2's 0001 assembler splits it into two `lwc1`): the 0004 assembler writes it,
         # and 0001's compiler is the one games used with it. This holds on any profile and with any epilogue: a delay slot
@@ -170,6 +174,23 @@ def probes(facts) -> list[dict]:
         out = [*untrapped(facts), *(dict(p, flags=[*p['flags'], NO_DIVIDE_CHECKS])
                                     if p['toolchain'] in SN_ORIGINAL and NO_DIVIDE_CHECKS not in p['flags'] else p
                                     for p in out)]
+    return out
+
+
+def unsplit_addresses(facts) -> list[dict]:
+    """SN GCC 2.8.1 with `-mno-split-addresses` for a target that indexes a table through `$at`, and with the other
+    floating-point file too when the target's registers point to it (one game's audio library mixes them)."""
+    from ...app import fp_fingerprints
+    own, flags = facts.own['toolchain'], list(facts.own.get('flags') or ())
+    if own != SN_281 or NO_SPLIT in flags or not rules.table_access_through_at(facts.words):
+        return []
+    why = 'it indexes a table through `$at`, an address the compiler left to the assembler, and SN GCC 2.8.1 splits ' \
+          'addresses itself unless told not to'
+    out = [{'toolchain': own, 'flags': [*flags, NO_SPLIT], 'family': 'no_split_addresses', 'lead': True, 'why': why}]
+    code = b''.join(w.to_bytes(4, 'big' if facts.big_endian else 'little') for w in facts.words)
+    if any(f in fp_fingerprints.FP_FLAGS for f in flags) and fp_fingerprints.why(flags, code, facts.rows, facts.big_endian):
+        out.append({'toolchain': own, 'flags': [*fp_fingerprints.flipped(flags), NO_SPLIT], 'family': 'no_split_addresses_fp',
+                    'lead': True, 'why': why + ', and its float registers the other file'})
     return out
 
 
