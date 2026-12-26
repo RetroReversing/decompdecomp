@@ -13,7 +13,8 @@ double_literal_global (the same plausibility test: a normal finite double, not z
 double IDO -mips1 loads as two `lwc1`, `%lo(S)` and `%lo(S + 0x4)` (`_split_doubles`), and a
 symbol GAS's `li.d` loads into a pair of general registers, `lui $at, %hi(S)` then `lw $s4, %lo(S)($at)` and `lw $s5,
 %lo(S+4)($at)` (a double a loop keeps in saved registers across its calls; a global read into a pair goes through its own
-destination registers, and an indexed table read has an `addu $at` between). A raw `lui $at` / `lwc1` pair of an overlay linked without its KSEG0 bit names its pool word by address (`raw_loads`). A symbol loaded both ways is not a constant. Every MIPS ROM console with a float unit reaches it the same way (the N64, the PS2, the PSP); the PS1 has no float unit
+destination registers, and an indexed table read has an `addu $at` between). A raw `lui $at` / `lwc1` pair of an overlay linked without its KSEG0 bit names its pool word by address (`raw_loads`); such a word
+may be 0.0 too, beside another of the function's raw words that is plainly a constant. A symbol loaded both ways is not a constant. Every MIPS ROM console with a float unit reaches it the same way (the N64, the PS2, the PSP); the PS1 has no float unit
 and no `lwc1`, so nothing is found there. Project-mode games read their constants from their own source, and the other
 processors (PowerPC's `lfs` from the small data, x86's `fld`) have no reader yet: ROADMAP.md."""
 import re
@@ -124,7 +125,8 @@ def read(net, proj, fn) -> dict[str, int]:
     """{symbol: word} for the float constants of `fn` (module docstring); {} when there are none or no way to read.
     Asked at every step of a search, so kept per function and assembly text (a few hundred entries at most)."""
     try:
-        names = tuple(loads(dict(fn).get('asm') or '').items())
+        asm = dict(fn).get('asm') or ''
+        names = tuple(loads(asm).items())
         if not names:
             return {}
         cache = net.__dict__.setdefault('_float_literal_words', {})
@@ -134,7 +136,7 @@ def read(net, proj, fn) -> dict[str, int]:
     if key not in cache:
         if len(cache) > 512:
             cache.clear()
-        cache[key] = _read(net, proj, fn, names)
+        cache[key] = _read(net, proj, fn, names, frozenset(raw_loads(asm)))
     return _with_current_names(net, proj, cache[key])
 
 
@@ -149,7 +151,7 @@ def _with_current_names(net, proj, words):
     return out
 
 
-def _read(net, proj, fn, names):
+def _read(net, proj, fn, names, raw=frozenset()):
     try:
         if not net.is_rom(proj) or proj['arch'] != 'mips':
             return {}
@@ -161,7 +163,7 @@ def _read(net, proj, fn, names):
         endian = '>' if net.cfg(proj).get('big_endian', True) else '<'
     except Exception:  # (a project without its ROM or symbols: no words, never a failed draft)
         return {}
-    out = {}
+    out, zeros = {}, {}
     for name, size in names:
         # An automatic name (D_800042C0) may have no symbol: data the import never listed, its address in its name.
         address = symbols.resolve(name)
@@ -187,4 +189,8 @@ def _read(net, proj, fn, names):
         word = struct.unpack(endian + ('I' if size == 4 else 'Q'), bytes(data))[0]
         if plausible(word, size):
             out[name] = word
-    return out
+        elif word == 0 and name in raw:
+            zeros[name] = word
+    # A raw pool load (raw_loads) of 0.0: a zero word may as well be a variable, so only beside another raw one that is
+    # plainly a constant (a Shadowman pow() loads 0.0 three times from its pool, and matched only with all three written).
+    return out | zeros if any(name in raw for name in out) else out
