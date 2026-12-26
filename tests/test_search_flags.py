@@ -116,7 +116,8 @@ def test_gcc_debug_search_replaces_the_debug_level(toolchain, debug):
 
 @pytest.mark.parametrize("toolchain,platform", [
     ("gcc-2.7.2-kmc", "n64"), ("gcc-2.7.2-psx", "ps"), ("ee-gcc-2.95.3", "ps2"), ("ps3dev-gcc", "ps3"),
-    ("ido-7.1", "n64"), ("mwcps2-3.0.1", "ps2"), ("pspsnc-1.2.7503", "psp"), ("agbcc", "gba")])
+    ("ido-7.1", "n64"), ("mwcps2-3.0.1", "ps2"), ("pspsnc-1.2.7503", "psp"), ("agbcc", "gba"),
+    ("gcc-3.0-gba", "gba")])
 def test_the_cap_never_cuts_a_variant(monkeypatch, toolchain, platform):
     """A new entry used to push the last ones off the list without a word: the cap holds the longest list a family
     makes, whatever the function's own flags are."""

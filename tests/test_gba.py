@@ -1092,6 +1092,17 @@ def test_flag_search_tries_gcc_3_0_without_its_global_cse(tmp_path):
     assert [*flags, "-fno-delayed-branch"] not in variants  # (the MIPS GCCs' switch)
 
 
+def test_flag_search_tries_gcc_3_0_for_size_without_expensive_optimizations(tmp_path):
+    """A function of a game set to -O2 was exact only with both changes, and a variant made one."""
+    net = RomNetwork(tmp_path / "app.db", tmp_path)
+    rest, extra = ["-mthumb", "-mthumb-interwork"], "-fno-expensive-optimizations"
+    assert ["-Os", *rest, extra] in net.flag_variants("gcc-3.0-gba", ["-O2", *rest])
+    assert [*rest, "-Os", extra] in net.flag_variants("gcc-3.0-gba", rest)
+    assert net.flag_variants("gcc-3.0-gba", ["-Os", *rest]).count(["-Os", *rest, extra]) == 1
+    # with the option set already, the levels alone cover it
+    assert net.flag_variants("gcc-3.0-gba", ["-O2", *rest, extra]).count(["-Os", *rest, extra]) == 1
+
+
 @pytest.mark.skipif(toolchains.installed("gcc-3.0-gba") is None or toolchains.installed("arm-gnu") is None,
                     reason="needs GCC 3.0 (arm-agb) and the Arm GNU toolchain")
 def test_gcc_3_0_compiles_thumb_and_arm_and_the_judge_matches_it(tmp_path):

@@ -94,6 +94,11 @@ FLAG_EXTRAS = {"gcc": ("-fno-strength-reduce", "-fno-schedule-insns", "-fno-sche
                # and -fcall-used-r4 are how Camelot's decompilers build with it
                "gcc3-gba": ("-fno-gcse", "-fno-schedule-insns", "-fno-schedule-insns2", "-fno-strength-reduce",
                             "-fno-expensive-optimizations", "-fomit-frame-pointer", "-ffixed-r7", "-fcall-used-r4")}
+# A level and an extra tried together: the list above adds each extra to the function's own level only. One entry costs
+# a compile in every pass, so a pair is listed only once a function needed both. GCC 3.0: a list walk with a `switch`
+# on magic numbers, in a game set to -O2 whose other functions fit -Os, was exact only with these two (-Os alone 680,
+# the option at -O2 540).
+FLAG_PAIRS = {"gcc3-gba": (("-Os", "-fno-expensive-optimizations"),)}
 SMALL_DATA_SIZES = (0, 8)
 # Each variant costs one compile and judge, in search_flags and in every pass that walks the list (preflight, profile
 # probes, source preparation), so a flag shown only by one symptom belongs in a probe (profile_hypotheses) instead.
@@ -1173,7 +1178,8 @@ class CompilerMixin:
     def flag_variants(self, toolchain: str, base: list[str], more: tuple[str, ...] = ()) -> list[list[str]]:
         """The flags worth trying for a function on this compiler: its optimisation levels, small data on and off
         (MIPS GCC's -G; CodeWarrior's -sdatathreshold), and the few options that change the shape of code most.
-        Each variant changes the project's flags in one place, so what matches says which flag it was."""
+        Each variant changes the project's flags in one place, so what matches says which flag it was, but for
+        the pairs a function was seen to need (FLAG_PAIRS)."""
         family = toolchains.compiler_family(toolchain) or next((f for prefix, f in FLAG_FAMILIES if toolchain.startswith(prefix)), "gcc")
         levels, extras = FLAG_LEVELS[family], FLAG_EXTRAS[family] + tuple(more)
         from ..profile_hypotheses import kmc_variants
@@ -1209,6 +1215,9 @@ class CompilerMixin:
         out += [v for v in CompilerMixin.debug_flag_variants(toolchain, base) if v not in out]
         if family != "ido":  # (debug_flag_variants has just added IDO's one extra, -g3)
             out += [[*base, *extra.split()] for extra in extras if not set(extra.split()) <= set(base)]
+        for level, extra in FLAG_PAIRS.get(family, ()):
+            if level != current and extra not in base:  # (at that level already, the extra alone is on the list)
+                out.append([*(level if f == current else f for f in base), *([] if current else [level]), extra])
         return out[:MAX_FLAG_VARIANTS]
 
     def named_flag_variants(self, toolchain: str, base: list[str], named: str, more: tuple[str, ...] = ()) -> list[list[str]]:
