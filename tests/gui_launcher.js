@@ -392,5 +392,23 @@ function requireOk(test, message) { if (!test) throw new Error(message); }
   requireOk(box.html.includes("Account · OpenCode Go (API)"), "creating an agent must show which account the model uses");
   requireOk(box.html.includes("isolated to this account and model"), "creating an agent must explain the limit scope");
 
+  // a filing helper can do one folder again: every folder in use and those above it, fullest first
+  requireOk(JSON.stringify(ctx.refileFolders([{ folder: "object" }, { folder: "gfx/dl" }, { folder: "gfx/text" }, { folder: "gfx" }, { folder: null }]))
+    === '[["gfx",3],["gfx/dl",1],["gfx/text",1],["object",1]]', "folders count what is in their subfolders");
+  ctx.cFunctions = () => 2;
+  Object.assign(ctx.S, { slug: "game", ov: { kind: "rom", functions: 2, matched: 2, set_aside: 0, asm: 0 }, map: [{ folder: "object" }, { folder: "object" }] });
+  vm.runInContext('LZ.task="filing"; LZ.refile="";', ctx);
+  ctx.renderLauncher(box);
+  const folder = box.querySelector('[data-f="refile-folder"]');
+  requireOk(folder && box.html.includes("Refile object/ (2 functions)") && folder.value === "", "filing offers the folders, none chosen");
+  folder.value = "object"; folder.onchange();
+  requireOk(box.html.includes("including any you filed there yourself"), "a chosen folder says what will be looked at");
+  let sent = null;
+  ctx.api = async (url, options) => { if (url === "/api/agents/start") sent = options.body; return {}; };
+  await vm.runInContext('startAgents(opencodeAgent, "opencode-go/beam", 1, null)', ctx).catch(() => {});
+  requireOk(sent && sent.options.task === "filing" && sent.options.refile_folder === "object", "the start names the folder");
+  ctx.S.slug = "other"; ctx.renderLauncher(box);
+  requireOk(box.querySelector('[data-f="refile-folder"]').value === "", "another game starts with none chosen");
+
   console.log("launcher model selections and accounts passed");
 })().catch((error) => { console.error(error); process.exitCode = 1; });
