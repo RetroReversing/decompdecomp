@@ -11,7 +11,7 @@ the frame (`sh 0x30..0x3C($sp)`), some never read, one pair interpolated (`trunc
 (33632) was m2c's draft.
 
 The source change (app's judge): typed from the target with the record of three matched neighbours, 1537 at the first compile, 0 at
-the fourth.
+the seventh.
 
 - The seven halfwords are one record, a wall's box and flags, declared **in the block that fills it**: the address-taken pointer
   passed to the call before it then gets the lower home. Declared at the top 55 (stack rows only).
