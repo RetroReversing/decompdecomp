@@ -6,7 +6,7 @@ evidence: verified
 date: 2026-12-26
 ---
 
-Three small N64 functions, each exact in the app after 3 to 60 local variants. Earlier attempts had tuned the wrong thing.
+Three small N64 functions, each now exact in the app.
 
 ## Two-flag wait, 11 instructions, 250 -> 0
 
