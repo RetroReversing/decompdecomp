@@ -18,7 +18,7 @@ from ... import arch, compiler, compilermap, consoles, toolchains
 from ...compile_sessions import batched
 from ...network import Agent, NetworkError
 from ...project import compiler_for
-from .. import profile_attempts, project_analysis_storage
+from .. import cpp_adapt, profile_attempts, project_analysis_storage
 from ..survey_runs import SurveyStopped
 from .common import parse_ranges
 
@@ -1120,7 +1120,8 @@ class CompilerMixin:
         attempt but recorded as none (only the closest under another profile is kept, app/profile_attempts.py): to work out which compiler built a part of the game before suggesting it (on GTA
         San Andreas an agent tried compilers by suggesting them: 128 of its 149 suggestions were disproved)."""
         def outcome(text, exact=False, score=None):
-            return {'text':text,'exact':bool(exact),'score':score} if structured else text
+            return {'text':text,'exact':bool(exact),'score':score,**({'source':source} if rewritten else {})} if structured else text
+        rewritten = ''
         if self.fork_slug(slug):  # where the project lets each file have its own compiler (DS), the fork engine's
             return self.forks.try_compiler(agent, slug, function, compiler, flags, source, keep_match=keep_match)
         proj = self._project(slug)
@@ -1139,6 +1140,9 @@ class CompilerMixin:
         except toolchains.ToolchainError as error:
             # A compiler that isn't installed here is one profile's answer: compiler_experiments goes on to the next.
             return outcome(f"{what}: not tried: {error}")
+        if d is None and (built := cpp_adapt.as_built(self, proj, fn, tc, flag_list, source)):
+            ok, d, source = built
+            rewritten = f"\n{cpp_adapt.REWRITTEN}:\n{source}"
         if d is not None:
             profile_attempts.keep(self, proj, fn, tc, flag_list, 0 if ok else max(1, d.score), source)
         if d is None:
@@ -1146,8 +1150,8 @@ class CompilerMixin:
         if ok:
             self.rangechecks.tried(proj, fn, tc, flag_list, source, True)
             return outcome(f"{what}: MATCHES the game byte for byte. Suggest it: suggest(compiler=\"{tc}\", flags=\"{' '.join(flag_list)}\", "
-                    f"function=\"{fn['name']}\", source=<this exact C>). A function-specific suggestion rechecks and saves only this function; broader ranges require separate neighbour evidence.", exact=True, score=0)
-        return outcome(f"{what}: score {d.score} ({d.percent:.1f}%), not a match\n{d.render(context=1, max_rows=40)}", score=max(1,d.score))
+                    f"function=\"{fn['name']}\", source=<this exact C>). A function-specific suggestion rechecks and saves only this function; broader ranges require separate neighbour evidence.{rewritten}", exact=True, score=0)
+        return outcome(f"{what}: score {d.score} ({d.percent:.1f}%), not a match\n{d.render(context=1, max_rows=40)}{rewritten}", score=max(1,d.score))
 
     @staticmethod
     def debug_flag_variants(toolchain: str, base: list[str]) -> list[list[str]]:

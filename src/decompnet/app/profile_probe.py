@@ -136,6 +136,7 @@ class Facts:
     default: dict | None = None  # the project's own compiler, whatever this function is built with
     score: int | None = None  # the saved C's score under `own`
     code: bytes = b''  # the target's bytes
+    class_table: tuple | None = None  # the C++ profile of a matched function in its class table (class_table_profiles)
 
 
 def key(profile) -> tuple:
@@ -273,6 +274,19 @@ def ido_release_hint(arch, own, code, big_endian=True) -> str:
             f"{own['toolchain']}: {ido_releases.why(code, big_endian)}. Write plain C (no fences or padding tuned for the "
             f"current compiler) and judge it with compiler_experiments under {other['toolchain']} "
             f"{' '.join(other['flags'])}; an exact result there is applied for this function only.")
+
+
+def class_table_hint(net, proj, fn, own) -> str:
+    """One line for an open function's brief when a matched C++ method is in its class table, or ''."""
+    from . import class_table_profiles
+    found = class_table_profiles.candidates(class_table(net, proj, fn, own))
+    if not found:
+        return ''
+    profile, why = found[0]
+    return (f"Compiler check (do this before rewriting source): this may be a C++ method: {why}. Write it as one and judge it "
+            f"with compiler_experiments under {profile['toolchain']} {' '.join(profile['flags'])}, and "
+            f"{'without' if class_table_profiles.MULTIPLY in profile['flags'] else 'with'} {class_table_profiles.MULTIPLY}; "
+            f"an exact result there is applied for this function only. Plain C in such a table matched too, so go by the scores.")
 
 
 def ido_isa_hint(arch, own, code, big_endian=True) -> str:
@@ -420,9 +434,9 @@ def _shown_isa(profile, words):
 
 def target_signs(facts) -> list[dict]:
     """The profiles the target's own code points to (ido_releases): the other IDO release when it shows that release's
-    habits, and NCC for C++-looking code. A `lead`: judged before anything that only the neighbours or the project
+    habits, and NCC for C++-looking code or a method in a matched one's class table. A `lead`: judged before anything that only the neighbours or the project
     suggest, and searched when closer."""
-    from . import cpp_adapt, ido_releases
+    from . import class_table_profiles, cpp_adapt, ido_releases
     if facts.arch != 'mips' or facts.own.get('cmd'):
         return []
     cfg = {'compiler': facts.default, 'function_compilers': {str(i): {'toolchain': t} for i, (t, _) in enumerate(facts.common)}}
@@ -430,6 +444,7 @@ def target_signs(facts) -> list[dict]:
     if not any(p['toolchain'] == ido_releases.NCC for p, _ in found):
         if why := ido_releases.draft_cxx_why(facts.own, facts.code, facts.rows, facts.source, facts.big_endian):
             found.append(({'toolchain': ido_releases.NCC, 'flags': facts.own['flags']}, why))
+    found = [*class_table_profiles.candidates(facts.class_table), *found]
     return [{**probe(profile, 'ido_release', why), 'lead': True,
              # under the C++ front end the repair children are judged too: the unit's C++ rewrite is one of them
              **({'children': CXX_CHILDREN} if cpp_adapt.applies(profile['toolchain']) else {})}
@@ -625,7 +640,17 @@ def gather(net, proj, fn, source, own=None) -> Facts | None:
                  rows=profile_detection.saved_rows(net, proj, fn, own) if arch in ('mips', 'arm') else [],
                  name=row['name'], vram=row['vram'] or 0, sdk=sdk, votes=votes, read=read, common=common, ready=_ready,
                  asm=row.get('asm') or '', source=source, header=context['header'] if context else '',
-                 default=cfg.get('compiler'), score=row.get('best_score'), code=bytes(row.get('target') or b''))
+                 default=cfg.get('compiler'), score=row.get('best_score'), code=bytes(row.get('target') or b''),
+                 class_table=class_table(net, proj, fn, own))
+
+
+def class_table(net, proj, fn, own) -> tuple | None:
+    """class_table_profiles.neighbour, or None when the ROM can't be read: it only adds trials."""
+    from . import class_table_profiles
+    try:
+        return class_table_profiles.neighbour(net, proj, fn, own)
+    except Exception:  # noqa: BLE001 - as above
+        return None
 
 
 def neighbour_lead(net, proj, fn, own) -> tuple | None:
@@ -688,6 +713,8 @@ def marker_lead(net, proj, fn, own):
     # (the GBA's sibling compilers, consoles/gba/profile_probes.py: passes finished before they were planned look again)
     lead = ((lead, 'gba siblings 3') if own.get('toolchain') in ('agbcc', 'old_agbcc', 'camelot-gcc', 'gcc-3.0-gba')
             else lead)
+    # (a method whose class-table neighbour matched as C++ since, or that was probed before tables were read)
+    lead = (lead, 'class table', *key(beside[0])) if (beside := class_table(net, proj, fn, own)) else lead
     return (lead, 'kept isa') if switched else lead
 
 

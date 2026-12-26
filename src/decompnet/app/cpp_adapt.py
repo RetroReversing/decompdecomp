@@ -138,3 +138,20 @@ def judge(net, proj, fn, toolchain: str, flags, source: str):
     if text != source and diff is not None:
         remember(toolchain, source, text)
     return exact, diff, log, text
+
+
+def as_built(net, proj, fn, toolchain: str, flags, source: str):
+    """(exact, diff, the text) of a C source that IDO's C++ front end refused, written as it can read it; None when the
+    compiler is another, there is nothing to rewrite, or that text doesn't build either. For the callers that judge a
+    text as it was given (an agent's compiler trial, the skill's judge): the C of a function saved under a C profile got
+    no score there for its `void f();` prototypes, and the closest profile looked like the worst."""
+    from . import ido_compat
+    if not applies(toolchain):
+        return None
+    text = ido_compat.adapted(toolchain, source)
+    exact, diff, _, built = judge(net, proj, fn, toolchain, flags, text)
+    return (exact, diff, built) if diff is not None and built != source else None
+
+
+REWRITTEN = ('As written this C doesn\'t compile as C++. Judged with C linkage, `f()` prototypes as `f(...)` and the casts C '
+             'makes by itself written out')

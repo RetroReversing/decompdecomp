@@ -77,6 +77,8 @@ def run(net,agent,slug,function,revision,trials):
                 result=cached['result'];tag='cached diagnostic'
             else:
                 result=net.try_compiler(agent,slug,function,t['compiler'],t.get('flags',''),text,keep_match=False,**({'structured':True} if not fork else {}))
+                if isinstance(result,dict) and result.get('source'):
+                    text=result['source']  # (what built and was judged: a C text rewritten for IDO's C++ front end)
                 from .session_followups import diagnostic_completed
                 diagnostic_completed(net,agent,fn['name'],slug)
                 ledger[key]={'agent':agent.id,'slug':slug,'function':fn['name'],'source':text,'compiler':t['compiler'],
