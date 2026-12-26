@@ -129,6 +129,16 @@ def asm_reason(code: bytes, big_endian: bool = True, **_facts) -> str | None:
     return None
 
 
+def code_shape(code: bytes, big_endian: bool = True) -> tuple[int, ...]:
+    """A function's instructions as opcode classes without registers, offsets or constants."""
+    out = []
+    for i in range(0, len(code) - 3, 4):
+        word = int.from_bytes(code[i:i + 4], "big" if big_endian else "little")
+        op = word >> 26
+        out.append(op << 10 | word >> 1 & 0x3FF if op in (19, 31) else op << 10 | word >> 1 & 0x1F if op in (59, 63) else op << 10)
+    return tuple(out)
+
+
 def is_padding(code: bytes, big_endian: bool) -> bool:
     """PowerPC padding is nop = ori r0,r0,0 (0x60000000) or a zero-filled gap (0x00000000): an all-padding,
     word-aligned block is padding. The PS3 splitter treats zero words between functions as padding too."""
