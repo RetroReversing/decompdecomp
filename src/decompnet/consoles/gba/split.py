@@ -148,6 +148,10 @@ _NAMED_CALL = re.compile(r"^(\s*bl\s+)sub_([0-9A-Fa-f]{7,8})\b")
 _THUNK = re.compile(r"_call_via_(r\d+|sl|fp|ip)(?:_[0-9A-Fa-f]+)?\Z")
 
 
+def is_thunk(name: str) -> bool:
+    return bool(_THUNK.match(name))
+
+
 def _holds_pool_address(lines: list[str], at: int, register: str) -> bool:
     """Whether the last write to `register` before line `at`, in its straight-line run, loaded a literal-pool word."""
     for line in reversed(lines[:at]):

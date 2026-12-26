@@ -20,7 +20,7 @@ PREPARE = ('thumb_member_halfword_store_fenced_address', 'thumb_flag_bit_flip_st
            'thumb_shifted_pair_call_arguments_halfword_locals', 'indexed_slot_shared_locals', 'thumb_tested_member_own_local',
            'copied_original_overwritten')
 # the body written from the target's listing, a local for each register: no reader's C, so asked only when nothing else is exact
-WRITTEN_OUT = ('thumb_register_transcription', 'thumb_register_transcription_loose')
+WRITTEN_OUT = ('thumb_register_transcription',)
 # Every match so far came from the first plans, so only a small function (about 120 instructions) is planned again. The first
 # look goes up to `WRITTEN_ROWS` instructions, 40 to 75 seconds of compiles: 226, 338 and 354 instructions went to 0 in it (602
 # took over 100 seconds a look and stopped at 2575). Its other rows say nothing (0 to 64 where it became exact, 1 to 63 where it did

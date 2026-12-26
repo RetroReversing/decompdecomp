@@ -1,8 +1,9 @@
 """The target's assembly as a repair family should read it: callees and data under the names the C uses.
 
 A function's stored assembly keeps the names it was split with (`jal func_8005BB50`); a symbol identified or renamed
-later (`sprintf`) is what drafts and agents' C call. Families that pair the C's calls with the target's `jal`s then see
-no call of that name and propose nothing: an 84-instruction N64 function's missing `sprintf` argument was offered in a
+later (`sprintf`) is what drafts and agents' C call. (What the split names functions is the console's to say:
+`Console.split_functions`, `sub_0800ABCD` on GBA, where one listing in five calls a function renamed since.) Families
+that pair the C's calls with the target's `jal`s then see no call of that name and propose nothing: an 84-instruction N64 function's missing `sprintf` argument was offered in a
 run on the renamed text and never in prove_chain.
 
 Drafts also read calls the console respells (`Console.draft_call_names`: on GBA a call to a bare luvdis label, and one
@@ -13,7 +14,9 @@ up unless the source still calls the stored name. Saved drafts from before still
 five open functions of a GBA game."""
 import re
 
-_AUTO = re.compile(r'\b(?:func|D)_[0-9A-F]{8}\b')
+_WORD = re.compile(r'\b[A-Za-z_]\w*')
+_DATA = re.compile(r'D_[0-9A-F]{8}')
+_RESPELLED = 'call '  # before a call's stored name in `renames`, when the console respells it: read by another rule
 # data the split filed as another symbol plus an offset: `%lo(D_80022B20 + 0x204)` is what the C calls D_80022D24
 _OFFSET = re.compile(r'%(hi|lo)\((?:func|D)_([0-9A-F]{8}) \+ (0x[0-9A-Fa-f]+|\d+)\)')
 _CALL = re.compile(r'^(\s*bl\s+)(\w+)', re.M)
@@ -24,22 +27,40 @@ def _address_name(match) -> str:
 
 
 def renames(net, proj, asm: str) -> dict:
-    """{name in `asm`: the name drafts read there now}: automatic names renamed since the split, and the calls the
-    console respells (their keys are never automatic names)."""
+    """{name in `asm`: the name drafts read there now}: automatic names renamed since the split, and, as `call NAME`,
+    the calls the console respells."""
     if not asm:
         return {}
-    found = {}
+    from .. import consoles
+    found, texts = {}, [asm]
+    known = getattr(net, 'console', None)
+    console = known(proj) if known is not None else consoles.Console()
+    if known is not None:
+        respelled = console.draft_call_names(asm, lambda address: net.symbols(proj['id']).name_at(address))
+        if respelled != asm:
+            texts.append(respelled)  # (a call may be respelled as the split's name of a function renamed since)
+            found = {_RESPELLED + old: new for old, new in _respelled_calls(asm, respelled)}
     rename = getattr(net, 'rename_tokens', None)
     if rename is not None:
-        tokens = set(_AUTO.findall(asm)) | {_address_name(m) for m in _OFFSET.finditer(asm)}
-        found = {token: now for token in tokens if (now := rename(proj, token)) != token}
-    console = getattr(net, 'console', None)
-    if console is not None:
-        respelled = console(proj).draft_call_names(asm, lambda address: net.symbols(proj['id']).name_at(address))
-        if respelled != asm:
-            found |= {old[1]: new[1] for old, new in zip(_CALL.findall(asm), _CALL.findall(respelled))
-                      if old[1] != new[1] and not _AUTO.fullmatch(old[1])}
+        tokens = {word for text in texts for word in set(_WORD.findall(text)) if _automatic(console, word)}
+        tokens |= {_address_name(m) for m in _OFFSET.finditer(asm)}
+        found |= {token: now for token in tokens if (now := rename(proj, token)) != token}
     return found
+
+
+def _respelled_calls(asm: str, respelled: str):
+    """(stored name, new name) of each call `respelled` writes otherwise. It may hold more calls than `asm` (a switch's
+    arms read as code, 100 of 15,782 GBA listings), so the two lists are aligned, not paired by position."""
+    from difflib import SequenceMatcher
+    old, new = ([call[1] for call in _CALL.findall(text)] for text in (asm, respelled))
+    for tag, a, b, c, d in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if tag == 'replace' and b - a == d - c:
+            yield from zip(old[a:b], new[c:d])
+
+
+def _automatic(console, word: str) -> bool:
+    """Whether `word` is a name the split gave a function or data."""
+    return bool(_DATA.fullmatch(word)) or console.split_address(word) is not None
 
 
 def apply(asm: str, names: dict, source: str) -> str:
@@ -50,13 +71,13 @@ def apply(asm: str, names: dict, source: str) -> str:
     asm = pool_loads_as_numbers(masks_as_numbers(asm))
     words = set(re.findall(r'\b[A-Za-z_]\w*', source or ''))
     # a source still written with the old name keeps it
-    spelled = {token: now for token, now in names.items()
-               if _AUTO.fullmatch(token) and token not in words and now in words}
-    calls = {token: now for token, now in names.items() if not _AUTO.fullmatch(token) and token not in words}
-    if spelled:
-        asm = _AUTO.sub(lambda m: spelled.get(m[0], m[0]), asm)
-    if calls:
+    calls = {stored: now for token, now in names.items()
+             if token.startswith(_RESPELLED) and (stored := token.removeprefix(_RESPELLED)) not in words}
+    spelled = {token: now for token, now in names.items() if token not in words and now in words}
+    if calls:  # first: one respelled as a function's old name is then read under its new one
         asm = _CALL.sub(lambda m: m[1] + calls.get(m[2], m[2]), asm)
+    if spelled:
+        asm = _WORD.sub(lambda m: spelled.get(m[0], m[0]), asm)
 
     def named(match):
         # only when the source declares or reads that address by name: a rule's `%lo\(name\)` guard then fires
@@ -74,4 +95,4 @@ def current(net, proj, asm: str, source: str) -> str:
 def canonical(net, proj, asm: str) -> str:
     """The target's current symbol names, even when a donor source does not yet spell them."""
     names = renames(net, proj, asm)
-    return _AUTO.sub(lambda match: names.get(match[0], match[0]), asm or '')
+    return _WORD.sub(lambda match: names.get(match[0], match[0]), asm or '')
