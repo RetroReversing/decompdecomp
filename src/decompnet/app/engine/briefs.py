@@ -22,6 +22,7 @@ from ...network import NetworkError, state_text
 from ...project import compiler_for
 from ...read_cache import ReadPending, patiently
 from ...rom import match, split
+from .. import inlined_drafts
 from ..lost_labels import lost_labels
 from .common import _ADDRESS, _AUTO_TOKEN
 
@@ -352,6 +353,8 @@ class BriefMixin:
         # a Thumb frame over 508 bytes is now given to m2c as `sub sp`: the draft made without that never compiled
         if arm_frames.large_frames_as_immediates(fn['asm'] or '') != (fn['asm'] or ''):
             inputs.append(arm_frames.MARK)
+        if inside := inlined_drafts.held(self, proj, fn):  # (only drafts that can call one: the others keep their key)
+            inputs.append(inlined_drafts.mark(inside))
         if refresh := generation(self,fn['id'],project_id=proj['id']):
             inputs.append(('regeneration',refresh))
         key = hashlib.sha1(json.dumps(inputs).encode()).hexdigest()[:16]
@@ -409,10 +412,16 @@ class BriefMixin:
                 _, _, _, data_asm, target_asm = prepared
             from .. import draft_reports
             report = {'seed_key':key, 'compiled':False, 'failures':[]}
+
+            def generate(asm, more=''):
+                return seeds.generate_from_asm(asm, fn['name'], toolchain, f'{context}\n{more}' if more else context, data_asm,
+                                               valid=True, strict=True, timeout=20,
+                                               resolve=lambda symbol: self.symbols(proj['id']).resolve(symbol))
             try:
-                draft = seeds.generate_from_asm(target_asm, fn['name'], toolchain, context, data_asm,
-                                                valid=True, strict=True, timeout=20,
-                                                resolve=lambda symbol: self.symbols(proj['id']).resolve(symbol))
+                inside = inlined_drafts.held(self, proj, fn)
+                draft = inside and inlined_drafts.draft(self, proj, fn, inside, target_asm,
+                                                        self._context(proj['id'], fn['unit'])['header'], generate)
+                draft = draft or generate(target_asm)
             except seeds.DraftError as error:
                 draft_reports.failure(report, 'generation', 'raw_m2c', error)
                 draft = None
