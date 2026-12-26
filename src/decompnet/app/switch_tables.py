@@ -67,6 +67,12 @@ def relocation_profiles(net, proj, fn, profile, problems):
             if disable not in current]
 
 
+def _loaded(address, vram, entries):
+    """A table's entries as the game's loader leaves them: a module linked without its KSEG0 bit
+    (split.unrelocated_data) stores 0x002B6F3C for its code at 0x802B6F3C, and addresses the table below KSEG0 too."""
+    return [entry | 0x80000000 for entry in entries] if address < 0x80000000 <= vram else entries
+
+
 def _read(net, proj, fn, *, diagnostic=False):
     """MIPS assembly records the lower case bound and table address; other ISAs keep generic repairs."""
     if proj['arch']!='mips' or not getattr(net,'is_rom',lambda p:False)(proj):
@@ -113,7 +119,8 @@ def _read(net, proj, fn, *, diagnostic=False):
                     if offset+count*4<=len(image):data=image[offset:offset+count*4]
         if data is not None and len(data)==count*4:
             order='big' if proj['big_endian'] else 'little'
-            destinations=[int.from_bytes(data[i:i+4],order) for i in range(0,len(data),4)]
+            destinations=_loaded(address,fn['vram'],
+                                 [int.from_bytes(data[i:i+4],order) for i in range(0,len(data),4)])
             if all(fn['vram']<=n<fn['vram']+fn['size'] for n in destinations):
                 result.append((address,low,destinations))
     return result
@@ -169,9 +176,13 @@ def differences(net, proj, fn, result):
         low, targets = options.pop()
         size = 4 * len(targets)
         offsets = set(range(0, size, 4))
+        # The mismatch holds the ROM's bytes as stored. Comparing those with the loaded addresses hid the case rows of
+        # every switch in a module linked without its KSEG0 bit: 18 functions of one game stayed at score 1, their
+        # case labels the only thing wrong and nothing saying so.
+        stored = [int.from_bytes(mismatch.target[at:at+4], order) for at in range(0, size, 4)]
         if (len(mismatch.target) < size or offsets != mismatch.code_pointer_offsets
                 or mismatch.target[size:] != mismatch.candidate[size:]
-                or mismatch.target[:size] != b''.join(value.to_bytes(4, order) for value in targets)):
+                or _loaded(mismatch.address, fn['vram'], stored) != list(targets)):
             continue
         compiled = {int.from_bytes(mismatch.candidate[at:at+4], order) for at in range(0, size, 4)}
         if not result.instructions_exact and compiled != set(targets):
