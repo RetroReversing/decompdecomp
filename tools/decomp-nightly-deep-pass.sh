@@ -30,6 +30,9 @@ if command -v caffeinate >/dev/null; then
     caffeinate -i -w $$ &
 fi
 
+# Each line reaches the log as it happens: a night that was ended early had logged nothing of what it did.
+export PYTHONUNBUFFERED=1
+
 started=
 cleanup() {
     if [[ -n "$started" ]]; then

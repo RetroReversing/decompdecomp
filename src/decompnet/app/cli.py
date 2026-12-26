@@ -812,6 +812,10 @@ def _running_app(wait: float = AGENTS_WAIT_SECONDS) -> dict | None:
     return running
 
 
+class AppBusy(SystemExit):
+    """The app can't answer this just now but will shortly (503: shared metadata another task is still preparing)."""
+
+
 def _ask(running: dict, path: str, body: dict | None = None, timeout: float = 60) -> dict:
     """One request to the running app, its refusal as the sentence it gave (SystemExit)."""
     try:
@@ -821,7 +825,7 @@ def _ask(running: dict, path: str, body: dict | None = None, timeout: float = 60
             message = json.loads(e.read() or b"{}").get("error") or str(e)
         except ValueError:
             message = str(e)
-        raise SystemExit(f"{edition.NAME} refused: {message}") from None
+        raise (AppBusy if e.code == 503 else SystemExit)(f"{edition.NAME} refused: {message}") from None
     except OSError as e:
         raise SystemExit(f"{edition.NAME} didn't answer: {e}") from None
 
@@ -1392,11 +1396,15 @@ def shortcut(args) -> int:
 
 
 DEEP_PASS_POLL_SECONDS = 60.0
-DEEP_PASS_ROTATION = "deep-pass-rotation.json"
+DEEP_PASS_ROTATION = "deep-pass-rotation.json"  # --rotate: the projects that have had their turn this round
 # How often --until starts a project's pass again after it vanished unfinished (state idle, not done): the app
 # restarted, which leaves interrupted passes stopped (deep_sweep.resume). A night's first project lost its pass to an
 # in-place restart for new code after 90 minutes.
-DEEP_PASS_RESTARTS = 3  # --rotate: the projects that have had their turn this round
+DEEP_PASS_RESTARTS = 3
+# A start the app refuses only because it is still preparing something is asked again this often, for this long. A
+# nightly job asked once, just after midnight, was refused, and the whole night was lost.
+DEEP_PASS_BUSY_POLL_SECONDS = 10.0
+DEEP_PASS_BUSY_SECONDS = 1800.0
 DEEP_PASS_PROGRESS_SECONDS = 300.0  # --next-after: how often the pass's progress is read (the full status, not the poll's)
 
 
@@ -1480,6 +1488,26 @@ def deep_pass_cmd(args) -> int:
         visited: set[str] = set()
         if args.rotate and not args.random:
             raise SystemExit("--rotate chooses among random projects: use it with --random.")
+        deadline = _until(args.until) if args.until else None
+
+        def ask(path, body=None, timeout=60):
+            """`_ask`, asked again while the app is still preparing what the answer needs: never past --until, but for
+            the stop, which comes at that time and mustn't leave the pass running."""
+            give_up = time.time() + DEEP_PASS_BUSY_SECONDS
+            if deadline is not None and (body or {}).get("action") != "stop":
+                give_up = min(give_up, deadline)
+            told = False
+            while True:
+                try:
+                    return _ask(running, path, body, timeout=timeout)
+                except AppBusy as busy:
+                    if time.time() >= give_up:
+                        raise
+                    if not told:
+                        print(f"{time.strftime('%H:%M')} {busy} Waiting for it.")
+                        told = True
+                    time.sleep(DEEP_PASS_BUSY_POLL_SECONDS)
+
         rotation_file = home_dir() / ".decomp" / DEEP_PASS_ROTATION
 
         def rotation() -> dict:
@@ -1504,7 +1532,7 @@ def deep_pass_cmd(args) -> int:
         def pick():
             """A random project the pass hasn't visited this run, or None when none is left. With --rotate, one that
             hasn't had its turn this round either; once every project has, a new round begins."""
-            candidates = [p for p in _deep_pass_candidates(_ask(running, "/api/projects", timeout=120), args.skip_working)
+            candidates = [p for p in _deep_pass_candidates(ask("/api/projects", timeout=120), args.skip_working)
                           if p["slug"] not in visited]
             if not candidates:
                 return None
@@ -1528,20 +1556,35 @@ def deep_pass_cmd(args) -> int:
 
         def begin(slug):
             visited.add(slug)
-            if args.rotate:
-                remember(slug)
             body = {"slug": slug, "action": "start", "repeat": args.repeat}
             if args.threads is not None:
                 body["threads"] = args.threads
             if args.maximum_throughput:
                 body["maximum_throughput"] = True
-            _ask(running, "/api/permuter/pass", body, timeout=120)
+            ask("/api/permuter/pass", body, timeout=120)
+            if args.rotate:
+                remember(slug)  # (only now: a project whose start is refused hasn't had its turn)
             print(f"started the deep pass on {slug}")
+
+        def begin_or_next(slug):
+            """Start the pass on this project, or with --next-after on another one when the app stays too busy for
+            this one. The project it started on, or None when none is left."""
+            while slug is not None:
+                try:
+                    begin(slug)
+                    return slug
+                except AppBusy as busy:
+                    if not args.next_after or time.time() >= deadline:
+                        raise
+                    print(f"{time.strftime('%H:%M')} couldn't start the deep pass on {slug}: {busy}")
+                    slug = pick()
+            print("no other project is left to search")
+            return None
 
         def progress(slug):
             """What changes while the pass gets somewhere: the project's open functions (fewer as they match), its
             finished searches, and its improved functions' scores."""
-            state = _ask(running, "/api/permuter/pass?" + urllib.parse.urlencode({"slug": slug}), timeout=120)
+            state = ask("/api/permuter/pass?" + urllib.parse.urlencode({"slug": slug}), timeout=120)
             improvements = state.get("improvements") or []
             return (state.get("total"), state.get("completed"), len(improvements),
                     sum(i.get("new_score") or 0 for i in improvements))
@@ -1549,8 +1592,8 @@ def deep_pass_cmd(args) -> int:
         slug = args.project
         if args.random and (slug := pick()) is None:
             raise SystemExit("No project has open functions and no deep search running: nothing to start.")
-        deadline = _until(args.until) if args.until else None
-        begin(slug)
+        if (slug := begin_or_next(slug)) is None:
+            return 1
         if deadline is None:
             return 0
         print(f"stopping it at {time.strftime('%Y-%m-%d %H:%M', time.localtime(deadline))}"
@@ -1562,13 +1605,14 @@ def deep_pass_cmd(args) -> int:
         def move_on(reason):
             """Stop the pass here and start one on another random project; False when none is left."""
             nonlocal slug, last_seen, last_change, checked
-            _ask(running, "/api/permuter/pass", {"slug": slug, "action": "stop"})
+            ask("/api/permuter/pass", {"slug": slug, "action": "stop"})
             print(f"{time.strftime('%H:%M')} stopped the deep pass on {slug}: {reason}")
             if (following := pick()) is None:
                 print("no other project is left to search")
                 return False
+            if (following := begin_or_next(following)) is None:
+                return False
             slug = following
-            begin(slug)
             last_seen, last_change = progress(slug), time.time()
             checked = last_change
             return True
@@ -1596,7 +1640,9 @@ def deep_pass_cmd(args) -> int:
                 restarts[slug] = restarts.get(slug, 0) + 1
                 print(f"{time.strftime('%H:%M')} the deep pass on {slug} stopped without finishing (the app restarted?): "
                       f"starting it again ({restarts[slug]} of {DEEP_PASS_RESTARTS})")
-                begin(slug)
+                if (following := begin_or_next(slug)) is None:
+                    return 0
+                slug = following
                 if stall_seconds:
                     last_seen, last_change = progress(slug), time.time()
                     checked = last_change
@@ -1610,7 +1656,7 @@ def deep_pass_cmd(args) -> int:
                         return 0
                     continue
                 return 0 if state.get("state") in ("done", "cancelled", "idle") else 1
-        _ask(running, "/api/permuter/pass", {"slug": slug, "action": "stop"})
+        ask("/api/permuter/pass", {"slug": slug, "action": "stop"})
         print(f"stopped the deep pass on {slug} at {args.until}; verified improvements are saved")
         return 0
     except SystemExit as stop_:
