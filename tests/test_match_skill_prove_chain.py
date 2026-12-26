@@ -468,3 +468,30 @@ def test_in_order_follows_the_named_families_through_a_worse_step():
     assert prove_chain.follow("start", lambda s: children.get(s, []), scores.get, ["opens"], "f", log=log.append) == "start"
     with pytest.raises(SystemExit, match="doesn't compile"):
         prove_chain.follow("broken", lambda s: [], scores.get, ["opens"], "f", log=log.append)
+
+
+def test_a_plain_run_from_the_command_line_reaches_the_chain(monkeypatch, tmp_path, capsys):
+    """`main` handed --children over by position, where settled_prove had come to have `settle`: every run but --list raised a TypeError."""
+    (tmp_path / "f.c").write_text("start")
+
+    class Judge:
+        asm, arch, header, compiler, request = "", "mips", "", {"flags": ["-O2"], "toolchain": "t"}, {}
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def score(self, text):
+            return {"start": 40, "fixed": 0}.get(text)
+
+        def rows(self, text):
+            return self.score(text), []
+
+        def close(self):
+            pass
+    monkeypatch.setattr(prove_chain.fast_judge, "Judge", Judge)
+    monkeypatch.setattr(prove_chain.claimlost, "warn", lambda: None)
+    monkeypatch.setattr(prove_chain, "settler", lambda *args: lambda source: (None, None, None, 0))
+    monkeypatch.setattr(prove_chain, "generator", lambda *args: lambda text: [("repair", "fixed")] if text == "start" else [])
+    prove_chain.main([str(tmp_path / "f.c"), "--slug", "s", "--function", "f", "--home", str(tmp_path), "--children", "7",
+                      "--out", str(tmp_path / "out.c")])
+    assert (tmp_path / "out.c").read_text() == "fixed" and "score 0" in capsys.readouterr().out

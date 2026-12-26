@@ -610,7 +610,7 @@ def main(argv=None):
             return
         # a refused start is still the end (prove says so, after the note naming the judge's error)
         final, _, _ = settled_prove(source, generate, tolerant(judge.score, None), families,
-                            a.steps, a.children, combine=a.combine, combine_limit=a.combine_limit,
+                            a.steps, children=a.children, combine=a.combine, combine_limit=a.combine_limit,
                             rows=None if a.no_rows else tolerant(judge.rows, (None, [])), lookahead=a.lookahead,
                             lookahead_children=a.lookahead_children,
                             rank_signal=None if a.no_dead_end or not a.combine else dead_end_signal(judge),
