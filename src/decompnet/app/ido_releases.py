@@ -15,7 +15,11 @@ through `$at`):
 - a byte or halfword value narrowed into a temporary: `andi $tN, $sM, 0xff` with `move $sM, $tN` after it;
 - an `s16`/`s8` local shifted into a temporary: `sll $tN, $sM, 16; sra $sM, $tN, 16`;
 - an `s16` result converted through a temporary: `sra $tN, $v0, 16; move $v0, $tN`;
-- an argument shifted into a temporary: `sll $tN, $aM, 2; addiu $aM, $tN, K`.
+- an argument shifted into a temporary: `sll $tN, $aM, 2; addiu $aM, $tN, K`;
+- an argument register narrowed through a temporary: `andi $tN, $aM, 0xffff; move $aM, $tN` within three instructions
+  (`f((u16)(g() + 3))`, or a `u8` parameter). 7.1 writes `andi $aM, $aM, 0xffff`. Counted apart: 788 of 13,056
+  functions matched with 5.3 have it and none of 52,843 matched with 7.1, and 1,542 open functions set to 7.1 had it
+  and no other sign. Four of a fighting game's, 375 to 1,410 under 7.1, had been filed as an unknown source form.
 
 IDO 7.1's sign, used only when the target shows none of those: a saved register narrowed or sign-extended in place
 (`andi $sN, $sN, 0xff`, `sll $sN, $sN, 16; sra $sN, $sN, 16`).
@@ -53,6 +57,7 @@ RESULTS = (2, 3)
 RECORD_COPY = 'record copy through $at'
 NARROWED_TEMPORARY = 'a narrow value narrowed through a temporary'
 ARGUMENT_TEMPORARY = 'an argument shifted through a temporary'
+ARGUMENT_NARROWED = 'an argument narrowed through a temporary'
 
 
 def _words(code: bytes, big_endian: bool) -> list[int]:
@@ -81,6 +86,9 @@ def old_signs(words: list[int]) -> list[str]:
         if op == 0xC and w & 0xFFFF in (0xFF, 0xFFFF) and rs != rt and rs not in ARGUMENTS:  # andi rt, rs
             if any(_move(x, rs, rt) for x in words[k + 1:k + 9]):
                 found.add(NARROWED_TEMPORARY)
+        if op == 0xC and w & 0xFFFF in (0xFF, 0xFFFF) and rs != rt and rs in ARGUMENTS:  # the same of an argument
+            if any(_move(x, rs, rt) for x in words[k + 1:k + 4]):
+                found.add(ARGUMENT_NARROWED)
         if op != 0 or fn != 0:  # sll rd, rt, sa
             continue
         if sa in (16, 24) and nop == 0 and nfn == 3 and nsa == sa and nrt == rd:  # sra nrd, rd, sa
@@ -95,7 +103,7 @@ def old_signs(words: list[int]) -> list[str]:
             aop, ars, art = _fields(added)[:3]
             if aop == 9 and ars == rd and art == rt:
                 found.add(ARGUMENT_TEMPORARY)
-    return [sign for sign in (RECORD_COPY, NARROWED_TEMPORARY, ARGUMENT_TEMPORARY) if sign in found]
+    return [sign for sign in (RECORD_COPY, NARROWED_TEMPORARY, ARGUMENT_TEMPORARY, ARGUMENT_NARROWED) if sign in found]
 
 
 def new_sign(words: list[int]) -> bool:
