@@ -259,6 +259,7 @@ class Writer:
         self.back = {j: i for i, j in body.pairs.items()}
         self.names, self.pointers, self.rows = {}, {}, {}
         self.members, self.declared = {}, {}
+        self.packets = {}  # (stores that are part of a display-list command: twin_packets.statements)
         self._learn()
 
     # ---------------------------------------------------------------- the look-alike's words for the target's values
@@ -686,7 +687,7 @@ class Writer:
                 self.near.append((lo, hi, blocks[-1]))
             joined.append([lambda lo=lo, hi=hi, at=at: self._joined(lo, hi, at) for at in spots])
             for j in range(lo, hi):
-                if j in self.theirs.stores or j in self.theirs.calls:
+                if (j in self.theirs.stores or j in self.theirs.calls) and self.packets.get(j, True):
                     singles.append([lambda j=j, at=at: [(self.starts[at - 1], self.starts[at - 1], self._statement(j) + '\n')]
                                     for at in self._spots(j, j + 1)] + ([lambda j=j: self._leaving(j)] if j in self.theirs.stores else []))
         return [b for b in blocks if b], [j for j in joined if j], [s for s in singles if s]
@@ -943,6 +944,8 @@ class Writer:
         return any(i not in self.body.pairs and same(condition, test) for i, (test, _) in self.ours.tests.items())
 
     def _statement(self, j):
+        if j in self.packets:
+            return self.packets[j]() if self.packets[j] else ''
         if j in self.theirs.stores:
             (size, real), base, offset, value = self.theirs.stores[j]
             if base[0] == 'frame':
@@ -1029,6 +1032,7 @@ class Writer:
                 out.append(self._statement(j))
             j += 1
         flush()
+        out = [line for line in out if line]
         if not out:
             raise Unwritten
         spot = self.starts[at - 1]

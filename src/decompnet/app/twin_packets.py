@@ -10,15 +10,18 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from difflib import SequenceMatcher
 from importlib import import_module
 
 from . import regional_adapt, twin_evidence
 from .twin_inlined import unread
-from .twin_statements import Unwritten, shape
+from .twin_statements import Unwritten, _arguments, shape
 
 COMMANDS = {1, 3, 4, 6, *range(0xb1, 0xc1), *range(0xe4, 0x100), 0xd7, 0xd9, 0xda, 0xdb, 0xdc, 0xde, 0xdf, 0xe1, 0xe2, 0xe3}
 SHORTEST = 2  # commands of a run
 STARTS = 12
+NEAR, NEARS, ARGUMENTS = 64, 10, 40  # the furthest an argument moves, how many are tried, the sources they make
+APART = 4  # commands two differing stretches agree on between them, for them to be one
 NAME = r'[A-Za-z_]\w*'
 
 
@@ -47,8 +50,8 @@ def _blocks(words):
     return out
 
 
-def runs(flow, words):
-    """[[(offset, (word 0, word 1), (its store, the other's))]] of the display-list commands a body writes, in the order of the code."""
+def _commands(flow, words):
+    """[[(offset, (word 0, word 1), (its store, the other's))]] of what may be commands, one list a pointer and straight piece of code."""
     held, piece = {}, _blocks(words)
     for i, ((size, real), base, offset, value) in sorted(flow.stores.items()):
         if size != 4 or real or base is None or base[0] == 'frame':
@@ -58,35 +61,54 @@ def runs(flow, words):
             where.append({})
         where[-1][offset] = value, i
     out = []
-    for groups in held.values():
+    for (base, _), groups in held.items():
         for given in groups:
             run = [(at, (given[at][0], given[at + 4][0]), (given[at][1], given[at + 4][1])) for at in sorted(given)
                    if at + 4 in given and (_number(given[at][0]) or 0) >> 24 in COMMANDS]
-            # The commands of one list lie side by side; a pointer's other members do not. (A second word can look like a command: 0xFFFCF279.)
+            # A second word can look like a command: 0xFFFCF279.
             phase = Counter(r[0] % 8 for r in run).most_common(1)
-            run = [r for r in run if r[0] % 8 == phase[0][0]]
-            run = [r for k, r in enumerate(run) if k and run[k - 1][0] == r[0] - 8 or k + 1 < len(run) and run[k + 1][0] == r[0] + 8]
-            if len(run) >= SHORTEST:
-                out.append(run)
+            out.append((base, [r for r in run if r[0] % 8 == phase[0][0]]))
+    return out
+
+
+def runs(flow, words):
+    """_commands() that lie side by side, as one list's do and a pointer's other members do not, in the order of the code."""
+    out = []
+    for _, run in _commands(flow, words):
+        run = [r for k, r in enumerate(run) if k and run[k - 1][0] == r[0] - 8 or k + 1 < len(run) and run[k + 1][0] == r[0] + 8]
+        if len(run) >= SHORTEST:
+            out.append(run)
     return sorted(out, key=lambda run: min(min(r[2]) for r in run))
 
 
-def paired(ours, theirs, back):
+def _in_order(ours, theirs):
+    """paired() for lists of another length: aligned in their order by the commands' first bytes, None where too few are the same."""
+    def like(a, b):
+        a, b = ([(_number(r[1][0]) or 0) >> 24 for r in run] for run in (a, b))
+        return 2 * SequenceMatcher(None, a, b, autojunk=False).ratio() - 1
+    best = {(i, j): (0, None) for i in range(len(ours) + 1) for j in range(len(theirs) + 1) if not i or not j}
+    for i, mine in enumerate(ours, 1):
+        for j, run in enumerate(theirs, 1):
+            best[i, j] = max((best[i - 1, j - 1][0] + like(mine, run), 2), (best[i - 1, j][0], 1), (best[i, j - 1][0], 0))
+    i, j, out = len(ours), len(theirs), []
+    while i and j:
+        step = best[i, j][1]
+        if step == 2:
+            out.append((ours[i - 1], theirs[j - 1]))
+        i, j = i - (step >= 1), j - (step != 1)
+    return out[::-1]
+
+
+def paired(ours, theirs):
     """[(a run of the saved C's code, the target's)] that are one another."""
     if len(ours) == len(theirs):
         return list(zip(ours, theirs))
-    out, left = [], list(ours)
-    for run in theirs:
-        stores = {back.get(j) for _, _, pair in run for j in pair}
-        best = max(left, key=lambda mine: sum(i in stores for _, _, pair in mine for i in pair), default=None)
-        if best is not None and any(i in stores for _, _, pair in best for i in pair):
-            out.append((best, run))
-            left.remove(best)
-    return out
+    return _in_order(ours, theirs)
 
 
 WIDTHS = {'u32': 4, 's32': 4, 'int': 4, 'unsigned int': 4, 'long': 4, 'unsigned long': 4, 'f32': 4, 'u8': 1, 'char': 1, 's8': 1, 'unsigned char': 1, 'void': 1,
           'u16': 2, 's16': 2, 'u64': 8, 's64': 8, 'long long': 8, 'M2C_UNK': 4}
+MACRO = re.compile(rf'\s*g[A-Z]\w*\(\s*({NAME}|\(\s*\*\s*\([^()]*\)\s*&\s*{NAME}\s*\))\s*\+\+\s*(?:,.*)?\)\s*;\s*')
 CAST = rf'\(\s*(?:(?:struct|unsigned|signed)\s+)?{NAME}\s*\*+\s*\)'
 
 
@@ -290,6 +312,228 @@ def rewritten(writer, mine, target):
     return (lines.first, lines.last), edits, declare
 
 
+def _written(writer, words, cursor, packet, members):
+    """One command as a block through a cursor the C steps itself."""
+    said = [writer.write(value) for value in words]
+    said = [text if re.fullmatch(r'0x[0-9a-fA-F]+U?|\d+U?', text) else f'(unsigned int) ({text})' for text in said]
+    return f'{{ {packet} *_g = {cursor}++; _g->{members[0]} = {said[0]}; _g->{members[1]} = {said[1]}; }}'
+
+
+def _typed(writer, cursor):
+    """(the cursor's text, the command's type, its two words' members) for a cursor to such a type, else None."""
+    both = regional_adapt._code_only(writer.source) + writer.header
+    kind = re.search(rf'\(\s*({NAME})\s*\*\s*\*\s*\)', cursor)
+    kind = kind[1] if kind else (element(writer.code[writer.span[0]:writer.span[1]], both, cursor) or element(both, both, cursor) or (None,))[0]
+    if not kind or not re.search(rf'\bw0\b[^{{}}]*(?:\}}[^{{}};]*;[^{{}}]*)?\}}\s*{re.escape(kind)}\s*;', both):
+        return None
+    words = re.search(rf'\}}\s*words\s*;[^{{}}]*\}}\s*{re.escape(kind)}\s*;', both)
+    return cursor, kind, ('words.w0', 'words.w1') if words else ('w0', 'w1')
+
+
+def statements(writer):
+    """{a store of the target's: writes the command it is part of, or None for one another store's statement covers}, where the C steps one
+    cursor with every command: a run of the target's it lacks is then inserted as commands, with the guards around it."""
+    found = Counter(m[1].strip() for line in writer.code[writer.span[0]:writer.span[1]].split('\n') if (m := MACRO.fullmatch(line))).most_common(1)
+    typed = _typed(writer, found[0][0]) if found and found[0][1] >= SHORTEST else None
+    if typed is None:
+        return {}
+    out, through = {}, {}
+    for base, run in _commands(writer.theirs, writer.target.words):
+        for _, words, pair in run:
+            out[min(pair)] = None
+            out[max(pair)] = lambda words=words: _written(writer, words, *typed)
+            through[base] = through.get(base, 0) + 1
+    # A cursor in memory: its own steps are part of the commands, by whichever value it was last known.
+    for j, (_, to, at, value) in writer.theirs.stores.items():
+        if to[0] == 'address' and value and value[:2] == ('op', '+') and value[2] in through and value[3][0] == 'int' and value[3][1] % 8 == 0:
+            out[j] = None
+    return out
+
+
+def _in_line(flow, words):
+    """Every command of a body in the order of its stores: [(what it is told by, its stores)]."""
+    out = []
+    for _, run in _commands(flow, words):
+        for _, (first, second), pair in run:
+            top = _number(first) or 0
+            out.append(((top if first[0] == 'int' else top >> 24, second[1] if second[0] == 'int' else None), pair, (first, second)))
+    return sorted(out, key=lambda one: min(one[1]))
+
+
+def stretches(writer):
+    """[edit] that write a whole stretch of commands again with the guards around them, where the C and the target set other modes before the
+    same drawing: from the last command they agree on to the next one."""
+    ours, theirs = _in_line(writer.ours, writer.body.words), _in_line(writer.theirs, writer.target.words)
+    found = []
+    for tag, i0, i1, j0, j1 in SequenceMatcher(None, [c[0] for c in ours], [c[0] for c in theirs], autojunk=False).get_opcodes():
+        if tag == 'equal':
+            continue
+        if found and i0 - found[-1][1] < APART and j0 - found[-1][3] < APART:
+            found[-1] = found[-1][0], i1, found[-1][2], j1
+        else:
+            found.append((i0, i1, j0, j1))
+    out = []
+    for i0, i1, j0, j1 in found:
+        lines = [writer.lines.get(i) for _, pair, _ in ours[i0:i1] for i in pair]
+        if not lines or None in lines or not 0 < j0 < j1 < len(theirs):
+            continue
+        first, last = _enclosing(writer, min(lines), max(lines))
+        if first is None:
+            continue
+        # From the store of the command before: the branch over the first guard may stand between its two.
+        lo, hi = min(theirs[j0 - 1][1]), min(theirs[j1][1])
+        writer.members, writer.declared = {}, {}
+        every = writer.packets
+        writer.packets = {**every, **{j: None for _, pair, _ in theirs[:j0] + theirs[j1:] for j in pair}}  # (the C keeps those)
+        try:
+            (_, _, text), *rest = writer._block(lo, hi, first)
+        except (Unwritten, RecursionError):
+            continue
+        finally:
+            writer.packets = every
+        if not rest:
+            out.append((writer.starts[first - 1], writer.starts[last], text))
+    return out
+
+
+def _numbers(value):
+    """Every number in a value, a sum's own sign with it."""
+    if not isinstance(value, tuple):
+        return set()
+    if value and value[0] == 'int':
+        return {(value[1] ^ 0x80000000) - 0x80000000}
+    return set().union(*map(_numbers, value))
+
+
+def arguments(writer):
+    """[source] with other arguments in the macros whose words the target has otherwise: a number whose field of the word is another one, a
+    coordinate some more or less (`(x + 1) << 2`), alone and in pairs, in every such macro of the same name at once."""
+    ours, theirs = _in_line(writer.ours, writer.body.words), _in_line(writer.theirs, writer.target.words)
+    told = [[(c[0][0] >> 24 if c[0][0] > 0xff else c[0][0]) for c in side] for side in (ours, theirs)]
+    text, exact, near = writer.code.split('\n'), [], {}
+    for i, j, size in SequenceMatcher(None, *told, autojunk=False).get_matching_blocks():
+        for (_, pair, mine), (_, _, target) in zip(ours[i:i + size], theirs[j:j + size]):
+            n = writer.lines.get(pair[0])
+            if n is None or not (m := MACRO.fullmatch(text[n - 1])):
+                continue
+            opening = text[n - 1].index('(')
+            given = _arguments(text[n - 1], opening) or []
+            for a, b in zip(mine, target):
+                if shape(a) == shape(b):
+                    continue
+                for k, (lo, hi) in enumerate(given[1:], 1):
+                    arg, at = text[n - 1][lo:hi].strip(), writer.starts[n - 1]
+                    lo += len(text[n - 1][lo:hi]) - len(text[n - 1][lo:hi].lstrip())
+                    span = at + lo, at + lo + len(arg)
+                    if re.fullmatch(r'0x[0-9a-fA-F]+|\d+', arg):
+                        if a[0] == b[0] == 'int' and (new := _field(int(arg, 0), a[1], b[1])) is not None:
+                            exact.append((*span, str(new)))
+                        continue
+                    by = re.fullmatch(r'(.*\S)\s*<<\s*(\d+)', arg)
+                    shift = int(by[2]) if by else 0
+                    more = {c >> shift for c in _numbers(b) - _numbers(a) if c % (1 << shift) == 0 and 0 < abs(c >> shift) <= NEAR}
+                    for c in more | {1}:
+                        near.setdefault((m[0].split('(')[0].strip(), k, c), set()).add((*span, _more(by[1] if by else arg, c) + (f' << {shift}' if by else '')))
+    groups = [sorted(set(edits)) for edits in near.values()][:NEARS]
+    ways = ([sorted(set(exact))] if exact else []) + [[edit] for edit in dict.fromkeys([*exact, *_beside(writer, text)])] + groups \
+        + [sorted({*a, *b}) for x, a in enumerate(groups) for b in groups[x + 1:] if not {e[:2] for e in a} & {e[:2] for e in b}]
+    return [writer.made(way) for way in ways if len({e[:2] for e in way}) == len(way)][:ARGUMENTS]
+
+
+def _beside(writer, text):
+    """The one number in which two macros a few lines apart differ, as the other has it, both ways. The arms of an `if` that draw the same in two
+    ways share their last commands in the code: the word is then seen through one of the two macros only."""
+    found, out = {}, []
+    low, high = (writer.code.count('\n', 0, at) + 1 for at in writer.span)
+    for n in range(low, high + 1):
+        if MACRO.fullmatch(text[n - 1]):
+            given = _arguments(text[n - 1], text[n - 1].index('(')) or []
+            found[n] = [(lo + len(text[n - 1][lo:hi]) - len(text[n - 1][lo:hi].lstrip()), text[n - 1][lo:hi].strip()) for lo, hi in given]
+    for n, mine in found.items():
+        for at in (n + 1, n + 2, n + 3):
+            other = found.get(at, [])
+            apart = [k for k in range(len(mine)) if mine[k][1] != other[k][1]] if len(other) == len(mine) > 3 else []
+            if len(apart) == 1 and all(re.fullmatch(r'0x[0-9a-fA-F]+|\d+', side[apart[0]][1]) for side in (mine, other)):
+                for line, side, new in ((n, mine, other), (at, other, mine)):
+                    lo = writer.starts[line - 1] + side[apart[0]][0]
+                    out.append((lo, lo + len(side[apart[0]][1]), new[apart[0]][1]))
+    return out
+
+
+def _more(text, by):
+    return f'({text} {"+" if by > 0 else "-"} {abs(by)})'
+
+
+def _field(number, ours, theirs):
+    """What a number packed into a constant word has to be for the word to be the target's, or None when it isn't one field of it."""
+    for shift in range(31, -1, -1):
+        for width in (16, 12, 8, 4):
+            if number >> width or shift + width > 32 or ours >> shift & (1 << width) - 1 != number:
+                continue
+            if (ours ^ theirs) & ~((1 << width) - 1 << shift) == 0:
+                return theirs >> shift & (1 << width) - 1
+    return None
+
+
+def _enclosing(writer, first, last):
+    """The lines of a stretch with the `if` that has nothing else in it, or (None, None) where something else is between them."""
+    text = [line.strip() for line in writer.code.split('\n')]
+    opens, plain = re.compile(r'(?:else\s*)?if\s*\(.*\)\s*\{'), re.compile(r'\}|\}?\s*else\s*\{|')
+    while True:
+        inner = text[first - 1:last]
+        if not all(MACRO.fullmatch(line) or opens.fullmatch(line) or plain.fullmatch(line) for line in inner):
+            return None, None
+        depth = low = 0
+        for ch in ''.join(inner):
+            depth += (ch == '{') - (ch == '}')
+            low = min(low, depth)
+        above = next((n for n in range(first - 1, 0, -1) if text[n - 1]), 0)
+        below = next((n for n in range(last + 1, len(text) + 1) if text[n - 1]), 0)
+        if not above or not below:
+            return None, None
+        if low < 0 or not depth and opens.fullmatch(text[above - 1]) and text[below - 1] == '}':
+            first = above
+            last = below if low == 0 else last
+        elif depth > 0:
+            last = below
+        else:
+            return first, last
+
+
+def macro_lines(writer, mine, target):
+    """rewritten(), for a run the C already writes with one macro a line, `gDPLoadSync(cursor++);`: only the lines whose commands the target has
+    otherwise are written again, and all of them when it has more or fewer."""
+    code, held = writer.code.split('\n'), {}
+    for k, (_, _, pair) in enumerate(mine):
+        n = {writer.lines.get(i) for i in pair}
+        if len(n) != 1 or None in n:
+            return None
+        held.setdefault(n.pop(), []).append(k)
+    found = {n: MACRO.fullmatch(code[n - 1]) for n in held}
+    if not all(found.values()) or len({re.sub(r'\s', '', m[1]) for m in found.values()}) != 1:
+        return None
+    typed = _typed(writer, next(iter(found.values()))[1].strip())
+    if typed is None:
+        return None
+    cursor, kind, members = typed
+    lines, edits = sorted(held), []
+
+    def edit(first, last, commands):
+        lead = re.match(r'[ \t]*', code[first - 1])[0]
+        text = ''.join(f'{lead}{_written(writer, words, cursor, kind, members)}\n' for _, words, _ in commands)
+        edits.append((writer.starts[first - 1], writer.starts[last], text))
+    if len(mine) == len(target):
+        for n in lines:
+            some = held[n]
+            if some != list(range(some[0], some[-1] + 1)):
+                return None
+            if any(shape(a) != shape(b) for k in some for a, b in zip(mine[k][1], target[k][1])):
+                edit(n, n, target[some[0]:some[-1] + 1])
+    elif all(n in held or not code[n - 1].strip() for n in range(lines[0], lines[-1] + 1)):
+        edit(lines[0], lines[-1], target)
+    return ((lines[0], lines[-1]), edits, '') if edits else None
+
+
 def macros(source, function, header):
     """[the C with its command blocks as the SDK's macros], by the repair library's own module when this one has it."""
     try:
@@ -321,18 +565,21 @@ def sources(fit, source):
 def _blocked(writer):
     ours, theirs = runs(writer.ours, writer.body.words), runs(writer.theirs, writer.target.words)
     edits, declare = [], ''
-    for mine, target in paired(ours, theirs, writer.back) if ours and theirs else ():
+    for mine, target in paired(ours, theirs) if ours and theirs else ():
         writer.members, writer.declared = {}, {}
         try:
-            made = rewritten(writer, mine, target)
+            made = macro_lines(writer, mine, target) or rewritten(writer, mine, target)
         except (Unwritten, RecursionError):
             continue
         if made and not any(first <= made[0][1] and made[0][0] <= last for (first, last), _ in edits):
             edits.append(made[:2])
             declare = made[2] or declare
     out = []
+    if writer.packets and (whole := stretches(writer)):
+        kept = [edit for _, more in edits for edit in more if not any(edit[0] < b and a < edit[1] for a, b, _ in whole)]
+        out += [writer.made(sorted(whole + kept)), *([writer.made(whole)] if kept else [])]
     for some in ([edits] if len(edits) > 1 else []) + [[edit] for edit in edits]:
-        spans = [edit[:2] for _, more in some for edit in more[:1]]
+        spans = [edit[:2] for (first, last), more in some for edit in more[:1]]
         source = writer.made(sorted(edit for _, more in some for k, edit in enumerate(more)
                                     if not k or not any(low <= edit[0] < high for low, high in spans)))
         out.append(twin_evidence.replace(source, [(writer.span[0], writer.span[0], declare)]) if declare else source)

@@ -56,6 +56,38 @@ def test_a_list_on_several_ways_is_a_run_on_each(written):
     assert [len(run) for run in twin_packets.runs(fit.flow, fit.target.words)] == [2, 2, 2]
 
 
+MACROS = TYPES.replace('extern Gfx *D_G', """#define gRaw(pkt, a, b) { Gfx *_g = (Gfx *)(pkt); _g->w0 = (a); _g->w1 = (b); }
+#define gSync(pkt) gRaw(pkt, 0xE7000000, 0)
+#define gMode(pkt, a, b) gRaw(pkt, 0xE3000000 | (a), b)
+#define gSize(pkt, x, y, s, t) gRaw(pkt, 0xF2000000 | (((x) & 0xFFF) << 12) | ((y) & 0xFFF), ((s) << 16) | (t))
+extern Gfx *D_G""")
+
+
+def drawer(modes, size, tail=''):
+    return MACROS + 'void f(Pic *pic) {\n    s32 x = pic->wide;\n    s32 y = pic->tall;\n    gSync(D_G++);\n' + modes + '    gRaw(D_G++, 0xFD100000, pic->image);\n' \
+        + '    gRaw(D_G++, 0xE8000000, 0);\n    gRaw(D_G++, 0xF5000100, 0x07000000);\n    gRaw(D_G++, 0xE6000000, 0);\n    gRaw(D_G++, 0xF0000000, 0x0703C000);\n' \
+        + size + tail + '}\n'
+
+
+def test_a_look_alike_s_modes_and_macro_arguments_become_the_target_s(written):
+    """The stretch the two set differently is written whole with the target's guards, then the arguments of what both draw."""
+    truth = drawer('    if (pic->pad & 0x20) {\n        gMode(D_G++, 0xA01, 0x200000);\n        gMode(D_G++, 0xC00, 0);\n    }\n'
+                   '    if (!(pic->pad & 4)) {\n        gRaw(D_G++, 0xFC121824, 0xFF33FFFF);\n        gMode(D_G++, 0x1201, 1);\n    }\n',
+                   '    gSize(D_G++, (x + 1) << 2, (y + 1) << 2, 4096, 1024);\n')
+    fit, made = written(drawer('    if (pic->pad != 0x20) {\n        gMode(D_G++, 0xA01, 0);\n        gRaw(D_G++, 0xFC119623, 0xFF2FFFFF);\n        gMode(D_G++, 0xC00, 0);\n    }\n',
+                               '    gSize(D_G++, x << 2, y << 2, 1024, 1024);\n'), truth)
+    assert made and '!= 0x20' not in made[0] and made[0].count('if (') == 2 and made[0].count('D_G++') == 11, made[0]
+    body = fit.run(made)
+    assert body.exact, body.source
+    assert '(x + 1) << 2, (y + 1) << 2, 4096, 1024' in body.source
+
+
+def test_the_field_a_packed_number_fills():
+    assert twin_packets._field(1024, 0x04000400, 0x10000400) == 4096  # (the high half of the two that are the same)
+    assert twin_packets._field(1024, 0x04000400, 0x04001000) == 4096
+    assert twin_packets._field(3, 0x04000400, 0x10000400) is None
+
+
 def test_code_that_builds_no_list_is_left_alone(written):
     plain = TYPES + 'void f(Pic *pic) {\n    pic->image = 3;\n    pic->wide = 4;\n    pic->pad = 0x20;\n    pic->tall = 5;\n}\n'
     fit, made = written(plain, plain)
