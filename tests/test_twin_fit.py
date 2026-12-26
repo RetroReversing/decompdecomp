@@ -1,6 +1,7 @@
 """A look-alike's C fitted to the target by the compiler's own output (app/twin_adapt.py, twin_evidence.py) and its autopilot lane."""
 import json
 import re
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -487,3 +488,117 @@ def test_neighbours_are_offered_only_when_they_are_such_a_twin(fitted, tmp_path,
     assert [(d['name'], sources) for d, _, sources, _ in twin_shapes.donors(net, net.proj, fn, '')] == [('g', [save])]
     monkeypatch.setattr(twin_shapes, 'is_mirror', lambda *a: [][0])
     assert twin_shapes.donors(net, net.proj, fn, '') == []  # (one its readers can't take apart costs only itself)
+
+
+POINTS = """typedef struct { s16 x, y, z%s; } Point;
+%s
+s32 f(s32 n%s) {
+    s32 k, sum = 0;
+    for (k = 0; k < %s; k++) {
+        play(k);
+        sum += %s[k ^ n].x * n + %s[k ^ n].z;
+    }
+    return sum;
+}
+"""
+
+
+def test_globals_of_the_look_alike_become_members_of_an_element_and_its_points_grow(fitted, monkeypatch):
+    monkeypatch.setitem(ADDRESSES, 'D_T', 0x80300000)
+    donor = HEAD + POINTS % ('', 'extern s32 D_A3;\nextern Point *D_B3;', '', 'D_A3', 'D_B3', 'D_B3')
+    row = 'D_T[which].'
+    truth = HEAD + POINTS % (', w', 'typedef struct { s32 count; Point *all; } List; extern List D_T[];', ', s16 which', row + 'count', row + 'all', row + 'all')
+    fit, body = fitted(donor, truth)
+    assert body.exact and {'records', 'strides'} <= {step for step, _ in fit.log}, (fit.log, body.source)
+
+
+@pytest.mark.parametrize('pointer', [True, False])
+def test_three_floats_and_a_pointer_to_them_are_exchanged(fitted, pointer):
+    text = HEAD + 'typedef struct { f32 a[3]; f32 b[3]; } Pair;\nvoid f(Pair *to, s32 n, %s) {\n    play(n);\n    to->a[0] = %s;\n    to->a[1] = %s * 2.0f;\n    to->b[2] = %s;\n    stop(n);\n}\n'
+    text = text.replace('typedef struct { f32 a', 'typedef float f32;\ntypedef struct { f32 a')
+    apart, together = text % ('f32 x, f32 y, f32 z', 'x', 'y', 'z'), text % ('f32 *v', 'v[0]', 'v[1]', 'v[2]')
+    fit, body = fitted(*((apart, together) if pointer else (together, apart)))
+    assert body.exact and 'vectors' in [step for step, _ in fit.log], (fit.log, body.source)
+
+
+def test_two_members_of_one_type_in_each_other_s_place(fitted):
+    text = HEAD + 'typedef struct { s32 m[4]; s32 x; } Part;\ntypedef struct { s32 id; Part %s; Part %s; } Both;\nvoid f(Both *p, s32 n) {\n    p->one.x = p->two.x + n;\n    p->one.m[1] = 3;\n    p->two.m[2] = n;\n    play(p->two.m[0]);\n    p->one.m[3] = 4;\n}\n'
+    fit, body = fitted(text % ('one', 'two'), text % ('two', 'one'))
+    assert body.exact and 'exchanged' in [step for step, _ in fit.log], (fit.log, body.source)
+
+
+def test_a_function_that_never_branches_is_written_from_the_target_alone(fitted):
+    donor = HEAD + 'void f(s32 *p, s32 a, s32 b) {\n    s32 old = a + b;\n    p[0] = old;\n    p[1] = old;\n    p[2] = b;\n    p[7] = a * 3;\n}\n'
+    truth = HEAD + 'void f(s32 *p, s32 a, s32 b) {\n    s32 sum = a - b;\n    s32 part = sum & 7;\n    p[5] = sum;\n    p[2] = part;\n    p[9] = part;\n    p[6] = sum * part;\n    p[1] = b ^ 5;\n}\n'
+    fit, body = fitted(donor, truth)
+    assert body.exact, (fit.log, body.source)
+
+
+def test_a_frame_smaller_than_the_target_s_gets_an_unused_array(fitted):
+    text = HEAD + 'void f(s32 n) {%s\n    play(n);\n    stop(n);\n}\n'
+    fit, body = fitted(text % '', text % '\n    s32 room[6];')
+    assert body.exact and 'int pad[6];' in body.source
+
+
+def test_locals_and_stores_move_only_where_what_they_read_is_made():
+    lines = ['    v0 = a;\n', '    v1 = v0 + 1;\n']
+    assert not twin_statements._before_made(lines) and twin_statements._before_made(lines[::-1])
+    assert twin_statements._touching([(0, 4), (4, 9), (12, 14), (20, 22), (22, 23)]) == [[(0, 4), (4, 9)], [(20, 22), (22, 23)]]
+
+
+def test_float_registers_kept_for_the_caller_make_no_function_a_double_one():
+    single = [0x46000000 | k for k in range(16)]  # add.s and the like
+    saved = [0xf7b40010, *single]  # sdc1 $f20, 0x10($sp)
+    assert twin_shapes.is_other_width(single, saved) is None
+
+
+def test_a_result_the_look_alike_does_not_check_leaves_early(fitted):
+    text = HEAD + CAR + 's32 find(s32);\nvoid f(Car *car, s32 n) {\n    s32 got;\n    play(n);\n    %s\n    play(got);\n    car->mode = got;\n    stop(n);\n}\n'
+    fit, body = fitted(text % 'got = find(n);\n    find(4);', text % 'if (find(n) == 0) {\n        car->hits = 1;\n        return;\n    }\n    got = find(4);')
+    assert body.exact and 'return;' in body.source, (fit.log, body.source)
+
+
+def test_a_store_only_one_arm_makes_gets_its_else_if(fitted):
+    text = HEAD + CAR + 'void f(Car *car, s32 n) {\n    play(n);\n    if (n > 5) {\n        car->id = 2;\n        play(4);\n    }%s\n    stop(n);\n}\n'
+    fit, body = fitted(text % '', text % ' else if (n == 3) {\n        car->hits = 7;\n    }')
+    assert body.exact, (fit.log, body.source)
+
+
+def test_what_a_store_adds_to_is_written_in_the_c_s_words_for_its_place(fitted):
+    text = HEAD + CAR + 'extern Car D_CARS[];\nvoid f(s32 n) {\n    n &= 0x7fffffff;\n    if (D_CARS[n].id != 0) {\n        D_CARS[n].mode = %s;\n    }\n}\n'
+    fit, body = fitted(text % '0', text % 'D_CARS[n].mode | 8')
+    assert body.exact and '= (D_CARS[n].mode) | 8;' in body.source, (fit.log, body.source)
+
+
+def test_a_written_store_is_never_put_where_nothing_reaches_it(fitted):
+    fit, body = fitted(*[HEAD + CAR + 'void f(Car *car, s32 n) {\n    switch (n) {\n    case 0:\n        car->id = 1;\n        play(1);\n        break;\n    case 1:\n'
+                         '        car->mode = 2;\n' + more + '        play(3);\n        break;\n    }\n}\n' for more in ('', '        car->hits = 4;\n')])
+    assert body.exact and not re.search(r'break;\s*[^\s}c]', body.source), body.source
+
+
+FLOATS = 'typedef float f32;\nf32 roll(void); void put(s32, f32);\n'
+
+
+def test_a_float_the_c_writes_twice_changes_as_the_one_number_it_is(fitted):
+    text = HEAD + CAR + FLOATS + 'void f(Car *car) {\n    car->x = car->y * %s;\n    play(1);\n    car->w = car->h * %s + car->x;\n}\n'
+    fit, body = fitted(text % ('0.33f', '0.33f'), text % ('0.11f', '0.11f'))
+    assert body.exact and body.source.count('0.11f') == 2
+    assert twin_evidence.numbers(replace(body, source=body.source.replace('0.11f', '3.0f', 1)), fit.target, None, shared=True) is None
+
+
+def test_a_guard_goes_and_what_it_guards_stays(fitted):
+    text = HEAD + CAR + 'void f(Car *car, s32 n) {\n    play(n);\n    %s\n        car->id = 5;\n        stop(n);\n    %s\n    wait(n);\n}\n'
+    fit, body = fitted(text % ('if (car->mode != 0) {', '}'), text % ('', ''))
+    assert body.exact, (fit.log, body.source)
+
+
+def test_what_a_passed_local_is_more_goes_where_the_c_sets_it(fitted):
+    text = HEAD + FLOATS + 'void f(s32 n) {\n    f32 b;\n    play(n);\n    b = 0.5f - roll();%s\n    wait(n);\n    put(n, b);\n}\n'
+    fit, body = fitted(text % '', (text % '').replace('0.5f - roll()', '(0.5f - roll()) * 3.0f'))
+    assert body.exact and 'b = (0.5f - roll()) * 3.0f;' in body.source, (fit.log, body.source)
+
+
+def test_the_same_stores_in_other_places_are_moved_together(fitted):
+    text = HEAD + FLOATS + 'void f(f32 *m, f32 a) {\n    f32 s = roll();\n    f32 zero = 0.0f;\n    m[%d] = s;\n    m[%d] = a;\n    m[%d] = -s;\n    m[%d] = zero;\n    m[%d] = zero;\n}\n'
+    fit, body = fitted(text % (5, 6, 9, 0, 1), text % (0, 1, 4, 5, 9))
+    assert body.exact, (fit.log, body.source)

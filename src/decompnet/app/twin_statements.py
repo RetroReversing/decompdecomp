@@ -12,7 +12,8 @@ import re
 from collections import Counter, defaultdict
 
 from ..arch import mips_values
-from ..arch.mips_flow import negated
+from ..arch.mips_flow import FLOATS, negated
+from ..arch.mips_values import _signed
 from ..forks import csource
 from . import regional_adapt
 from .twin_evidence import _arguments, _text, replace
@@ -20,7 +21,8 @@ from .twin_evidence import _arguments, _text, replace
 TYPES = {(1, True): 'signed char', (1, False): 'unsigned char', (2, True): 'short', (2, False): 'unsigned short',
          (4, True): 'int', (4, False): 'unsigned int', (8, True): 'double'}
 SWAPPED = {'<': '>', '>': '<', '<=': '>=', '>=': '<=', '==': '==', '!=': '!='}
-LIMIT = 32       # sources one round proposes
+MOVES = 40     # places a store or local is moved to in a round
+LIMIT = 48       # sources one round proposes
 NAME = r'[A-Za-z_]\w*'
 
 
@@ -114,6 +116,15 @@ def same(one, other):
 def likely(word):
     """Whether a branch's delay slot runs only when it is taken (`bnel`, `bgezl`, `bc1tl`)."""
     return word >> 26 in (20, 21, 22, 23) or word >> 26 == 1 and word >> 16 & 2 or word >> 26 == 17 and word >> 21 & 31 == 8 and word >> 17 & 1
+
+
+def _parts(value):
+    """Every expression in an expression, itself too."""
+    if isinstance(value, tuple) and value:
+        if isinstance(value[0], str):
+            yield value
+        for part in value[1:]:
+            yield from _parts(part)
 
 
 def kind(value):
@@ -278,7 +289,7 @@ class Writer:
         for i, j in sorted(self.body.pairs.items()):
             _, line = self._line(i)
             if i in self.ours.calls and j in self.theirs.calls:
-                made = re.match(rf'\s*({NAME})\s*=(?!=)[^;]*\b{NAME}\s*\(', line)
+                made = re.match(rf'\s*({NAME})\s*=(?!=)\s*(?:\([^()]*\)\s*)?{NAME}\s*\([^;]*\)\s*;\s*$', line)
                 if made:
                     self.names.setdefault(('call', j, False), made[1])
                     self.names.setdefault(('call', j, True), made[1])
@@ -534,6 +545,11 @@ class Writer:
                         return [(lo, hi, lead + self.write(value))]
                     finally:
                         self.names = keep
+                # `x->flags = x->flags | 8;`: what the store replaces, in the C's words for the place it goes to
+                place = (self.code[self._line(i)[0]:lo] if lead == '' else '').rstrip(' =').strip()
+                held = [k for k in _parts(theirs[3]) if k[0] == 'load' and k[1][0] == theirs[0][0] and k[2:] == theirs[1:3]]
+                if place and held:
+                    out.append((lambda value=theirs[3], lo=lo, hi=hi, held=held[0], place=place, grown=grown: grown(held, value, lo, hi, '', place),))
                 # what the C writes and more (its own words for what it has), or all of it from the target
                 out.append((lambda value=theirs[3], lo=lo, hi=hi, lead=lead: [(lo, hi, lead + self.write(value))],
                             *(lambda part=part, grown=grown: grown(part) for part in inside(theirs[3], shape(ours[3]))[:3])))
@@ -552,8 +568,25 @@ class Writer:
                         continue
                     if n not in self.passed[j] or theirs is None or ours is None or shape(ours) == shape(theirs) and ours[0] != 'param' or theirs == ours:
                         continue
-                    out.append((lambda value=theirs, lo=lo, hi=hi: [(lo, hi, ' ' * (self.code[lo:lo + 1] == ' ') + self.write(value))],))
+                    out.append((*self._where_made(self.code[lo:hi].strip(), lo, ours, theirs),
+                                lambda value=theirs, lo=lo, hi=hi: [(lo, hi, ' ' * (self.code[lo:lo + 1] == ' ') + self.write(value))]))
         return out
+
+    def _where_made(self, name, before, ours, theirs):
+        """[writes what the target adds to a local the call is passed where the C sets it]: `b = (0.5f - r()) * 0.5f;`"""
+        made = [m for m in re.finditer(rf'(?<![\w.>]){name}\s*=(?!=)\s*([^;]*);', self.code[:before]) if m.start() >= self.span[0]] \
+            if re.fullmatch(NAME, name) else []
+        if not made:
+            return []
+        lo, hi = made[-1].span(1)
+
+        def grown(part):
+            keep, self.names = self.names, {**{k: v for k, v in self.names.items() if v != name}, part: f'({self.source[lo:hi]})'}
+            try:
+                return [(lo, hi, self.write(theirs))]
+            finally:
+                self.names = keep
+        return [lambda part=part: grown(part) for part in inside(theirs, shape(ours))[:2]]
 
     def _literal(self, value, lo, hi):
         """The text at the address the target passes, where the C passes a literal."""
@@ -614,6 +647,13 @@ class Writer:
         """The C lines a target run may go before: the one after what precedes it, the one of what follows."""
         if hi == lo + 1 and lo and self.target.words[lo - 1] >> 26 == 3 and lo in self.theirs.stores:
             lo, hi = lo - 1, lo - 1  # (a store in a call's slot is before the call)
+        last = self.code.count('\n', 0, self.span[1] - 1) + 1
+        first = self.code.count('\n', 0, self.code.find('{', self.span[0])) + 2
+        if hi == lo + 1 and lo > 1 and self.target.words[lo - 1] >> 26 == 2 and lo in self.theirs.stores:
+            # In a jump's slot: with what comes before the jump. That is a call it shares with another arm when all that is left here is the
+            # call's arguments: the store is then ahead of it.
+            line = next((self.lines[self.back[k]] for k in range(lo - 2, -1, -1) if self.back.get(k) in self.lines), None)
+            return [n for n in (line, line + 1) if first <= n <= last and not self._past(n)] if line else []
         after = next((self.lines[self.back[k]] for k in range(hi, len(self.target.words)) if self.back.get(k) in self.lines), None)
         before = next((self.lines[self.back[k]] + 1 for k in range(lo - 1, -1, -1) if self.back.get(k) in self.lines), None)
         words = self.target.words  # (a jump right after belongs to what comes before; right before, to neither)
@@ -621,9 +661,106 @@ class Writer:
             after = before
         elif lo > 1 and words[lo - 2] >> 26 == 2 and after:
             before = after
-        last = self.code.count('\n', 0, self.span[1] - 1) + 1
-        first = self.code.count('\n', 0, self.code.find('{', self.span[0])) + 2
-        return [n for n in dict.fromkeys((before, after, last if after is None else None)) if n and first <= n <= last]
+        return [n for n in dict.fromkeys((before, after, last if after is None else None)) if n and first <= n <= last and not self._past(n)]
+
+    def _past(self, n):
+        """Whether what is written before line `n` would never run: the line above it leaves."""
+        return n > 1 and bool(re.fullmatch(r'\s*(?:break|continue|return\b[^;]*|goto\s+\w+)\s*;\s*', self.text[n - 2]))
+
+    def guarded(self):
+        """[(puts a statement both have under the test only the target makes before it: as an `if`, as the `else if` of the one above)]"""
+        out = []
+        for j, (condition, goes) in sorted(self.theirs.tests.items()):
+            if j in self.back or self._tested(condition) or goes <= j:
+                continue
+            k = next((k for k in range(j + 1, min(j + 8, len(self.target.words))) if k in self.theirs.stores or k in self.theirs.calls), None)
+            line = self.lines.get(self.back.get(k))
+            if line and line > 1 and self._past(line + 1):
+                line -= 1  # (a store in the slot of the `break;` below it)
+            if line is None or not re.fullmatch(r'[^{}]*;\s*', self.text[line - 1]) or re.match(r'\s*(?:if|else|for|while|case)\b', self.text[line - 1]):
+                continue
+            lo, hi = self.starts[line - 1], self.starts[line] - 1
+            above = self.code[:lo].rstrip()
+            chained = above.endswith('}') and re.search(r'\bif\s*\([^{}]*\)\s*$', self.code[:_opening(self.code, len(above) - 1)])
+            for lead in (['else ', ''] if chained else ['']):
+                out.append([lambda lo=lo, hi=hi, lead=lead, condition=condition, j=j: [
+                    (lo, hi, f'{lead}if ({self._held(j, lambda: self.write(negated(condition)))}) {{\n{self.source[lo:hi].strip()}\n}}')]])
+        return out[:8]
+
+    def _held(self, j, write):
+        """What `write` gives when a value stored before `j` is read from where it was stored: after `x->n++`, `x->n + 1` is `x->n`."""
+        keep, self.names = self.names, dict(self.names)
+        for k, ((size, real), base, offset, value) in sorted(self.theirs.stores.items()):
+            if k < j and base[0] != 'frame' and value and value[0] == 'op' and any(
+                    p[0] == 'load' and p[1][0] == size and p[2:] == (base, offset) for p in _parts(value)):
+                try:
+                    self.names[value] = self.place(base, offset, (size, True, real))
+                except Unwritten:
+                    continue
+        try:
+            return write()
+        finally:
+            self.names = keep
+
+    def swapped(self):
+        """[(puts a store ahead of the call on the line above)]: where two arms share the end of a call, what the first stores is in the
+        slot of its jump to it, past the call of the look-alike it is lined up with."""
+        out = []
+        first, last = (self.code.count('\n', 0, at) + 1 for at in self.span)
+        for n in range(first + 2, min(last, len(self.text)) + 1):
+            above, line = self.text[n - 2], self.text[n - 1]
+            if re.fullmatch(rf'\s*{NAME}\s*\([^{{}};]*\);\s*', above) and re.fullmatch(r'[^{};=]*[^{};=!<>]=(?!=)[^{};]*;\s*', line) and '(' not in line.split('=', 1)[1]:
+                a, b = self.starts[n - 2], self.starts[n - 1]
+                out.append([lambda a=a, b=b, end=self.starts[n]: [(a, end - 1, f'{self.source[b:end - 1]}\n{self.source[a:b - 1]}')]])
+        return out[:12]
+
+    def shifted(self):
+        """[(moves a store this fit wrote a few lines up or down)]: the scheduler moved it, and a jump's slot belongs to either side.
+        What was written here stands at the start of its line."""
+        out = []
+        first, last = (self.code.count('\n', 0, at) + 1 for at in self.span)
+        for n in range(first + 1, min(last, len(self.text)) + 1):
+            if not re.fullmatch(r'[^\s{};=][^{};=]*[^{};=!<>]=(?!=)[^{};]*;\s*', self.text[n - 1]):
+                continue
+            text, line = self.source[self.starts[n - 1]:self.starts[n] - 1], (self.starts[n - 1], self.starts[n])
+            for to in (n - 1, n + 2, n - 2, n + 3, n - 3):
+                between = self.code[slice(*sorted((self.starts[to - 1], self.starts[n - 1 if to < n else n])))] if first < to <= last else '}'
+                if '{' not in between and '}' not in between and not self._past(to):
+                    out.append([lambda text=text, line=line, to=to: [(*line, ''), (self.starts[to - 1], self.starts[to - 1], text + '\n')]])
+        return out[:16]
+
+    def escapes(self):
+        """[(leaves early when a call's result is one the look-alike doesn't check)]: `if (load(...) == 0) { p->state = 1; return; }`."""
+        out = []
+        if not self.signature or not re.search(r'\bvoid$', re.sub(rf'\s*\b{re.escape(self.function)}\b.*', '', self.signature[1], flags=re.S)):
+            return []
+        for j, (condition, _) in sorted(self.theirs.tests.items()):
+            call = next((v for v in _parts(condition) if v[0] == 'call'), None)
+            line = call and j not in self.back and self.lines.get(self.back.get(call[1]))
+            if not line or self._tested(condition):
+                continue
+            m = re.fullmatch(rf'\s*(?:({NAME})\s*=\s*)?({NAME}\s*\(.*\))\s*;\s*', self.text[line - 1])
+            stores = m and self.theirs.way_out(j, True)
+            if m and stores is None:
+                condition, stores = negated(condition), self.theirs.way_out(j, False)
+            if stores is None or not m or len(stores) > 2:
+                continue
+            at, end = self.starts[line - 1], self.starts[line] - 1
+            made = self.source[at + m.start(2):at + m.end(2)]
+            after = re.fullmatch(rf'(\s*){NAME}\s*\([^=]*\)\s*;\s*', self.text[line]) if m[1] and line < len(self.text) else None
+
+            def write(keeps, passes, condition=condition, call=call, stores=stores, made=made, at=at, end=end, line=line, name=m[1], after=after):
+                keep, self.names = self.names, {**self.names, call: name if keeps else made}
+                try:
+                    left = ''.join(f'{self.place(base, offset, (size, True, real))} = {self.write(value)};\n' for (size, real), base, offset, value in stores)
+                    test = f'if ({self.write(condition)}) {{\n{left}return;\n}}'
+                finally:
+                    self.names = keep
+                edits = [(end, end, '\n' + test)] if keeps else [(at, end, test)]
+                return edits + ([(self.starts[line] + after.end(1), self.starts[line] + after.end(1), f'{name} = ')] if passes else [])
+            ways = [lambda write=write: write(False, True)] if after else []  # (the result kept is the next call's)
+            out.append([*ways, *([lambda write=write: write(True, False)] if m[1] else []), lambda write=write: write(False, False)])
+        return out[:4]
 
     def _leaving(self, j):
         """The statement before every early `return;`: GCC keeps one copy of what the ways out share (`obj->state = 0; return;`)."""
@@ -709,7 +846,7 @@ class Writer:
         return [[lambda group=group: group] for group in groups[:16]]
 
     def dropped(self):
-        """[(removes an `if` and what it guards)], for a test the target doesn't make."""
+        """[(removes an `if` and what it guards, removes only the `if`)], for a test the target doesn't make."""
         out = []
         for i, (test, _) in self.ours.tests.items():
             line = self.lines.get(i)
@@ -718,7 +855,8 @@ class Writer:
                 continue
             m = re.match(r'\s*if\s*\(.*\)\s*\{\s*$', self.text[line - 1])
             if m and (end := _closing(self.code, self.starts[line - 1] + m.end() - 1)) > 0 and not re.match(r'\s*else\b', self.code[end:]):
-                out.append([lambda lo=self.starts[line - 1], hi=end: [(lo, hi, '')]])
+                lo, hi, opening = self.starts[line - 1], end, self.starts[line - 1] + m.end()
+                out.append([lambda lo=lo, hi=hi: [(lo, hi, '')], lambda lo=lo, hi=hi, opening=opening: [(lo, opening, ''), (hi - 1, hi, '')]])
         return out[:4]
 
     def _set_to(self):
@@ -776,7 +914,8 @@ class Writer:
                 flush()
                 out.append('}')
             if self.target.words[j] >> 26 == 2:
-                if j + 1 < hi and j + 1 in self.theirs.stores:
+                slot = self.theirs.stores.get(j + 1)
+                if slot and (j + 1 < hi or self.ours.stores.get(self.back.get(j + 1), slot)[3] != slot[3]):  # (paired, with one of another value)
                     flush()
                     out.append(self._statement(j + 1))
                 if j + 2 < hi:
@@ -838,6 +977,32 @@ class Writer:
                     raise Unwritten
                 return [(at + 1, at + 1, ' else {\n' + text + '}')]
         raise Unwritten
+
+    def placed(self):
+        """[(writes each store's place as the paired one of the target's)], when the two bodies store the same things in the same order:
+        a rotation about another axis is the look-alike's matrix with its elements in other places."""
+        edits, pairs = {}, self.body.plain or self.body.pairs
+        for i, j in pairs.items():
+            ours, theirs = self.ours.stores.get(i), self.theirs.stores.get(j)
+            if not ours or not theirs or ours[1][0] == 'frame' or theirs[1][0] == 'frame':
+                continue
+            line = self.lines.get(i)
+            if ours[0] != theirs[0] or not line or line in edits:
+                return []
+            m = re.match(r'\s*([^=;{}]*[^=!<>+\-*/&|^%\s])\s*=(?!=)[^=;]*;\s*$', self.text[line - 1])
+            if not m:
+                return []
+            row = re.search(r'\[\s*(\d+)\s*\]$', m[1])
+            apart = theirs[2] - ours[2]
+            if row and apart % ours[0][0] == 0 and int(row[1]) + apart // ours[0][0] >= 0:
+                text = f'{m[1][:row.start()]}[{int(row[1]) + apart // ours[0][0]}]'
+            elif apart:
+                return []
+            else:
+                text = m[1]
+            edits[line] = (self.starts[line - 1] + m.start(1), self.starts[line - 1] + m.end(1), text)
+        changed = [e for e in edits.values() if self.source[e[0]:e[1]] != e[2]]
+        return [[lambda: changed]] if changed else []
 
     def moved(self):
         """[(writes a store both have where the target has it)]"""
@@ -918,6 +1083,109 @@ class Writer:
         self._try(out, write)
         return out
 
+    def straight(self):
+        """[the function written from the target alone, under the look-alike's names], when nothing in it branches: its stores and
+        calls in order, with a local for each value used twice where the target computes it."""
+        flow = self.theirs
+        if flow.tests or not self.signature or self.ours.tests or len(self.target.words) > 300 or len(flow.returns) != 1:
+            return []
+        events = {i: ('store', i) for i, s in flow.stores.items() if s[1][0] != 'frame'}
+        events.update({(i - .5): ('call', i) for i in flow.calls})
+        uses, first = Counter(), {}
+
+        def seen(value):
+            if not isinstance(value, tuple) or not value or value[0] not in ('op', 'cast', 'load', 'call'):
+                return
+            uses[value] += 1
+            if value[0] == 'call':
+                return
+            if uses[value] == 1:
+                for part in value[2:]:
+                    seen(part)
+        for i, (kind, base, _, value) in flow.stores.items():
+            if base[0] != 'frame':
+                seen(value), seen(base)
+        for given in flow.calls.values():
+            for value in given.values():
+                seen(value)
+        for i, (register, value) in sorted(flow.defined.items()):
+            first.setdefault(value, (i, register))
+        returned = None if re.fullmatch(r'(?:static\s+)?void', re.sub(rf'\s*\b{re.escape(self.function)}\b.*', '', self.signature[1], flags=re.S)) else next(iter(flow.returns.values()))[0]
+        kinds = {}
+        for value, n in uses.items():
+            if n > 1 and value in first and value[0] != 'call':
+                at, register = first[value]
+                kinds[value] = 'float' if register >= FLOATS else 'int'
+                events[at - .25] = ('local', value)
+        opening = self.code.find('{', self.signature[3][1])
+        if opening < 0 or len(kinds) > 24 or any(k[0] == 'frame' for k in self.names):
+            return []
+
+        def write():
+            keep, through, lines, named = self.names, self.pointers, [], {}
+            # (the look-alike's own locals are gone with its body)
+            self.names, self.pointers = ({k: v for k, v in known.items() if k[0] in ('param', 'fparam', 'frame')} for known in (keep, through))
+            try:
+                for _, (what, which) in sorted(events.items()):
+                    if what == 'local':
+                        text = self.write(which)
+                        named[which] = f'v{len(named)}'
+                        self.names[which] = named[which]
+                        lines.append(f'{named[which]} = {text};')
+                        continue
+                    text = self._statement(which)
+                    for value in (('call', which, False), ('call', which, True)) if what == 'call' else ():
+                        if value in uses or value == returned:
+                            named[value], kinds[value] = f'v{len(named)}', 'float' if value[2] else 'int'
+                            self.names[value], text = named[value], f'{named[value]} = {text}'
+                            break
+                    lines.append(text)
+                if returned is not None:
+                    lines.append(f'return {self.write(returned)};')
+            finally:
+                self.names, self.pointers = keep, through
+            locals_ = [f'{kinds[value]} {name};' for value, name in named.items()]
+            return [(opening, self.span[1], '\n    '.join(['{', *locals_, *lines]) + '\n}\n')]
+        out = []
+        self._try(out, write)
+        return out
+
+    def ordered(self):
+        """[the C `straight` made with the stores of one value moved, or one local assigned elsewhere]. The target's order is the
+        scheduler's: a store whose value was ready early stands before those the C has first."""
+        if self.theirs.tests:
+            return []
+        lo, hi = self.span
+        stores = [(m.start(), m.end(), m[1]) for m in re.finditer(r'^    (?!v\d+ )(?:\*\([^;\n]*\)|\w[\w.>\[\]-]*) = ([^;\n]*);\n', self.source, re.M) if lo <= m.start() < hi]
+        made = [(m.start(), m.end(), None) for m in re.finditer(r'^    v\d+ = [^;\n]*;\n', self.source, re.M) if lo <= m.start() < hi]
+        out = []
+        for lines in (stores, made):
+            for run in _touching(lines):
+                groups = []
+                for start, end, value in run:
+                    if groups and value is not None and groups[-1][1] == value:
+                        groups[-1][0] += self.source[start:end]
+                    else:
+                        groups.append([self.source[start:end], value])
+                texts = [text for text, _ in groups]
+                moves = sorted(((a, b) for a in range(len(texts)) for b in range(len(texts)) if a != b and b != a - 1),  # (one up is the next one down)
+                               key=lambda m: (min(m), abs(m[0] - m[1])))
+                for a, b in moves[:MOVES]:
+                    order = texts[:a] + texts[a + 1:]
+                    order.insert(b, texts[a])
+                    if not _before_made(order):
+                        out.append(replace(self.source, [(run[0][0], run[-1][1], ''.join(order))]))
+        return list(dict.fromkeys(out))
+
+    def frame(self):
+        """[the C with an unused array], when its stack frame is that much smaller than the target's."""
+        mine, theirs = (next((-_signed(w) for w in words if w >> 16 == 0x27bd), 0) for words in (self.body.words, self.target.words))
+        opening = self.code.find('{', self.signature[3][1]) if self.signature else -1
+        name = next((n for n in ('pad', 'unused', 'spare') if not re.search(rf'\b{n}\b', self.code)), None)
+        if opening < 0 or name is None or not 8 <= theirs - mine <= 0x100:
+            return []
+        return [replace(self.source, [(opening + 1, opening + 1, f'\n    int {name}[{(theirs - mine) // 4}];')])]
+
     def parameters(self):
         """The function with one parameter more, at each place it could be, when the target reads more than the C has."""
         if not self.signature:
@@ -954,7 +1222,7 @@ class Writer:
 
     def sources(self, extra=()):
         """Every proposal, the ones that settle the most first. `extra`: edits that drop what only the look-alike does."""
-        out = self.returned()
+        out = [*self.returned(), *self.frame()]
         changed, (blocks, joined, singles) = self.changed(), self.missing()
         first = [c[-1] for c in changed]
         kept = {self.starts[self.lines[i] - 1] for i in self._stores() if i in self.lines and i in self.ours.stores}
@@ -989,10 +1257,27 @@ class Writer:
         if moved:
             self._try(out, lambda: self.together([m[0] for m in moved], first))
             self._try(out, lambda: self.together([m[-1] for m in moved], first))
-        for ways in [*exits, *changed, *blocks, *joined, *moved, *singles[:8], *self.dropped(), *([u] for u in unwanted), *self.leaving_values()]:
+        for ways in [*self.placed(), *exits, *changed, *blocks, *joined, *moved, *singles[:8], *self.escapes(), *self.guarded(), *self.swapped(), *self.shifted(), *self.dropped(), *([u] for u in unwanted), *self.leaving_values()]:
             for write in ways:
                 self._try(out, write)
         return list(dict.fromkeys(out))[:LIMIT]
+
+
+def _touching(lines):
+    """The lines (start, end, ...) in runs that stand one after the other."""
+    runs = []
+    for line in lines:
+        if runs and runs[-1][-1][1] == line[0]:
+            runs[-1].append(line)
+        else:
+            runs.append([line])
+    return [run for run in runs if len(run) > 1]
+
+
+def _before_made(order):
+    """Whether one of the assignments `v1 = ...;` reads a local a later one makes."""
+    names = [m and m[1] for m in (re.match(r'\s*(v\d+) =', line) for line in order)]
+    return any(name and re.search(rf'\b{name}\b', line.split('=', 1)[1]) for k, line in enumerate(order) for name in names[k:])
 
 
 def reads(word, register):

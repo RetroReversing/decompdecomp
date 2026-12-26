@@ -397,9 +397,10 @@ def _skipped(source):
     return spans
 
 
-def numbers(body: Body, target, compile_):
+def numbers(body: Body, target, compile_, shared=False):
     """The C with each literal the number the target's aligned instruction has. Only literals whose value the bodies disagree on somewhere are
-    marked; one instruction off by a fixed step from its literal (`x > 20` is `slti 21`, an index is scaled) keeps the step."""
+    marked; one instruction off by a fixed step from its literal (`x > 20` is `slti 21`, an index is scaled) keeps the step. `shared`: a float the C writes twice stays one number, as GCC keeps
+    it in one register: told apart, the two are other code. None when no float is written twice."""
     ours, theirs = values(body.words, set(body.refs)), values(target.words, set(target.refs))
     mask = literal_text.MASK
     wrong = {ours[i] & mask for i, j in body.pairs.items() if i in ours and j in theirs and ours[i] & mask != theirs[j] & mask}
@@ -408,7 +409,7 @@ def numbers(body: Body, target, compile_):
     near = {(w * scale + step) & mask for w in wrong for step in (0, 1, -1) for scale in (1,)}
     near |= {w // s for w in wrong for s in (2, 4, 8) if w % s == 0 and w < 0x8000}
     skip = _skipped(body.source)
-    chosen, edits = [], []
+    chosen, edits, marks, repeated = [], [], {}, False
     for literal in literal_text.literals(body.source):
         if literal[5] == 0 and not re.search(r',[^,()]*\*+\s*,\s*$|\+\s*$', body.source[max(0, literal[0] - 80):literal[0]]):
             continue  # (a zero builds no number, but an offset of zero builds an access: `M2C_FIELD(p, s32 *, 0)`)
@@ -428,11 +429,12 @@ def numbers(body: Body, target, compile_):
         bits = literal_text._bits(float(token[1]) * (1 if minus is None else -1))
         if bits is None or bits & 0x7fffffff == 0 or bits not in wrong or len(chosen) >= MARKS:
             continue
-        mark = _float_mark(bits, len(chosen))
+        mark = _float_mark(bits, marks.setdefault(bits, len(chosen)) if shared else len(chosen))
+        repeated |= marks.get(bits, len(chosen)) != len(chosen)
         start = token.start() if minus is None else minus
         chosen.append(('float', (start, token.end(), token[2]), mark))
         edits.append((start, token.end(), literal_text._float_text(mark, token[2])))
-    if not chosen:
+    if not chosen or shared and not repeated:
         return None
     probe = compile_(replace(body.source, edits))
     if probe is None:

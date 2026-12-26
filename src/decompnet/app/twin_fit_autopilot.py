@@ -6,7 +6,7 @@ members, store other constants or have a statement more or less, and need the se
 often its own (a file built with `-g` among files built without).
 
 DONORS look-alikes at least FLOOR similar, each fitted under its donor's settings (and with `-g` when that comes closer): at
-most DONORS * 7 * twin_adapt.BUDGET compiles and a few to record. A function whose look-alikes, target and settings are those of an earlier try is skipped from its
+most DONORS * 11 * twin_adapt.BUDGET compiles and a few to record. A function whose look-alikes, target and settings are those of an earlier try is skipped from its
 durable record. An exact result is recorded with the donor's settings for this one function, never a range; any other is an
 ordinary attempt under the function's own settings, saved only when it beats what is saved.
 
@@ -24,7 +24,7 @@ from . import lookalike_profiles, twin_adapt, twin_drafts, twin_evidence, twin_s
 FLOOR = .7      # below this the donors measured shared a compiler's habits, not C
 RATIO = .6      # sizes at most this far apart
 DONORS = 2      # a third added one match in 200 for a fifth more compiles
-REVISION = 3    # bump when the fit learns something: functions tried before get it too
+REVISION = 4    # bump when the fit learns something: functions tried before get it too
 RECORD = 'twin-fit:'
 
 
@@ -45,7 +45,8 @@ def run(net, agent, proj, fn) -> bool:
     context = net._context(proj['id'], fn['unit'])
     found = twin_drafts.look_alikes(net, proj, fn, context['header'], FLOOR, RATIO, DONORS, partial=True)
     # A mirror or the same routine in the other float width is no look-alike by its instructions: those come first.
-    found = twin_shapes.donors(net, proj, fn, context['header']) + found
+    beside = twin_shapes.donors(net, proj, fn, context['header'])
+    found = beside + [one for one in found if one[0]['name'] not in [b[0]['name'] for b in beside]]
     if not found:
         return False
     own = _settings(net, proj, fn)

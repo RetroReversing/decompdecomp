@@ -1,5 +1,6 @@
 """What a MIPS function computes, across its branches (arch/mips_flow.py)."""
 from decompnet.arch.mips_flow import Flow, add, negated
+from decompnet.arch.mips_values import HI16, LO16
 
 
 def test_a_store_is_read_as_the_expression_it_keeps():
@@ -35,3 +36,10 @@ def test_a_way_out_is_followed_alone_to_what_it_stores():
     assert size == (4, False) and base == ('param', 0) and (offset, value) == (0, ('int', 1))
     [(_, _, offset, value)] = flow.way_out(0, False)
     assert (offset, value) == (4, ('int', 0))
+
+
+def test_an_index_added_to_the_high_half_stays_in_the_address():
+    # sll $v0, $a0, 3; lui $at, %hi(T); addu $at, $at, $v0; lw $v0, %lo(T)($at); jr $ra; nop
+    words = [0x000410c0, 0x3c010000, 0x00220821, 0x8c220000, 0x03e00008, 0]
+    flow = Flow(words, {1: (HI16, 'T', 0), 3: (LO16, 'T', 4)})
+    assert flow.loads[3] == ((4, True, False), ('op', '+', ('op', '*', ('param', 0), ('int', 8)), ('address', 'T', 4)), 0)
