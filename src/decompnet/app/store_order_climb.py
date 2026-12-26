@@ -48,10 +48,10 @@ def _read(net, proj, fn, signature):
         return None
 
 
-def _write(net, proj, fn, signature, outcome, record):
+def _write(net, proj, fn, signature, outcome, record, reason='store order climb'):
     with net.project_store(proj['id']).tx() as db:
         db.execute('INSERT OR REPLACE INTO reuse_trials(function_id,signature,outcome,reason,feedback) VALUES(?,?,?,?,?)',
-                   (fn['id'], signature, outcome, 'store order climb', json.dumps(record)))
+                   (fn['id'], signature, outcome, reason, json.dumps(record)))
 
 
 def eligible(net, proj, fn, source, header):

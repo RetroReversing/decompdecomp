@@ -513,7 +513,10 @@ class AutopilotMixin:
                 from ..profile_probe_autopilot import run as profile_probe
                 if profile_probe(self,agent,proj,fn):return 'match'
                 from ..store_order_autopilot import run as store_order
-                return 'match' if store_order(self,agent,proj,fn) else 'skip'
+                if store_order(self,agent,proj,fn):return 'match'
+                fn = store.one('SELECT * FROM functions WHERE id=?', fid)  # (the climb or a probe may have saved a better one)
+                from ..library_round import run as library_round
+                return 'match' if fn['status'] == 'open' and library_round(self,agent,proj,fn) else 'skip'
             if not _draft_pipeline.get() and return_repair(self, agent, proj, fn):
                 return 'match'
             ctx = self._context(proj["id"], fn["unit"])
