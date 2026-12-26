@@ -556,7 +556,7 @@ pub(crate) async fn judge(work: &Work, rom: &[u8], row: &Row, object: &[u8]) -> 
         &json!({"name": row.name, "big_endian": work.big_endian, "code": hex(code), "relocs": named}))?
         .ok_or("this function is too large to compare")?;
     let clean = linked.problems.is_empty();
-    let (score, rows) = comparison.detailed_bytes(&linked.code, linked.relocs, true, clean)?
+    let (score, rows) = comparison.detailed_bytes(&linked.code, &linked.linked, linked.relocs, true, clean)?
         .ok_or("the comparison produced no score")?;
     Ok(Verdict { score: score.max(1), rows, problems: linked.problems })
 }
