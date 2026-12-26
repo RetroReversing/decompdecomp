@@ -263,6 +263,9 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   taken, and one the function already uses is preferred. A site with no such local is left alone. Use it where a new
   local (`declare`) would add a stack home the target has not (`rules/ido_global_load_argument_spare_local.json`).
   In a loop, a local that no loop around the site mentions before it is lent too.
+  `"like": "t"` in place of `"type"` asks for a local declared as the one group `t` names, whatever its type: a record
+  pointer's type is not one a rule can spell (`rules/pointer_member_loaded_through_spare_local.json`). (Library releases
+  before this refuse a rule that has it.)
 - A body site with `"unset_local": {"as": "x", "type": "f32|float"}` is lent, as `spare_local` lends one, the first local
   of that type that the function reads and nothing in it sets, steps or takes the address of: a draft's name for a word it
   could not follow. With `"substitute": [{"region": "body", "match": "(?<![\\w.>]){x}\\b", "replace": "{k}"}]` and
