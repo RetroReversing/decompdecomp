@@ -82,7 +82,7 @@ NEIGHBOUR_MIN = 3  # matched neighbours on one other profile that make it the fi
 NEIGHBOUR_SHARE = 2 / 3
 NOTE_AT = 0.9  # a non-exact profile is told to the next agent when it scores at most this share of the saved C's own score
 COMMON_MIN = 5  # functions of the project on one per-function profile before it is worth judging under an unrelated one
-CHILD_PROBES = 32  # compiles the autopilot's pass allows for repair children (judge_children), on top
+CHILD_PROBES = 64  # compiles the autopilot's pass allows for repair children (judge_children), on top: two profiles, two texts
 CXX_CHILDREN = 8  # repair children of each text judged under a C++ profile (target_signs)
 COMMON_PROBES = 2  # ... at most this many of them, the most used first
 RESERVE = 3  # compiles left in a search's allowance before one more profile: its own, and the two an exact apply rechecks with
@@ -111,7 +111,8 @@ RESERVE = 3  # compiles left in a search's allowance before one more profile: it
 # v19: an agbcc_arm function of a game that uses GCC 2.96 is judged under it (consoles/gba/profile_probes.py)
 # v20: more signs of NCC's C++, whose repair children are judged under it (ido_releases)
 # v21: GCC 2.96 for a loaded base indexed in one access, GCC 3.0 without interwork for a sibling call (consoles/gba)
-SIGNATURE = 'profile-probe-v21:'
+# v22: an agbcc draft whose diff is only order, however its rows pair up, and its repair children under GCC 3.0
+SIGNATURE = 'profile-probe-v22:'
 FP_FLAGS = ('-mfp32', '-mfp64')
 # libultra's own names: osXxx, __osXxx, __rmon*, __sc*, the routines whose compiler was the library's, not the game's
 LIBRARY_NAME = re.compile(r'^_{0,2}(?:os[A-Z]|rmon|sc[A-Z])')

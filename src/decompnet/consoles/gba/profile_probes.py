@@ -20,7 +20,9 @@ the autopilot's saved-source pass and the Deep Permuter).
 - GCC 3.0 (gcc-3.0-gba), which some later games were built with: after GCC 2.96 for the same rows, for every function
   set to 2.96 (a game without its compiler here is decompiled with 2.96, the closest), and for ARM functions of a game
   that builds with 3.0. A function already built with 3.0 is judged without its global CSE pass too: in one game most
-  functions were exact at -O2 and a few only with -fno-gcse. An ARM one whose target ends in `b <function>` is judged
+  functions were exact at -O2 and a few only with -fno-gcse. An agbcc function's repair children are judged under it as
+  under 2.96: a wrapper's draft was 220 under agbcc, 20 under 2.96, 80 under 3.0, and exact only under 3.0 once its
+  callee was declared void. An ARM one whose target ends in `b <function>` is judged
   without -mthumb-interwork as well: with it GCC jumps to a public callee only when the same file already wrote that
   callee out (arm.c, arm_function_ok_for_sibcall), so C judged alone calls it and returns (1020 -> 0, no `bx` in either).
 - GCC 2.96 without -mthumb-interwork, for a target that loads or stores through two registers whose first was itself
@@ -156,9 +158,14 @@ def indexed_through_a_loaded_base(rows) -> bool:
 
 
 def only_registers_and_order(rows) -> bool:
-    """Every instruction is there: the rows that differ are registers and order, and there is at least one."""
+    """Every instruction is there: the rows that differ are registers and order, and there is at least one. Order is not
+    always marked as such: three constants loaded for a call in another order pair up as changed, missing and extra
+    rows, so both sides' instructions are counted too, registers aside."""
     markers = {row[0] for row in rows} - {' '}
-    return bool(markers) and markers <= {'r', 'o'}
+    if not markers or markers <= {'r', 'o'}:
+        return bool(markers)
+    target, ours = (sorted(re.sub(r'\br\d+\b', 'r', row[side]) for row in rows if row[side]) for side in (1, 2))
+    return target == ours
 
 
 def builds_with(facts, wanted: str) -> bool:
@@ -276,9 +283,9 @@ def probes(facts) -> list[dict]:
                     'why': why + ', with its blocks reordered'})
     if only_registers_and_order(facts.rows) or builds_with(facts, GCC_30):
         out.append({'toolchain': GCC_30, 'flags': list(GCC_30_FLAGS), 'family': 'gcc_30', 'lead': True,
-                    'why': 'the game builds with GCC 3.0 elsewhere' if builds_with(facts, GCC_30) else
-                           'every instruction is right and only registers or their order differ: GCC 3.0 '
-                           'allocates them another way'})
+                    'children': CHILDREN, 'why': 'the game builds with GCC 3.0 elsewhere' if builds_with(facts, GCC_30) else
+                    'every instruction is right and only registers or their order differ: GCC 3.0 '
+                    'allocates them another way'})
     if facts.score is not None and 0 < facts.score <= NEAR:
         # (old_agbcc refuses agbcc's own -fprologue-bugfix)
         out.append({'toolchain': OTHER[toolchain], 'flags': [f for f in flags if f != '-fprologue-bugfix'],
