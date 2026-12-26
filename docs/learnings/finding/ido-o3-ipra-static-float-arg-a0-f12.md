@@ -40,12 +40,27 @@ The source change, and the measured result before and after (scores, the judge u
 Failed experiments that would otherwise be repeated:
 
 - Standard O32 non-`static` prototypes `(void *, f32)` (score **105**) and `(f32, void *)` (score **25**) cannot express simultaneous `$a0` + `$f12` entry registers under any IDO `-O2`/`-O3` standalone compile.
-- Adding dummy callers to a standalone candidate is unfaithful scaffolding and should not be used to force a match; when the target is an SDK `libultra` `-O3` static helper, triage it with `propose_change(action="set_aside_sdk", apply=true)`.
+- Adding dummy callers to a standalone candidate is unfaithful scaffolding and should not be used to force a match. Its
+  real callers are the answer (next section).
+
+It is exact with its real callers, not only recognisable (another N64 game, 2026-12-26):
+
+- csplayer.c's own copy of the helper, saved at **25** alone under `ido-7.1 -O2` with the parameters swapped. The body as
+  published (`seqp->uspt = (s32)((f32)tempo * seqp->target->qnpt);`), `static`, in one source with the file's voice handler,
+  MIDI and meta-event handlers, under `ido-5.3 -O3 -mips2 -G 0 -non_shared -Xcpluscomm -Wab,-r4300_mul`: **0**, applied for
+  this function only. The same unit under `ido-7.1 -O2` is 100 (`mtc1 $a1, $f12` is back).
+- The matched voice handler's saved C already was that unit: at `-O3` a library function is usually saved with its whole
+  file. seq.c's 12-instruction 16-bit reader (30 alone) was 0 the same way, from the saved unit of its matched sibling, the
+  32-bit reader. So read the saved C of matched callers *and siblings* first, and judge it as the open function.
 
 Actionable takeaway:
 
-When a small function next to SDK `libultra` routines reads both `$a0` (pointer) and `$f12` (float) on entry without `mtc1`, and its callers load `$a0` and `$fa0` directly before `jal`, check whether it is a `static` SDK helper compiled with IDO `-O3` IPRA (`cseqp.c`'s `__setUsptFromTempo` is a canonical example) and set it aside as SDK rather than grinding standalone O32 prototypes.
+When a small function next to SDK `libultra` routines reads both `$a0` (pointer) and `$f12` (float) on entry without
+`mtc1`, and its callers load both directly before the `jal`, it is a `static` SDK helper compiled with IDO `-O3`. Judge it in
+one unit with its callers instead of trying O32 prototypes, and send the unit with `suggest(function, compiler, flags,
+source, text)`. The profile probe builds such units itself (`app/library_units.py`). Set it aside as SDK only when no unit is exact.
 
 What is controlled evidence and what is one function:
 
 Controlled: compiling the same `static` function + 2 callers under `ido-5.3 -O2` (score 105, `mtc1 $a1, $f12`) vs `ido-5.3 -O3` and `ido-7.1 -O3` (score 5, exact `$a0` + `$f12` entry ABI). One function: `libultra` `audio/cseqp.c` `__setUsptFromTempo`.
+The unit match is one more function, `csplayer.c`'s copy, recorded by the app.
