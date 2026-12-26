@@ -23,6 +23,8 @@ order of their bodies. Scores in order: 45250, 44335, 43545, 40690, 36959, 5445,
   an explicit `both` local changed the order of the hoisted instructions.
 - A flag that is set to 1 beside `done = 1` is set BEFORE it. After it, GCC reuses `done` as the constant 1, which gives
   `done` more references, and the priority between `done` and the hoisted test pair (`$fp`) turns round.
+  In the matched source, the two such sites written flag first are 28565, one of them alone 28560: fix every site at once. Rule
+  `local_flag_set_after_equal_constant_stores`.
 - 36959 -> 5445: the arms' order, the frame records at the level of their case's block, `s32` index and mask locals.
 - `G = x; F = y;` in a different order from the listing's in two cases, found by trying the permutations.
 - A run of seven halfword operands stored to scalar globals: one operand read plainly, `*(s16 *) (p + 0xC)`, the other six as
@@ -44,5 +46,5 @@ Failed experiments that would otherwise be repeated:
 
 What is controlled evidence and what is one function:
 
-One function. The two rules give their child on this function from the C before each fix, and the judge scored those children
+One function. The three rules give their child on this function from the C before each fix, and the judge scored those children
 as the pull request says. The scheduler and cse reasons are read from GCC 2.7.2's public source, not from KMC's.
