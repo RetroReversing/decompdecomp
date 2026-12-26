@@ -1913,7 +1913,8 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
             evidence: one item for each place: {"at": ["0x08001234-0x0800123A"], "reason": "no_effect", "why": "..."}.
                 at: the exact instruction addresses as get_assembly shows them (ranges include their last
                 instruction; +0x20 is an offset into the function), 12 at most and 7 in a row.
-                reason: "never_emitted" (an instruction or operand form no function matched in plain C here has),
+                reason: "never_emitted" (an instruction or operand form no function matched in plain C here has;
+                on MIPS also a jump with two or more nops behind it, named together),
                 and on ARM/Thumb also "no_effect" (nop, mov r3, r3), "special_register" (status register, pc or lr
                 as a value), "pc_call" (a call that makes its return address from pc), "saved_around_call" (push
                 and pop around one call in the middle of the function).

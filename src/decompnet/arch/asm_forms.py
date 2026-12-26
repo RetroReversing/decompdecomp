@@ -5,7 +5,8 @@ emits: what the evidence for inline assembly is checked with (asm_evidence.py).
 apart from its text, a pc-relative load says the value it loads. `read` makes them from a disassembly, for every
 processor; one with a reader of its own (ARM and Thumb, arm_forms.py: literal pools lie among the instructions) says so
 in `Arch.asm_forms`, and names the forms it recognises. A processor without one has the form every processor has:
-NEVER_EMITTED, an instruction or operand form that no function matched in plain C contains.
+NEVER_EMITTED, an instruction or operand form that no function matched in plain C contains. With delay slots a jump and
+the nops behind it are one form together (`unfilled_jumps`).
 """
 
 from __future__ import annotations
@@ -61,6 +62,38 @@ def shape(op: Op, registers: re.Pattern | None) -> str:
     if registers is not None:
         text = registers.sub("R", text)
     return f"{op.name} {_NUMBER.sub('N', text)}".strip()
+
+
+_LOADS_ADDRESS = frozenset(("lui", "ori", "addiu", "addu", "or", "move", "li", "lw"))
+
+
+def unfilled_jumps(ops: list[Op], registers: re.Pattern | None) -> dict[int, tuple[int, str]]:
+    """{index of a jump or branch: (one past its last nop, the form)} where two or more nops follow it, on a processor
+    with delay slots. The compiler or its assembler puts one nop in a slot it can't fill; a second one behind it is a
+    form of its own though each of the instructions is common. Longer runs of ordinary instructions are not: nearly any
+    five in a row occur only once in a game, whoever wrote them."""
+    out = {}
+    for i, op in enumerate(ops):
+        if op.name == "nop" or not (op.goes or op.name in ("j", "jr", "jal", "jalr")):
+            continue
+        end = i + 1
+        while end < len(ops) and ops[end].name == "nop":
+            end += 1
+        if end - i > 2:
+            out[i] = end, "; ".join([shape(op, registers), *["nop"] * (end - i - 1)])
+    return out
+
+
+def jump_address(ops: list[Op], jump: int, covered: set[int]) -> set[int]:
+    """The covered instructions right before a jump to a register that only make its address."""
+    needed, out = set(re.findall(r"\$\w+", ops[jump].operands)[-1:]), set()
+    for i in range(jump - 1, -1, -1):
+        registers = re.findall(r"\$\w+", ops[i].operands)
+        if i not in covered or ops[i].name not in _LOADS_ADDRESS or not registers or registers[0] not in needed:
+            break
+        out.add(i)
+        needed = (needed - {registers[0]}) | set(registers[1:])
+    return out
 
 
 _WILD = re.compile(r"%\w*\d|%\w*\[\w+\]")
