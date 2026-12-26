@@ -36,5 +36,11 @@ Library: `float_local_merge` finds the shared divisor (20 -> 0), `else_arm_web` 
 The record of all neighbours is not in the library yet: `neighbour_globals_record` joins only x, y and z (on the repair list as an
 extension of `adjacent_globals_record`).
 
+From m2c's draft (4312) every step but that record is in the library: `pure_ladder_one_condition`, `else_single_arm_swap` twice,
+`unknown_extern_float_load`, `conjunct_relational_mirror`, `guarded_constant_ternary` 1997; rule `sqrt_call_sink_to_use` 1050 (its new site puts
+the root's operand below the call the target makes first, decomp-repair #7165); the record by hand 1116, the helper 290; `cast_reads_narrow` 30,
+`mips_float_local_reuse` 10, rule `rounded_factor_into_dead_saved_float_local` (#7174) 0. A greedy chain over all families took
+`float_reciprocal_held_after_call` at 1997 and the volatile cast after it, and stalled at 1360.
+
 Hypothesis, not read in the compiler's source: cse follows the `if`s that jump over one block from the additions to the last
 statement and reuses the address, and the inlined copy's own registers stop it.
