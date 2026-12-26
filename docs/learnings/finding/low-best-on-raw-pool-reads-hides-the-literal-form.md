@@ -50,6 +50,8 @@ score. Isolated judge; the final sources are the app's matches:
 | spark emitter, 193 instructions | 190 | 810 | the loop's literals and its counter's start out of a `do { } while (0)` before the loop, and the fence opened (each half alone is worse) (`fenced_loop_preheader_literal_locals_direct`) | 0 |
 | row of drawn columns, 380 instructions | 120 | 930 (literal zero alone) | a fenced stepped local as `col * 28 + 180` (60 on the raw reads), the callee's `s16` parameter declared `s32` with the literal | 0 |
 | particle ring, 323 instructions | 135 | 7677 | the literals and the global's address out of their locals, two zero stores as one chain (`loop_held_float_literals_and_global_alias_direct`) | 0 |
+| sprite list drawer, 282 instructions | 350 | 650 | every packet written as its macro's block, in cursor order, the palette load whole in both arms (45 with only the palette region), and the mode flag set after its packets | 0 |
+| pickup update, 282 instructions | 635 | 1835 | a typed rewrite: the conversions as `(u32) f` into a `u8` local (an `s32` or `u32` local 2015), the global chain store in one statement | 0 |
 
 Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
 load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900
