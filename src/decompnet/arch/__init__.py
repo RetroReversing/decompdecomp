@@ -30,6 +30,7 @@ from . import (
     mips_drafts,
     mips_entry_arguments,
     mips_fields,
+    mips_gcc_leaf,
     mips_hazards,
     mips_immediates,
     mips_learning_tags,
@@ -157,6 +158,8 @@ class Arch:
     split_immediates: Callable[[bytes, bool, set[int]], set[int]] | None = None
     padding_reason: Callable[..., str | None] | None = None  # padding-only targets, without console or ABI facts
     object_draft_assembly: Callable[..., str | None] | None = None  # exact object instructions for draft generation
+    # asm_reason for a function known to be a GCC's, whose register order gives away more: (code, big_endian)
+    gcc_asm_reason: Callable[[bytes, bool], str | None] | None = None
     # (stores, data addresses) a function's mnemonics and (offset, type, address) relocations show, so a donor that
     # touches memory another way is not tried (app/donor_shape.py); None: no gate for this processor yet
     access_shape: Callable[[list[str], list], tuple[int, int]] | None = None
@@ -183,7 +186,7 @@ ARCHES = [
          frozenset({COMPILER_MAP, CODE_HABITS, CLASSES, BOUNDARIES, STRUCTS}), mips_fields.read_facts, called_code_extent=mips_code_recovery.called_extent, debugger=mips_debugger, padding_reason=mips.padding_reason, access_shape=mips_shape.access_shape, code_shape=_mips_code_shape, gcc_register_aliases=mips.gcc_register_aliases,
          asset_flow=mips_assets.read, source_local_storage=mips_local_storage.read, source_scalar_destination=mips_local_storage.scalar_destination, initial_draft_evidence=mips_drafts.read, source_hazard_rows=mips_hazards.rows_witness, source_return_paths=mips_return_paths.read, return_contract=mips_return_paths.contract, call_sites=mips_callsites.sites, entry_arguments=mips_entry_arguments.read, call_argument_holders=mips_entry_arguments.holders, call_hints=mips_call_hints.summarize, call_hint_lines=mips_call_hints.lines, source_return_contract=mips_returns.result, source_stack_call_store=mips_returns.stack_call_store, repair_search_hints=mips_search.read, learning_tags=mips_learning_tags.read, object_functions=mips_debug.functions, object_placeholders=mips_debug.placeholders, instruction_regions=mips_regions.read, build_tool_paths=mips_tools.build_paths, stack_frame_growth=mips_stack.frame_growth, stack_layout=mips_stack.repair_layout, source_operand_changes=mips_source_recovery.operand_changes, source_extra_narrowing=mips_source_recovery.extra_narrowing, source_private_abi=mips_source_recovery.private_abi, source_pointer_lifetime=mips_pointer_lifetime.read, source_pointer_snapshot=mips_source_recovery.pointer_snapshot_order, source_switch_blocks=mips_source_recovery.blocks, source_recovery_hints=mips_source_recovery.recovery_hints, source_tail_branch=mips_source_recovery.tail_branch, source_tail_dispatch=mips_tail_dispatch.read, source_symbol_bindings=mips_source_symbols.bindings, boundary_reason=mips.boundary_reason, boundary_instruction=mips.boundary_instruction, built_floats=mips.built_floats, edit_hint=mips.edit_hint, variants={mips.ALLEGREX: mips.allegrex_lines},
          is_padding=mips.is_padding, ends_in_delay_branch=mips.ends_in_delay_branch, split_immediates=mips_immediates.split_immediates,
-         object_draft_assembly=mips_object_drafts.assembly, register_names=_MIPS_REGISTERS),
+         object_draft_assembly=mips_object_drafts.assembly, gcc_asm_reason=mips_gcc_leaf.reason, register_names=_MIPS_REGISTERS),
     Arch("ppc", "PowerPC", ppc.CAPSTONE, ppc.RELOC_MASKS, ppc.asm_reason, is_padding=ppc.is_padding,
          register_names=_PPC_REGISTERS),
     Arch("ppc64", "PowerPC64", ppc64.CAPSTONE, ppc64.RELOC_MASKS, ppc64.asm_reason, features=frozenset({BOUNDARIES}), is_padding=ppc.is_padding, code_shape=ppc.code_shape,
