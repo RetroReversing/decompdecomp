@@ -78,6 +78,11 @@ score. Isolated judge; the final sources are the app's matches:
 | display-list loader, 407 instructions | 1090 | none there | the SDK packet macros on one cursor (460), `&((Gfx *)texels)[offset / 8]` (85), the `~7` mask set in a local before the allocation (0) | 0 |
 | tiled sprite in texture-sized rows, 236 instructions | 2205 | 60 (typed rewrite) | `for (; n >= 1.0f; n -= 1.0f)` instead of the step in the body | 0 |
 | spotlight on room vertices, 282 instructions | 2225 | 3225 (typed rewrite from the matched sibling) | scalars before the vectors, the two squared limits in reused locals, the group's address in a pointer local | 0 |
+| ambient sound chooser, 442 instructions | 1375 | 1975 | the global stepped before its test against a local limit, a `u8` shade local replaced by the global (920), two arms ending in one shared call, labels from the ROM table (0) | 0 |
+| sound-track selector, 413 instructions | 1530 | 1530 (no literals) | typed rewrite, the helper's track store first, `actors[n++]` for a cursor (840), pointer globals as arrays (0) | 0 |
+| boss state step, 533 instructions | 4275 | 7875 | a typed rewrite (6155), byte stores after the flag update and an inline that sets the target position (4535), separate `s16` locals (2530), a narrow copy of the mode (0) | 0 |
+| object spawner, 445 instructions | 4505 | 5405 | a typed rewrite (14075), tables `const` and read by subscript (2980), the -1 local set after the stores (665) | 0 |
+| trail and flare drawer, 492 instructions | 5480 | 5630 | a typed rewrite with the switch labels from the ROM table (9340), `u32` alphas (6715), `points[i][j + 1]` (5920), an inline divide on its own parameter (3625) | 0 |
 
 Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
 load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900
