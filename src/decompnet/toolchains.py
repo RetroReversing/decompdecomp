@@ -741,7 +741,15 @@ def _extract(archive: Path, dest: Path, subdir: str | None, keep: dict[str, str]
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         if archive.name.endswith(".deb"):
             with tempfile.TemporaryDirectory(dir=dest.parent) as raw:
-                with tarfile.open(_deb_data(archive, Path(raw))) as t:
+                data = _deb_data(archive, Path(raw))
+                if data.name.endswith(".zst"):  # Ubuntu's packages (FEX-Emu's): tarfile reads no zstd before 3.14
+                    import zstandard
+
+                    plain = data.with_suffix("")
+                    with open(data, "rb") as src, open(plain, "wb") as out:
+                        zstandard.ZstdDecompressor().copy_stream(src, out)
+                    data = plain
+                with tarfile.open(data) as t:
                     t.extractall(tmp, filter="data")
         elif archive.name.endswith(".zip"):
             import zipfile
@@ -1105,6 +1113,8 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                     except ValueError as error:
                         raise ToolchainError(str(error)) from None
             pinned.append({"url": part["url"], "sha256": digest})
+        if emulator := next((part for part in parts if part.get("emulator")), None):
+            _write_fex_launcher(dest, emulator)
         for into in dict.fromkeys(part.get("into", "") for part in parts) if tc.headers else ():
             folder = dest / into
             lines = [Path(os.path.relpath(path(h, linux, **location) / "Include", folder)).as_posix()
@@ -1182,6 +1192,36 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
     })
     log(f"{tid}: installed at {dest}")
     return dest
+
+
+FEX_LAUNCHER = """#!/bin/sh
+# wibo's 32-bit x86 build under FEX-Emu: Linux Arm has no wibo of its own (toolchains.toml, [wibo]).
+here=$(dirname "$(readlink -f "$0")")
+fex="$here/{into}"
+# FEX keeps its config, telemetry and server lock under HOME, which a sandboxed compile can't write: none is needed.
+export FEX_DISABLETELEMETRY=1
+export FEX_THUNKGUESTLIBS="$fex/share/fex-emu/GuestThunks" FEX_THUNKHOSTLIBS="$fex/lib/fex-emu/HostThunks"
+exec "$fex/bin/FEX" "$here/{program}" "$@"
+"""
+
+
+def _write_fex_launcher(dest: Path, part: dict) -> None:
+    """The folder's `wibo` on Linux Arm: a script that runs wibo-i686 under the FEX-Emu unpacked beside it. FEX finds
+    the 32-bit vDSO it gives the guest through its thunk folders; without them (not under /usr) the guest jumps to
+    an unmapped page as it starts."""
+    program = next((p.name for p in dest.iterdir() if p.name.startswith("wibo-")), None)
+    if program is None:
+        raise ToolchainError("wibo's Linux Arm parts are incomplete: its i686 build is missing.")
+    launcher = dest / "wibo"
+    launcher.write_text(FEX_LAUNCHER.format(into=part.get("into", ""), program=program), encoding="utf-8")
+    os.chmod(launcher, 0o755)
+
+
+def emulated(tids) -> bool:
+    """Whether one of these installed tools runs x86 code through an emulator on this computer (wibo under FEX-Emu
+    on Linux Arm). FEX reserves the whole address space above the 32-bit guest's 4 GB, so such a compile can't take
+    an address-space limit (compiler.LIMITS): the guest can't use more than its 4 GB anyway."""
+    return any(part.get("emulator") for tid in tids if known(tid) for part in get(tid).parts_for())
 
 
 def _build_psyq_parser(dest: Path, linux: bool, log) -> None:

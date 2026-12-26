@@ -3,7 +3,8 @@
 #   docker build -f packaging/offload/Dockerfile -t decomp-offload .
 #   docker run -p 8080:8080 -e DECOMP_OFFLOAD_TOKEN=<secret> decomp-offload
 # docs/PERMUTER_OFFLOAD.md has each provider's steps. Built for the platform asked for (--platform linux/amd64 or
-# linux/arm64): an arm64 image holds only the compilers with Linux Arm builds (KMC GCC, IDO; no SN or PS1/PS2 ones).
+# linux/arm64): an arm64 image holds only the compilers with Linux Arm builds (KMC GCC, IDO, SN64 (the original packs
+# through wibo under FEX-Emu); no PS1/PS2 ones).
 #
 # Ordered so a rebuild redoes only what changed: each Rust part has a stage keyed on its own source (the gateway's
 # folder, the repair library's pin), and the compilers are installed keyed on the toolchain list, before the app's

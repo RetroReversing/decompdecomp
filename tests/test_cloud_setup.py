@@ -269,13 +269,13 @@ def _create(monkeypatch, tmp_path, compilers, arm_image_built=True):
 
 
 def test_a_project_whose_compilers_all_run_on_arm_gets_an_arm_vm(monkeypatch, tmp_path):
-    create = _create(monkeypatch, tmp_path, ["gcc-2.7.2-kmc", "ido-7.1"])
+    create = _create(monkeypatch, tmp_path, ["gcc-2.7.2-kmc", "ido-7.1", "sn-n64-281"])  # (SN: wibo under FEX)
     assert f"--machine-type={cloud_setup.ARM_MACHINE}" in create and "--image-family=cos-arm64-stable" in create
     assert any(a.startswith("--metadata=offload-image=reg/img:arm64,") for a in create)
 
 
 def test_one_x86_only_compiler_or_no_arm_image_keeps_the_x86_vm(monkeypatch, tmp_path):
-    for compilers, built in ((["gcc-2.7.2-kmc", "sn-n64-281"], True), (["ido-7.1"], False)):
+    for compilers, built in ((["gcc-2.7.2-kmc", "ee-gcc-2.96"], True), (["ido-7.1"], False)):
         create = _create(monkeypatch, tmp_path, compilers, built)
         assert f"--machine-type={cloud_setup.MACHINE}" in create and "--image-family=cos-stable" in create
         assert any(a.startswith("--metadata=offload-image=reg/img:latest,") for a in create)

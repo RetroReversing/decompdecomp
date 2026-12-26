@@ -143,6 +143,7 @@ def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
         return _own_config(root, c, own)
     ro_paths = [str((root / p).resolve()) for p in c.get("ro_paths", [])]
     runtime32 = None
+    emulated = False
     assembly_preprocess, assembly_compile = (), ()
     linux = False
     vm = False
@@ -186,6 +187,7 @@ def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
         ro_paths += list(optional.values())
         local = [str(path) for path in toolchains.companions(tc.id)]
         ro_paths += local
+        emulated = not (linux or vm) and toolchains.emulated(tc.requires)
         if "runtime-i386" in tc.requires and not linux and not vm:  # in WSL its programs bring the runtime themselves
             runtime32 = str(toolchains.require("runtime-i386"))
         flags = c.get("flags", tc.flags)
@@ -234,6 +236,7 @@ def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
         ro_paths=tuple(ro_paths),
         include_dirs=tuple(str((root / p).resolve()) for p in c.get("include_dirs", [])),
         runtime32=runtime32,
+        emulated=emulated,
         wsl=linux,
         linux_vm=vm,
         prelude=prelude,
@@ -259,4 +262,5 @@ def _own_config(root: Path, c: dict, own: kits.OwnCompiler) -> CompilerConfig:
     ro += [str(own.root or own.exe.parent), *map(str, own.includes), *([str(Path(runner[0]).parent)] if runner else [])]
     return CompilerConfig(
         cmd=cmd, timeout=float(c.get("timeout", 15)), sandbox=c.get("sandbox", "auto"), ro_paths=tuple(dict.fromkeys(ro)),
+        emulated=bool(runner) and toolchains.emulated(["wibo"]),
         include_dirs=tuple(str((root / p).resolve()) for p in c.get("include_dirs", [])))

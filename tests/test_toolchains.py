@@ -902,6 +902,80 @@ def test_linux_arm_builds_the_reconstructed_sn_compiler_natively():
     assert all(toolchains.get(t).parts_for("linux-aarch64") for t in ("modern-asn64", "binutils-mips"))
 
 
+SN_WIBO_PACKS = ("sn-n64-281", "sn-n64-272-0001", "sn-n64-272-0001-as0004", "sn-n64-272-0004", "sn-n64-272-0006")
+
+
+def test_linux_arm_runs_the_original_sn_packs_through_wibo_under_fex():
+    """The original SN64 packs (Windows programs run by wibo) install on Linux Arm from the same downloads as on x86,
+    and wibo there is its i686 build with FEX-Emu: every pack compiled ultralib's C to the same objects as on x86
+    (docs/learnings/finding/sn64-wibo-fex-linux-arm.md). The converter is built from source everywhere."""
+    for tid in SN_WIBO_PACKS:
+        tc = toolchains.get(tid)
+        assert [p["url"] for p in tc.parts_for("linux-aarch64")] == [p["url"] for p in tc.parts_for("linux-x86_64")], tid
+        assert {"wibo", "psyq-obj-parser"} <= set(tc.requires)
+    assert toolchains.get("psyq-obj-parser").parts_for("linux-aarch64")
+    wibo = toolchains.get("wibo").parts_for("linux-aarch64")
+    assert [p.get("binary") for p in wibo] == ["wibo-i686", None]
+    assert wibo[1]["emulator"] == "fex" and wibo[1]["url"].endswith("_arm64.deb")
+    assert not any(p.get("emulator") for p in toolchains.get("wibo").parts_for("linux-x86_64"))
+
+
+def test_wibo_is_emulated_only_on_linux_arm(monkeypatch):
+    for plat, expected in (("linux-aarch64", True), ("linux-x86_64", False), ("macos-arm64", False)):
+        monkeypatch.setattr(toolchains, "current_platform", lambda plat=plat: plat)
+        assert toolchains.emulated(["sn-n64-281", "wibo", "psyq-obj-parser"]) is expected
+        assert toolchains.emulated(["psyq-obj-parser", "no-such-tool"]) is False
+
+
+def test_an_emulated_compile_has_no_address_space_cap(monkeypatch, tmp_path):
+    """FEX-Emu reserves the address space above its 32-bit guest as it starts: under `prlimit --as` it crashes at
+    once, so a compile through it keeps the CPU and file-size limits only."""
+    from decompnet import compiler
+
+    monkeypatch.setattr(compiler, "_sandbox_mode", lambda cfg: "none")
+    monkeypatch.setattr(compiler, "_which", lambda name: "/usr/bin/" + name)
+    plain = compiler._wrap(compiler.CompilerConfig(cmd=[], sandbox="none"), tmp_path, ["cc"], confine=False)
+    emulated = compiler._wrap(compiler.CompilerConfig(cmd=[], sandbox="none", emulated=True), tmp_path, ["cc"],
+                              confine=False)
+    assert plain == ["prlimit", *compiler.LIMITS, "--", "cc"] and any(a.startswith("--as=") for a in plain)
+    assert emulated == ["prlimit", "--cpu=30", "--fsize=67108864", "--", "cc"]
+
+
+def test_the_fex_launcher_runs_wibo_i686_with_its_thunk_folders(tmp_path):
+    (tmp_path / "wibo-i686").write_bytes(b"\x7fELF")
+    toolchains._write_fex_launcher(tmp_path, {"into": "fex", "emulator": "fex"})
+    launcher = tmp_path / "wibo"
+    assert os.access(launcher, os.X_OK)
+    text = launcher.read_text()
+    assert 'exec "$fex/bin/FEX" "$here/wibo-i686" "$@"' in text and 'fex="$here/fex"' in text
+    assert "GuestThunks" in text and "FEX_DISABLETELEMETRY=1" in text
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(toolchains.ToolchainError, match="i686"):
+        toolchains._write_fex_launcher(tmp_path / "empty", {})
+
+
+def test_a_deb_whose_data_is_zstd_unpacks(tmp_path):
+    """Ubuntu packages (FEX-Emu's PPA) compress their data with zstd, which tarfile doesn't read before 3.14."""
+    zstandard = pytest.importorskip("zstandard")
+    tree = tmp_path / "tree" / "usr" / "bin"
+    tree.mkdir(parents=True)
+    (tree / "FEX").write_bytes(b"fex")
+    plain = tmp_path / "data.tar"
+    with tarfile.open(plain, "w") as tar:
+        tar.add(tmp_path / "tree" / "usr", arcname="usr")
+    data = zstandard.ZstdCompressor().compress(plain.read_bytes())
+
+    def member(name: str, body: bytes) -> bytes:
+        head = f"{name:<16}{0:<12}{0:<6}{0:<6}{100644:<8}{len(body):<10}`\n".encode()
+        return head + body + (b"\n" if len(body) % 2 else b"")
+    deb = tmp_path / "fex.deb"
+    deb.write_bytes(b"!<arch>\n" + member("debian-binary", b"2.0\n") + member("data.tar.zst", data))
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    toolchains._extract(deb, dest, None, {"usr/bin/FEX": "bin/FEX"})
+    assert (dest / "bin" / "FEX").read_bytes() == b"fex"
+
+
 @pytest.mark.skipif(not all(shutil.which(t) for t in ("make", "gcc", "g++")), reason="needs make, gcc and g++")
 def test_ido_recomp_build_copies_the_flat_folder_of_programs(tmp_path):
     source = tmp_path / "ido-static-recomp-1.2"

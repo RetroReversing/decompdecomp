@@ -975,8 +975,8 @@ platforms = ["windows-x86_64"]
 name = "wibo"
 kind = "tool"
 license = "MIT"
-source = "decompals/wibo 1.2.0"
-description = "Runs the old Windows compilers many decomps need (Metrowerks, MSVC) on Linux and macOS."
+source = "decompals/wibo 1.2.0; on Linux Arm, its i686 build under FEX-Emu FEX-2612.1 (MIT)"
+description = "Runs the old Windows compilers many decomps need (Metrowerks, MSVC) on Linux and macOS (Linux Arm: through FEX-Emu)."
 binary_name = "wibo"
 [[wibo.parts]]
 url = "https://github.com/decompals/wibo/releases/download/1.2.0/wibo-x86_64"
@@ -989,6 +989,25 @@ sha256 = "2b3000ef6a7a490c24ccd71967735ae0005e218922e51806cca1b8d77fd3cf7c"
 binary = "wibo"
 platforms = ["macos-x86_64", "macos-arm64"]
 rosetta = true
+# Linux Arm: no wibo build runs there, so its 32-bit x86 build runs under FEX-Emu (an x86 JIT for Arm Linux), and the
+# folder's `wibo` is a launcher for the pair (toolchains._write_fex_launcher). The 64-bit wibo switches to 32-bit
+# code segments, which no user-mode emulator does; the i686 build is the same program as one 32-bit process. FEX
+# comes from its project's PPA (jammy: glibc 2.34 and libstdc++ 12, so Debian bookworm runs it), armv8.0 so any Arm
+# server takes it; only its emulator, server and thunk folders are kept. Every SN64 pack compiled the same bytes
+# through it as through x86 (docs/learnings/finding/sn64-wibo-fex-linux-arm.md).
+[[wibo.parts]]
+url = "https://github.com/decompals/wibo/releases/download/1.2.0/wibo-i686"
+sha256 = "2575d3b0a2f408b2c2b0850db56f1af5d005a138394a6774eba77b6708ecc304"
+binary = "wibo-i686"
+platforms = ["linux-aarch64"]
+[[wibo.parts]]
+url = "https://ppa.launchpadcontent.net/fex-emu/fex/ubuntu/pool/main/f/fex-emu-armv8.0/fex-emu-armv8.0_2612.1-1~j_arm64.deb"
+sha256 = "32bdf826f717a88660c8fd4867bddebcd61dc5ec226a7e3dce1e1a054973ffd3"
+file = "fex-emu-armv8.0_2612.1-1~j_arm64.deb"
+into = "fex"
+keep = { "usr/bin/FEX" = "bin/FEX", "usr/bin/FEXServer" = "bin/FEXServer", "usr/share/fex-emu" = "share/fex-emu", "usr/lib/aarch64-linux-gnu/fex-emu" = "lib/fex-emu" }
+emulator = "fex"  # runs wibo-i686: the launcher is written, and compiles drop the address-space cap (compiler.py)
+platforms = ["linux-aarch64"]
 
 [gc-wii-binutils]
 name = "GNU binutils for GameCube and Wii"
@@ -2488,18 +2507,18 @@ cmd = ["{python}", "{driver}", "--cc", "{tc}/cc1n64.exe", "--cxx", "{tc?:sn-n64-
 url = "https://github.com/marijnvdwerf/sn64/releases/download/1%2C0%2C0%2C2/cc1n64.exe"
 sha256 = "d90df1028c46d826e37146dbcc3e3385f78c59e05a9ddd952daa94c9ad379d9c"
 binary = "cc1n64.exe"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
 [["sn-n64-281".parts]]
 url = "https://github.com/marijnvdwerf/sn64/releases/download/1%2C0%2C0%2C2/asn64.exe"
 sha256 = "53e3a9f8b7b9a06c8f5a781f01074441df3469e6bbe2df5438ba4e2d8fcf3819"
 binary = "asn64.exe"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 [["sn-n64-281".parts]]
 url = "https://github.com/marijnvdwerf/sn64/releases/download/1%2C0%2C0%2C2/cppn64.exe"
 sha256 = "277f1db571ab963df68a07af8b128995493208776dd68a69979809e45d912595"
 binary = "cppn64.exe"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
 ["sn-n64-cxx"]
 name = "SN Systems N64 C++ front end (cc1pln64)"
@@ -2532,7 +2551,7 @@ cmd = ["{python}", "{driver}", "--cc", "{tc}/cc1n64.exe", "--cxx", "{tc}/cc1pln6
 [["sn-n64-272-0001".parts]]
 url = "https://github.com/decompme/compilers/releases/download/compilers/n64_sn272_0001.tar.gz"
 sha256 = "17c57ccd5f2305fe5445c576d4cc2c1fea681dd78b29dd3d1f15c5ca0fdf2cea"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
 [psyq-obj-parser]
 name = "PsyQ object to ELF converter"
@@ -2549,7 +2568,7 @@ sha256 = "bebf3b6c67315a33191d1c338ad04297d1a3e10a5e8049bb4409492d489372a7"
 file = "psyq-pcsx-8a86b7ec1d246eb5ae9b213cac27aa2f7854a176.tar.gz"
 subdir = "pcsx-redux-8a86b7ec1d246eb5ae9b213cac27aa2f7854a176"
 into = "source/pcsx"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
 [[psyq-obj-parser.parts]]
 url = "https://codeload.github.com/fmtlib/fmt/tar.gz/407c905e45ad75fc29bf0f9bb7c5c2fd3475976f"
@@ -2557,7 +2576,7 @@ sha256 = "2bc1fe4a5b6d5d6a614239b4ca1d520e66e152a02d3d262684d26dfd6ab3438a"
 file = "psyq-fmt-407c905e45ad75fc29bf0f9bb7c5c2fd3475976f.tar.gz"
 subdir = "fmt-407c905e45ad75fc29bf0f9bb7c5c2fd3475976f"
 into = "source/fmt"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
 [[psyq-obj-parser.parts]]
 url = "https://codeload.github.com/serge1/ELFIO/tar.gz/8ae6cec5d60495822ecd57d736f66149da9b1830"
@@ -2565,7 +2584,7 @@ sha256 = "71c1a72e3fac6c9db3d4126c8f9b84bbda902e8dfb563f6dfcbed454636fa1c5"
 file = "psyq-elfio-8ae6cec5d60495822ecd57d736f66149da9b1830.tar.gz"
 subdir = "ELFIO-8ae6cec5d60495822ecd57d736f66149da9b1830"
 into = "source/elfio"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
 [[psyq-obj-parser.parts]]
 url = "https://codeload.github.com/Taywee/args/tar.gz/794f2dc7caa306984cf385cbb8e7176146514959"
@@ -2573,7 +2592,7 @@ sha256 = "009aad8e019da87322cea8feaee68f8b2d1d5434511b23743292bdf474cdd983"
 file = "psyq-args-794f2dc7caa306984cf385cbb8e7176146514959.tar.gz"
 subdir = "args-794f2dc7caa306984cf385cbb8e7176146514959"
 into = "source/args"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
 [[psyq-obj-parser.parts]]
 url = "https://codeload.github.com/Neargye/magic_enum/tar.gz/e55b9b54d5cf61f8e117cafb17846d7d742dd3b4"
@@ -2581,7 +2600,7 @@ sha256 = "bdb15ee58b44988a493b514194ca7e770b7c69d8af0c93d4447bcfa5fc044e3a"
 file = "psyq-magic_enum-e55b9b54d5cf61f8e117cafb17846d7d742dd3b4.tar.gz"
 subdir = "magic_enum-e55b9b54d5cf61f8e117cafb17846d7d742dd3b4"
 into = "source/magic_enum"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
 ["gcc-2.8.1-pm"]
 compiler_source = "gcc-2.8.1-pm-source"
@@ -2727,12 +2746,12 @@ cmd = ["{python}", "{driver}", "--cc", "{tc}/cc1n64.exe", "--cxx", "{tc}/cc1pln6
 [["sn-n64-272-0001-as0004".parts]]
 url = "https://github.com/decompme/compilers/releases/download/compilers/n64_sn272_0001.tar.gz"
 sha256 = "17c57ccd5f2305fe5445c576d4cc2c1fea681dd78b29dd3d1f15c5ca0fdf2cea"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 [["sn-n64-272-0001-as0004".parts]]
 url = "https://github.com/Mr-Wiseguy/pcsx-redux/releases/download/n64/asn64.exe"
 sha256 = "1e04e1195f6504fe711c3db67ad94eb50d47f2a0f21e87dbbe20cbac4d83db39"
 binary = "asn64-0004.exe"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
 ["sn-n64-272-0004"]
 family = "gcc"
@@ -2752,17 +2771,17 @@ cmd = ["{python}", "{driver}", "--cc", "{tc}/cc1n64.exe", "--cpp", "{tc}/cppn64.
 url = "https://github.com/Mr-Wiseguy/pcsx-redux/releases/download/n64/cc1n64.exe"
 sha256 = "17b0d9dc6a80b2aaec90f912bb442321ec8bc5cecaf7071f5bd187e1d6525d49"
 binary = "cc1n64.exe"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 [["sn-n64-272-0004".parts]]
 url = "https://github.com/Mr-Wiseguy/pcsx-redux/releases/download/n64/asn64.exe"
 sha256 = "1e04e1195f6504fe711c3db67ad94eb50d47f2a0f21e87dbbe20cbac4d83db39"
 binary = "asn64.exe"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 [["sn-n64-272-0004".parts]]
 url = "https://github.com/marijnvdwerf/sn64/releases/download/1%2C0%2C0%2C2/cppn64.exe"
 sha256 = "277f1db571ab963df68a07af8b128995493208776dd68a69979809e45d912595"
 binary = "cppn64.exe"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
 ["sn-n64-272-0006"]
 family = "gcc"
@@ -2782,7 +2801,7 @@ cmd = ["{python}", "{driver}", "--cc", "{tc}/cc1n64.exe", "--cxx", "{tc}/cc1pln6
 [["sn-n64-272-0006".parts]]
 url = "https://github.com/decompme/compilers/releases/download/compilers/n64_sn272_0006.tar.gz"
 sha256 = "1a35a875278f38bfc285c2bd80b782cec38859dedfd925d8b8a2f1733ba9acad"
-platforms = ["linux-x86_64", "macos-x86_64", "macos-arm64"]
+platforms = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-arm64"]
 
 # Additional comparison profiles: Linux packs, Windows via WSL.
 
