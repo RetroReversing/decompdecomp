@@ -1029,3 +1029,46 @@ def test_reimport_pairs_by_rom_offset_when_a_new_program_shares_the_old_addresse
     else:
         assert row is None or row['status'] != 'matched' or row['rom_offset'] != 16
         assert source in ' '.join(r['text'] for r in net.store.all('SELECT text FROM notes WHERE project_id=?', pid))
+
+
+@pytest.mark.parametrize('covered', [False, True])
+def test_reimport_brings_back_a_piece_whose_function_was_cut_short_again(tmp_path, monkeypatch, covered):
+    """A piece keeps its bytes over a reimport, and with them its mark "archived, part of head". When the fresh split
+    cut head short again, its code was in no function at all and no boundary rule could join it."""
+    import hashlib
+
+    from decompnet import consoles
+    root = tmp_path / 'game'
+    root.mkdir()
+    words = [0x24020001, 0x24030002, 0x24040003]
+    code = [w.to_bytes(4, 'big') for w in words]
+    image = b''.join(code) + bytes(4)
+    cfg = {'kind': 'rom', 'platform': 'n64', 'big_endian': True, 'segments': [],
+           'compiler': {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-O2']},
+           'rom': {'file': 'rom.z64', 'sha1': 'same', 'analysis_sha1': hashlib.sha1(image).hexdigest()}}
+    net = RomNetwork(tmp_path / 'app.db', tmp_path)
+    with net.store.tx() as db:
+        pid = db.execute('INSERT INTO projects(slug,name,root,arch,config) VALUES(?,?,?,?,?)',
+                         ('game', 'Game', str(root), 'mips', json.dumps(cfg))).lastrowid
+        for name, at, body, meta in (
+                ('head', 0, b''.join(code), {'boundary_decision': {'action': 'adjust'}}),
+                ('piece', 4, b''.join(code[1:]), {'gone': True, 'boundary_absorbed_by': 'head', 'kept': 1})):
+            db.execute('INSERT INTO functions(project_id,name,unit,vram,rom_offset,size,n_insns,target,relocs,status,meta) '
+                       'VALUES(?,?,?,?,?,?,?,?,?,?,?)', (pid, name, 'code', 0x80001000 + at, at, len(body),
+                       len(body) // 4, body, '[]', 'open', json.dumps(meta)))
+
+    def replacement(work, *a, **kw):
+        def fn(name, first, last):
+            return split.RomFunction(name, 0x80001000 + 4 * first, 4 * first, 'code', [
+                split.AsmLine(4 * i, 0x80001000 + 4 * i, words[i], 'addiu', '') for i in range(first, last)], work / 'code.s')
+        (work / 'splat.yaml').write_text('segments: []\n')
+        return split.SplitResult([fn('head', 0, 3 if covered else 1), fn('piece', 1, 3)], [], [], {},
+                                 work / 'splat.yaml', 'KMC', '', image='rom.z64')
+    monkeypatch.setattr(split, 'split_rom', replacement)
+    monkeypatch.setattr('decompnet.app.boundary_repairs.apply_entry_fixes', lambda *a, **k: None)
+    picked = Picked('n64', image, 'rom.z64', {'title': 'Game', 'size': 16, 'sha1': 'same', 'game_code': 'DEMO',
+                    'region': 'Test', 'compiler_guess': 'KMC'}, True)
+    net.import_split(consoles.get('n64'), picked, reimport_slug='game', log=lambda *_: None)
+    meta = json.loads(net._function('piece', 'game')['meta'])
+    assert meta['kept'] == 1
+    assert (meta.get('gone'), meta.get('boundary_absorbed_by')) == ((True, 'head') if covered else (None, None))
