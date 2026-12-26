@@ -30,7 +30,8 @@ decomp-repair rule `inline_helper_matrix_row_parameter_flat` (PR 6343) makes the
 
 Four more bests of the same game (26, 154, 265 and 285 instructions, at 50 to 70) needed no new source shape: their raw
 pool reads as ROM literals, then an existing repair. The two larger ones: 60 -> 1560 -> 0 with `block_float_literal_inline`. The
-154-instruction one: 50 -> 1000 -> 0 with `block_initialised_float_literal_inline`. The smallest: literal, const extern
+154-instruction one: 50 -> 1000 -> 0 with the loop block's `f32 k = 20.0f;` written at its reads while `f32 step = 72.0f;`
+stays a local (both written out: 1947); `block_initialised_float_literal_inline_one` offers that since PR 6347. The smallest: literal, const extern
 halfword and `fence_strip`, 70 -> 0. See low-best-on-raw-pool-reads-hides-the-literal-form.md.
 
 Failed experiments that would otherwise be repeated: `*(f32 *) m` for the first element alone, `((f32 *) m)[k]` at each
