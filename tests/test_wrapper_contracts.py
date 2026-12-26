@@ -83,11 +83,11 @@ def test_claim_hint_does_not_query_callees(monkeypatch):
     monkeypatch.setattr(draft_reports, 'summary', lambda *_: '')
     monkeypatch.setattr(claim_state, 'current', lambda *_: 'claim')
     net = SimpleNamespace(store=SimpleNamespace(
-        one=lambda sql, *_: {'slug': 'sample', 'name': 'Sample', 'arch': 'ppc'} if 'FROM projects' in sql else None,
-        all=lambda *_: []), notes_for_brief=lambda *_, **kw: [])
+        path=':memory:', one=lambda sql, *_: {'id': 7, 'slug': 'sample', 'name': 'Sample', 'arch': 'ppc'} if 'FROM projects' in sql else None,
+        all=lambda *_: []), notes_for_brief=lambda *_, **kw: [], cfg=lambda _proj: {'kind': 'rom'})
     net.project_store = lambda _project: net.store
     fn = dict(id=1, project_id=7, status='open', name='stub', matched_source=None,
-              best_source=SOURCE, seed=None, unit='', size=28)
+              best_source=SOURCE, seed=None, unit='', size=28, n_insns=7, meta='')
     text = claim_state.brief(net, fn, SimpleNamespace(id=2), 'CLAIMED')
     assert 'Preparation: deferred' in text and 'stub -> downstream' in text
 

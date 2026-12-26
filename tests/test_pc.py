@@ -3121,6 +3121,9 @@ def _registered(tmp_path, monkeypatch, program: bytes, rows: list[dict], slug: s
     monkeypatch.setattr(ForkProject, "units", lambda self: [unit(self, u) for u in units(self)])
     monkeypatch.setattr(ForkProject, "unit", lambda self, u: unit(self, u) if u in units(self) else
                         (_ for _ in ()).throw(ForkError(f"no unit {u!r}")))
+    # (what twins read all units from at once: objdiff.json's stat, its text, its units by name)
+    monkeypatch.setattr(ForkProject, "_config_entry", lambda self: (
+        (0, 0), {"units": []}, {u: unit(self, u) for u in units(self)}))
     monkeypatch.setattr(ForkProject, "setup_commands", lambda self, version: [])
     monkeypatch.setattr(WindowsPC, "check_rebuild", lambda self, fp, version, log=print: (
         _delink(fp.root), scratch_pe.check_code(fp.root, version, log=log))[1])

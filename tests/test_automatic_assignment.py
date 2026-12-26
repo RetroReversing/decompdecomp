@@ -86,7 +86,7 @@ def test_tool_policy_is_per_worker_and_matches_mcp_and_api(tmp_path, monkeypatch
         api = {tool['function']['name'] for tool in api_tool_schemas(names=names)}
         claim_tools = {'claim_function', 'release_function', 'release_and_continue'}
         assert api & claim_tools == definitions.intersection(names) & claim_tools == expected
-    assert _hidden(net, {str(worker.id): 'game'}) == {str(worker.id): ['claim_function']}
+    assert _hidden(net, {str(worker.id): 'game'}) == {str(worker.id): ['claim_function', 'release_function']}
     assert 'app assigns' in tools.call(net, worker, 'game', 'claim_function', {})
     assert _held(net, worker) is None
     assert 'disabled' in tools.call(net, manual, 'game', 'release_and_continue',

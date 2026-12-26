@@ -402,6 +402,7 @@ def test_named_families_skip_other_declared_modules(monkeypatch):
 
     repairs = [repair("wanted_mod", "wanted_family"), repair("other_mod", "other_family")]
     monkeypatch.setattr(library_registry.registry, "all", lambda: repairs)
+    monkeypatch.setattr(library_registry, "library_rules", lambda: [])  # (the built Rust library's own are not these two)
     judge = types.SimpleNamespace(asm="", arch="mips", compiler={"flags": [], "toolchain": "x"}, header="")
     generate = prove_chain.generator(judge, "f", {"wanted_family"})
     monkeypatch.setattr(draft_repairs, "variants", lambda *a, **k: [r.function()() for r in
