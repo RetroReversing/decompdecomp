@@ -24,6 +24,7 @@ score. Isolated judge; the final sources are the app's matches:
 | particle spawner, 119 instructions | 20 | 2100 | four locals holding literals (one set twice) written inline | 0 |
 | object message handler, 188 instructions (`-ffast-math`) | 20 | 3645 | the literal locals written inline, inside two loops too (3635), then the whole-body `do { } while (0)` opened | 0 |
 | sub-step integrator, 80 instructions | 27 | 612 | the local holding one product written inline, `vy += accel.y * 0.1f` | 0 |
+| timed emitter, 235 instructions | 50 | 1050 | an unsigned count and one `for` in place of a count ladder and a skip `goto` (1000), then a record's fields as members | 0 |
 | text drawer, 108 instructions | 30 | 630 | the dead `startX = x;` dropped and the narrowed call result in an `s16` local, `{ s16 w = f(a, b); x = (320U - w) / 2; }` (each alone 508 and 30 on the raw reads) | 0 |
 | texture rectangle drawer, 222 instructions | 30 | 1230 (four of its twelve words) | the hand-expanded float to unsigned conversions as `(u32) f`, the packets as the SDK macros write them | 0 |
 | height probe, 114 instructions | 35 | 2135 | the table declared `const` and its read moved from a local above a store into the call's argument | 0 |
