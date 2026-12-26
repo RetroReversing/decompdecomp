@@ -172,3 +172,23 @@ def test_a_store_is_known_by_the_frame_word_the_parameter_or_the_global_it_goes_
     code = 'void f(s32 *arg0) {\n    s32 sp10[2];\n    s32 D_L;\n    sp10[1] = 1;\n    arg0[2] = 2;\n    D_A = 3;\n    D_L = 4;\n    M2C_FIELD(arg0, s16 *, 6) = 5;\n}\n'
     lines = twin_calls.Lines(code, (0, len(code)), {'arg0': (('param', 0), 's32 *')}, {'D_A': 0x80100000, 'D_L': 0x80100004}.get)
     assert dict(lines.stored()) == {('frame', 0x14): [3], (('param', 0), 8): [4], (None, 0x80100000): [5], (('param', 0), 6): [7]}
+
+
+def test_a_loop_that_copies_a_block_is_no_evidence(fitted, tmp_path, monkeypatch):  # noqa: F811
+    _addresses(monkeypatch, move=0x80003000)
+    move = '%svoid move(s32 *to, s32 *from) {\n    s32 *end;\n    end = from + 64;\n    do {\n        to[0] = from[0];\n        to[1] = from[1];\n' \
+           '        to[2] = from[2];\n        to[3] = from[3];\n        from += 4;\n        to += 4;\n    } while (from != end);\n}\n'
+    donor = _matched(tmp_path, HEAD + move % '', 'move')
+    net = _linked(Net(tmp_path, HEAD + move.replace('64', '16') % 'static __inline__ ' + 'void f(s32 *p, s32 *q) {\n    move(p, q);\n    play(1);\n}\n'))
+    assert _found(net, [donor])[1] == []
+
+
+def test_the_copy_s_c_is_written_with_numbers_and_without_fences(monkeypatch):
+    source = ('extern f32 One;\nvoid turn(f32 *m) {\n    f32 s; f32 zero;\n    f32 one;\n\n    one = 1.0f; do { s = m[1];\n    m[0] = one; } while (0); zero = 0.0f; m[2] = zero;\n'
+              '    m[3] = zero; do { } while (0);\n    do { if (s < zero) { break; } m[4] = s; } while (0);\n}\n')
+    monkeypatch.setattr(twin_inlined, 'constants', lambda source, *a: source)
+    copy = SimpleNamespace(name='turn', donor={'matched_source': source}, theirs=SimpleNamespace(flow=None), side=SimpleNamespace(flow=None), pairs={0: 0})
+    made = twin_calls.literal(SimpleNamespace(read=None, syms=None, big=True), [copy])
+    assert 'm[0] = 1.0f;' in made and 'm[2] = 0.0f;' in made and 'm[3] = 0.0f;' in made and 's < 0.0f' in made, made
+    assert not re.search(r'\bone\b|\bzero\b', made) and 'f32 s;' in made, made
+    assert made.count('while (0)') == 1 and 'break;' in made, made  # (a block that is left early stays one)

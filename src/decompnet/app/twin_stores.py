@@ -306,6 +306,9 @@ class Search:
         order = sorted(self.wanted, key=lambda i: (-weight[i], i))
         if sum(w > 0 for w in weight.values()) < COMPUTED or sum(w or 1 for w in weight.values()) < WEIGHT:
             return []
+        # (a loop that copies or fills a block is like every other that does, and none of its lines is the copy's alone)
+        if any("('phi'" in repr(address) for _, address, _ in self.wanted.values()):
+            return []
         out, used = [], set()
         for i in order[:SEEDS]:
             for j in sorted(self.ours.stores):
