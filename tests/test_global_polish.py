@@ -476,3 +476,36 @@ def test_set_aside_needs_a_reason_leaves_the_queue_and_shows_on_the_map(project)
         listed = globals_view.globals_list(net, "game")
         assert listed["aside"] == [[DATA + 0x10, "padding, nothing reads it"]]
         assert listed["tried"] == [[DATA, 1]]
+
+
+def test_learning_types_reads_only_the_newest_headers_it_has_not_read(project, monkeypatch):
+    """A game with 3,952 header versions had all 3.2 GB of them read each time its Globals tab was opened."""
+    from decompnet.app import global_types
+
+    net, proj = project, project.project_row("game")
+    store = net.project_store(proj["id"])
+    with store.tx() as db:
+        start = db.execute("SELECT COALESCE(MAX(version),0) FROM context_versions WHERE project_id=?", (proj["id"],)).fetchone()[0]
+        for i, (unit, header) in enumerate([("a.c", "extern u8 D_80000510;"), ("a.c", "extern s32 D_80000510;"),
+                                            ("b.c", "extern u16 D_80000500;")], 1):
+            db.execute("INSERT INTO context_versions(project_id,version,header,unit) VALUES(?,?,?,?)",
+                       (proj["id"], start + i, header, unit))
+    texts = []
+    original = global_types.declarations
+    monkeypatch.setattr(global_types, "declarations", lambda text: texts.append(text) or original(text))
+
+    def learned():
+        texts.clear()
+        global_types.learn_project(net, "game")
+        return [t for t in texts if t.startswith("extern") and "void" not in t]  # the headers above, not matched C
+
+    assert learned() == ["extern s32 D_80000510;", "extern u16 D_80000500;"]  # not a.c's older version
+    assert globals_view.resolve_global(store, proj["id"], f"0x{DATA:08X}")["c_type"] == "u16"
+    assert learned() == []
+    with store.tx() as db:
+        db.execute("INSERT INTO context_versions(project_id,version,header,unit) VALUES(?,?,?,?)",
+                   (proj["id"], start + 4, "extern f32 D_80000510;", "a.c"))
+    assert learned() == ["extern f32 D_80000510;"]
+    with store.tx() as db:  # a reimport found another data symbol: an old header may declare it
+        db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(?,'gNew',?,4,'data')", (proj["id"], DATA + 0x80))
+    assert len(learned()) == 2

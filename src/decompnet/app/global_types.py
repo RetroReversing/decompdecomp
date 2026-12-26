@@ -110,6 +110,28 @@ def learn(net, proj, fn, source: str) -> int:
         return 0
 
 
+def _read_key(project_id: int) -> str:
+    return f"global_types_read:{project_id}"
+
+
+def _header_declarations(store, project_id: int) -> tuple[dict, str]:
+    """What the project's headers declare, and the mark to save once it is recorded. Only each unit's newest header is
+    read, and only those written since the last run: one game kept 3,952 versions (3.2 GB of text), and reading them
+    all took minutes each time its Globals tab was opened. New data symbols (a reimport) have every unit read again."""
+    symbols = store.one("SELECT COUNT(*) AS n FROM symbols WHERE project_id=? AND kind<>'func'", project_id)["n"]
+    saved = store.one("SELECT value FROM settings WHERE key=?", _read_key(project_id))
+    version, _, count = (saved["value"] if saved else "").partition(":")
+    since = int(version) if version and count == str(symbols) else -1
+    newest = [r["version"] for r in store.all(
+        "SELECT MAX(version) AS version FROM context_versions WHERE project_id=? GROUP BY unit ORDER BY 1", project_id)]
+    found = {}
+    for v in newest:
+        if v > since:  # one at a time: together they can be hundreds of megabytes
+            row = store.one("SELECT header FROM context_versions WHERE project_id=? AND version=?", project_id, v)
+            found.update(declarations((row["header"] if row else "") or ""))
+    return found, f"{max(newest, default=-1)}:{symbols}"
+
+
 def learn_project(net, slug: str) -> dict:
     """The same, from the project's headers and every matched function: for a project whose matches came before this
     existed. Read through the project's own store, so it is a normal write like the other tools."""
@@ -119,13 +141,13 @@ def learn_project(net, slug: str) -> dict:
     from . import global_polish, sdk_globals
     requeued = global_polish.requeue_incomplete(net, proj)
     store = net.project_store(proj["id"])
-    found = {}
-    for row in store.all("SELECT version, header FROM context_versions WHERE project_id=? ORDER BY version", proj["id"]):
-        found.update(declarations(row["header"] or ""))
+    found, read = _header_declarations(store, proj["id"])
     for row in store.all("SELECT matched_source FROM functions WHERE project_id=? AND status='matched' AND matched_source IS NOT NULL",
                          proj["id"]):
         found.update(declarations(row["matched_source"]))
     changed = record(store, proj["id"], found)
+    with store.tx() as db:  # only now: a run that failed half way reads the same headers again
+        db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (_read_key(proj["id"]), read))
     sdk_res = sdk_globals.apply_project(net, slug, allow_rename=True)
     return {"changed": requeued + changed + sdk_res["updated"]}
 
