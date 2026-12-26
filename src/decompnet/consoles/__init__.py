@@ -1115,10 +1115,10 @@ class Console:
         keep the split's name until then."""
         return False
 
-    def draft_call_names(self, asm: str, name_at) -> str:
+    def draft_call_names(self, asm: str, name_at, fn=None) -> str:
         """The assembly drafts and briefs read, with calls spelled as the draft decompiler knows them. `name_at`:
         an address -> (symbol, offset into it) in this project (GBA: libgcc's call-through-a-register thunks, and calls
-        to a bare luvdis label)."""
+        to a bare luvdis label). `fn`: the function's row, when its bytes may say more than `asm` (GBA: a switch's arms)."""
         return asm
 
     # Drafts of its own, where m2c can't read the code (PC: consoles/pc/drafts.py): autopilot, the background drafter

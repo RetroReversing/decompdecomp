@@ -3,8 +3,10 @@
 luvdis follows `mov pc, rN` nowhere: the jump table, the case arms and their literal pools are written as `.byte` rows
 with no labels, so m2c had nothing to draft a `switch` from (every open function with a table in a GBA game had no draft;
 one of 204 instructions was exact from a hand-written draft of 19 cases). This reads those bytes back as a listing: the
-table as `.4byte` rows of labels (in `.text`: m2c reads a table only there), the arms as instructions with labels, their pool words as `.4byte`. Anything that
-doesn't read as exactly that leaves the listing as it was. The bytes the judge compares are untouched."""
+table as `.4byte` rows of labels (in `.text`: m2c reads a table only there), the arms as instructions with labels, their pool words as `.4byte`. Rows
+that aren't exactly that (the table's address in a pool far from it, arms in several blocks) are read by following the
+function's code from its start instead, when its bytes are given. Anything neither reads leaves the listing as it was.
+The bytes the judge compares are untouched."""
 import re
 import struct
 
@@ -14,12 +16,47 @@ _ADDR_LABEL = re.compile(r'^_([0-9A-F]{8}):', re.M)
 _BYTES = re.compile(r'^\s*\.byte\s+(.*)$')
 _LITERAL = re.compile(r'^(_([0-9A-F]{8}):\s*\.4byte\s+)(0x[0-9A-F]{8})\s*$')
 _UNCONDITIONAL = ('b', 'bx')
+_POOL_WORD = re.compile(r'^(_[0-9A-F]{8}: \.4byte )0x([0-9A-F]{8})$', re.M)
 
 
-def switch_listing(asm: str, name_at) -> str:
-    """`asm` with every switch's `.byte` rows written out. `name_at`: address -> (symbol, offset into it)."""
+def switch_listing(asm: str, name_at, code: bytes = b'', address: int = 0, entries=()) -> str:
+    """`asm` with every switch's `.byte` rows written out. `name_at`: address -> (symbol, offset into it). `code`: the
+    function's bytes, at `address`, and `entries` the starts of the pieces it was joined from: for a switch whose rows
+    can't be read where they stand."""
     if not re.search(r'^\s*mov\s+pc,\s*r\d', asm, re.M):
         return asm
+    written = _rows_written(asm, name_at)
+    if code and _holds_bytes(written):
+        return _followed(asm, name_at, code, address, entries) or written
+    return written
+
+
+def _holds_bytes(asm: str) -> bool:
+    """Whether some `.byte` row is more than the zeros that align a table or a pool."""
+    return any(int(value, 0) for line in asm.split('\n') if (row := _BYTES.match(line))
+               for value in row[1].split('@')[0].split(',') if value.strip())
+
+
+def _followed(asm: str, name_at, code: bytes, address: int, entries) -> str | None:
+    """The whole listing from the function's bytes, or None when a switch's table isn't found in them. (GCC 3.0 keeps the
+    table's address in the pool at the function's end, and an arm after a return is a block of its own.)"""
+    from ...arch import arm_flow
+    from .split import thumb_asm
+
+    flow = arm_flow.read(code, address, True, entries)
+    if flow.unresolved or not flow.tables:
+        return None
+
+    def named(word):
+        value = int(word[2], 16)
+        symbol, offset = name_at(value & ~1) if value & 1 and 0x08000000 <= value < 0x0A000000 else (None, 1)
+        return word[1] + symbol if symbol and not offset else word[0]
+    name = re.search(r'^\s*thumb_func_start\s+(\S+)', asm, re.M)
+    return _POOL_WORD.sub(named, thumb_asm(code, address, name[1] if name else f'sub_{address:08X}', entries))
+
+
+def _rows_written(asm: str, name_at) -> str:
+    """`asm` with the rows that are a table and its arms, right behind the pool word that names the table, written out."""
     lines = asm.split('\n')
     tables: list[int] = []
     at = 0

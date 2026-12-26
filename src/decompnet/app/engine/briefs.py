@@ -111,7 +111,7 @@ class BriefMixin:
             return super()._asm_text(fn, proj)
         # (the console reads the split's own names, and may write one for a call: renamed after)
         asm = self.rename_tokens(proj, self.console(proj).draft_call_names(
-            fn["asm"], lambda address: self.symbols(proj["id"]).name_at(address)))
+            fn["asm"], lambda address: self.symbols(proj["id"]).name_at(address), fn))
         return split.draft_asm(asm, fn["name"], fn["vram"])
 
     def _header_index(self, project_id: int, ctx, for_m2c: bool = True) -> seeds.HeaderIndex:
@@ -345,9 +345,10 @@ class BriefMixin:
                 inputs.append('shared switch default')
             if uncached_read_repairs.applies(fn['asm'] or ''):
                 inputs.append('uncached word read')
-        # a switch written as bytes (a Thumb `mov pc` table) is read further than it was: an arm's pool word past the rows
+        # a switch written as bytes (a Thumb `mov pc` table) is read further than it was: a table whose address is in a
+        # pool far from it, and arms in several blocks
         if re.search(r'\bmov\s+pc,', fn['asm'] or '') and '.byte' in (fn['asm'] or ''):
-            inputs.append('switch arms with later pools')
+            inputs.append('switch arms followed from the code')
         # a Thumb frame over 508 bytes is now given to m2c as `sub sp`: the draft made without that never compiled
         if arm_frames.large_frames_as_immediates(fn['asm'] or '') != (fn['asm'] or ''):
             inputs.append(arm_frames.MARK)
