@@ -187,3 +187,26 @@ def test_by_rows_ranks_the_fewest_differing_rows_first_and_the_score_breaks_ties
 
 def test_differing_counts_rows_with_a_marker():
     assert grid.differing([("", "a", "a"), ("o", "b", "c"), (" ", "d", "d"), ("r", "e", "f"), ("...", "", "")]) == 2
+
+
+@pytest.mark.parametrize("options, toolchain, flags, added", [
+    ([], None, None, None),
+    (["--toolchain", "gcc-x", "--replace-flags", "-Os -mthumb"], "gcc-x", ["-Os", "-mthumb"], []),
+    (["--flags=-fno-gcse"], None, None, ["-fno-gcse"]),
+])
+def test_the_profile_options_reach_every_judge_and_are_said_once(monkeypatch, tmp_path, capsys, options, toolchain,
+                                                                 flags, added):
+    made = []
+
+    class Profiled(Stub):
+        def __init__(self, slug, name, **named):
+            made.append(named)
+            self.compiler = {"toolchain": named["toolchain"] or "own", "flags": named["flags"] or ["-O2"]}
+            self.extra_flags = named["extra_flags"] or []
+
+    monkeypatch.setattr(grid.fast_judge, "Judge", Profiled)
+    path = tmp_path / "f.c"
+    path.write_text(SOURCE)
+    assert grid.main([str(path), "--slug", "s", "--function", "f", "--jobs", "2", "--diff", *options]) == 0
+    assert made and all((m["toolchain"], m["flags"], m["extra_flags"]) == (toolchain, flags, added) for m in made)
+    assert capsys.readouterr().err.count("judged with") == 1

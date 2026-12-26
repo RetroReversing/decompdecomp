@@ -19,6 +19,10 @@ choice and the lines as written, which is the file before the grid.
 
     grid.py FILE.c --slug S --function F [--max 5000] [--jobs 3] [--top 10] [--diff [--rows N|all]] [--out BEST.c]
             [--by-rows] [--count] [--base] [--stop-on-match] [--home DIR]
+            [--toolchain ID] [--flags='-mfp32' | --replace-flags='-O2 ...']
+
+The compiler profile is the function's own unless told otherwise; `--toolchain`, `--flags` and `--replace-flags` mean
+what they mean for fast_judge.py, and stderr says which compiler and flags the grid is judged with.
 
 `--by-rows` ranks by the app's differing rows instead of the score (the score breaks ties): near the end an order or a
 register move is one row, which a score weighs by its kind (a spawner's 635 -> 180 was 18 -> 6 rows, its last 120 -> 0 two rows).
@@ -41,6 +45,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claimlost  # noqa: E402
+import fast_judge  # noqa: E402
 
 ALT = re.compile(r"/\*\{\*/(.*?)/\*\}\*/", re.S)
 SEPARATOR = "/*|*/"
@@ -233,6 +238,23 @@ def source_for(template, description):
     raise GridError(f"no candidate {description!r}")
 
 
+def profile_judges(a):
+    """A `make_judge` for the parsed options: fast_judge.py's profile rules, the profile said on stderr once."""
+    replaced = a.replace_flags.split() if a.replace_flags is not None else None
+    added = a.flags.split() if a.flags is not None else ([] if replaced is not None else None)  # None: $DD_EXTRA_FLAGS
+    lock, said = threading.Lock(), []
+
+    def make_judge():
+        judge = fast_judge.Judge(a.slug, a.function, home=a.home, extra_flags=added, toolchain=a.toolchain,
+                                 flags=replaced)
+        with lock:
+            if not said:
+                print(fast_judge.profile_line(judge, a.toolchain, replaced), file=sys.stderr, flush=True)
+                said.append(True)
+        return judge
+    return make_judge
+
+
 def main(argv=None, make_judge=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source")
@@ -250,6 +272,7 @@ def main(argv=None, make_judge=None):
     ap.add_argument("--by-rows", action="store_true", help="rank by the number of differing rows (the score breaks ties): "
                     "near the end a score weighs order and register rows unevenly")
     ap.add_argument("--home")
+    fast_judge.add_profile_arguments(ap)
     a = ap.parse_args(argv)
     claimlost.warn()  # a lost claim is said first, before minutes of scoring
     try:
@@ -270,10 +293,7 @@ def main(argv=None, make_judge=None):
             print("--slug and --function are needed to score", file=sys.stderr)
             return 2
         if make_judge is None:
-            import fast_judge
-
-            def make_judge():
-                return fast_judge.Judge(a.slug, a.function, home=a.home)
+            make_judge = profile_judges(a)
         every = max(1, total // 10)
         results, error = search(template, make_judge, a.jobs, a.stop_on_match,
                                 lambda done, count: done % every == 0 and print(f"  {done}/{count}", file=sys.stderr),
@@ -294,7 +314,6 @@ def main(argv=None, make_judge=None):
                 Path(a.out).write_text(source)
                 print(f"best written to {a.out}", file=sys.stderr)
             if a.diff:
-                import fast_judge
                 judge = make_judge()
                 try:
                     reply = judge.judge(source, diff=True, rows=fast_judge.rows_wanted(a.rows))
