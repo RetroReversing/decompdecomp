@@ -1441,7 +1441,8 @@ says the fix and the library families it names; try those families with `prove_c
   misplaced ones in their target registers. An inner loop's temporary shown in a long-lived variable's target register
   was that variable in the original: write it as that variable (decomp-repair `block_temp_role_merge`; 1240 -> 585 on
   the decoder, docs/learnings/function/bit-stream-decoder-frame-slot-and-allocation-simulator.md). Apply role edits
-  together and grid their subsets: one at a time they usually score worse.
+  together and grid their subsets: one at a time they usually score worse. `prove_chain` offers those merges itself as one
+  child (`locals_by_target_register`) for plain locals; a value that is not a local yet it can't name.
 - **Only register rows left on a GBA function (agbcc, old_agbcc): `fence_solver.py CAND.c --slug S --function F`.** It
   solves the `do { } while (0)` depth of every statement together from the compiler's allocation table (one compile per
   place, then a replay of global.c) and judges the few plans that put every value in the target's register: three
