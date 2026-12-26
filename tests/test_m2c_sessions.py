@@ -23,7 +23,7 @@ def test_warmed_generator_matches_cli_across_inputs_and_reuses_process():
         session=m2c_sessions._current.get()
         assert session.requests==2
         with pytest.raises(seeds.DraftError):
-            seeds.run_m2c('glabel broken\nbeqz $a0, .Lmissing\nnop','broken',target,valid=True,strict=True)
+            seeds.run_m2c('glabel broken\nbeqz $a0, 0x44\nnop','broken',target,valid=True,strict=True)
         assert seeds.run_m2c(inputs[0][0],inputs[0][1],target,valid=True,strict=True)==cold[0]
         old=session.process
         session.requests=64

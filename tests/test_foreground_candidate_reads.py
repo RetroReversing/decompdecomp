@@ -5,7 +5,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 
 import pytest
 
-from decompnet.app import agent_evidence, local_experiments, saves, tools
+from decompnet.app import agent_evidence, learnings_relevance, local_experiments, saves, tools
 from decompnet.app.progress import _Recheck
 from tests.test_progress import project as project_fixture
 
@@ -38,6 +38,7 @@ def test_current_reads_finish_during_saved_compile_using_real_handlers(project,m
     monkeypatch.setattr(net,'compiler_map',lambda *a,**k:None)  # no binary in this synthetic project
     monkeypatch.setattr(agent_evidence,'baseline',lambda *a,**k:None)
     monkeypatch.setattr(local_experiments,'summary',lambda *a,**k:'No synthetic trials available.')
+    learnings_relevance.index()  # read once a process (thousands of files): the wait below is for locks, not for this
     monkeypatch.setattr(net,'_compile',lambda *a,**k:pytest.fail('read must not invent a compiler result'))
     (folder/'src').mkdir(exist_ok=True);(folder/'src/f.c').write_text('good imported C')
     def invoke():return tools.call(net,agent,'game',tool,{'function':'f',**args})
