@@ -24,6 +24,7 @@ score. Isolated judge; the final sources are the app's matches:
 | particle spawner, 119 instructions | 20 | 2100 | four locals holding literals (one set twice) written inline | 0 |
 | object message handler, 188 instructions (`-ffast-math`) | 20 | 3645 | the literal locals written inline, inside two loops too (3635), then the whole-body `do { } while (0)` opened | 0 |
 | sub-step integrator, 80 instructions | 27 | 612 | the local holding one product written inline, `vy += accel.y * 0.1f` | 0 |
+| timed emitter, 235 instructions | 50 | 1050 | an unsigned count and one `for` in place of a count ladder and a skip `goto` (1000), then a record's fields as members | 0 |
 
 Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
 load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900
