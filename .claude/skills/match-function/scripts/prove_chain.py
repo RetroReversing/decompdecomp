@@ -448,6 +448,8 @@ def generator(judge, name, families=None):
         found += spill_slots.variants(source, name, judge.header, judge.compiler, rows, judge.arch)
         from decompnet.app import register_partition  # the locals the target keeps in one register as one
         found += register_partition.variants(source, name, judge.header, judge.compiler, rows, judge.arch)
+        from decompnet.app import local_array_initializers  # the arrays the target copies from .rodata, with their values
+        found += local_array_initializers.variants(source, name, getattr(judge, "arrays", None), bool(getattr(judge, "big_endian", True)))
         seen = set(found)
         try:
             gated = diff_gated_repairs.proposals(
