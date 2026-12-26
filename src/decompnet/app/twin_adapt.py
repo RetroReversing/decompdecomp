@@ -187,7 +187,7 @@ class Fit:
                 if not spans and self.debug is not self.other:
                     self.debug = self.other  # (its objects carry no line table)
                     return self.lines(body)
-                pairs = twin_evidence.aligned(body.words, twin.words)
+                pairs = twin_evidence.rebuilt(body.words, twin.words)
         at = {k: line for lo, hi, line in spans for k in range(lo // 4, hi // 4)}
         return at if pairs is None else {i: at[j] for i, j in pairs.items() if j in at}
 

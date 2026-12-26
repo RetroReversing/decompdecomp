@@ -4,7 +4,8 @@ A compiler that inlines a small function leaves its instructions as a run inside
 and return. The saved C of the caller then has those statements written out, and no local edit makes the parameter's copy and the frame the
 inlined call left behind. Here the run is found by the kinds of its instructions, the call's arguments are what the target holds where the
 matched function reads its parameters (arch/mips_flow.py), written in the saved C's own words, and the lines the run was compiled from
-become the call. The judge decides, as for every source of the look-alike fit (twin_fit_autopilot.py).
+become the call. A record or matrix the function fills is one local of the caller's, and what only a result nobody reads was made of may be
+missing from the run. The judge decides, as for every source of the look-alike fit (twin_fit_autopilot.py).
 """
 from __future__ import annotations
 
@@ -15,19 +16,21 @@ from array import array
 from collections import Counter, OrderedDict, defaultdict
 from difflib import SequenceMatcher
 
-from ..arch.mips_flow import Flow
+from ..arch.mips_flow import Flow, add
 from ..forks import csource
 from . import lookalike_profiles as literal_text
 from . import regional_adapt, twin_evidence
 from .twin_arms import _kind
-from .twin_statements import Unwritten, places
+from .twin_statements import Unwritten, partly, places
 from .twin_statements import signature as signed
 
 SHORTEST, LONGEST = 14, 400  # instructions of a function worth finding inlined
 RUN = 5           # instructions in a row that count as one piece of evidence
 CONTAINED = .55   # of its runs the target has
 ALIKE = .8        # of its instructions, in order, in the run
-DONORS = 3
+SEEN = .6         # of them, when every load, store and call is there
+NEAR = 6          # instructions the scheduler may have moved one of them by
+DONORS = 8
 FEW = .15         # of them, past a call of the caller's own, that only happen to look alike
 REPEATS = 6       # times one function may be inlined in another
 STARTS = 16       # sources judged for one function
@@ -86,29 +89,73 @@ def donors(net, proj, fn, words):
     return [row for row in rows if row and row['matched_source'] and row['target']]
 
 
+def _plain(word):
+    """Whether an instruction only copies a register (`addu`, `or` or `daddu` with $zero) or loads a number (`addiu` or `ori` of $zero)."""
+    return word >> 26 in (9, 13) and not word >> 21 & 31 or word >> 26 == 0 and word & 63 in (0x21, 0x25, 0x2d) and 0 in (word >> 16 & 31, word >> 21 & 31)
+
+
 def region(theirs, ours):
     """(first, last, {donor's instruction: the target's}) of the run of the target that is the donor's code, or None."""
+    found = _region(theirs, ours)
+    if found or len(ours) <= 1.6 * len(theirs):
+        return found
+    # (the function's start can look like some earlier place more: only what is around its longest run)
+    a, b = core(theirs), core(ours)
+    long = SequenceMatcher(None, [k for _, k in a], [k for _, k in b], False).find_longest_match()
+    if long.size < SHORTEST // 2:
+        return None
+    here, slack = b[long.b][0] - a[long.a][0], len(theirs) // 5
+    low, high = max(0, here - slack), min(len(ours), here + len(theirs) + slack)
+    found = _region(theirs, ours[low:high])
+    return found and (found[0] + low, found[1] + low, {i: j + low for i, j in found[2].items()})
+
+
+def _region(theirs, ours):
     a, b = core(theirs), core(ours)
     every = SequenceMatcher(None, [k for _, k in a], [k for _, k in b], False).get_matching_blocks()
     large = [m for m in every if m.size >= 3]
     # (short runs count between the long ones only: a load the caller already has in a register parts them)
     blocks = [m for m in every if m.size and large[0].a <= m.a <= large[-1].a] if large else []
-    if not blocks or sum(m.size for m in blocks) < ALIKE * len(a):
+    if not blocks:
         return None
     pairs = {a[m.a + k][0]: b[m.b + k][0] for m in blocks for k in range(m.size)}
-    # The first instructions: a parameter's copy or a load the compiler widened another way stands among them.
-    at = blocks[0].b - 1
-    for i, kind in reversed(a[:blocks[0].a]):
-        near = next((k for k in range(at, max(-1, at - 3), -1) if b[k][1] == kind), None)
-        if near is not None:
-            pairs[i], at = b[near][0], near - 1
+
+    def enough():
+        """Most of its instructions, or fewer when none a caller can see is missing: what a result nobody reads was made of is dropped."""
+        seen = {i for i, _ in a if theirs[i] >> 26 in twin_evidence.LOADS | twin_evidence.STORES | {3}}
+        if len(pairs) < CONTAINED * len(a):
+            return False
+        for i in sorted(seen - pairs.keys()):  # (one the scheduler moved is there too)
+            place = pairs[min(pairs, key=lambda k: abs(k - i))]
+            moved = [j for j in range(max(0, place - NEAR), min(len(ours), place + NEAR)) if j not in pairs.values()
+                     and ours[j] >> 26 == theirs[i] >> 26 and ours[j] & 0xffff == theirs[i] & 0xffff]
+            if moved:
+                pairs[i] = min(moved, key=lambda j: abs(j - place))
+        return len(pairs) >= ALIKE * len(a) or len(pairs) >= SEEN * len(a) and sum(1 + (theirs[i] >> 26 == 3) for i in seen) >= SHORTEST // 2 \
+            and seen <= pairs.keys()
+    where = {i: k for k, (i, _) in enumerate(b)}
+
+    def first_ones():
+        """The first instructions: a parameter's copy or a load the compiler widened another way stands among them."""
+        start = min(pairs)
+        at = where[pairs[start]] - 1
+        for i, kind in reversed([(i, kind) for i, kind in a if i < start]):
+            near = next((k for k in range(at, max(-1, at - 3), -1) if b[k][1] == kind and _plain(ours[b[k][0]]) == _plain(theirs[i])), None)
+            if near is not None:
+                pairs[i], at = b[near][0], near - 1
+
+    first_ones()
+    if not enough():
+        return None
     # A call the donor doesn't make is the caller's: what few instructions look alike beyond it are not the donor's.
     for j in [j for j in range(min(pairs.values()), max(pairs.values())) if ours[j] >> 26 == 3 and j not in pairs.values()]:
         for beyond in ({i for i, at in pairs.items() if at > j}, {i for i, at in pairs.items() if at < j}):
             if len(beyond) <= FEW * len(a):
-                pairs = {i: at for i, at in pairs.items() if i not in beyond}
+                for i in beyond:
+                    del pairs[i]
+                first_ones()  # (some of those are the donor's, only not where they looked alike first)
                 break
-    if len(pairs) < ALIKE * len(a):
+    if not enough():
         return None
     first, last = min(pairs.values()), max(pairs.values())
     if sum(first <= i <= last for i, _ in b) > 1.3 * len(a):
@@ -139,10 +186,13 @@ def arguments(donor, target, pairs, named):
         if not theirs or not ours:
             return
         if theirs[0] in ('param', 'fparam'):
-            here = ('frame', ours[1] + added) if ours[0] == 'frame' else ours if not added else ('op', '+', ours, ('int', added & 0xffffffff))
+            here = ('frame', ours[1] + added) if ours[0] == 'frame' else ours if not added else add(ours, ('int', added & 0xffffffff))
             votes[theirs[:2]].append(here)
         elif theirs[0] == ours[0] == 'load' and theirs[1] == ours[1]:
             unify(theirs[2], ours[2], ours[3] - theirs[3])
+        elif theirs[0] == 'op' and theirs[1] == '+' and theirs[3][0] == 'int':  # (`n - 1` here and `i - 2` there: `i - 1` was passed)
+            number = ours[3][1] if ours[0] == 'op' and ours[1] == '+' and ours[3][0] == 'int' else 0
+            unify(theirs[2], ours[2] if number else ours, added + number - theirs[3][1])
         elif theirs[0] == ours[0] and theirs[0] in ('op', 'cast') and theirs[1] == ours[1]:
             for one, other in zip(theirs[2:], ours[2:]):
                 unify(one, other)
@@ -154,6 +204,9 @@ def arguments(donor, target, pairs, named):
                     unify(mine[i][3], its[j][3])
         if i in donor.tests and j in target.tests:
             unify(donor.tests[i][0], target.tests[j][0])
+        made, its = donor.defined.get(i), target.defined.get(j)
+        if made and its and made[1][0] == 'op':  # (what the function works out from them)
+            unify(made[1], its[1])
         if i in donor.calls and j in target.calls:
             for n, value in donor.calls[i].items():
                 unify(value, target.calls[j].get(n))
@@ -208,8 +261,9 @@ def helper(source, name, taken):
     return text, new
 
 
-def _lines(writer, first, last):
-    """(first C line, last C line) the run's instructions were compiled from, with whole blocks, or None."""
+def _lines(writer, first, last, own=None):
+    """(first C line, last C line) the run's instructions were compiled from, with whole blocks, or None; `own`: the target's
+    instructions that are the donor's."""
     lines = sorted({writer.lines[writer.back[j]] for j in range(first, last + 1) if writer.back.get(j) in writer.lines})
     lo, hi = (writer.code.count('\n', 0, at) + 1 for at in (writer.code.index('{', writer.span[0]), writer.span[1] - 1))
     lines = [n for n in lines if lo < n < hi]
@@ -217,8 +271,9 @@ def _lines(writer, first, last):
         lines.pop()  # (what the caller returns is its own)
     # (nor is the call after the run, whose arguments the compiler sets among the run's last instructions)
     after = {writer.lines[i] for j, i in writer.back.items() if j > last and i in writer.lines}
-    made = {writer.lines.get(writer.back.get(j)) for j in range(first, last + 1) if writer.target.words[j] >> 26 == 3}
-    while lines and lines[-1] in after - made and re.search(r'\w\s*\(', writer.text[lines[-1] - 1]):
+    calls = {j: writer.lines.get(writer.back.get(j)) for j in range(first, last + 1) if writer.target.words[j] >> 26 == 3}
+    made = {n for j, n in calls.items() if own is None or j in own}
+    while lines and lines[-1] in (after | set(calls.values())) - made and re.search(r'\w\s*\(', writer.text[lines[-1] - 1]):
         lines.pop()
     if not lines:
         return None
@@ -245,6 +300,26 @@ def _lines(writer, first, last):
     return None
 
 
+def _caller_s(writer, start, end, result):
+    """The caller's own lines among the replaced ones, for in front of the call: a label something outside jumps to, and a local set there
+    that is read after them. An outer loop's head and its second counter sit between the inlined function's first instructions."""
+    code, kept, depth = writer.code, [], 0
+    inside, outside = code[start:end], code[writer.span[0]:start] + code[end:writer.span[1]]
+    for line in inside.split('\n'):
+        label = re.fullmatch(r'\s*([A-Za-z_]\w*)\s*:\s*;?\s*', line)
+        made = re.fullmatch(r'\s*([A-Za-z_]\w*)\s*=(?!=)([^;]*);\s*', line)
+        if not depth and label and label[1] != 'default' and re.search(rf'\bgoto\s+{label[1]}\s*;', outside):
+            kept.append(line)
+        elif not depth and made and not re.match(rf'\s*{made[1]}\s*=', result or ' ') and '(' not in re.sub(r'\([\w ]*\*?\s*\)', '', made[2]):
+            after = re.search(rf'(?<![\w.>]){made[1]}\b(\s*=(?!=))?', code[end:writer.span[1]])
+            reads = '|'.join(re.findall(r'[A-Za-z_]\w*', made[2]))
+            changed = reads and re.search(rf'(?m)^\s*(?:{reads})\s*[-+*/|&^]?=(?!=)', inside)
+            if after and not after[1] and not changed:
+                kept.append(line)
+        depth += line.count('{') - line.count('}')
+    return kept
+
+
 def sources(net, proj, fn, fit, source, inside=None):
     """[the saved C with the lines of an inlined matched function a call of a copy of it]"""
     inside = donors(net, proj, fn, fit.target.words) if inside is None else inside
@@ -258,7 +333,7 @@ def sources(net, proj, fn, fit, source, inside=None):
         signature, flow, edits = signed(donor['matched_source'], donor['name']), Flow(words, {}, donor['name']), []
         found = regions(words, fit.target.words) if signature else []
         for first, last, pairs in found:
-            lines = _lines(writer, first, last)
+            lines = _lines(writer, first, last, set(pairs.values()))
             if not lines or any(lines[0] <= end and start <= lines[1] for start, end in taken):
                 continue
             given = arguments(flow, fit.flow, pairs, signature[2])
@@ -271,7 +346,13 @@ def sources(net, proj, fn, fit, source, inside=None):
             start, end = writer.starts[lines[0] - 1], writer.starts[lines[1]]
             taken.append(lines)
             records += [r for r in own if r not in records]
-            edits.append([(start, end, f'    {result}{call}\n') for result in _results(writer, start, end, signature[1])])
+            places = []
+            for result in _results(writer, start, end, signature[1]):
+                kept = _caller_s(writer, start, end, result)
+                filled = [line for line in kept if own and re.match(r'\s*sp[0-9A-F]+\s*=', line)]  # (of the record the call fills)
+                before = ''.join(f'{line}\n' for line in kept if line not in filled)
+                places.append((start, end, f'{before}    {result}{call}\n' + ''.join(f'{line}\n' for line in filled)))
+            edits.append(places)
         # (one the last round already called is there; its other places can still become calls)
         there = re.search(rf'\b{re.escape(copy)}\b', body.source)
         text = constants(donor['matched_source'], flow, fit.flow, found, fit.read, symbols, big) if edits else ''
@@ -293,8 +374,8 @@ def sources(net, proj, fn, fit, source, inside=None):
         # (a type the copy had to rename: the caller has another of its name)
         def typed(kind, source=source):
             return f'{kind}_inline' if re.search(rf'\}}\s*{re.escape(kind)}_inline\s*;', source) else kind
-        source = framed(source, fn['name'], [(name, typed(kind), at, size, [(*part[:2], typed(part[2]), part[3]) for part in parts])
-                                             for name, kind, at, size, parts in records if re.search(rf'&{name}\b', source)])
+        source = framed(source, fn['name'], [(name, typed(kind), at, size, [(*part[:2], typed(part[2]), part[3]) for part in parts], table)
+                                             for name, kind, at, size, parts, table in records if re.search(rf'\b{name}\b', source)])
         for over in (taken_over(source, fn['name']), source):
             for k in dict.fromkeys(k for k, _ in way):
                 over = direct(over, fn['name'], each[k][0])
@@ -402,8 +483,10 @@ def _locals(writer):
         if i in writer.ours.defined:
             last[n] = i
     for n, i in last.items():
-        made = re.match(r'\s*([A-Za-z_]\w*)\s*=(?!=)[^;]*;\s*$', writer.text[n - 1]) if n <= len(writer.text) else None
+        made = re.match(r'\s*([A-Za-z_]\w*)\s*=(?!=)([^;]*);\s*$', writer.text[n - 1]) if n <= len(writer.text) else None
         j = writer.body.pairs.get(i)
+        if made and partly(made[2], writer.ours.defined[i][1]):
+            continue
         if made and j in writer.theirs.defined:
             out.setdefault(writer.theirs.defined[j][1], []).append((made[1], n))
     return out
@@ -411,40 +494,70 @@ def _locals(writer):
 
 def _first(writer, values, held, lines):
     """The first of the values that can be written; a local only the replaced lines set is no name for one."""
+    def sets(name):
+        return [lines[0] <= n <= lines[1] for n, text in enumerate(writer.text, 1) if re.match(rf'\s*{name}\s*=(?!=)', text)]
+
     for value in values:
         name = value[0] not in ('param', 'fparam') and next((name for name, n in held.get(value, ()) if not lines[0] <= n <= lines[1]), None)
         if name:
             return name
+        keep, inside = writer.names, lambda name: name.isidentifier() and any(sets(name)) and all(sets(name))
+        writer.names = {**{v: next((name for name, n in made if not lines[0] <= n <= lines[1]), None) for v, made in held.items()
+                           if v[0] not in ('int', 'float', 'param', 'fparam')}, **keep}
+        writer.names = {v: name for v, name in writer.names.items() if name and not inside(name)}
         try:
             return writer.write(value)
         except Unwritten:
             continue
+        finally:
+            writer.names = keep
     raise Unwritten
 
 
 RECORD = 'inlinedRecord'
 WORDS = ('s32', 'int', 'long', 'u32', 'unsigned int')
 NARROW = r's16|u16|s8|u8|short|unsigned\s+short|unsigned\s+char|signed\s+char'
+ELEMENTS = {'f32': 4, 'float': 4, 's32': 4, 'int': 4, 'u32': 4, 's16': 2, 'short': 2, 'u16': 2}
 SLOT = r'(?P<kind>(?:unsigned\s+|signed\s+|struct\s+)?[A-Za-z_]\w*\s*\**)\s*sp(?P<at>[0-9A-F]+)\s*(?:\[\s*(?P<count>\w+)\s*\])?\s*;'
+
+
+def _apart(source):
+    """The source with each member of a record declared for itself: `f32 x, y;` as `f32 x; f32 y;`."""
+    def record(m):
+        return re.sub(r'((?:struct\s+)?[A-Za-z_]\w*(?:\s+[A-Za-z_]\w*)*?)\s+([A-Za-z_]\w*(?:\s*\[\w+\])*(?:\s*,\s*[A-Za-z_]\w*(?:\s*\[\w+\])*)+)\s*;',
+                      lambda d: ' '.join(f'{d[1]} {name.strip()};' for name in d[2].split(',')), m[0])
+    return re.sub(r'\bstruct\b[^{};()]*\{[^{}]*\}', record, source)
 
 
 def _records(fit, writer, donor, named, given):
     """[(the record's name, its type, where it starts above $sp, its size, its members)] for the record pointers of a donor that are given the caller's own
     frame: m2c splits such a record into an array for each run of members, and none of them is the whole one the function takes."""
     bottom = min((state[29][1] for state in writer.theirs.before if state and state.get(29, ('',))[0] == 'frame'), default=0)
-    items, out = regional_adapt.structs(donor['matched_source']), []
-    for (_, kind), values in zip(named, given):
+    written = _apart(donor['matched_source'])
+    items, out = regional_adapt.structs(written), []
+    given_as = signed(donor['matched_source'], donor['name'])[3]
+    for (parameter, kind), values in zip(named, given):
         pointed = re.fullmatch(r'(?:struct\s+)?([A-Za-z_]\w*)\s*\*', kind)
         where = next((v[1] for v in values if v[0] == 'frame'), None)
         k = next((k for k, item in enumerate(items) if pointed and item.type.split()[-1] == pointed[1]), None)
+        table = re.search(rf'\b{re.escape(parameter)}\s*((?:\[\s*\d+\s*\]\s*)+)', donor['matched_source'][slice(*given_as)])
+        word = kind.rstrip('* ')
+        if where is not None and table and word in ELEMENTS:  # (`float mf[4][4]`: a matrix of the caller's own)
+            size = ELEMENTS[word]
+            for count in re.findall(r'\d+', table[1]):
+                size *= int(count)
+            name = f'{RECORD}{len(out) or ""}'
+            out.append((name, word, where - bottom, size, [(0, size, word, '')], table[1].strip()))
+            writer.names['frame', where] = name
+            continue
         if where is None or k is None:
             continue
-        sizes = fit.struct_sizes(donor['matched_source'], items)
+        sizes = fit.struct_sizes(written, items)
         if sizes:
             name = f'{RECORD}{len(out) or ""}'
             parts = [(at, size, re.sub(rf'\s*\b{re.escape(member)}\s*$', '', declared).strip(), member)
                      for (at, size), (declared, member) in zip(sizes[k][0], items[k].members)]
-            out.append((name, items[k].type, where - bottom, sizes[k][1], parts))
+            out.append((name, items[k].type, where - bottom, sizes[k][1], parts, ''))
             writer.names['frame', where] = f'&{name}'
     return out
 
@@ -472,9 +585,18 @@ def narrowed(source, function, called):
     return source[:lo] + body + source[hi:]
 
 
+def _floats(source, kind, depth=0):
+    """Whether a type is `f32`, or a record of nothing else."""
+    if kind in ('f32', 'float'):
+        return True
+    record = depth < 4 and re.search(rf'\{{([^{{}}]*)\}}\s*{re.escape(kind)}\s*;', source)
+    kinds = re.findall(r'(?:^|;)\s*(?:struct\s+)?([A-Za-z_]\w*)', record[1]) if record else []
+    return bool(kinds) and all(_floats(source, part, depth + 1) for part in kinds)
+
+
 def framed(source, function, records):
     """The source with the frame words m2c made arrays of, `sp10[3]`, as words of the records they are part of."""
-    for name, kind, at, size, parts in records:
+    for name, kind, at, size, parts, table in records:
         span = csource.find(source, function)
         body, kinds = source[span[0]:span[1]], {}
 
@@ -486,17 +608,21 @@ def framed(source, function, records):
             return ''
         body = re.sub(rf'(?m)^[ \t]*{SLOT}[ \t]*$', declared, body)
 
-        def used(m, name=name, kinds=kinds):
+        def used(m, name=name, kinds=kinds, parts=parts, body=body, source=source):
             if m['at'] not in kinds:
                 return m[0]
             word, offset, array = kinds[m['at']]
+            if word in WORDS and any(low <= offset < low + length and _floats(source, part) for low, length, part, _ in parts) \
+                    and not re.search(rf'(?<![\w.>])sp{m["at"]}\s*(?:\[[^\]]*\]\s*)?=(?!=)', body):
+                word = 'f32' if re.search(r'\bf32\b', source) else 'float'  # (m2c's guess for what is only copied)
             place = f'(({word} *) ((char *) &{name} + {offset:#x}))'
             return place if array else f'(&*{place})' if m[1] else f'(*{place})'
         body = re.sub(r'(&\s*)?(?<![\w.>])sp(?P<at>[0-9A-F]+)\b', used, body)
         if not kinds:
             continue
-        body, opening = _copied(body, name, parts), body.index('{') + 1
-        source = source[:span[0]] + body[:opening] + f'\n    {kind} {name};' + body[opening:] + source[span[1]:]
+        body = body if table else _copied(body, name, parts)
+        opening = body.index('{') + 1
+        source = source[:span[0]] + body[:opening] + f'\n    {kind} {name}{table};' + body[opening:] + source[span[1]:]
     return source
 
 
@@ -519,5 +645,10 @@ def _results(writer, first, last, returns):
     if re.search(r'\bvoid\s*$', returns):
         return ['']
     made = re.findall(r'(?<![\w.>])([A-Za-z_]\w*)\s*(?:[+\-*/&|^]|<<|>>)?=(?!=)', writer.code[first:last])
+    own = re.findall(r'(?m)^\s*(?!return\b|goto\b|else\b)(?:[A-Za-z_]\w*[ \t]+)+\**[ \t]*([A-Za-z_]\w*)\s*(?:=(?!=)[^;]*)?;', writer.code[first:last])
+    made = [name for name in made if name not in own]  # (declared in there: gone with them)
     later = writer.code[last:writer.span[1]]
-    return [*(f'{name} = ' for name in dict.fromkeys(reversed(made)) if re.search(rf'(?<![\w.>]){name}\b', later)), ''][:3]
+    # (a local the lines only set to a number once is a counter of the caller's, when they work out another)
+    counted = [name for name in made if made.count(name) == 1 and re.search(rf'(?<![\w.>]){name}\s*=\s*\w+\s*;', writer.code[first:last])]
+    made = [name for name in reversed(made) if name not in counted] or made[::-1]
+    return [*(f'{name} = ' for name in dict.fromkeys(made) if re.search(rf'(?<![\w.>]){name}\b', later)), ''][:3]

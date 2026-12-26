@@ -89,6 +89,36 @@ def aligned(ours: list[int], theirs: list[int]) -> dict[int, int]:
     return {i + k: j + k for i, j, n in SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks() for k in range(n)}
 
 
+def rebuilt(ours: list[int], theirs: list[int], band=60) -> dict[int, int]:
+    """aligned() for two builds of one source, which keep their order: the most instructions in order. Of a loop the function has twice
+    `aligned` can take the second for the first, the longest run being there, and leaves the rest of both without a partner."""
+    pairs = aligned(ours, theirs)
+    if not ours or not theirs or len(pairs) >= .9 * min(len(ours), len(theirs)):
+        return pairs
+    a, b, slope = [_kind(w) for w in ours], [_kind(w) for w in theirs], len(theirs) / len(ours)
+    best, came = {-1: 0}, []  # (the last row's score for each place of the other build, near the diagonal; how each was reached)
+    for i, word in enumerate(ours):
+        row, steps = {}, {}
+        low, high = max(0, int(i * slope) - band), min(len(theirs), int(i * slope) + band)
+        for j in range(low - 1, high):
+            up, left = best.get(j, -1), row.get(j - 1, -1)
+            both = best.get(j - 1, 0 if j == 0 or i == 0 else -1) + (3 if word == theirs[j] else 2) if j >= 0 and a[i] == b[j] else -1
+            row[j] = max(up, left, both, 0)
+            steps[j] = 'both' if both == row[j] else 'up' if up == row[j] else 'left'
+        best = row
+        came.append(steps)
+    i, j, out = len(ours) - 1, max(best, key=lambda k: (best[k], -k)), {}
+    while i >= 0 and j >= 0 and j in came[i]:
+        step = came[i][j]
+        if step == 'both':
+            out[i], i, j = j, i - 1, j - 1
+        elif step == 'up':
+            i -= 1
+        else:
+            j -= 1
+    return dict(sorted(out.items())) if len(out) > len(pairs) else pairs
+
+
 LOADS, STORES = {32, 33, 34, 35, 36, 37, 38, 49, 53, 55}, {40, 41, 42, 43, 46, 57, 61, 63}
 
 

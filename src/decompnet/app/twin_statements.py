@@ -129,6 +129,33 @@ def _parts(value):
             yield from _parts(part)
 
 
+def _outside(text):
+    """An expression with what its brackets hold left out."""
+    while (shorter := re.sub(r'\([^()]*\)|\[[^][]*\]', ' x ', text)) != text:
+        text = shorter
+    return text
+
+
+def partly(text, value):
+    """Whether `value`, of the last instruction a line `x = text;` came from, is only what the line reads: its sum can be made in
+    the next line's delay slot, and counts as that line's."""
+    return value[0] == 'load' and bool(re.search(r'[\w)\]]\s*[-+/%|^]\s*[\w(*]', _outside(text)))
+
+
+def outline(value):
+    """An expression with its numbers and parameters, but no word on which merge, call or stack slot is in it."""
+    if not isinstance(value, tuple) or not value:
+        return value
+    return value[0] if value[0] in ('phi', 'def', 'call', 'frame') else tuple(outline(v) for v in value)
+
+
+def alike_ends(value, other):
+    """Whether two values are made the same way by the same number, where numbers end them (`i + 1` is not `p + 4`)."""
+    ends = [v[-1] for v in (value, other) if v[0] in ('op', 'load')]
+    return value[0] == other[0] and (value[0] != 'op' or value[1] == other[1]) and (
+        len(ends) != 2 or not any(isinstance(e, int) or isinstance(e, tuple) and e[0] == 'int' for e in ends) or ends[0] == ends[1])
+
+
 def kind(value):
     """An expression's shape with any number for each number."""
     if not isinstance(value, tuple) or not value:
@@ -304,14 +331,52 @@ class Writer:
                     if n < 4 and value and value[0] not in ('int', 'float', 'param', 'fparam', 'address') and re.fullmatch(rf'&?\s*{NAME}', text):
                         self.names.setdefault(value, text)
             ours, theirs = self.ours.defined.get(i), self.theirs.defined.get(j)
-            made = re.match(rf'\s*({NAME})\s*=(?!=)[^;]*;\s*$', line)
-            if ours and theirs and made and ours[1] and theirs[1][0] in ('phi', 'def', 'load') \
+            made = re.match(rf'\s*({NAME})\s*=(?!=)([^;]*);\s*$', line)
+            if ours and theirs and made and ours[1] and not partly(made[2], ours[1]) and theirs[1][0] in ('phi', 'def', 'load') \
                     and max((k for k, n in self.lines.items() if n == self.lines.get(i)), default=i) == i:
                 self.names.setdefault(theirs[1], made[1])
             ours = self.ours.loads.get(i) or self.ours.stores.get(i)
             theirs = self.theirs.loads.get(j) or self.theirs.stores.get(j)
             if ours and theirs and ours[1][0] not in ('frame', 'address') and theirs[1][0] not in ('frame', 'address'):
                 self._pointer(i, line, ours, theirs)
+        self._merges()
+
+    def _merges(self):
+        """Names for what a register holds where paths meet: the counter the draft steps (`i += 1;` beside the target's own step of
+        it), and the local the draft sets on each path that comes there, there or where its own paths bring the same."""
+        given, mine = {}, {}
+        for i, n in sorted(self.lines.items()):
+            made = i in self.ours.defined and re.match(rf'\s*({NAME})\s*=(?!=)([^;]*);\s*$', self._line(i)[1])
+            if made and not partly(made[2], self.ours.defined[i][1]):
+                mine.setdefault(self.ours.defined[i][1], set()).add(made[1])
+
+        def meeting(flow, at, key):
+            return frozenset(outline(path.get(key)) for path in flow.paths[at].values())
+
+        def set_there(flow, at, key, given):
+            held = [given.get(path.get(key), set()) for path in flow.paths[at].values()]
+            return set.intersection(*[h for h in held if h]) if any(held) else set()
+
+        merged = {}
+        for at, keys in self.ours.split.items():
+            for key in keys:
+                merged.setdefault(meeting(self.ours, at, key), set()).update(set_there(self.ours, at, key, mine) or {None})
+        for i, j in sorted(self.body.pairs.items()):
+            ours, theirs = self.ours.defined.get(i), self.theirs.defined.get(j)
+            made = ours and theirs and re.match(rf'\s*({NAME})\s*(?:(?:[+-]=|=(?!=))[^;=]*|\+\+|--)\s*;\s*$', self._line(i)[1])
+            if not made or max(k for k, n in self.lines.items() if n == self.lines.get(i) and k in self.ours.defined) != i:
+                continue
+            value = theirs[1]
+            if value[0] == 'op' and value[1] == '+' and value[2][0] == 'phi' and value[2][2] == theirs[0] and value[3] == ours[1][-1] \
+                    and value[3][0] == 'int' and re.match(rf'\s*{made[1]}\s*(?:[+-]=|\+\+|--|=\s*{made[1]}\s*[+-])', self._line(i)[1]):
+                self.names.setdefault(value[2], made[1])
+            if value[0] in ('op', 'load', 'call', 'cast') and alike_ends(value, ours[1]):
+                given.setdefault(value, set()).add(made[1])
+        for at, keys in self.theirs.split.items():
+            for key in keys:
+                held = set_there(self.theirs, at, key, given) or merged.get(meeting(self.theirs, at, key), set())
+                if len(held) == 1 and None not in held and ('phi', at, key) not in self.names:
+                    self.names[('phi', at, key)] = next(iter(held))
 
     def _pointer(self, i, line, ours, theirs):
         """The pointer an access both make goes through, and by how much the compiler's register is off it."""

@@ -91,6 +91,8 @@ def test_a_local_that_only_the_replaced_lines_set_is_not_passed():
     value = ('op', '+', ('param', 2), ('int', 8))
 
     class Writer:
+        names, text = {}, ()
+
         def write(self, value):
             raise Unwritten
     held = {value: [('e', 12), ('p', 30)]}
@@ -232,3 +234,78 @@ def test_a_copy_that_returns_a_narrow_local_is_narrow_and_so_is_what_takes_it():
     made = twin_inlined.narrowed(copy + caller, 'f', 'count_inline')
     assert 'static __inline__ s16 count_inline(' in made and '    s16 n;\n    s32 other;' in made
     assert twin_inlined.narrowed(copy.replace('s16 i', 's32 i') + caller, 'f', 'count_inline') is None
+
+
+BITS = 'typedef struct { u8 bits; u8 *ptr; s32 buf; } Bits;\n'
+READ = 's32 %s(s32 count, Bits *b) {\n    s32 result = 0;\n    s32 mask = 1;\n    while (--count >= 0) {\n        if (b->bits == 0) {\n            b->buf = b->ptr[1];\n' \
+       '            b->bits = 0x10;\n            b->ptr += 2;\n        }\n        if (b->buf & 1) {\n            result |= mask;\n        }\n        mask <<= 1;\n' \
+       '        b->buf >>= 1;\n        b->bits--;\n    }\n    return result;\n}\n'
+
+
+def test_a_function_inlined_once_for_its_effect_and_once_for_its_result(fitted, tmp_path, monkeypatch):  # noqa: F811
+    """The compiler drops what makes a result nobody reads, and `count - 1` in the function is `i - 3` in the target: `i - 2` was passed."""
+    monkeypatch.setitem(ADDRESSES, 'readBits', 0x80003000)
+    donor = _matched(tmp_path, HEAD + BITS + READ % 'readBits', 'readBits')
+    truth = HEAD + BITS + 'static __inline__ ' + READ % 'readBits' + 's32 f(s32 *e, Bits *b, s32 i) {\n    readBits(e[3], b);\n    if (i < 2) {\n' \
+        '        return i;\n    }\n    return readBits(i - 2, b) | (1 << i);\n}\n'
+    net = _linked(Net(tmp_path, truth))
+    net.project_store = lambda pid: SimpleNamespace(all=lambda sql, *a: [donor], one=lambda sql, *a: donor)
+    monkeypatch.setattr(twin_inlined, '_CACHE', type(twin_inlined._CACHE)())
+    loop = '    while (--count >= 0) {\n        if (b->bits == 0) {\n            b->buf = b->ptr[1];\n            b->bits = 0x10;\n            b->ptr += 2;\n        }\n%s' \
+           '        b->buf >>= 1;\n        b->bits--;\n    }\n'
+    saved = HEAD + BITS + 's32 f(s32 *e, Bits *b, s32 i) {\n    s32 count;\n    s32 result;\n    s32 mask;\n    count = e[3];\n' + loop % '' \
+        + '    if (i < 2) {\n        return i;\n    }\n    result = 0;\n    mask = 1;\n    count = i - 2;\n' \
+        + loop % '        if (b->buf & 1) {\n            result |= mask;\n        }\n        mask <<= 1;\n' + '    return result | (1 << i);\n}\n'
+    fit = twin_adapt.Fit(net, net.proj, net.fn, '')
+    made = twin_inlined.sources(net, net.proj, net.fn, fit, saved, [donor])
+    assert made and 'result = readBits_inline(i - 2, b);' in made[0] and '    readBits_inline(e[3], b);' in made[0], made and made[0]
+    assert fit.run(made).exact
+
+
+def test_the_caller_s_own_lines_among_the_replaced_ones_stay():
+    """An outer loop's head and its second counter sit among the inlined function's first instructions."""
+    code = 'void f(s32 *p, s32 n) {\n    s32 i, at, k;\n    i = 0;\n    at = 0;\nagain:\n    k = 0;\n    work(p, k);\n    g(at, i);\n    if (++i < n) goto again;\n}\n'
+    start, end = code.index('    at = 0;'), code.index('    g(at')
+    writer = SimpleNamespace(code=code, span=(0, len(code)))
+    assert twin_inlined._caller_s(writer, start, end, '') == ['    at = 0;', 'again:']
+    assert twin_inlined._caller_s(writer, start, end, 'at = ') == ['again:']
+
+
+def test_a_word_of_a_float_member_is_a_float():
+    record = 'typedef struct { f32 x, y; f32 z; } V;\ntypedef struct { V a; s32 n; } R;\n'
+    source = record + 'f32 f(f32 *p) {\n    s32 sp14[2];\n    s32 sp1C;\n    p[0] = sp14[1];\n    return sp1C;\n}\n'
+    made = twin_inlined.framed(source, 'f', [('rec', 'R', 0x14, 16, [(0, 12, 'V', 'a'), (12, 4, 's32', 'n')], '')])
+    assert 'p[0] = ((f32 *) ((char *) &rec + 0x0))[1];' in made
+    source = source.replace('0x1C', '0x20').replace('sp1C', 'sp20')
+    assert '(*((s32 *) ((char *) &rec + 0xc)))' in twin_inlined.framed(source, 'f', [('rec', 'R', 0x14, 16, [(0, 12, 'V', 'a'), (12, 4, 's32', 'n')], '')])
+    kept = source.replace('    p[0]', '    sp14[1] = 7;\n    p[0]')
+    assert '((s32 *) ((char *) &rec + 0x0))[1] = 7;' in twin_inlined.framed(kept, 'f', [('rec', 'R', 0x14, 16, [(0, 12, 'V', 'a'), (12, 4, 's32', 'n')], '')])
+
+
+def test_members_declared_together_are_read_one_by_one():
+    assert twin_inlined._apart('typedef struct { f32 x, y; u8 a[2], b; } Q;\ns32 a, b;\n') == 'typedef struct { f32 x; f32 y; u8 a[2]; u8 b; } Q;\ns32 a, b;\n'
+
+
+def test_what_the_result_may_go_to():
+    code = 's32 f(s32 n) {\n    s32 at, got;\n    at = 0;\n    got = 0;\n    if (n) {\n        s32 k = n;\n        got = k + 1;\n    }\n    return got + at;\n}\n'
+    writer = SimpleNamespace(code=code, span=(0, len(code)))
+    assert twin_inlined._results(writer, code.index('    at = 0'), code.index('    return'), 's32') == ['got = ', '']
+
+
+def test_a_matrix_the_function_fills_is_one_local_of_the_caller_s(fitted, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(ADDRESSES, 'scaleF', 0x80003000)
+    monkeypatch.setitem(ADDRESSES, 'toFixed', 0x80003500)
+    head = HEAD + 'typedef float f32;\nvoid toFixed(f32 *, s32 *);\n'
+    fill = '%svoid scaleF(f32 mf[4][4], f32 x, f32 y, f32 z) {\n    s32 i, j;\n    for (i = 0; i < 4; i++) {\n        for (j = 0; j < 4; j++) {\n' \
+           '            mf[i][j] = 0.0f;\n        }\n    }\n    mf[0][0] = x;\n    mf[1][1] = y;\n    mf[2][2] = z;\n    mf[3][3] = 1.0f;\n}\n'
+    donor = _matched(tmp_path, head + fill % '', 'scaleF')
+    net = _linked(Net(tmp_path, head + fill % 'static __inline__ ' + 'void f(s32 *m, f32 x, f32 y, f32 z) {\n    f32 mf[4][4];\n    scaleF(mf, x, y, z);\n    toFixed((f32 *)mf, m);\n}\n'))
+    net.project_store = lambda pid: SimpleNamespace(all=lambda sql, *a: [donor], one=lambda sql, *a: donor)
+    monkeypatch.setattr(twin_inlined, '_CACHE', type(twin_inlined._CACHE)())
+    saved = head + 'void f(s32 *arg0, f32 arg1, f32 arg2, f32 arg3) {\n    f32 sp10[16];\n    f32 *row;\n    f32 *at;\n    s32 i;\n    s32 j;\n    row = sp10;\n' \
+        '    for (i = 0; i < 4; i++) {\n        at = row;\n        for (j = 0; j < 4; j++) {\n            *at = 0.0f;\n            at += 1;\n        }\n' \
+        '        row += 4;\n    }\n    sp10[0] = arg1;\n    sp10[5] = arg2;\n    sp10[10] = arg3;\n    sp10[15] = 1.0f;\n    toFixed(sp10, arg0);\n}\n'
+    fit = twin_adapt.Fit(net, net.proj, net.fn, '')
+    made = twin_inlined.sources(net, net.proj, net.fn, fit, saved, [donor])
+    assert made and 'f32 inlinedRecord[4][4];' in made[0] and 'scaleF_inline(inlinedRecord, arg1, arg2, arg3);' in made[0], made and made[0]
+    assert fit.run(made).exact
