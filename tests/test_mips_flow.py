@@ -43,3 +43,19 @@ def test_an_index_added_to_the_high_half_stays_in_the_address():
     words = [0x000410c0, 0x3c010000, 0x00220821, 0x8c220000, 0x03e00008, 0]
     flow = Flow(words, {1: (HI16, 'T', 0), 3: (LO16, 'T', 4)})
     assert flow.loads[3] == ((4, True, False), ('op', '+', ('op', '*', ('param', 0), ('int', 8)), ('address', 'T', 4)), 0)
+
+
+def test_a_switch_s_arms_start_with_what_the_registers_held_at_its_jump():
+    # move $s0,$a0; jr $v0; nop; lw $v0,4($s0); jr $ra; nop
+    flow = Flow([0x00808025, 0x00400008, 0, 0x8E020004, 0x03E00008, 0], {})
+    assert flow.loads[3] == ((4, True, False), ('param', 0), 4)
+
+
+def test_an_outer_loop_s_counter_is_one_value_in_the_inner_loop_too():
+    """The first way round the inner loop still has its start, which kept the two apart although nothing sets it there."""
+    # s1 = 0; do { s0 = 0; do { *a0 = s1; s0++; } while (s0 < a1); s1++; } while (s1 < a1);
+    flow = Flow([0x00008821, 0x00008021, 0xAC910000, 0x26100001, 0x0205102A, 0x1440FFFC, 0,
+                 0x26310001, 0x0225102A, 0x1440FFF7, 0, 0x03E00008, 0], {})
+    assert flow.stores[2][3] == ('phi', 1, 17)
+    assert flow.defined[7][1] == ('op', '+', ('phi', 1, 17), ('int', 1))
+    assert flow.defined[3][1] == ('op', '+', ('phi', 2, 16), ('int', 1))

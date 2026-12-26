@@ -92,6 +92,22 @@ def _placed(value, ref):
     return ('address', ref[1], ref[2])
 
 
+def _merges(value):
+    """The merges a value is made of."""
+    if not isinstance(value, tuple):
+        return []
+    return [value] if value and value[0] == 'phi' else [m for v in value for m in _merges(v)]
+
+
+def _with(value, once):
+    """`value` with the merges `once` settles ({(where, register): value}) replaced, inside it too."""
+    if not isinstance(value, tuple):
+        return value
+    if value and value[0] == 'phi':
+        return once.get(value[1:], value)
+    return tuple(_with(v, once) for v in value)
+
+
 class Flow:
     """`loads`: {index: ((size, signed, float), base, offset)}; `stores`: {index: ((size, float), base, offset, value)}; `calls`: {index: {argument: value}} ($a0-$a3 0-3, the stack's
     from 4, 'f12'/'f14'); `tests`: {index of a conditional branch: (condition it is taken on, where it goes)}; `defined`:
@@ -100,9 +116,20 @@ class Flow:
     def __init__(self, words, refs, own=None):
         """`refs`: {index: (relocation type, symbol or address, addend)}; `own`: the function's address, or its name in an object."""
         self.words, self.refs, self.own = words, refs, own
+        self.settled = {}  # {(where paths meet, register): the one value all of them bring}
+        for _ in range(4):
+            self._walk()
+            once = self._agreed()
+            if not once:
+                break
+            self.settled = {k: _with(v, once) for k, v in {**self.settled, **once}.items()}
+
+    def _walk(self):
+        words = self.words
         self.loads, self.stores, self.calls, self.tests, self.defined, self.returns = {}, {}, {}, {}, {}, {}
         self.before = [None] * (len(words) + 1)
         self.paths, self.split = {}, {}
+        self.switches = {}  # {index of a jump through a table: what its arms start with}
         entry = {0: ('int', 0), 29: ('frame', 0), 31: ('def', -1), **{r: ('param', r - 4) for r in range(4, 8)},
                  **{FLOATS + r: ('fparam', r) for r in (12, 14)}}
         queue = deque([0])
@@ -114,12 +141,28 @@ class Flow:
             for there, state in self._run(at):
                 if 0 <= there < len(words) and self._join(there, at, state) and there not in queue:
                     queue.append(there)
-            if not queue:  # a switch's arms: nothing says what reaches them
+            if not queue:  # a switch's arms: they start with what the registers hold at the jump before them
                 missed = next((i for i in range(len(words)) if self.before[i] is None and i not in self._slots()), None)
                 if missed is not None:
-                    self.before[missed] = {0: ('int', 0), 29: next((s[29] for s in self.before if s and s.get(29, (0,))[0] == 'frame'
-                                                                   and s[29][1] < 0), ('frame', 0))}
+                    jump = max((i for i in self.switches if i < missed), default=None)
+                    self.before[missed] = dict(self.switches[jump]) if jump is not None else {
+                        0: ('int', 0), 29: next((s[29] for s in self.before if s and s.get(29, (0,))[0] == 'frame' and s[29][1] < 0), ('frame', 0))}
                     queue.append(missed)
+
+    def _agreed(self):
+        """{(where paths meet, register): value} of what was kept apart there although every path brings one value: an outer loop's
+        counter at the head of the inner loop, that the first way round still had as its start."""
+        found = {}
+        for at, keys in self.split.items():
+            for key in keys:
+                values = {p.get(key) for p in self.paths[at].values()} - {('phi', at, key)}
+                if len(values) == 1 and None not in values:
+                    found[at, key] = values.pop()
+        for value in {m for v in self.settled.values() for m in _merges(v)}:  # (one that settling another undid: nothing makes it any more)
+            now = (self.before[value[1]] or {}).get(value[2], value)
+            if value[2] not in self.split.get(value[1], ()) and value not in _merges(now):
+                found[value[1:]] = now
+        return {k: v for k, v in found.items() if v[0] != 'phi' or v[1:] not in found}
 
     def _slots(self):
         if not hasattr(self, '_delay'):
@@ -139,12 +182,14 @@ class Flow:
         paths[came] = state
         split = self.split.setdefault(at, set())  # (what two paths disagreed on once stays apart, so this ends)
         if len(paths) == 1 and not split:
-            joined = dict(state)
+            joined = {key: self.settled.get((at, key), value) for key, value in state.items()}
         else:
             joined = {}
             for key in set.intersection(*(set(p) for p in paths.values())):
                 values = [p[key] for p in paths.values()]
-                if key in split or any(v != values[0] and v != ('phi', at, key) for v in values):
+                if (at, key) in self.settled:
+                    joined[key] = self.settled[at, key]
+                elif key in split or any(v != values[0] and v != ('phi', at, key) for v in values):
                     split.add(key)
                     joined[key] = ('phi', at, key)
                 else:
@@ -203,6 +248,8 @@ class Flow:
             return [(at + 2, after)]
         if op == 0 and rs == 31:
             self.returns[at] = (after.get(2), after.get(FLOATS))
+        elif op == 0:
+            self.switches[at] = after
         return []
 
     def way_out(self, at, taken):
