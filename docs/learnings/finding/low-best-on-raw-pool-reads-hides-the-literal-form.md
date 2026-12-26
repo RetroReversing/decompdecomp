@@ -76,6 +76,8 @@ score. Isolated judge; the final sources are the app's matches:
 | state switch, 395 instructions | 2755 | not judged alone | a typed rewrite with 14 case labels corrected from the ROM table (1780), a clear moved between two tests (0) | 0 |
 | spheres against faces, 405 instructions | 3518 | not judged alone | a typed rewrite (5690), the model pointer set before the vector difference and the matrix read through a pointer (1975), class and callback locals above the stores (0) | 0 |
 | display-list loader, 407 instructions | 1090 | none there | the SDK packet macros on one cursor (460), `&((Gfx *)texels)[offset / 8]` (85), the `~7` mask set in a local before the allocation (0) | 0 |
+| tiled sprite in texture-sized rows, 236 instructions | 2205 | 60 (typed rewrite) | `for (; n >= 1.0f; n -= 1.0f)` instead of the step in the body | 0 |
+| spotlight on room vertices, 282 instructions | 2225 | 3225 (typed rewrite from the matched sibling) | scalars before the vectors, the two squared limits in reused locals, the group's address in a pointer local | 0 |
 
 Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
 load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900
