@@ -971,6 +971,13 @@ and write it to a scratch file for local probes. Use `get_assembly` for the targ
   since nobody can tell which of its hundred differences mattered. If a large restructure seems needed, do it as
   the smallest edit that shows it, and when a from-scratch source does match, diff it against the best and reduce
   it to the minimal set of edits before writing any rewrite.
+  **The exception: a best that is far off (roughly 700 and up) or a wrong program.** There, write the function once from
+  the target with typed C: the matched neighbours' records and prototypes first, then `for` loops, record copies and the
+  SDK's macros. In one Scooby-Doo run (KMC GCC 2.7.2) that took over 25 functions of 105 to 1,812 instructions to 0,
+  several at the first compile, from saved bests as far off as 181,005. Check the best's meaning before you tune it: many
+  low-scoring ones were wrong programs (a lost store, a stale argument, a counter never set), and `signatures.py` finds
+  only some of them. The rewrite can score worse than the best at first and still have the right structure. Then reduce
+  it to edits for step 5, as above.
 
 ## 2. Work fast and locally
 
@@ -1595,6 +1602,9 @@ For each manual step that moved the score, answer: **could the permuter have don
   children and exit 0, which looks like a rule that does not fit. Pass the whole `asm/nonmatchings/**/FUNC.s`, never
   `get_assembly`'s answer: that is one page, and sites guarded by the rest are skipped without a word. The listing writes shift amounts in decimal and float
   registers by name (`sll $t6, $t3, 16`, `$ft3`), not as the diff view does (`0x10`): write the guard in its spelling.
+  **The listing on disk can keep old names** for a renamed function (its file name too), its callees and its globals. A
+  guard that uses the C's current name then finds nothing and the rule makes no child, without a word. Run it on a scratch
+  copy of the listing with the names replaced, and don't name a callee in a guard.
   **A changed copy of a rule the binary already ships is not what runs**: the compiled-in rule keeps the id, and your
   file is skipped (`rules check` still says ok; `rules list` says "already used by builtin:..."). When you extend a
   rule, try it from a copy outside `rules/` with a scratch `id` (`<id>_scratch.json`, in a folder of its own named by
