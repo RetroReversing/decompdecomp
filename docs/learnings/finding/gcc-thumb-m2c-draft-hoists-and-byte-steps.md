@@ -2,7 +2,7 @@
 title: Thumb m2c drafts step ahead of a nested read, hoist cursors above calls and step halfword cursors in bytes
 kind: finding
 compiler: gcc-3.0-gba
-evidence: matched
+evidence: verified
 date: 2026-12-26
 ---
 
