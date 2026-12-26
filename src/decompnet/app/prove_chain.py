@@ -14,6 +14,8 @@ size of a batch. A call the cap stopped says how many children it left unjudged.
 through the ordinary compile path (judged again, recorded, saved), so a chain that finds nothing records nothing and
 spends no move-on count, and one that improves resets it like any better compile.
 
+A step that found nothing better tries the repairs known to help only together before it stops (repair_companions.py).
+
 `in_order` applies the named families in the order given instead, worse steps kept (repair_follow.py).
 
 Project mode (a public decomp's own build, judged by objdiff per unit) has no standalone judge worker yet, so the
@@ -24,7 +26,7 @@ from collections import Counter
 
 from ..network import NetworkError
 from ..project import compiler_for
-from . import agent_tokens
+from . import agent_tokens, repair_companions
 
 STEPS = 4
 MAX_STEPS = 8
@@ -110,6 +112,24 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
     taken, notes = [], []
     if best is None:
         return current, None, taken, ["the revision doesn't compile with the judge"]
+    followed = False
+
+    def together(options):
+        """(repairs that only help together, their scores): repair_companions.closures, within the cap and the time."""
+        nonlocal left
+        if left <= 0:
+            return [], []
+        try:
+            ends = repair_companions.closures(current, options, generate, families)
+            ends = ends[:int(min(left, len(ends)))]
+            if ends:
+                check()
+            left -= len(ends)
+            return ends, score([child for _, child in ends]) if ends else []
+        except TimeoutError:
+            notes.append(f"step {step}: out of time before the repairs that only help together")
+            return [], []
+
     for step in range(1, steps + 1):
         if best == 0:
             break
@@ -126,6 +146,15 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
             if (not families or family in families) and child not in seen:
                 seen.add(child)
                 options.append((family, child))
+        near = best <= repair_companions.NEAR and not followed
+        if near:
+            followed = True
+            ends, end_scores = together(options)
+            if any(s is not None and s < best for s in end_scores):
+                best, index = min((s, i) for i, s in enumerate(end_scores) if s is not None)
+                family, current = ends[index]
+                taken.append((family, best, len(end_scores), len(ends)))
+                continue
         options, first = survey(options, left)
         round_one = first_round(options)
         look_end, looked = second_look(options, first), 0
@@ -175,6 +204,10 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
             notes.append(f"step {step}: judged {offset} children in batches of {children}: none improved among the "
                          "first few of every family")
         options = options[:len(scores)]
+        if not improved and not out_of_time and not near:
+            ends, end_scores = together(options)
+            options += ends
+            scores += end_scores
         scored = [(s, i) for i, s in enumerate(scores) if s is not None]
         if not scored or min(scored)[0] >= best:
             notes.append(f"step {step}: no child of {len(options)} improves on {best} (judged {len(scored)})")

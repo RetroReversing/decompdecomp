@@ -1,0 +1,98 @@
+"""Repairs that only pay off together (app/repair_companions.py), and GNU C kept from IDO (draft_repairs.buildable)."""
+import importlib.util
+from pathlib import Path
+from types import SimpleNamespace
+
+from decompnet.app import deep_permuter, draft_repairs, prove_chain, repair_companions
+from decompnet.app.repair_companions import Group
+
+SCRIPTS = Path(__file__).parent.parent / '.claude' / 'skills' / 'match-function' / 'scripts'
+GROUPS = (Group(('drop_copy', 'size_matrix'), ('order',)),)
+
+
+def generate(source):
+    """Two copies to drop, one matrix to size, and an order that is right only when the rest is done."""
+    out = [('unrelated', source + ' u')]
+    if 'copy' in source:
+        out.append(('drop_copy', source.replace('copy', '-', 1)))
+    if 'matrix' in source:
+        out.append(('size_matrix', source.replace('matrix', '=', 1)))
+    if 'order' in source:
+        out += [('order', source.replace('order', 'wrong')), ('order', source.replace('order', 'right'))]
+    return out
+
+
+START = 'copy copy matrix order'
+
+
+def score(sources):
+    return [0 if s == '- - = right' else 71 if s == START else 85 for s in sources]
+
+
+def test_a_group_is_followed_to_its_fixed_point_and_every_step_and_end_is_offered():
+    found = repair_companions.closures(START, generate(START), generate, groups=GROUPS)
+    assert found == [('drop_copy+drop_copy+size_matrix+order', '- - = right'), ('drop_copy+drop_copy+size_matrix+order', '- - = wrong'),
+                     ('drop_copy+drop_copy+size_matrix', '- - = order'), ('drop_copy+drop_copy', '- - matrix order')]
+    # (`- copy matrix order` is among the options already judged)
+    assert repair_companions.closures(START, generate(START), generate, {'order'}, GROUPS) == []
+    assert repair_companions.closures('order', generate('order'), generate, groups=GROUPS) == []
+    # a rule that always makes another child ends
+    endless = lambda s: [('drop_copy', s + 'x')]  # noqa: E731
+    assert len(repair_companions.closures('a', endless('a'), endless, groups=GROUPS)) < repair_companions.LIMIT
+
+
+def test_a_chain_takes_what_only_helps_together(monkeypatch):
+    monkeypatch.setattr(repair_companions.closures, '__defaults__', (None, GROUPS))
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    spec = importlib.util.spec_from_file_location('prove_chain_script', SCRIPTS / 'prove_chain.py')
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    ends = 'drop_copy+drop_copy+size_matrix+order'
+    for near in (True, False):  # near the end before a step's own children; anywhere once a step found nothing
+        for module in (repair_companions, script):
+            monkeypatch.setattr(module, 'NEAR', 200 if near else 0)
+        judged = []
+        final, best, taken, _ = prove_chain.chain(START, generate, lambda s, judged=judged: judged.extend(s) or score(s))
+        assert (final, best, taken[0][0], len(taken)) == ('- - = right', 0, ends, 1)
+        assert len(judged) == (5 if near else 10)
+        seen = []
+        final, best, steps = script.prove(START, generate, lambda s, seen=seen: seen.append(s) or score([s])[0], None,
+                                          log=lambda line: None)
+        assert (final, best, steps) == ('- - = right', 0, [(ends, 0)]) and len(seen) == len(judged)
+
+
+def test_the_deep_permuter_tries_them_on_a_near_miss(monkeypatch):
+    monkeypatch.setattr(repair_companions.closures, '__defaults__', (None, GROUPS))
+    monkeypatch.setattr(prove_chain, 'generator', lambda net, proj, fn, flags: generate)
+    monkeypatch.setattr(deep_permuter, 'compiler_for', lambda *a: {'flags': ['-O2']})
+    judged = []
+    search = SimpleNamespace(net=SimpleNamespace(cfg=lambda proj: {}), log=lambda line: None, check=lambda: None,
+                             _score=lambda agent, proj, fn, child, best, fork: judged.append(child) or score([child])[0],
+                             _trial_proposals=lambda agent, proj, fn, candidates, fork: candidates)
+    search._first_better = lambda *a: deep_permuter.Search._first_better(search, *a)
+    fn = {'name': 'f', 'vram': 0, 'status': 'open', 'best_score': 71, 'best_source': START}
+    assert deep_permuter.Search.companions_pass(search, None, {}, fn, 71, None) == 0 and judged == ['- - = right']
+    assert deep_permuter.Search.companions_pass(search, None, {}, {**fn, 'best_score': 900}, 900, None) == 900
+    assert len(judged) == 1
+
+
+def test_the_companions_count_against_the_cap(monkeypatch):
+    monkeypatch.setattr(repair_companions.closures, '__defaults__', (None, GROUPS))
+    judged = []
+    _, best, _, notes = prove_chain.chain(START, generate, lambda s: judged.extend(s) or [71 if t == START else 85 for t in s],
+                                          max_judged=6)
+    assert best == 71 and len(judged) <= 1 + 6 + 4 and notes  # (the start, the cap, one round of the families past it)
+
+
+def test_a_group_names_rules_once():
+    for group in repair_companions.GROUPS:
+        names = (*group.steps, *group.last)
+        assert len(names) == len(set(names)) and group.last
+
+
+def test_gnu_c_is_not_offered_to_ido():
+    ido, gcc = ['-O2', '-mips2', '-G', '0', '-non_shared'], ['-O2', '-G0', '-mips3']
+    source, texts = 'x = a;', ['x = b;', '__typeof__(a) t = a; x = t;', 'x = ({ a; });']
+    assert draft_repairs.buildable(source, texts, ido) == ['x = b;']
+    assert draft_repairs.buildable(source, texts, gcc) == texts
+    assert draft_repairs.buildable(texts[1], texts, ido) == texts  # (a source that has some already is left alone)
