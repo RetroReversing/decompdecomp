@@ -120,7 +120,7 @@ def run(net, agent, slug, function, rule):
     source, _ = agent_tokens.candidate(net, agent, slug, function)
     if not source:
         raise NetworkError(f'{function} has no C yet to try the rule on: draft or compile something first.')
-    asm = repair_asm.current(net, proj, fn['asm'] or '', source)  # as the lanes will give it to the saved rule
+    asm = repair_asm.current(net, proj, fn, source)  # as the lanes will give it to the saved rule
     children = rules.apply(compiled, source, fn['name'], asm, _header(net, slug, proj, fn))
     if not children:
         raise NetworkError(

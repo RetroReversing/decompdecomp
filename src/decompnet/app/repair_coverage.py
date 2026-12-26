@@ -249,7 +249,7 @@ def verify(feedback, example):
         scope = ('coverage', evidence['target_sha256'], settings['context_sha256'], tuple(profile['flags']))
         families = draft_repairs.AGENT_FAMILIES + TYPE_FAMILIES
         with repair_generation.session(net, scope, min(deadline, time.monotonic() + 2), families):
-            asm = repair_asm.current(net, proj, evidence.get('target_asm') or '', source)
+            asm = repair_asm.current(net, proj, dict(fn) | {'asm': evidence.get('target_asm')}, source)
             batch = list(islice(proposals(source, fn['name'], proj['arch'], asm,
                                           profile['flags'], header, profile, rows, example['category'], after['source']),
                                 TRIALS))

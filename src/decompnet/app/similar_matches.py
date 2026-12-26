@@ -666,7 +666,7 @@ def donor_repairs(net, proj, b, source: str, settings, header: str) -> list[str]
     from decomprepair import global_site_forms
 
     from . import draft_repairs, repair_asm
-    asm = repair_asm.current(net, proj, b['asm'] or '', source)
+    asm = repair_asm.current(net, proj, b, source)
     found = [text for _, text in global_site_forms.variants(source, b['name'], asm=asm)[:SITE_FORMS]]
     try:
         found += draft_repairs.variants(source, b['name'], proj['arch'], asm,

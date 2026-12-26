@@ -256,7 +256,7 @@ def diff_gated_seeds(net, proj, fn):
     def expand(source, limit, **more):
         return {'call': 'diff_gated_repairs.proposals', 'limit': limit, 'skip': skip,
                 'args': ['$source', fn['name'], header, proj['arch'], profile['toolchain'], '$rows',
-                         repair_asm.current(net, proj, fn['asm'] or '', source), list(profile['flags']),
+                         repair_asm.current(net, proj, fn, source), list(profile['flags']),
                          MAX_SOURCE_BYTES, bool(proj['big_endian'])], **more}
 
     seeds, seen = [], {canonical_source(fn, fn['best_source'])}
@@ -626,7 +626,7 @@ class Search(Permuter):
         from . import generation_calls
 
         header = self.net._context(proj['id'], fn['unit'])['header']
-        asm = repair_asm.current(self.net, proj, dict(fn).get('asm') or '', source)
+        asm = repair_asm.current(self.net, proj, fn, source)
         arch, name = proj['arch'], fn['name']
         L = 'decomprepair.'
         # Offer a masked phase merge and guarded sink together before the general proposal cap.
@@ -1059,7 +1059,7 @@ class Search(Permuter):
             labels = {}
             try:
                 found = draft_repairs.variants(parent, fn['name'], proj['arch'],
-                                               repair_asm.current(self.net, proj, dict(fn).get('asm') or '', parent), flags,
+                                               repair_asm.current(self.net, proj, fn, parent), flags,
                                                labels, limit=None, header=header,
                                                words=None if fork else float_literal_words.read(self.net, proj, fn))
             except Exception:  # noqa: BLE001 - a family that fails on an edited source must not end the search
@@ -1200,7 +1200,7 @@ class Search(Permuter):
             header = (self.net._context(proj['id'], fn['unit']) or {'header': ''})['header']
             rows = repair_ranking.instruction_rows(repair_ranking.evidence(self.net, fn['id'], getattr(agent, 'id', None)))
             candidates = symbol_neighbours.proposals(self.net, proj, fn, source,
-                                                     repair_asm.current(self.net, proj, fn['asm'] or '', source), header, rows)
+                                                     repair_asm.current(self.net, proj, fn, source), header, rows)
             if not candidates:
                 break
             self.log(f"Trying rewrites from the project's symbol addresses: {len(candidates)}.")
@@ -1563,7 +1563,7 @@ class Search(Permuter):
             choices = ([('rechecked_saved_attempt', source)] if exact else generation_calls.generate(
                 'diff_gated_repairs.proposals',
                 (source, fn['name'], header, proj['arch'], profile['toolchain'], diff.rows,
-                 repair_asm.current(self.net, proj, fn['asm'] or '', source)),
+                 repair_asm.current(self.net, proj, fn, source)),
                 dict(flags=profile['flags'], big_endian=bool(proj['big_endian']))))
             for family, child in choices[:2]:
                 if self.tested >= stop:
@@ -1622,7 +1622,7 @@ class Search(Permuter):
             for family, child in generation_calls.generate(
                     'diff_gated_repairs.proposals',
                     (source, fn['name'], header, proj['arch'], profile['toolchain'], diff.rows,
-                     repair_asm.current(self.net, proj, fn['asm'] or '', source)),
+                     repair_asm.current(self.net, proj, fn, source)),
                     dict(flags=profile['flags'], big_endian=bool(proj['big_endian']))):
                 if self.tested >= stop:
                     break
@@ -1929,7 +1929,7 @@ class Search(Permuter):
                 observed_choices = [(family, child) for family, child in generation_calls.generate(
                     'diff_gated_repairs.proposals',
                     (source, fn['name'], header, proj['arch'], settings.get('toolchain',''),
-                     self.winner_diff[0], repair_asm.current(self.net, proj, fn['asm'] or '', source),
+                     self.winner_diff[0], repair_asm.current(self.net, proj, fn, source),
                      self.winner_jump_tables),
                     dict(flags=list(settings.get('flags',())), big_endian=bool(proj['big_endian'])),
                     resolve=resolve_symbol, symbols=symbol_table,
@@ -1947,7 +1947,7 @@ class Search(Permuter):
                 focused_choices = [(family, child) for family, child in generation_calls.generate(
                     'decomprepair.indexed_record_repairs.sequences',
                     (source, fn['name'], header, proj['arch'],
-                     repair_asm.current(self.net, proj, fn['asm'] or '', source)), {})
+                     repair_asm.current(self.net, proj, fn, source)), {})
                     if child not in self.local_seen]
             focused_pass = bool(focused_choices)
             entry_scope = None
@@ -2038,7 +2038,7 @@ class Search(Permuter):
                         choices = [child for _, child in cleanup]
                         labels.update({child: family for family, child in cleanup})
                     else:
-                        args = (source,fn['name'],proj['arch'],repair_asm.current(self.net,proj,fn['asm'] or '',source),flags)
+                        args = (source,fn['name'],proj['arch'],repair_asm.current(self.net,proj,fn,source),flags)
                         options = dict(limit=None,header=header,tables=switch_tables.read(self.net,proj,fn),
                             callees=callees if callees is not None else draft_repairs.capture_followup_repairs.callee_evidence(self.net,proj,fn,source),
                             entry_scope=entry_scope if entry_scope is not None else draft_repairs.promoted_entry_repairs.scope(self.net,proj,fn),
@@ -2360,7 +2360,7 @@ class Search(Permuter):
                                 and residual_bursts<residual_followups.BURSTS
                                 and residual_followups.kind(parent_rows,measured_rows,proj['arch'])):
                             followup_labels = {}
-                            followup = draft_repairs.variants(candidate,fn['name'],proj['arch'],repair_asm.current(self.net,proj,fn['asm'] or '',candidate),flags,
+                            followup = draft_repairs.variants(candidate,fn['name'],proj['arch'],repair_asm.current(self.net,proj,fn,candidate),flags,
                                 followup_labels,limit=None,header=header,entry_scope=draft_repairs.promoted_entry_repairs.scope(self.net,proj,fn),
                                 words=float_literal_words.read(self.net,proj,fn))
                             selected = residual_followups.select([(followup_labels[c],c) for c in followup

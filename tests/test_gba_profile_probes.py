@@ -100,7 +100,7 @@ def test_a_texts_repair_children_are_judged_under_gcc_296_too(monkeypatch):
         return 0 if source == 'draft+arg' else 265
 
     monkeypatch.setattr(deep_profiles, 'probe', probe)
-    monkeypatch.setattr(repair_asm, 'current', lambda net, proj, asm, text: asm)
+    monkeypatch.setattr(repair_asm, 'current', lambda net, proj, fn, text: fn['asm'])
 
     def variants(text, *a, labels, **k):
         out = [f'{text}+{i}' for i in range(20)] + [text + '+arg']

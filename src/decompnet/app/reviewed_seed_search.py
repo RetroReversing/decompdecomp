@@ -94,7 +94,7 @@ def run(search, agent, proj, fn, *, generated_only=False):
         guided = allocation_targeting.proposals(root['source'],fn['name'],header,baseline['rows'],evidence,proj['arch'])
         if not baseline['exact'] and not guided:
             choices = draft_repairs.variants(root['source'], fn['name'], proj['arch'],
-                repair_asm.current(net, proj, fn['asm'] or '', root['source']),
+                repair_asm.current(net, proj, fn, root['source']),
                 profile['flags'], labels=labels, limit=None, header=header)
             guided = allocation_search.proposals(root['source'], fn['name'], proj['arch'], baseline['rows'], choices, labels, evidence, header)
         pool = [('reviewed_seed', root['source'], baseline)]

@@ -506,11 +506,11 @@ def test_the_repair_lanes_read_the_demos_thunk_calls_by_name(gba_project):
     old, = (name.removeprefix("call ") for name in names if name.startswith("call sub_"))
     own, callee = (f"sub_{net._function(name, slug)['vram']:08X}" for name in ("inflateEnd", "inflate_blocks_free"))
     assert names == {f"call {old}": "_call_via_r2", own: "inflateEnd", callee: "inflate_blocks_free"}
-    read = repair_asm.current(net, proj, stored, "int inflateEnd(void *z) { inflate_blocks_free(z); return 0; }")
+    read = repair_asm.current(net, proj, row, "int inflateEnd(void *z) { inflate_blocks_free(z); return 0; }")
     assert "bl _call_via_r2" in read and old not in read
     assert "bl inflate_blocks_free" in read and own not in read and callee not in read  # named since the split
     # a draft saved before still calls the address names, and keeps them
-    assert repair_asm.current(net, proj, stored, f"void {own}(void) {{ {old}(); {callee}(); }}") == stored
+    assert repair_asm.current(net, proj, row, f"void {own}(void) {{ {old}(); {callee}(); }}") == stored
     assert net.store.one("SELECT asm FROM functions WHERE id=?", row["id"])["asm"] == stored
 
 

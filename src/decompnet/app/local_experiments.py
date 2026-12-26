@@ -277,7 +277,7 @@ def _available(net, agent, slug, fn, source, revision, requested, tried=None):
     if prototype_reuse.FAMILY in pools:
         pools[prototype_reuse.FAMILY]=[s for _,s in _generated(prototype_reuse.variants, net,proj,fn,source)]
     if set(pools) & set(symbol_neighbours.FAMILIES):
-        asm = repair_asm.current(net,proj,fn['asm'] or '',source)
+        asm = repair_asm.current(net,proj,fn,source)
         for family,candidate in _generated(symbol_neighbours.proposals, net,proj,fn,source,asm,unit_header()):
             if family in pools:
                 pools[family].append(candidate)
@@ -420,7 +420,7 @@ def _available(net, agent, slug, fn, source, revision, requested, tried=None):
     if set(pools).intersection(draft_repairs.AGENT_FAMILIES) - directly_generated:
         header=unit_header()
         labels={}
-        for candidate in draft_repairs.variants(source,fn['name'],proj['arch'],repair_asm.current(net,proj,fn['asm'] or '',source),flags,labels,limit=None,header=header,tables=switch_tables.read(net,proj,fn),callees=draft_repairs.capture_followup_repairs.callee_evidence(net,proj,fn,source),entry_scope=draft_repairs.promoted_entry_repairs.scope(net,proj,fn),words=float_literal_words.read(net,proj,fn)):
+        for candidate in draft_repairs.variants(source,fn['name'],proj['arch'],repair_asm.current(net,proj,fn,source),flags,labels,limit=None,header=header,tables=switch_tables.read(net,proj,fn),callees=draft_repairs.capture_followup_repairs.callee_evidence(net,proj,fn,source),entry_scope=draft_repairs.promoted_entry_repairs.scope(net,proj,fn),words=float_literal_words.read(net,proj,fn)):
             family=labels[candidate]
             if family in pools and family in draft_repairs.AGENT_FAMILIES:
                 pools[family].append(candidate)

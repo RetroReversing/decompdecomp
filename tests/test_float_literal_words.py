@@ -85,7 +85,7 @@ def test_a_renamed_constant_has_its_word_under_the_name_the_draft_reads():
     words = float_literal_words.read(net, PROJ, FN)
     assert words == {'D_8000930C': 0x43FA0000, 'sLimit': 0x43FA0000}
     source = SOURCE.replace('D_8000930C', 'sLimit')
-    asm = repair_asm.current(net, PROJ, ASM, source)
+    asm = repair_asm.current(net, PROJ, {'asm': ASM}, source)
     children = registry.run('float_literal_global', source=source, name='f', header='', asm=asm, words=words)
     assert any('temp_fs0 < 500.0f' in child for _, child in children)
 

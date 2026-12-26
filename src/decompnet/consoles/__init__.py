@@ -1126,6 +1126,11 @@ class Console:
         keep the split's name until then."""
         return False
 
+    def code_listing(self, asm: str, name_at, fn=None) -> str:
+        """The stored assembly with the code its split left as bytes written out: what drafts, briefs (through
+        `draft_call_names`) and repairs (`app/repair_asm.py`) read. `name_at` and `fn` as there (GBA: a switch's arms)."""
+        return asm
+
     def draft_call_names(self, asm: str, name_at, fn=None) -> str:
         """The assembly drafts and briefs read, with calls spelled as the draft decompiler knows them. `name_at`:
         an address -> (symbol, offset into it) in this project (GBA: libgcc's call-through-a-register thunks, and calls

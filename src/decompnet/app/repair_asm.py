@@ -11,7 +11,11 @@ to a libgcc call-through-a-register thunk), so a source drafted that way calls a
 The two go opposite ways: a renamed symbol is taken up when the source spells its new name; a respelled call is taken
 up unless the source still calls the stored name. Saved drafts from before still call `sub_X` for a thunk, and
 `arm_call_veneer_indirect` finds those calls only under that name: naming the thunk for them took its children away on
-five open functions of a GBA game."""
+five open functions of a GBA game.
+
+Drafts read more code than the split listed, too (`Console.code_listing`: on GBA a switch's arms, `.byte` rows in the
+stored listing). The families read the same (`listing`): given the stored rows, none that reads the assembly saw
+what stands in an arm of a function whose draft has the whole switch."""
 import re
 
 _WORD = re.compile(r'\b[A-Za-z_]\w*')
@@ -24,6 +28,18 @@ _CALL = re.compile(r'^(\s*bl\s+)(\w+)', re.M)
 
 def _address_name(match) -> str:
     return f'D_{int(match[2], 16) + int(match[3], 0):08X}'
+
+
+def listing(net, proj, fn) -> str:
+    """The function's stored assembly with the code its split left as bytes written out, as drafts read it. `fn`: its
+    row, or any mapping with its `asm`; the bytes and address, when it has them, find more. Every lane that gives a
+    listing to the repair library starts from this one; the stored text itself is never changed."""
+    fn = dict(fn)
+    asm = fn.get('asm') or ''
+    known = getattr(net, 'console', None)
+    if not asm or known is None:
+        return asm
+    return known(proj).code_listing(asm, lambda address: net.symbols(proj['id']).name_at(address), fn)
 
 
 def renames(net, proj, asm: str) -> dict:
@@ -87,12 +103,14 @@ def apply(asm: str, names: dict, source: str) -> str:
     return _OFFSET.sub(named, asm)
 
 
-def current(net, proj, asm: str, source: str) -> str:
-    """The stored `asm` as a repair family reading `source` should see it; the stored text itself is never changed."""
+def current(net, proj, fn, source: str) -> str:
+    """The assembly of `fn` (as `listing` takes it) as a repair family reading `source` should see it."""
+    asm = listing(net, proj, fn)
     return apply(asm, renames(net, proj, asm), source)
 
 
-def canonical(net, proj, asm: str) -> str:
+def canonical(net, proj, fn) -> str:
     """The target's current symbol names, even when a donor source does not yet spell them."""
+    asm = listing(net, proj, fn)
     names = renames(net, proj, asm)
-    return _WORD.sub(lambda match: names.get(match[0], match[0]), asm or '')
+    return _WORD.sub(lambda match: names.get(match[0], match[0]), asm)

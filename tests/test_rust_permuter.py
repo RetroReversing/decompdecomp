@@ -1058,7 +1058,7 @@ def test_the_draft_seeds_are_the_drafts_the_python_passes_would_screen_with_thei
     monkeypatch.setattr(candidate_quality, 'records', lambda net_, fn: [{'source_hash': 'ab', 'review': 'pending'},
                                                                         {'source_hash': 'cd', 'review': 'accepted'}])
     monkeypatch.setattr(candidate_quality, 'reported_source', lambda net_, fn, source: source.endswith('return 3; }'))
-    monkeypatch.setattr(repair_asm, 'current', lambda net_, proj, asm, source: 'asm of ' + _returned(source))
+    monkeypatch.setattr(repair_asm, 'current', lambda net_, proj, fn, source: 'asm of ' + _returned(source))
     monkeypatch.setattr(best_warnings, 'stalled', lambda fn: True)
     with net.project_store('game').tx() as db:
         db.execute("UPDATE functions SET seed='int f0(void) { return 9; }' WHERE name='f0'")
