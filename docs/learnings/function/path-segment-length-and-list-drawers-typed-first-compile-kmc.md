@@ -18,7 +18,7 @@ Four N64 functions in two source files, all near-misses in the thousands. Each w
 - **167 instructions, 2089 -> 140 -> 60 -> 0.** One `s16` counts the first loop, is halved, zeroed, and counts the second;
   `half` is `s16` too (as `s32` it is stored before the loop's entry test, 205). `i = 0;` stands before the halving. The row is
   `y = (n - half) * 10 + 0x7F` with `y - 7` and `y + 2` in the box call (as `* 10` and `+ 0x78`: 305). The last three saved registers (60)
-  need the weight of a `do { } while (0)` around the colour setter, written as a macro on all its calls. Thirteen spellings of the
+  need the weight of a `do { } while (0)` around the colour setter, written as a macro on all its calls. More than twenty spellings of the
   flag or its test without one gave 60 or worse. Rules: `scaled_local_constant_folded_into_set`,
   `guarded_second_count_reuses_first`, `halved_halfword_count_own_width`.
 - **157 instructions, 7574 -> 0.** The final call after an `if`/`else` stood in both arms, though the target holds it once
