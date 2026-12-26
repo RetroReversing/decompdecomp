@@ -60,6 +60,12 @@ def app(tmp_path, monkeypatch):
             seen["requests"].append(("POST", self.path, body, self.headers.get("User-Agent")))
             if body.get("slug") == "nope":
                 return self.answer(400, {"error": "No project called nope."})
+            if body.get("action") == "stop" and seen.get("busy_stops", 0) > 0:
+                seen["busy_stops"] -= 1
+                return self.answer(503, {"error": "Shared metadata is still being prepared. Try again shortly."})
+            if body.get("action") == "start" and seen.get("busy", {}).get(body["slug"], 0) > 0:
+                seen["busy"][body["slug"]] -= 1
+                return self.answer(503, {"error": "Shared metadata is still being prepared. Try again shortly."})
             return self.answer(200, {"state": "running"})
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -269,3 +275,35 @@ def test_rotate_with_next_after_moves_through_unvisited_projects(app, clock, tmp
 def test_rotate_needs_random(app):
     assert cli.main(["deep-pass", "start", "open-game", "--rotate"]) == 1
     assert posts(app) == []
+
+
+def test_a_start_refused_while_the_app_prepares_is_asked_again(app, clock, tmp_path, capsys):
+    app["busy"] = {"open-game": 3}
+    app["advancing"] = True
+    assert cli.main(["deep-pass", "start", "--random", "--rotate", "--until", "09:00", "--next-after", "10"]) == 0
+    assert actions(app) == [("open-game", "start")] * 4 + [("open-game", "stop")]
+    assert rotation_of(tmp_path / "home")["visited"] == ["open-game"]
+    assert capsys.readouterr().out.count("Waiting for it.") == 1
+
+
+def test_a_project_the_app_stays_too_busy_for_keeps_its_turn_and_another_starts(app, clock, tmp_path, capsys):
+    app["busy"] = {"open-game": 10_000}
+    app["advancing"] = True
+    assert cli.main(["deep-pass", "start", "--random", "--rotate", "--until", "09:00", "--next-after", "10"]) == 0
+    assert actions(app)[-2:] == [("busy-game", "start"), ("busy-game", "stop")]
+    assert rotation_of(tmp_path / "home")["visited"] == ["busy-game"]
+    assert "couldn't start the deep pass on open-game" in capsys.readouterr().out
+
+
+def test_waiting_for_a_busy_app_ends_at_until(app, clock, tmp_path, capsys):
+    app["busy"] = {"open-game": 10_000, "busy-game": 10_000}
+    assert cli.main(["deep-pass", "start", "--random", "--rotate", "--until", "09:00", "--next-after", "10"]) == 1
+    assert clock["t"] <= 1_000_000 + 3600 + cli.DEEP_PASS_BUSY_POLL_SECONDS
+    assert not (tmp_path / "home" / ".decomp" / cli.DEEP_PASS_ROTATION).exists()
+    assert "still being prepared" in capsys.readouterr().err
+
+
+def test_the_stop_at_until_is_asked_again_too(app, clock):
+    app["busy_stops"] = 2
+    assert cli.main(["deep-pass", "start", "open-game", "--until", "09:00"]) == 0
+    assert actions(app) == [("open-game", "start")] + [("open-game", "stop")] * 3
