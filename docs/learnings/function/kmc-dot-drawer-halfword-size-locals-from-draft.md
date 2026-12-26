@@ -24,18 +24,24 @@ not carry the constants past the ring's `if` and the fill loop, so nothing folds
 - Typed from the target with the macros of two matched sibling drawers: 2957 at the first compile.
 - The position's two halfwords read from the record before the first packet, not after the fifth: 0 (byte-identical in the app).
 
-The same from m2c's draft, by library steps alone (isolated app judge):
+The same from m2c's draft, by library steps alone, a greedy chain over these named families (isolated app judge):
 
 | step | score |
 |---|---|
 | draft | 19122 |
-| `m2c_load_block_dxt_ladder_expression` (its second place) | 23317 |
-| `m2c_folded_halfword_constant_locals` | 14637 |
-| `m2c_loaded_cursor_packet_arms` (a word over several `if`s) | 5560 |
-| `halfword_constant_local_set_at_cursor_load` | 5175 |
-| `gbi_settile_line_from_width_test` | 3685 |
-| `const_read`, `masked_counters_plain`, `raw_store_width`, a mined rule, `m2c_refinement`, `goto_draft_restructured`, `or_chain_order` | 205 |
-| `constant_local_narrow` | 0 |
+| `m2c_loaded_cursor_packet_arms` (a word over several `if`s, an assignment between two words) | 13417 |
+| `m2c_folded_halfword_constant_locals` | 6925 |
+| `gbi_settile_line_from_width_test` | 5525 |
+| `m2c_load_block_dxt_ladder_expression` (its second place) | 4070 |
+| `const_read` | 2517 |
+| `masked_counters_plain` | 1325 |
+| `raw_store_width` | 1130 |
+| `mined_41cf4f183563_one` | 940 |
+| `m2c_refinement` | 790 |
+| `goto_draft_restructured` | 685 |
+| `or_chain_order` | 335 |
+| `constant_local_narrow` | 130 |
+| `halfword_constant_local_set_at_cursor_load` | 0 |
 
 Failed experiments that would otherwise be repeated:
 
