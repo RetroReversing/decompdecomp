@@ -416,3 +416,22 @@ def test_rust_render_lists_build_copies_as_python_does(workers, monkeypatch, tmp
     assert "src/g.c" not in rs_files and "src/f.c" in rs_files
     assert renderers.rust_served >= 3 and renderers.rust_fallbacks == 0
     assert all(w.process is None for w in renderers.workers)
+    # a first export's file: its own header, and addresses it wrote as names (kept in build.json, to read them back)
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET matched_source='#include \"context.h\"\nint f(void) { return 0x0800D234; }',"
+                   "source_folder='audio/sfx' WHERE name='f'")
+    (root / "src/audio/sfx").mkdir(parents=True)
+    (root / "src/audio/sfx/f.c").write_text(
+        '#ifndef DECOMP_X\n#define DECOMP_X\n#endif\n#include "common_u.h"\n\nextern u8 D_0800D234[];\n\n'
+        '#include "common_u.h"\nint f(void) { return ((u32)D_0800D234); }\n')
+    (root / "build.json").write_text(json.dumps({"functions": [
+        {"name": "g", "seg": "main"},
+        {"name": "f", "c": "src/audio/sfx/f.c", "named": {"declared": "extern u8 D_0800D234[];\n\n",
+                                                         "numbers": [["D_0800D234", "0x0800D234"]]}}]}))
+    py_files, _ = saves._render_partial(net, net._project("game"), target, ["f"], write_readme=False)
+    rs_files, _ = renderers.render("game", target, full=False, names=["f"])
+    assert _strip_saved_at(rs_files[saves.MANIFEST]) == _strip_saved_at(py_files[saves.MANIFEST])
+    manifest = json.loads(rs_files[saves.MANIFEST])
+    assert manifest["functions"]["f"]["build"] == "src/audio/sfx/f.c" and "src/f.c" not in rs_files
+    assert manifest["source_folders"] == {"f": "audio/sfx"}
+    assert renderers.rust_fallbacks == 0

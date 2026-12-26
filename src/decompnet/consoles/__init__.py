@@ -640,6 +640,10 @@ class Console:
         """ROM mode: the processor's mode a function's code is in (GBA: "thumb" or "arm"; else the console's)."""
         return self.arch
 
+    # ROM mode: the repository's build takes new matches, names and folders only by exporting it again
+    # (app/rebuildable_repository.py `layout_behind`). False: `build.py check` adds each match to it.
+    build_sync_exports: bool = False
+
     def export_project(self, net, slug: str, out: Path, log=print) -> dict:
         """ROM mode: write a tree that rebuilds the game and check it against the user's copy (rom/export.py)."""
         from ..rom.export import export_rom

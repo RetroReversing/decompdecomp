@@ -591,7 +591,9 @@ def test_automatic_match_in_build_progress_child_never_changes_build_sources(aut
     (root / 'src' / 'manual.c').write_text('int hand_written;')
     (root / 'build.json').write_text('{}')
     (root / 'build.py').write_text('# do not execute')
-    net._update_cfg('game', lambda cfg: cfg.update(progress_folder=str(child), save_folder=str(child)))
+    # (no sync first: on a busy computer one was due, and looked for the save where it no longer is)
+    net._update_cfg('game', lambda cfg: cfg.update(progress_folder=str(child), save_folder=str(child)),
+                    synchronize=False)
     net.progress.sync('game', force=True)
     git(root, 'add', '.')
     git(root, 'commit', '-qm', 'combined build and progress checkpoint')
@@ -608,6 +610,34 @@ def test_automatic_match_in_build_progress_child_never_changes_build_sources(aut
     assert changed and all(path.startswith('progress/') for path in changed)
     assert 'progress/src/f.c' in changed
     assert match_commits.status(net, net.project_row('game'))['pending'] == 0
+
+
+def test_a_match_the_build_already_holds_is_committed_without_a_second_copy(automatic):
+    net, root, _, _ = automatic
+    child = root / 'progress'
+    child.mkdir()
+    for name in ('src', 'best', 'include', *saves.TOP_FILES, 'README.md', 'decompdecomp-progress.svg'):
+        path = root / name
+        if path.exists():path.rename(child / name)
+    (root / 'src' / 'util').mkdir(parents=True)
+    (root / 'src' / 'util' / 'f.c').write_text('#include "common.h"\n\nvoid f(void) { return; }\n')
+    (root / 'build.json').write_text(json.dumps({'functions': [{'name': 'f', 'c': 'src/util/f.c'}]}))
+    (root / 'build.py').write_text('# do not execute')
+    # (no sync first: on a busy computer one was due, and looked for the save where it no longer is)
+    net._update_cfg('game', lambda cfg: cfg.update(progress_folder=str(child), save_folder=str(child)),
+                    synchronize=False)
+    net.progress.sync('game', force=True)
+    git(root, 'add', '.')
+    git(root, 'commit', '-qm', 'combined build and progress checkpoint')
+    enable(automatic)
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET source_folder='util' WHERE name='f'")
+    match(automatic, 'f', 'Match f')
+    match_commits.process(net, 'game')
+    assert git(root, 'log', '-1', '--format=%s') == 'Match f'
+    saved = json.loads(git(root, 'show', 'HEAD:progress/decompdecomp.json'))
+    assert saved['functions']['f']['build'] == 'src/util/f.c' and saved['source_folders'] == {'f': 'util'}
+    assert 'progress/src/f.c' not in git(root, 'ls-tree', '-r', '--name-only', 'HEAD').splitlines()
 
 
 def test_background_commit_does_not_wait_for_shared_autosave_lane(automatic):

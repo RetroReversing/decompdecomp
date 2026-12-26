@@ -20,10 +20,17 @@ the autopilot's saved-source pass and the Deep Permuter).
 - GCC 3.0 (gcc-3.0-gba), which some later games were built with: after GCC 2.96 for the same rows, for every function
   set to 2.96 (a game without its compiler here is decompiled with 2.96, the closest), and for ARM functions of a game
   that builds with 3.0. A function already built with 3.0 is judged without its global CSE pass too: in one game most
-  functions were exact at -O2 and a few only with -fno-gcse.
+  functions were exact at -O2 and a few only with -fno-gcse. An ARM one whose target ends in `b <function>` is judged
+  without -mthumb-interwork as well: with it GCC jumps to a public callee only when the same file already wrote that
+  callee out (arm.c, arm_function_ok_for_sibcall), so C judged alone calls it and returns (1020 -> 0, no `bx` in either).
+- GCC 2.96 without -mthumb-interwork, for a target that loads or stores through two registers whose first was itself
+  read from memory (`ldr r5, [r4, #4]; ..; ldrb r0, [r5, r3]`) where agbcc adds them first: agbcc's reload_combine
+  only merges that `adds` when the base is a constant it can move. At -O1 too (465 -> 30, -O2 300).
 - The other of agbcc and old_agbcc, for a near miss: a game mixes them, and C fitted to one can be exact under the other.
 """
 from __future__ import annotations
+
+import re
 
 GCC_296 = 'camelot-gcc'
 GCC_296_FLAGS = ['-O2', '-mthumb', '-mthumb-interwork', '-mcpu=arm7tdmi']
@@ -108,6 +115,46 @@ def unsaved_registers(code: bytes) -> list[str]:
     return [f'-ffixed-r{n}' for n in (7, 9, 10) if n not in moved]
 
 
+def leaves_by_a_branch(code: bytes) -> bool:
+    """Whether an ARM function hands over to another with an unconditional `b` out of itself, and nowhere returns with
+    `bx lr` (code built without -mthumb-interwork has none)."""
+    words = [int.from_bytes(code[at:at + 4], 'little') for at in range(0, len(code) - 3, 4)]
+    if 0xE12FFF1E in words:
+        return False
+    # the callee is a function away: a literal pool's word that reads as `b` seldom lands inside the cartridge or RAM
+    return any(word >> 24 == 0xEA and not 0 <= at * 4 + 8 + (((word & 0xFFFFFF) ^ 0x800000) - 0x800000) * 4 < len(code)
+               for at, word in enumerate(words))
+
+
+INDEXED = re.compile(r'(ldr[bh]?|str[bh]?) (r\d+), \[(r\d+), (r\d+)\]')
+LOADED = re.compile(r'ldr\w* (r\d+), \[r\d+[,\]]')
+READS_FIRST = ('str', 'cmp', 'cmn', 'tst')
+LOW = {f'r{n}' for n in range(8)}
+
+
+def indexed_through_a_loaded_base(rows) -> bool:
+    """Whether the target reads or writes `[base, index]` where our code has one register, with a base that was itself
+    read from memory. Not the signed loads, which Thumb only has in that form. Code that reads a register it never set
+    is somebody's assembly, whose addressing says nothing about a compiler."""
+    known, loaded, found = {'r0', 'r1', 'r2', 'r3'}, set(), False
+    for marker, target, ours in rows:
+        op, _, operands = target.partition(' ')
+        if not op or op in ('push', 'pop') or op.startswith('b'):  # (a call leaves its result in r0, set all along)
+            continue
+        named = re.findall(r'\br\d+\b', operands)
+        writes = named[0] if named and not op.startswith(READS_FIRST) else None
+        reads = named if writes is None else named[1:] + (named[:1] if operands.count(',') == 1 and '[' not in operands
+                                                          and not op.startswith('mov') else [])
+        if (LOW & set(reads)) - known:
+            return False
+        if marker != ' ' and (access := INDEXED.fullmatch(target)) and access[3] in loaded:
+            found = found or re.fullmatch(rf'{access[1]} r\d+, \[r\d+\]', ours) is not None
+        if writes:
+            known.add(writes)
+            (loaded.add if LOADED.match(target) else loaded.discard)(writes)
+    return found
+
+
 def only_registers_and_order(rows) -> bool:
     """Every instruction is there: the rows that differ are registers and order, and there is at least one."""
     markers = {row[0] for row in rows} - {' '}
@@ -120,6 +167,12 @@ def builds_with(facts, wanted: str) -> bool:
             or any(toolchain == wanted for toolchain, _flags in [*facts.common, *facts.votes]))
 
 
+def sibling_call(flags) -> dict:
+    return {'toolchain': GCC_30, 'flags': [f for f in flags if f != '-mthumb-interwork'], 'family': 'gcc_30_sibling_call',
+            'lead': True, 'why': 'the target ends by jumping to another function, which GCC 3.0 with -mthumb-interwork only '
+                                 'does when the same file already holds that function'}
+
+
 def arm_probes(facts) -> list[dict]:
     """An ARM function set to agbcc_arm, under GCC 2.96 and GCC 3.0 without -mthumb."""
     newer = []
@@ -130,6 +183,8 @@ def arm_probes(facts) -> list[dict]:
         newer = [{'toolchain': GCC_30, 'flags': list(GCC_30_ARM_FLAGS), 'family': 'gcc_30_arm',
                   'why': 'every instruction is right and only registers or their order differ: GCC 3.0 allocates '
                          'them another way'}]
+    if newer and leaves_by_a_branch(facts.code):
+        newer.append(sibling_call(GCC_30_ARM_FLAGS))
     if builds_with(facts, GCC_296):
         why = 'the game builds with GCC 2.96 elsewhere, which makes ARM code too'
     elif only_registers_and_order(facts.rows):
@@ -163,9 +218,12 @@ def probes(facts) -> list[dict]:
     if toolchain == 'agbcc_arm':
         return arm_probes(facts)
     if toolchain == GCC_30:
+        out = []
+        if '-mthumb' not in flags and '-mthumb-interwork' in flags and leaves_by_a_branch(facts.code):
+            out.append(sibling_call(flags))
         if NO_GCSE in flags:
-            return []
-        return [{'toolchain': GCC_30, 'flags': [*flags, NO_GCSE], 'family': 'gcc_30_gcse', 'lead': True,
+            return out
+        return [*out, {'toolchain': GCC_30, 'flags': [*flags, NO_GCSE], 'family': 'gcc_30_gcse', 'lead': True,
                  'why': 'some functions of a GCC 3.0 game are exact only without its global CSE pass'}]
     if toolchain != GCC_296 and toolchain not in OTHER:
         return []
@@ -203,6 +261,13 @@ def probes(facts) -> list[dict]:
         for reserved in [fixed[:1], fixed] if len(fixed) > 1 else [fixed]:
             out.append({'toolchain': toolchain, 'flags': [*flags, *reserved], 'family': 'reserved_registers', 'lead': True,
                         'children': CHILDREN, 'why': 'the target saves r8 and never r7, which the allocator takes first'})
+    if indexed_through_a_loaded_base(facts.rows):
+        returns_by_bx = any(int.from_bytes(facts.code[at:at + 2], 'little') & 0xFF87 == 0x4700
+                            for at in range(0, len(facts.code) - 1, 2))
+        out += [{'toolchain': GCC_296, 'flags': [level, '-mthumb', *(['-mthumb-interwork'] if returns_by_bx else [])],
+                 'family': 'gcc_296_base', 'lead': True, 'children': CHILDREN,
+                 'why': 'the target indexes a pointer it just loaded in one access, where agbcc adds the two first'}
+                for level in ('-O1', '-O2')]
     if only_registers_and_order(facts.rows):
         why = 'every instruction is right and only registers or their order differ, as between agbcc and GCC 2.96'
         out.append({'toolchain': GCC_296, 'flags': list(GCC_296_FLAGS), 'family': 'gcc_296', 'lead': True,

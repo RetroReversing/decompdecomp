@@ -40,6 +40,8 @@ class Body:
     exact: bool = False
     rows: list = field(default_factory=list)
     pairs: dict = field(default_factory=dict)  # instruction index -> the target's
+    plain: dict | None = None  # the pairs by instruction alone, where `pairs` lined the stores up again
+    flow: object = None  # what it computes (arch/mips_flow.py), for a body that was judged
 
 
 def words(code: bytes, big: bool) -> list[int]:

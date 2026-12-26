@@ -85,6 +85,7 @@ class GameBoyAdvance(Console):
     status = BETA  # its demo builds; no real game has been split and rebuilt byte for byte yet
     arch = "arm"
     rust_deep_judge = "arm"  # gateway/src/deep_arm.rs
+    build_sync_exports = True  # (the sync's standalone layout check reads MIPS objects only)
     big_endian = False
     code_alignment = 2  # Thumb
     mode = ROM

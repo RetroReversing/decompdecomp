@@ -289,6 +289,10 @@ def scoped_snapshot(net, proj, root, job, output, cache=None):
     base['layout'] = [next(x for x in current['layout'] if x['name'] == name) if x['name'] == name else x for x in base['layout']]
     base['notes'] = [x for x in base.get('notes', []) if x.get('function') != name] + [x for x in current.get('notes', []) if x.get('function') == name]
     base['symbols'] = current.get('symbols', {})
+    if current.get('source_folders'):
+        base['source_folders'] = current['source_folders']
+    else:
+        base.pop('source_folders', None)
     base['saved_at'] = current['saved_at']
     base['revision'] = current.get('revision', base.get('revision'))
     key = function_compiler_key(fn) or 'function:'+name
@@ -298,7 +302,8 @@ def scoped_snapshot(net, proj, root, job, output, cache=None):
     proof.setdefault('matches', {})[name] = bundle
     for kind, key in (('sources', 'source_sha256'), ('headers', 'header_sha256')):
         proof.setdefault(kind, {})[bundle[key]] = evidence[kind][bundle[key]]
-    chosen = {source: saves._source_text(captured['source']).encode()}
+    text = saves._source_text(captured['source']).encode()
+    chosen = {source: text}
     unit = bundle.get('unit') or ''
     header = saves._header_file(unit)
     base.setdefault('headers', {})[unit] = header
@@ -315,8 +320,14 @@ def scoped_snapshot(net, proj, root, job, output, cache=None):
             continue
         chosen[path] = files[path]
         needed.extend(prefix + 'include/' + item.decode() for item in include.findall(files[path]))
+    # The build may hold this very C already (a polished function its last sync took): no second copy of it.
+    from . import build_copies
+    if (built := current.get('functions', {}).get(name, {}).get('build')) and build_copies.same(
+            build_copies.read(folder.parent, built), text.decode()):
+        base['functions'][name] = {**info, 'build': built}
+        del chosen[source]
     chosen.update(repository_progress.manifest_blobs(prefix, base))  # (a format 2 save's notes beside it)
-    paths = set(chosen) | {prefix + f'best/{name}.c'}
+    paths = set(chosen) | {source, prefix + f'best/{name}.c'}
     for path in paths:
         repository_sync.inside(root, path)
     return chosen, paths, head

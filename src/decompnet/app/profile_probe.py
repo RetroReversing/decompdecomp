@@ -110,7 +110,8 @@ RESERVE = 3  # compiles left in a search's allowance before one more profile: it
 # v18: a function moved to a GCC is searched under its IDO project's -g3 when that is clearly closer (climb_keys)
 # v19: an agbcc_arm function of a game that uses GCC 2.96 is judged under it (consoles/gba/profile_probes.py)
 # v20: more signs of NCC's C++, whose repair children are judged under it (ido_releases)
-SIGNATURE = 'profile-probe-v20:'
+# v21: GCC 2.96 for a loaded base indexed in one access, GCC 3.0 without interwork for a sibling call (consoles/gba)
+SIGNATURE = 'profile-probe-v21:'
 FP_FLAGS = ('-mfp32', '-mfp64')
 # libultra's own names: osXxx, __osXxx, __rmon*, __sc*, the routines whose compiler was the library's, not the game's
 LIBRARY_NAME = re.compile(r'^_{0,2}(?:os[A-Z]|rmon|sc[A-Z])')

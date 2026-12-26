@@ -166,7 +166,8 @@ def test_upstream_draft_pipeline_keeps_imported_compiler_hint(tmp_path, monkeypa
     monkeypatch.setattr(forkengine.drafts, 'draft', draft)
     monkeypatch.setattr(forkengine.compiler_info, 'describe', lambda *a: {'name': 'IDO 5.3'})
     fake = SimpleNamespace(_meta=lambda fn: {'symbol': 'demo'}, _names=lambda meta, fn: ['demo'],
-                           _find=lambda text, names: ('demo', (0, len(text))), _known=lambda *a:'')
+                           _find=lambda text, names: ('demo', (0, len(text))), _known=lambda *a:'',
+                           _draft_compiler=forkengine.ForkEngine._draft_compiler)
     fp = SimpleNamespace(root=tmp_path)
     unit = SimpleNamespace(scratch=None, name='asm/demo', source='candidate.c')
     result = list(forkengine.ForkEngine._autopilot_drafts(fake, {'arch':'mips'}, fp, {'platform': 'n64'}, {'name': 'demo'}, unit))

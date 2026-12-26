@@ -245,6 +245,7 @@ def test_inventory_rejects_missing_or_corrupt_changed_payload(tmp_path, monkeypa
     body='int broken(void) { return missing; }'+' /* large */'*200
     with net.store.tx() as db:
         db.execute("UPDATE functions SET matched_source=? WHERE name='caller'",(body,))
+    with net.store.tx() as db:  # (apart: committing a new match reads its source for inline asm, asm_type.settle)
         db.execute("UPDATE text_payloads SET payload=X'00' WHERE hash=?",(payload_storage.digest(body),))
     with pytest.raises(sqlite3.OperationalError,match='user-defined function'):
         inventory(net,net.project_row('game'))

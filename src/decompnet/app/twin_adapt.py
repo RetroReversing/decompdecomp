@@ -4,23 +4,26 @@ Renaming a donor's symbols is exact for a twin and leaves everything else that d
 functions of one N64 game from an 80-97 % look-alike by moving a record's members to the offsets the target reads, writing the target's
 strings and constants, and dropping or adding a statement, each read from the target's own instructions. This does those steps: each round builds the
 C, lines it up with the target, and tries what the difference asks for (twin_evidence.py: which token built which instruction;
-regional_edits.py: small edits on the line an instruction came from), keeping only what the judge scores lower.
+twin_statements.py: what the target computes and this doesn't, written with its names; regional_edits.py: small edits on the line
+an instruction came from), keeping only what the judge scores lower.
 
-Bounded: BUDGET compiles and SECONDS for one start, probes included. Only the caller records anything.
+Bounded: BUDGET compiles for the first way of lining the two up, twice that for the second, and SECONDS, probes included. Only the caller records anything.
 """
 from __future__ import annotations
 
 import json
 import time
+from dataclasses import replace
 
 from .. import arch as processors
 from .. import elfobj, scoring, source_lines, toolchains
+from ..arch.mips_flow import Flow
 from ..network import NetworkError
-from . import regional_adapt, regional_edits, twin_evidence
+from . import regional_adapt, regional_edits, twin_evidence, twin_statements
 from .twin_evidence import Body
 
-BUDGET = 60      # compiles one start may spend, probes included
-SECONDS = 40     # and the time it may take (a compiler under wine is slower than the budget assumes)
+BUDGET = 60      # compiles the first climb may spend, probes included (the second: twice that)
+SECONDS = 60     # and the time it may take (a compiler under wine is slower than the budget assumes)
 ROUNDS = 8       # edits kept, at most
 PER_ROUND = 16   # single edits tried a round
 # SN's GCC writes no line table the app reads: another GCC of its time says which statement made what, near enough
@@ -35,15 +38,16 @@ class Spent(Exception):
 class Fit:
     def __init__(self, net, proj, fn, header, settings=None, budget=BUDGET, stop=None):
         from . import lookalike_profiles
-        self.net, self.fn, self.header, self.stop = net, fn, header, stop
+        self.net, self.fn, self.header, self.stop, self.settings = net, fn, header, stop, settings
         self.proj = lookalike_profiles.private(proj, fn, settings)
         self.big = bool(proj['big_endian'])
-        self.left = budget
+        self.left = self.budget = budget
         self.ends = time.monotonic() + SECONDS
         self.spent = 0
         self.syms = net.symbols(proj['id'])
         self.target = Body('', twin_evidence.words(fn['target'] or b'', self.big),
                            {int(r[0]) // 4: (int(r[1]), int(r[2]), 0) for r in json.loads(fn['relocs'] or '[]') if len(r) >= 3})
+        self.flow = Flow(self.target.words, self.target.refs, fn['vram'])
         self.debug = self._debug(settings)
         self.hint = getattr(processors.get(proj['arch']), 'edit_hint', None)
 
@@ -53,6 +57,7 @@ class Fit:
         from . import lookalike_profiles
         own = compiler_for(self.net.cfg(self.proj), self.fn['vram'], self.fn)
         flags = list(own.get('flags') or ())
+        self.with_g = {'toolchain': own.get('toolchain'), 'flags': [*flags, '-g']} if '-g' not in flags and not own.get('cmd') else None
         if own.get('cmd') or not source_lines.debug_twin_cmd([*flags, '{src}'], own.get('toolchain') or ''):
             return None
         self.other = lookalike_profiles.private(self.proj, self.fn, LINES) if toolchains.installed(LINES['toolchain']) else None
@@ -96,6 +101,9 @@ class Fit:
         body.score = 0 if body.exact else max(1, diff.score)
         body.rows = diff.rows
         body.pairs = twin_evidence.row_pairs(diff.rows, body.words, self.target.words)
+        if not body.exact and self.computed:
+            body.flow = Flow(body.words, body.refs, self.fn['name'])
+            body.plain, body.pairs = body.pairs, twin_statements.realigned(body, self.flow)
         return body
 
     # -------------------------------------------------------------- what the evidence readers ask for
@@ -143,10 +151,13 @@ class Fit:
         return [renamed(source, names) if names else source, *([source] if edits and names else []), *single]
 
     def layouts(self, body):
-        found = twin_evidence.layouts(body, self.target, self.probe, self.struct_sizes)
-        return [found] if found else []
+        found = [twin_evidence.layouts(replace(body, pairs=pairs), self.target, self.probe, self.struct_sizes)
+                 for pairs in ([body.pairs] if body.plain in (None, body.pairs) else [body.pairs, body.plain])]
+        return [source for source in dict.fromkeys(found) if source]
 
     def numbers(self, body):
+        if body.flow:
+            body = replace(body, pairs=twin_statements.alike(body, self.flow))
         found = twin_evidence.numbers(body, self.target, self.probe)
         return [found] if found else []
 
@@ -170,6 +181,13 @@ class Fit:
         at = {k: line for lo, hi, line in spans for k in range(lo // 4, hi // 4)}
         return at if pairs is None else {i: at[j] for i, j in pairs.items() if j in at}
 
+    def _writer(self, body):
+        return twin_statements.Writer(body, self.target, self.at, self.name_at, self.struct_sizes, self.fn['name'], self.flow, self.header)
+
+    def parameters(self, body):
+        self.at = {}
+        return self._writer(body).parameters() if body.flow else []
+
     def statements(self, body):
         """Sources with the constants the target stores and passes, without what it lacks, with what only it does."""
         self.at = self.lines(body)
@@ -178,9 +196,11 @@ class Fit:
         out = [values] if len(values) > 1 else []
         out += [[edit] for edit in values[:SINGLE]]
         out += [extra] if len(extra) > 1 else []
-        out += [[edit] for edit in [*extra[:SINGLE], *missing[:SINGLE * 2]]]
+        out += [[edit] for edit in [*extra[:SINGLE], *missing[:SINGLE]]]
         moved = twin_evidence.named_members(body, self.target, self.at, self.struct_sizes)
-        return ([moved] if moved else []) + [twin_evidence.replace(body.source, group) for group in out]
+        written = self._writer(body).sources(extra) if body.flow else []
+        written += twin_statements.chained(body, self.flow, self.fn['name']) if body.flow else []
+        return ([moved] if moved else []) + written + [twin_evidence.replace(body.source, group) for group in out]
 
     def edits(self, body):
         rows, index = {}, 0
@@ -191,20 +211,53 @@ class Fit:
                 index += 1
         return regional_edits.edits(body.source, body.rows, rows, self.hint)[:PER_ROUND]
 
+    computed, closest_settings = False, None
+
     def run(self, starts, fallback='') -> Body | None:
         """The closest source found from the closest of `starts` (`fallback` when none of them builds), or None."""
-        self.best, self.closest, self.log, self.seen = None, None, [], set()
+        self.closest, self.log = None, []
+        starts, fallback = [twin_statements.one_name_each(s) for s in starts], twin_statements.one_name_each(fallback)
+        keep = self.proj, self.debug, self.settings, self.with_g
+        # Lined up by what the instructions are, then by what they compute (which finds the statements and members of a body
+        # written longer or shorter, but takes a row of the same numbers for one that moved): each reaches some the other doesn't.
+        for self.computed in (False, True):
+            self.proj, self.debug, self.settings, self.with_g = keep
+            self.left = self.budget * (1 + self.computed)  # (it has more to propose)
+            self._climb(starts, fallback)
+            if self.closest is None or self.closest.exact:
+                break
+        self.settings = self.closest_settings if self.closest else self.settings
+        return self.closest
+
+    def _climb(self, starts, fallback):
+        self.best, self.seen = None, set()
         try:
             for source in starts:
                 self._try('start', source)
             if self.best is None and fallback:
                 self._try('start', fallback)
             for _ in range(ROUNDS):
-                if self.best is None or self.best.exact or not self._round():
+                if self.best is None or self.best.exact or not self._round() and not self._debugged():
                     break
         except Spent:
             pass
-        return self.closest
+
+    def _debugged(self):
+        """Whether the best is closer built with `-g`, which schedules KMC GCC's code another way: the fit goes on with it then."""
+        if self.debug is None or self.debug is self.other or not self.with_g:
+            return False
+        keep, was = self.proj, self.best
+        self.proj = self.debug
+        body = self.build(was.source)
+        if body is None or body.score >= was.score:
+            self.proj = keep
+            return False
+        self.best, self.debug, self.settings, self.with_g = body, None, self.with_g, None
+        if body.score < self.closest.score:
+            self.closest, self.closest_settings = body, self.settings
+        self.seen = {was.source}
+        self.log.append(('-g', body.score))
+        return True
 
     def _try(self, step, source, sideways=False):
         """Whether `source` became the best: a lower score, or the same one where the target's own numbers say so."""
@@ -215,7 +268,7 @@ class Fit:
         if body is None:
             return False
         if self.closest is None or body.score < self.closest.score:
-            self.closest = body
+            self.closest, self.closest_settings = body, self.settings
         if self.best is not None and (self._shape(body), body.score) >= (self._shape(self.best), self.best.score + sideways):
             return False
         self.best = body
@@ -231,11 +284,13 @@ class Fit:
     def _round(self):
         """Every evidence step once, then the first single edit that helps. False when nothing did."""
         moved = False
-        for step in (self.symbols, self.strings, self.layouts, self.numbers):
-            for source in step(self.best):
-                if self._try(step.__name__, source, sideways=True):
+        for step in (self.symbols, self.strings, self.layouts, self.numbers, self.parameters):
+            before = self.best
+            for source in step(before):
+                if self._try(step.__name__, source, sideways=self.best is before):
                     moved = True
-                    break
+                    if step != self.parameters:  # (every place of a new parameter builds: the closest is the one)
+                        break
             if self.best.exact:
                 return True
         split = twin_evidence.one_per_line(self.best.source, self.fn['name'])

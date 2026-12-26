@@ -18,7 +18,7 @@ repair_analysis_queue repair_coverage_verdicts repair_attempt_provenance repair_
 repair_frontiers repair_input_effects repair_origins repair_outcome_analysis repair_profile_evidence
 repair_proposal_progress repaired_pairs reuse_cursors reuse_runs reuse_trials reviewed_search_seeds
 asset_runs asset_queue asset_findings code_audit_candidates data_units function_trace function_trace_runs
-global_polish global_polish_extent
+global_polish global_polish_extent refile_queue
 profile_attempts saved_progress score_commit_baselines symbols twin_misses verification_regressions verified_matches waits'''.split())
 TRANSCRIPTS = {'helper_messages','helper_score_events'}
 COUNTERS = {'read_revisions','layout_revision','map_clock','repair_capture_groups'}

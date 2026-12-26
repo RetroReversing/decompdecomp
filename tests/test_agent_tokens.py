@@ -128,10 +128,13 @@ def test_cached_compile_error_stays_actionable(tmp_path):
 
 def test_compact_project_facts_never_trim_user_instructions(monkeypatch):
     from types import SimpleNamespace
+
+    from decompnet.app import function_profile_suggestions
+    monkeypatch.setattr(function_profile_suggestions, 'open_suggestions', lambda net, proj: [])
     monkeypatch.setattr(tools, '_project_info', lambda *args: 'facts '*1000)
     monkeypatch.setattr(tools, '_compact_project_info', lambda *args: 'Compact saved metadata.')
     wish = 'Mandatory user instructions ' * 200
-    net=SimpleNamespace(instructions=lambda slug:wish, overview=lambda slug:{}, fork_slug=lambda slug:None, claim_order=lambda slug:'',
+    net=SimpleNamespace(instructions=lambda slug:wish, _project=lambda slug:{'slug':slug}, fork_slug=lambda slug:None, claim_order=lambda slug:'',
                         knowledge=SimpleNamespace(for_prompt=lambda slug:''))
     compact=tools.project_info(net,'game')
     assert wish in compact and len(compact)<len(tools.project_info(net,'game',detail=True))

@@ -82,8 +82,10 @@ def _supports_render_saves(exe: Path) -> bool:
             check=False,
             creationflags=NO_WINDOW,
         )
-        # ("inline_asm": an older gateway would leave that type and its evidence out of the save)
-        ok = proc.returncode == 0 and "render_partial" in proc.stdout and "inline_asm" in proc.stdout
+        # (an older gateway would leave these out of the save: inline assembly's type and evidence, the folders
+        # functions are filed in, and that the build's first export holds a match)
+        ok = proc.returncode == 0 and all(
+            word in proc.stdout for word in ("render_partial", "inline_asm", "source_folders", "export_copies"))
     except (OSError, subprocess.SubprocessError):
         ok = False
     with _PROBE_LOCK:

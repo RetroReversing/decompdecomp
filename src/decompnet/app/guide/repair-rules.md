@@ -176,6 +176,10 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   the literal `k` plus the place of member `f` in the record type `t` (a `typedef struct` of the file or its header):
   `*(f32 *)(o + 0xF0)` is the `x` of the record at `o + 0xC0`. With `"type": "g"` the type `g` captured must also be the
   member's own (`rules/biased_record_view_member_update.json` uses both keys).
+- `{"offset_of_member": {"base": "g", "member": "arr", "element": "m", "as": "n", "stride_as": "s"}}` reaches into an
+  array of records: `n` is where member `m` of element 0 of `g.arr` starts in `g`'s record, `s` one element's size, and
+  `type` reads `m`'s declaration (`rules/table_member_row_view_by_outer_counter.json`). Library releases before it
+  refuse a rule with `element`.
 - `{"size_of": {"group": "sym", "as": "n"}}` lends the bytes of the record or scalar the variable the group names is,
   points at or is an array of, as the number `n` for `{=...}`: `-0x{=n:X}` in `asm_matches` asks that the target steps
   one record back (`rules/global_record_after_one_element.json`). False for a record it cannot size (no word member, a

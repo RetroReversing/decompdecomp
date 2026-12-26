@@ -965,7 +965,9 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "finish_mod": lambda net, agent, slug, mod, summary: _mod_agents().finish(net, agent, slug, mod, summary),
     "release_mod": lambda net, agent, slug, mod, note: _mod_agents().release(net, agent, slug, mod, note),
     "set_source_folders": lambda net, agent, slug, folders: _filing_agents().set_many(net, agent, slug, folders),
-    "set_source_folder": lambda net, agent, slug, function, folder: _source_folders().set_folder(net, slug, function, folder),
+    "set_source_folder": lambda net, agent, slug, function, folder: (
+        _filing_agents().set_many(net, agent, slug, {function: folder}) if _filing_agents().scope(net, agent)  # its reservations and refile hold here too
+        else _source_folders().set_folder(net, slug, function, folder)),
     "tidy_file": lambda net, agent, slug, path: polish_automation.tidy(net.readability, agent, slug, path),
     "make_readable": lambda net, agent, slug, function, source, folder="": _source_folders().polished_into(
         net, slug, function, folder, lambda: net.readability.submit(agent, slug, function, source)),

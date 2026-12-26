@@ -8,6 +8,8 @@ pushing (auto_push), when on, pushes those commits and the ByteMatch report with
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import time
 from collections import Counter
@@ -16,7 +18,7 @@ from pathlib import Path
 
 from ..network import NetworkError
 from ..rom.export import ExportError
-from . import auto_push, build_tools, rebuildable_repository, repository_operations, repository_sync
+from . import auto_push, build_copies, build_tools, rebuildable_repository, repository_operations, repository_sync
 
 INTERVAL = 3600
 SETTING = 'auto_repository_sync'
@@ -94,9 +96,17 @@ def committed_matches(store, project_id) -> int:
     return store.one("SELECT COUNT(*) n FROM auto_match_commits WHERE project_id=? AND state='done'", project_id)['n']
 
 
+def layout(net, slug):
+    """Names the matches' names and source folders, to tell whether any changed since the last sync."""
+    rows = net.project_store(slug).all(
+        "SELECT name, source_folder FROM functions WHERE project_id=? AND status='matched' ORDER BY id",
+        net.project_row(slug)['id'])
+    return hashlib.sha256(json.dumps([[r['name'], r['source_folder']] for r in rows]).encode()).hexdigest()
+
+
 def due(net, slug, now=None):
     """The checkout to sync, or None: automatic match commits on, bound to a full rebuildable repository, new
-    matches committed since the last sync (or an older build.py to update), none still waiting to be committed, and an hour since the last run."""
+    matches committed, renamed or filed in a folder since the last sync (or an older build.py to update), none still waiting to be committed, and an hour since the last run."""
     store = net.project_store(slug)
     proj = store.one('SELECT * FROM projects WHERE slug=?', slug)
     if proj is None or not net.is_rom(proj):
@@ -108,15 +118,16 @@ def due(net, slug, now=None):
     root = checkout(net, slug, cfg)
     if root is None or not rebuildable_repository.full(root):
         return None
+    if (now or time.time()) - state.get('last_run', 0) < INTERVAL:
+        return None
     if (committed_matches(store, proj['id']) == state.get('synced_matches')
+            and layout(net, slug) == state.get('synced_layout')
             and (state.get('build_tools') == build_tools.version() or not build_tools.outdated(root))):
         return None
     waiting = store.one("SELECT COUNT(*) n FROM auto_match_commits WHERE project_id=? AND state='pending' "
                         "AND error IS NULL", proj['id'])['n']
     if waiting:
         return None  # (they commit within seconds; one sync then covers them too)
-    if (now or time.time()) - state.get('last_run', 0) < INTERVAL:
-        return None
     return root
 
 
@@ -194,7 +205,7 @@ def sync_now(net, slug, chosen='', log=print):
 def _sync(net, slug, root, output, check_cancel, echo=None):
     store = net.project_store(slug)
     proj = store.one('SELECT * FROM projects WHERE slug=?', slug)
-    matches = committed_matches(store, proj['id'])
+    matches, names = committed_matches(store, proj['id']), layout(net, slug)
     _update(net, slug, phase='Checking new matches in the repository build…', error='')
     log = _Log(net, slug, output, check_cancel)
     if echo is not None:  # (by hand: the job's own log shows each message as it is, and follows its progress)
@@ -202,18 +213,22 @@ def _sync(net, slug, root, output, check_cancel, echo=None):
     reexported = None
     try:
         # (a failed export is tried again only once there are new matches: each one takes minutes)
-        if (rebuildable_repository.boundaries_behind(net, slug, root)
-                and _state(net.cfg(proj)).get('reexport_failed') != matches):
-            # Matches whose function the app split or moved have no place in the build until it is exported again.
-            _update(net, slug, phase='Exporting the build again with the current function boundaries…')
+        state = _state(net.cfg(proj))
+        if (state.get('reexport_failed') not in (matches, [matches, names])
+                and rebuildable_repository.behind(net, slug, root) > state.get('reexport_left', 0)):
+            # Matches whose function the app split, moved, renamed or (some consoles) filed in a folder have no place
+            # of their own in the build until it is exported again.
+            _update(net, slug, phase='Exporting the build again with the current functions, names and folders…')
             try:
-                reexported = rebuildable_repository.reexport(net, slug, root, log)
+                reexported = _reexport(net, slug, root, log)
             except (NetworkError, ExportError) as error:
-                _update(net, slug, reexport_failed=matches)
-                log(f'Kept the build as it is; matches with new function boundaries wait for the next sync. {error}')
+                _update(net, slug, reexport_failed=[matches, names])
+                log(f'Kept the build as it is; matches with new boundaries, names or folders wait for the next sync. {error}')
         result = repository_sync.run(net, slug, str(root), log, commit_push=True, automatic=True)
         if reexported and not result.get('committed'):
             result = {**result, 'committed': reexported}
+        if tidied := drop_copies(net, slug, root, log):
+            result = {**result, 'committed': tidied}
     except repository_operations.Yielded:
         _update(net, slug, phase='', error='')  # still due (synced_matches unchanged): the next run picks it up
         raise
@@ -222,11 +237,63 @@ def _sync(net, slug, root, output, check_cancel, echo=None):
                    'The repository sync could not read this checkout. Check its files and Git setup.')
         _update(net, slug, phase='', last_run=time.time(), error=message)
         raise NetworkError(message) from None
-    _update(net, slug, phase='', error='', last_run=time.time(), synced_matches=matches,
+    _update(net, slug, phase='', error='', last_run=time.time(), synced_matches=matches, synced_layout=names,
             build_tools=build_tools.version(),
             accepted=len(result['accepted']), skipped=len(result['skipped']),
             **({'last_commit': result['committed']} if result.get('committed') else {}))
     return result
+
+
+def drop_copies(net, slug, root, log):
+    """Commit the progress save without the C the build now holds. The sync's own commit has only build files, so the
+    repository showed each match twice, in src/ and progress/src/, until some later progress commit. The new commit,
+    or None when there was nothing to drop (or the save can't be committed now: the next sync tries again)."""
+    from . import repository_setup, saves
+    root = Path(root).resolve()
+    try:
+        folder = saves.default_folder(net, slug).resolve()
+        if folder != root/'progress':
+            return None
+        held = build_copies.in_build(net, net.project_row(slug)['id'], root)
+        tracked = set(repository_sync.git(root, 'ls-files', '-z', '--', 'progress/src').decode().split('\0'))
+        copies = sum('progress/src/' + saves._source_file(name) in tracked for name in held)
+        if not copies:
+            return None
+        check = getattr(log, 'check_cancel', None) or (lambda: None)
+        with repository_operations.push(root, slug, log, check, label='Removing saved copies of matches in the build',
+                                        background=True) as output:
+            commit = repository_setup.checkpoint(net, slug, root, folder, output,
+                                                 message=f'Keep {copies:,} matched function{"s" * (copies != 1)} in src/ only')
+        log(f'progress/src/ no longer repeats {copies:,} function(s) the build has in src/.')
+        return commit
+    except repository_operations.Yielded:
+        raise
+    except (NetworkError, OSError, ValueError) as error:
+        log(f'The build is up to date; its matches keep a copy in progress/src/ for now. {error}')
+        return None
+
+
+def _reexport(net, slug, root, log):
+    """Export the build again, and remember how many matches it couldn't take (C that doesn't fit the exported build
+    stays assembly there): they'd look behind to every later sync, and each would export the build again for minutes."""
+    committed = rebuildable_repository.reexport(net, slug, root, log)
+    _update(net, slug, reexport_left=rebuildable_repository.behind(net, slug, root))
+    return committed
+
+
+def export_behind(net, slug, root, log):
+    """A user's own sync and push: export the build again first when only that can bring it up to date. A failed export
+    is said and the sync goes on with the build as it is."""
+    root = Path(root).expanduser()
+    if not net.is_rom(net.project_row(slug)) or not rebuildable_repository.full(root):
+        return
+    if rebuildable_repository.behind(net, slug, root) <= _state(net.cfg(net.project_row(slug))).get('reexport_left', 0):
+        return
+    log('Exporting the build again with the current functions, names and folders…')
+    try:
+        _reexport(net, slug, root, log)
+    except (NetworkError, ExportError) as error:
+        log(f'Kept the build as it is. {error}')
 
 
 class _Echo:

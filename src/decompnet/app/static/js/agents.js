@@ -385,7 +385,7 @@ function renderSessions(sessions, refreshCosts = true) {
     const dot = s.state === "paused" ? "err" : s.state === "working" ? "on" : s.state === "stopped" ? "" : "work";
     const live = LIVE.includes(s.state), id = esc(s.id), b = s.metrics || board.get(s.agent);
     const account = s.account_label || s.account_name;
-    const facts = [s.task === "assets" ? `<b>discovering assets</b>` : s.task === "data" ? `<b>writing data as C</b>` : s.task === "globals" ? `<b>polishing globals</b>` : s.task === "filing" ? `<b>filing functions</b>` : s.task === "docs" ? `<b>writing Docs pages</b>` : s.task === "mods" ? `<b>writing mods from their specs</b>` : s.task === "playthrough" ? `<b>scripting playthrough</b>` : s.task === "port" ? `<b>fixing C for the PC</b>` : s.task === "boot" ? `<b>finding the dev boot</b>` : s.task === "readable" ? `<b>polishing functions</b>` : "", esc(s.kind_name), account ? `account: ${esc(account)}` : "", s.model ? esc(s.model) : "its default model", s.task === "readable" || s.task === "globals" || s.task === "filing" || s.task === "mods" || s.task === "docs" ? helperResults(b, s.task) : "", b ? `${plural(b.compiles, "compile")} submitted by this agent` : "",
+    const facts = [s.task === "assets" ? `<b>discovering assets</b>` : s.task === "data" ? `<b>writing data as C</b>` : s.task === "globals" ? `<b>polishing globals</b>` : s.task === "filing" ? `<b>${s.refile_folder ? `refiling ${esc(s.refile_folder)}/` : "filing functions"}</b>` : s.task === "docs" ? `<b>writing Docs pages</b>` : s.task === "mods" ? `<b>writing mods from their specs</b>` : s.task === "playthrough" ? `<b>scripting playthrough</b>` : s.task === "port" ? `<b>fixing C for the PC</b>` : s.task === "boot" ? `<b>finding the dev boot</b>` : s.task === "readable" ? `<b>polishing functions</b>` : "", esc(s.kind_name), account ? `account: ${esc(account)}` : "", s.model ? esc(s.model) : "its default model", s.task === "readable" || s.task === "globals" || s.task === "filing" || s.task === "mods" || s.task === "docs" ? helperResults(b, s.task) : "", b ? `${plural(b.compiles, "compile")} submitted by this agent` : "",
       s.usd ? money(s.usd) : s.tokens ? `${(s.tokens / 1000).toFixed(0)}k tokens` : "", s.runs ? plural(s.runs, "session") : "",
       s.restarts ? `started again ${plural(s.restarts, "time")}` : "", live && s.started_at ? `since ${hhmm(s.started_at)}` : ""].filter(Boolean);
     const todo = s.todo ? `${sentence(s.todo.replace(/\.$/, ""))}.${s.state === "paused" && !s.configuration_error ? " Then press Start again." : ""}` : "";
@@ -768,6 +768,7 @@ async function startAgents(a, model, count, btn, extra = {}, models = []) {
         options.playthrough_id = LZ.playthroughId;
       }
     }
+    if (LZ.task === "filing" && LZ.refile && LZ.refileSlug === slug && !replacement) options.refile_folder = LZ.refile;
     if(LZ.task==='assets' && !replacement){
       const scope=LZ.assetSlug===slug&&LZ.assetScope?LZ.assetScope:{mode:'unknown'};
       const run=LZ.assetSlug===slug?LZ.assetRun||'':'';
@@ -834,6 +835,16 @@ const TASKS = [["", "Decompile", "match functions the game has, byte for byte"],
 const POLISH_FROM_SHARE = 0.5;  // polishing comes once most of the work is matching: before that, agents decompile
 // of the game's own code (cFunctions, as the header counts): an Xbox game whose 33 functions all matched had no Polish
 // to choose, its 241 set-aside ones (library code, assembly) counted against it
+/* The folders a File polished functions helper can do again: each one in use and each above one, with how many
+   functions are in it and its subfolders, fullest first. */
+function refileFolders(functions) {
+  const n = new Map();
+  for (const f of functions) {
+    const parts = (f.folder || "").split("/").filter(Boolean);
+    parts.forEach((_, i) => { const k = parts.slice(0, i + 1).join("/"); n.set(k, (n.get(k) || 0) + 1); });
+  }
+  return [...n].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+}
 const polishOffered = (ov) => !!ov && cFunctions(ov) > 0 && ov.matched >= cFunctions(ov) * POLISH_FROM_SHARE;
 function renderLauncher(box, compact = true) {
   if (agentCreation) {
@@ -948,8 +959,18 @@ function renderLauncher(box, compact = true) {
     ${sel === "__new__" && LZ.playthroughHasDevBoot ? `<label class="check" style="margin-top:6px"><input data-f="playthrough-dev-boot" type="checkbox" ${LZ.playthroughDevBoot ? "checked" : ""}><span>${bootLabel} <span class="muted small">— skip title &amp; menus to save time</span></span></label>` : ""}
     </div>`;
   }
+  let refilePicker = "";
+  if (ready && LZ.task === "filing" && !LZ.replacement) {
+    const folders = refileFolders(S.map || []);
+    if (LZ.refileSlug !== S.slug || !folders.some(([k]) => k === LZ.refile)) LZ.refile = "";
+    LZ.refileSlug = S.slug;
+    if (folders.length) refilePicker = `<label class="field"><span>Which functions</span><select data-f="refile-folder">
+      <option value="">Those in no folder yet</option>
+      ${folders.map(([k, count]) => `<option value="${esc(k)}" ${LZ.refile === k ? "selected" : ""}>Refile ${esc(k)}/ (${plural(count, "function")})</option>`).join("")}
+    </select>${LZ.refile ? `<span class="muted small">Every function in src/${esc(LZ.refile)}/ and its subfolders is looked at again, including any you filed there yourself. Each stays where it is until a helper has chosen its folder. A refile that was stopped goes on where it was.</span>` : ""}</label>`;
+  }
   const workSettingsOpen = ready && !LZ.task && !LZ.replacement && box.querySelector("[data-launch-selection]")?.open;
-  box.innerHTML = `${LZ.replacement ? `<p>Replace <b>${esc(LZ.replacement.label)}</b> with the chosen model. Its task, account and work settings are kept. The original stops after the replacement is created; its history stays in Agents.</p>` : `${tasks}${playthroughPicker}<div class="lz-kinds">${kinds}</div>`}
+  box.innerHTML = `${LZ.replacement ? `<p>Replace <b>${esc(LZ.replacement.label)}</b> with the chosen model. Its task, account and work settings are kept. The original stops after the replacement is created; its history stays in Agents.</p>` : `${tasks}${playthroughPicker}${refilePicker}<div class="lz-kinds">${kinds}</div>`}
     <div class="lz-body">${body}
       ${ready && !LZ.task && !LZ.replacement ? `<details data-launch-selection ${workSettingsOpen ? "open" : ""}>
         <summary>Agent work settings</summary>
@@ -979,6 +1000,8 @@ function renderLauncher(box, compact = true) {
   const account = box.querySelector('[data-f="account"]');
   if (account) account.onchange = () => { LZ.account = account.value; renderLauncher(box, compact); };
   const rerender = () => renderLauncher(box, compact);
+  const refile = box.querySelector('[data-f="refile-folder"]');
+  if (refile) refile.onchange = () => { LZ.refile = refile.value; rerender(); };
   const ptSel = box.querySelector('[data-f="playthrough-id"]');
   if (ptSel) ptSel.onchange = () => { LZ.playthroughId = ptSel.value; rerender(); };
   const ptNew = box.querySelector('[data-f="playthrough-new-name"]');

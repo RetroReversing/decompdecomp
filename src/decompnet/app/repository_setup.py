@@ -189,6 +189,8 @@ def checkpoint(net, slug, root, path, log, *, message='Save decompilation progre
     """Commit all saved progress on the checked-out branch: Commit saved progress, and the automatic commits'
     own checkpoint after functions were renamed (match_commits.process). Returns the commit."""
     proj = net.project_store(slug).one('SELECT * FROM projects WHERE slug=?', slug)
+    from . import build_copies
+    build_copies.drop(net, slug)  # (the save read below then lists the matches the build holds, without a copy)
     bind(net, slug, path, proj, log)
     for identity in ('GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT'):
         git(root, 'var', identity, error='Set Git user.name and user.email before committing saved progress.')

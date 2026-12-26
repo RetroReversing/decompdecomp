@@ -76,6 +76,25 @@ def test_a_switch_whose_table_is_with_the_read_only_data():
     assert ".byte" not in fn.asm and (16, 2, BASE + 0x3000) in fn.refs
 
 
+def test_a_switch_in_the_programs_second_copy_still_holds_the_first_ones_addresses():
+    # The cartridge holds the program twice, byte for byte: the cases of the second copy's switch were functions of
+    # their own, since its table names the first copy's.
+    code = half(PUSH, 0x2801, 0xD80B, 0x0080, 0x4901, 0x1840, 0x6800, 0x4687) + word(BASE + 0x224, BASE + 0x22C, BASE + 0x230) \
+        + half(0x2001, 0xE000, 0x2002, POP)
+    part = caller(0x200, 0x210) + half(0) * 4 + code
+    image = rom({0x200: part, 0x2200: part}, 0x8000)
+    # (as luvdis lists the copy: up to the table, then the case after it)
+    false, sizes, found = missed.complete(image, [(BASE + 0x2200, 8, True), (BASE + 0x2210, 0x1C, True), (BASE + 0x222C, 4, True)])
+    assert false == {BASE + 0x222C} and sizes[BASE + 0x2210] == len(code) and not found
+    flow = arm_flow.read(code, BASE + 0x2210, True, image=image, base=BASE)
+    assert not flow.unresolved and flow.tables == {BASE + 0x2224: [BASE + 0x222C, BASE + 0x2230]}
+    asm = gba_split.discovered_function(image, 0x2210, len(code), "f", "rom", True).asm
+    assert ".byte" not in asm and "_08002220: .4byte _08002224" in asm and "\t.4byte _0800222C" in asm
+    # the same words with other code where they point prove nothing
+    image = rom({0x2200: part}, 0x8000)
+    assert arm_flow.read(code, BASE + 0x2210, True, image=image, base=BASE).unresolved
+
+
 def test_stubs_and_arm_routines_that_are_called_are_functions():
     image = rom({0x200: half(PUSH) + bl(0x202, 0x210) + bl(0x206, 0x214) + half(POP, 0),
                  0x210: half(0x4718, NOP),  # _call_via_r3
@@ -148,6 +167,45 @@ def test_a_listing_that_runs_over_other_functions_is_split_up():
     dead = half(PUSH, 0xE7FE, 0xBC01, 0x4700)  # push {lr}; b itself; pop {r0}; bx r0
     false, sizes, found = missed.complete(rom({0x200: dead}), [(BASE + 0x200, 8, True)])
     assert not false and not sizes and not found
+
+
+def test_an_empty_function_behind_a_listed_ones_pool_is_split_off():
+    code = half(0x4800, BX_LR) + word(0x03001234) + half(BX_LR)  # ldr r0, [pc, #0]; bx lr; pool; bx lr
+    _, sizes, found = missed.complete(rom({0x200: code}), [(BASE + 0x200, len(code), True)])
+    assert sizes == {BASE + 0x200: 8} and [(a - BASE, size) for a, size, *_ in found] == [(0x208, 2)]
+
+
+def test_framed_functions_in_one_listing_are_split_off_before_bytes_nothing_explains():
+    framed = half(0xB510, 0x2401, 0x1C20, 0xBC10, 0xBC02, 0x4708)  # push {r4, lr}; ..; pop {r4}; pop {r1}; bx r1
+    junk = half(0xFD00, 0xEA00) + half(0) * 40 + half(0xFEFE, 0xEAFF)
+    code = framed * 3 + junk
+    _, sizes, found = missed.complete(rom({0x200: code}), [(BASE + 0x200, len(code), True)])
+    assert sizes == {BASE + 0x200: 12} and [(a - BASE, size) for a, size, *_ in found] == [(0x20C, 12), (0x218, 12)]
+    # without frames the rest may as well be data that reads as code
+    leaves = half(0x2003, BX_LR) * 3 + junk
+    assert missed.complete(rom({0x200: leaves}), [(BASE + 0x200, len(leaves), True)])[1:] == ({}, [])
+
+
+def test_a_listing_that_stops_inside_the_function_glued_behind_it():
+    # a leaf listed up to its second instruction, with a known function behind it
+    first = half(PUSH, 0x2001, 0xBC01, 0x4700)  # push {lr}; movs r0, #1; pop {r0}; bx r0
+    leaf = half(0x3028, 0x2104, 0x7802, 0x4311, 0x7001, BX_LR)
+    image = rom({0x200: first + leaf, 0x214: half(PUSH, 0x2000, POP)})
+    _, sizes, found = missed.complete(image, [(BASE + 0x200, 12, True), (BASE + 0x214, 6, True)])
+    assert sizes == {BASE + 0x200: 8} and [(a - BASE, size) for a, size, *_ in found] == [(0x208, 12)]
+
+
+def test_a_cut_leaves_the_alignment_behind_each_part_in_neither():
+    first, second = half(0x2001, 0x2002, BX_LR, 0), half(0x2003, 0x2004, BX_LR, 0)
+    row = {"name": "f", "vram": BASE + 0x200, "rom_offset": 0x200, "target": first + second, "meta": '{"thumb": true}',
+           "relocs": "[]", "asm": gba_split.thumb_asm(first + second, BASE + 0x200, "f", [BASE + 0x208])}
+    head, tail = gba_split.split_function(row, BASE + 0x208, "g")
+    assert (head.size, tail.vram, tail.size) == (6, BASE + 0x208, 6)
+    assert "0x00" not in head.asm + tail.asm and "movs r0, r0" not in head.asm + tail.asm
+    # a zero word its code loads is its pool
+    pool = half(0x4800, BX_LR) + word(0)
+    row.update(target=pool + second, asm=gba_split.thumb_asm(pool + second, BASE + 0x200, "f", [BASE + 0x208]))
+    assert gba_split.split_function(row, BASE + 0x208, "g")[0].size == 8
 
 
 def test_a_function_cut_inside_a_call_gets_its_real_end():

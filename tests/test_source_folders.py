@@ -132,6 +132,70 @@ def test_a_function_left_out_doesnt_come_before_new_ones(tmp_path):
     assert '- b @' in second and '- a @' not in second
 
 
+def _refiler(net, name, folder):
+    from types import SimpleNamespace
+
+    from decompnet.app import filing_agents
+    agent, _ = net.local_agent(name)
+    options = filing_agents.configure(net, 'game', {'task': 'filing', 'refile_folder': folder}, 1)
+    filing_agents.bind(net, SimpleNamespace(options=options, slug='game'), agent)
+    return agent
+
+
+def test_a_refile_goes_through_one_folder_and_nothing_else(tmp_path):
+    from decompnet.app import filing_agents
+    net, pid = _files(tmp_path, [('initStage', 60), ('noopObj', 2), ('drawObj', 41)], [('moveObj', 40), ('spin', 41)], [('play', 21)])
+    for name, folder in {'initStage': 'object', 'noopObj': 'object', 'drawObj': 'hud', 'moveObj': 'object/physics',
+                         'spin': 'object', 'play': 'objects'}.items():
+        set_folder(net, 'game', name, folder)
+    before = _folders(net)
+    with pytest.raises(ValueError):
+        filing_agents.configure(net, 'game', {'task': 'filing', 'refile_folder': 'nowhere'}, 1)
+    agent = _refiler(net, 'refiler', 'src/object/')
+    assert _folders(net) == before and filing_agents.left(net, 'game', 'object') == 4  # its subfolder's too, not objects/
+    listing = filing_agents.list_unfiled(net, agent, 'game')
+    assert '4 functions of src/object/ still to go through; here are 4' in listing
+    assert 'The rest is in: hud (1).' in listing and 'Also in it: drawObj [hud]' in listing
+    assert '- moveObj @ 0x800011a0 [in object/physics]' in listing and '- play' not in listing
+    assert _folders(net) == before  # noopObj doesn't follow drawObj while initStage is undecided
+    answer = filing_agents.set_many(net, agent, 'game', '{"initStage": "stage", "spin": "object", "drawObj": "x", "play": "x"}')
+    assert 'Filed 2 functions, and 1 tiny one with the rest of their files; 1 of src/object/ still to go through.' in answer
+    assert 'not among the functions being refiled: drawObj, play' in answer
+    assert _folders(net) == before | {'initStage': 'stage', 'noopObj': 'hud'}  # the nearest of a tie
+    assert 'name the folder they are in' in filing_agents.list_unfiled(net, agent, 'game')
+    # stopped here: another helper goes on with what's left; a function moved by hand meanwhile is done with
+    set_folder(net, 'game', 'moveObj', 'physics')
+    assert filing_agents.left(net, 'game', 'object') == 0
+    assert 'was gone through' in filing_agents.list_unfiled(net, agent, 'game')
+
+
+def test_a_stopped_refile_goes_on_and_a_finished_one_starts_over(tmp_path):
+    from decompnet.app import filing_agents, tools
+    net, pid = _files(tmp_path, [('a', 20), ('b', 21)])
+    for name in 'ab':
+        set_folder(net, 'game', name, 'object')
+    agent = _refiler(net, 'one', 'object')
+    # the single tool counts too, under the same rules
+    tools.HANDLERS['set_source_folder'](net, agent, 'game', 'a', 'object')
+    assert filing_agents.left(net, 'game', 'object') == 1
+    _refiler(net, 'two', 'object')
+    assert filing_agents.left(net, 'game', 'object') == 1
+    filing_agents.set_many(net, agent, 'game', '{"b": "object"}')
+    assert filing_agents.left(net, 'game', 'object') == 0
+    _refiler(net, 'three', 'object')
+    assert filing_agents.left(net, 'game', 'object') == 2
+
+
+def test_the_refile_prompt_names_the_folder(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from decompnet.app import agent_startup, filing_agents
+    monkeypatch.setattr(agent_startup, 'project_facts', lambda net, slug: {'title': 'Game'})
+    net, pid = _files(tmp_path, [('a', 21)])
+    text = lambda **options: filing_agents.prompt(net, SimpleNamespace(slug='game', options=options))  # noqa: E731
+    assert 'sorted again' not in text() and 'wants the folder src/object/ sorted again' in text(refile_folder='object')
+
+
 def test_guessed_files_keep_overlays_apart_and_local_headers_together(tmp_path):
     from decompnet.app import source_files
     net, pid = _files(tmp_path, [('a', 20), ('b', 20), ('c', 21)])

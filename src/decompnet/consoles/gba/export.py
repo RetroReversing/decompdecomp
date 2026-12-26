@@ -15,6 +15,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from ...app.source_folders import folder_of
 from ...arch import arm
 from ...readme_links import DECOMPDECOMP, START_YOUR_OWN
 from ...rom import export_workers
@@ -117,8 +118,9 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
             if why := next(results):
                 fallback.append((row["name"], why))
                 continue
-            src = out / "src" / f"{row['name']}.c"
-            src.parent.mkdir(exist_ok=True)
+            # the folder a person or an agent filed it in (app/source_folders.py), else src/ itself
+            src = out / "src" / folder_of(row) / f"{row['name']}.c"
+            src.parent.mkdir(parents=True, exist_ok=True)
             unit = net._effective_unit(row, units)
             include = f"common_{unit}.h" if unit else "common.h"
             if unit:
@@ -154,8 +156,9 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
         if not f.get("c"):
             continue
         check()
-        text = _with_names(net, proj, row, f, image, proof.words, functions, headers[net._effective_unit(row, units)])
-        if text is not None:
+        named = _with_names(net, proj, row, f, image, proof.words, functions, headers[net._effective_unit(row, units)])
+        if named is not None:
+            text, f["named"] = named  # (what app/build_copies.py needs to read the project's own C back)
             (out / f["c"]).write_text(exported_source("", includes[row["name"]], text), encoding="utf-8")
 
     # luvdis writes the project's names: every function by name, ARM or Thumb
@@ -189,24 +192,32 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
 
 
 def _with_names(net, proj, row, f: dict, image: bytes, proven: set[int], functions: list[dict],
-                header: str) -> str | None:
+                header: str) -> tuple[str, dict] | None:
     """A matched function's C with the proven addresses it writes as numbers (`*(s32 *)0x083C0780`) written as names,
-    so they move with what they point at. Kept only if it still compiles to the game's bytes; None otherwise."""
+    so they move with what they point at, and the record that undoes it (app/build_copies.py `_unnamed`). Kept only if
+    it still compiles to the game's bytes; None otherwise."""
     entries = {g["addr"] | (1 if g["thumb"] else 0): g["name"] for g in functions}
     values = {int.from_bytes(image[at - BASE:at - BASE + 4], "little")
               for at in proven if f["addr"] <= at < f["addr"] + f["size"]}
-    source, declared = row["matched_source"], []
-    for value in sorted(v for v in values if v >= BASE):
-        name = entries.get(value) or f"D_{value:08X}"
-        source, count = re.subn(rf"\b0[xX]0*{value:X}[uU]?[lL]?\b", f"((u32){name})", source, flags=re.IGNORECASE)
-        if count:
-            declared.append(f"extern void {name}(void);" if value in entries else f"extern u8 {name}[];")
-    if not declared:
+    names = {value: entries.get(value) or f"D_{value:08X}" for value in sorted(values) if value >= BASE}
+    numbers = []
+
+    def written(match):
+        if (name := names.get(int(match[1], 16))) is None:
+            return match[0]
+        numbers.append([name, match[0]])
+        return f"((u32){name})"
+
+    source = re.sub(r"\b0x([0-9a-f]+)u?l?\b", written, row["matched_source"], flags=re.IGNORECASE)
+    if not numbers:
         return None
+    used = {name for name, _ in numbers}
+    declared = "\n".join(f"extern void {name}(void);" if value in entries else f"extern u8 {name}[];"
+                         for value, name in names.items() if name in used) + "\n\n"
     # (a header that already declares one of them refuses a second, different declaration: try without)
-    for text in ("\n".join(declared) + "\n\n" + source, source):
-        if _check_c(net, proj, {**dict(row), "matched_source": text}, f["thumb"], header) is None:
-            return text
+    for first in (declared, ""):
+        if _check_c(net, proj, {**dict(row), "matched_source": first + source}, f["thumb"], header) is None:
+            return first + source, {"declared": first, "numbers": numbers}
     return None
 
 
@@ -271,7 +282,7 @@ function, using the names in `functions.cfg`.
 
 | Path | What it is |
 | :-- | :-- |
-| `src/<function>.c` | Decompiled functions, one per file, each matching the original. |
+| `src/<folder>/<function>.c` | Decompiled functions, one per file, each matching the original. |
 | `asm/` | Assembly of everything else, made from your copy by the first build. |
 | `include/common.h` | Types, structs and prototypes worked out so far. |
 | `include/common_<source>.h` | The header of one imported source file, for the functions that came with it. |

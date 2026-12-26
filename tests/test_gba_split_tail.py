@@ -16,7 +16,7 @@ ROW = {'name': 'sub_08000100', 'vram': 0x08000100, 'target': FIRST + SECOND, 'me
 
 def test_the_bytes_after_the_pool_become_a_function_with_instructions():
     head, tail = split_function(ROW, 0x08000108, 'sub_08000108')
-    assert head.code == FIRST and tail.code == SECOND
+    assert head.code == FIRST and tail.code == SECOND[:-2]  # (without the alignment behind it)
     assert head.asm.rstrip().endswith('_08000104: .4byte 0x08000200') and '.byte' not in head.asm
     assert '.byte' not in tail.asm
     for line in ('ldr r0, [r1]', 'cmp r0, #0', 'beq .Lcut_8', 'subs r0, #1', '.Lcut_8:', 'bx lr'):

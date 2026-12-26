@@ -207,3 +207,46 @@ def test_a_gcc_3_0_function_is_judged_without_global_cse_once():
     [probe] = profile_probes.probes(facts([], 270, GCC_30))
     assert probe['flags'] == [*GCC_30['flags'], '-fno-gcse']
     assert profile_probes.probes(facts([], 270, {**GCC_30, 'flags': probe['flags']})) == []
+
+
+def test_an_arm_function_that_ends_in_a_jump_is_judged_without_interwork():
+    """GCC 3.0 with -mthumb-interwork jumps to a public function only when the same file already wrote it out."""
+    import struct
+    flags = ['-O2', '-mthumb-interwork', '-mcpu=arm7tdmi']
+    own = {'toolchain': 'gcc-3.0-gba', 'flags': flags}
+    leave = struct.pack('<4I', 0xE92D4010, 0xEB000100, 0xE8BD4010, 0xEA000100)  # push; bl; pop; b out of the function
+    f = replace(facts([('|', 'b #0x40c', 'bx lr')], 1020, own), code=leave)
+    first = profile_probes.probes(f)[0]
+    assert (first['toolchain'], first['flags']) == ('gcc-3.0-gba', ['-O2', '-mcpu=arm7tdmi']) and first['lead']
+    assert first['flags'] in [p['flags'] for p in planned(f)]
+    # still set to agbcc_arm, in a game that builds with 3.0
+    old = replace(f, own={'toolchain': 'agbcc_arm', 'flags': ['-mthumb-interwork', '-O2']}, default=own)
+    assert ['-O2', '-mcpu=arm7tdmi'] in [p['flags'] for p in profile_probes.probes(old)]
+    # a loop's `b` stays inside; `bx lr` is only written with interwork; without the flag there is nothing to take off
+    inside = struct.pack('<3I', 0xE3A00001, 0xEAFFFFFD, 0xE1A0F00E)
+    for code, profile in ((inside, own), (leave + struct.pack('<I', 0xE12FFF1E), own),
+                          (leave, dict(own, flags=['-O2', '-mcpu=arm7tdmi'])), (leave, dict(own, flags=[*flags, '-mthumb']))):
+        assert not [p for p in profile_probes.probes(replace(f, code=code, own=profile))
+                    if p['family'] == 'gcc_30_sibling_call']
+
+
+BASE = [(' ', 'push {r4, r5, lr}', 'push {r4, r5, lr}'), ('r', 'ldr r5, [r0, #4]', 'ldr r4, [r0, #4]'),
+        ('>', '', 'adds r1, r4, r1'), ('i', 'ldrb r0, [r5, r1]', 'ldrb r0, [r1]')]
+
+
+def test_a_loaded_base_indexed_in_one_access_is_judged_under_gcc_296_without_interwork():
+    import struct
+    def flags(rows, returns=0xBD30):
+        f = replace(facts(rows, 465), code=struct.pack('<2H', 0xB530, returns))
+        return [p['flags'] for p in planned(f) if p['family'] == 'gcc_296_base']
+    assert flags(BASE) == [['-O1', '-mthumb'], ['-O2', '-mthumb']]
+    assert flags(BASE, 0x4708) == [['-O1', '-mthumb', '-mthumb-interwork'], ['-O2', '-mthumb', '-mthumb-interwork']]
+    store = [*BASE[:2], ('>', '', 'adds r1, r4, r1'), ('i', 'strh r2, [r5, r1]', 'strh r2, [r1]')]
+    assert flags(store)
+    pool = [BASE[0], ('i', 'ldr r5, [pc, #8]', 'ldr r4, [pc, #12]'), *BASE[2:]]
+    moved = [*BASE[:2], ('r', 'adds r5, r5, r2', 'adds r4, r4, r2'), *BASE[2:]]
+    signed = [*BASE[:3], ('i', 'ldrsb r0, [r5, r1]', 'ldrsb r0, [r1, r2]')]
+    never_set = [*BASE[:3], ('i', 'ldrb r0, [r5, r6]', 'ldrb r0, [r1]')]
+    both_index = [*BASE[:3], ('r', 'ldrb r0, [r5, r1]', 'ldrb r0, [r4, r1]')]
+    for rows in (pool, moved, signed, never_set, both_index):
+        assert flags(rows) == []

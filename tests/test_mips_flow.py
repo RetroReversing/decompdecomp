@@ -1,0 +1,27 @@
+"""What a MIPS function computes, across its branches (arch/mips_flow.py)."""
+from decompnet.arch.mips_flow import Flow, add, negated
+
+
+def test_a_store_is_read_as_the_expression_it_keeps():
+    #         lw $v0,4($a0)  sll $v1,$a1,2  addu $v0,$v0,$v1  jr $ra      sw $v0,8($a0)
+    flow = Flow([0x8C820004, 0x00051880, 0x00431021, 0x03E00008, 0xAC820008], {})
+    size, base, offset, value = flow.stores[4]
+    assert size == (4, False) and base == ('param', 0) and offset == 8
+    assert ('load', (4, True, False), ('param', 0), 4) in value and any(isinstance(v, tuple) and ('param', 1) in v for v in value)
+
+
+def test_a_register_two_paths_set_differently_is_a_join_and_one_they_agree_on_is_known():
+    #         li $t0,3    beqz $a0,+3  li $v0,1    j-less: addiu $v0,$zero,2   sw $v0,0($a1)  sw $t0,4($a1)  jr $ra  nop
+    flow = Flow([0x24080003, 0x10800002, 0x24020001, 0x24020002, 0xACA20000, 0xACA80004, 0x03E00008, 0], {})
+    assert flow.stores[4][3][0] == 'phi'
+    assert flow.stores[5][3] == ('int', 3)
+
+
+def test_a_test_is_the_condition_its_branch_is_taken_on():
+    flow = Flow([0x8C820004, 0x14400002, 0, 0xAC800008, 0x03E00008, 0], {})  # lw $v0,4($a0); bnez $v0,+2; nop; sw $zero,8($a0)
+    condition, goes = flow.tests[1]
+    assert goes == 4 and negated(negated(condition)) == condition != negated(condition)
+
+
+def test_adding_numbers_folds_them():
+    assert add(('int', 3), ('int', 4)) == ('int', 7)

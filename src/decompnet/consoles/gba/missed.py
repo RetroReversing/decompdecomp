@@ -38,6 +38,7 @@ MAX_OWN_DATA = 0x40  # the most words behind an ARM routine that it takes the ad
 PASSES = 20  # how often an import repeats the search, at most (most games settle in two; six pieces of one function took six)
 PADDING = 16  # a longer run of zeros than alignment needs ends "right after"
 _BX_PC = b"\x78\x47"
+_EMPTY = b"\x70\x47"  # bx lr alone: an empty function
 _LDR_IP_BX_IP = bytes.fromhex("00c09fe51cff2fe1")
 
 
@@ -299,7 +300,7 @@ class _Search:
                 size = self._arm(address, limit, sure or reason != AFTER)
             if size is None and thumb and (sure or reason == "known code loads its address"):
                 size = self._stops(address, limit)
-            empty = reason == AFTER and thumb and address % 4 == 0 and self.rom[address - BASE:address - BASE + 2] == b"\x70\x47"  # bx lr
+            empty = reason == AFTER and thumb and address % 4 == 0 and self.rom[address - BASE:address - BASE + 2] == _EMPTY
             if size is None or not sure and size < (2 if empty else 4 if thumb else 8):
                 return 0
             if not thumb and not sure and _word(self.rom, address - BASE) >> 28 != 0xE:
@@ -467,7 +468,8 @@ class _Search:
         out = {}
         for address in list(self.starts):
             end, thumb = self.spans[address]
-            if _end(self.flow(address, end - address, thumb)) >= end - 2:
+            if _end(self.flow(address, end - address, thumb)) >= end - 2 and not (
+                    thumb and end % 4 == 2 and end - address > 2 and self.rom[end - 2 - BASE:end - BASE] == _EMPTY):
                 continue  # (read already: most functions are whole)
             size = stub(self.rom, address, thumb) or self._whole(address, thumb, end)
             if not size or address + size >= end:
@@ -483,7 +485,7 @@ class _Search:
                     at += 2
                     continue
                 for mode in (thumb, not thumb) if at not in self.rejected else ():
-                    size_of = stub(self.rom, at, mode) or self._whole(at, mode, end)
+                    size_of = stub(self.rom, at, mode) or self._whole(at, mode, end) or self._fills(address, at, mode)
                     if size_of and (mode or _reads_as_arm(self.flow(at, size_of, mode))) and self._opens(at, size_of, mode):
                         break
                 else:
@@ -494,8 +496,8 @@ class _Search:
             at += -at % 4
             if at < end and at not in self.rejected and (off := at - BASE) and self.rom[off + 1] == 0xB5:
                 pieces = pieces if pieces and at > pieces[-1][0] else []  # (a frame: found by its place, maybe past `end`)
-            elif at < end or not pieces:
-                continue
+            elif not pieces or at < end and not all(mode and _framed(self.flow(a, s, mode), s) for a, s, mode in pieces):
+                continue  # (bytes nothing explains after functions with a frame each are in none of them)
             out[address] = size
             self.spans[address] = (address + size, thumb)
             for at, size, mode in pieces:
@@ -504,6 +506,13 @@ class _Search:
             for at in (address, *(at for at, *_ in pieces)):
                 self.learn(at)
         return out
+
+    def _fills(self, address: int, at: int, thumb: bool) -> int | None:
+        """The size of the Thumb function at `at` when it ends past the listed end of `address`, right before the next
+        known one: a word of the first's pool that reads as a literal load ended the listing two instructions into it."""
+        limit = self.limit(address)
+        size = self._whole(at, True, limit) if thumb and at % 4 == 0 else None
+        return size if size and 0 <= limit - at - size < 4 else None
 
     def _whole(self, address: int, thumb: bool, end: int) -> int | None:
         return None if address % (2 if thumb else 4) else \

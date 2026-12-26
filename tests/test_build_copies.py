@@ -157,3 +157,60 @@ def test_a_commit_lists_lost_build_copies_again_instead_of_writing_their_c_back(
     net.progress.sync('game', force=True)  # the next save keeps them as they are
     assert not list((folder/'src').glob('*.c'))
     assert all('build' in info for info in json.loads((folder/saves.MANIFEST).read_text())['functions'].values())
+
+
+def test_a_first_exports_file_is_the_match_it_was_written_from(tmp_path):
+    """A new repository's files have the export's header, not the sync's: taken for another C, every match of a game's
+    first commit was in src/ and again in progress/src/."""
+    from decompnet.rom.export import exported_source
+    source = '#include "context.h"\ntypedef int T;\n\nvoid f(void) { return; }'
+    guards = '#ifndef DECOMP_ONE\n#define DECOMP_ONE\n#define one() 1\n#endif\n#ifndef DECOMP_TWO\n#define DECOMP_TWO\n#endif\n'
+    for prelude in ('', guards, '__asm__(".text\\n.align 3");\n'):
+        for header in ('common.h', 'common_local_source_7.h'):
+            text = exported_source(prelude, header, source)
+            assert build_copies.same(build_copies.strip(text), source), (prelude, header)
+    # a line someone added is a difference
+    assert not build_copies.same(build_copies.strip('#define X 2\n' + exported_source('', 'common.h', source)), source)
+
+
+def test_addresses_the_export_wrote_as_names_are_read_back_as_numbers(tmp_path):
+    source = 'void f(void) { g(0x0800D234, *(int *)0x800d234u); }'
+    named = {'declared': 'extern u8 D_0800D234[];\n\n',
+             'numbers': [['D_0800D234', '0x0800D234'], ['D_0800D234', '0x800d234u']]}
+    text = ('#include "common.h"\n\nextern u8 D_0800D234[];\n\n'
+            'void f(void) { g(((u32)D_0800D234), *(int *)((u32)D_0800D234)); }\n')
+    (tmp_path/'src').mkdir()
+    (tmp_path/'src/f.c').write_text(text)
+    (tmp_path/'build.json').write_text(json.dumps({'functions': [{'name': 'f', 'c': 'src/f.c', 'named': named}]}))
+    assert build_copies.same(build_copies.read(tmp_path, 'src/f.c'), source)
+    (tmp_path/'src/f.c').write_text(text.replace('((u32)D_0800D234)', '0', 1))  # edited since: no longer the match
+    assert not build_copies.same(build_copies.read(tmp_path, 'src/f.c'), source)
+
+
+def test_a_new_repositorys_first_save_has_no_copy_of_what_its_build_holds(tmp_path):
+    net, root = full_repository(tmp_path)
+    stage = tmp_path/'stage'
+    (stage/'src/main').mkdir(parents=True)
+    for name in ('build.py', 'build.json'):
+        shutil.copyfile(root/name, stage/name)
+    (stage/'src/main/f.c').write_text('#include "common.h"\n\n' + MATCH)
+    files, _ = saves._render(net, 'game', stage/'progress', chosen=True)
+    assert 'src/f.c' not in files and 'src/g.c' in files
+    assert json.loads(files[saves.MANIFEST])['functions']['f']['build'] == 'src/main/f.c'
+
+
+def test_copies_go_once_the_build_has_the_match_though_nothing_else_changed(tmp_path):
+    net, root = full_repository(tmp_path)
+    net.progress.sync('game', force=True)
+    assert (root/'progress/src/f.c').is_file() and (root/'progress/src/g.c').is_file()
+    assert build_copies.drop(net, 'game') == 0
+    (root/'src/main/f.c').write_text('#include "common.h"\n\n' + MATCH)  # (a sync put it there)
+    assert build_copies.drop(net, 'game') == 1
+    net.progress.sync('game', force=True)
+    assert not (root/'progress/src/f.c').exists() and (root/'progress/src/g.c').is_file()
+    # ... and the copy comes back when the build no longer holds it, on a change to another function
+    (root/'src/main/f.c').unlink()
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET readable=1 WHERE name='g'")
+    net.progress.sync('game', force=True)
+    assert (root/'progress/src/f.c').read_text().strip() == MATCH.strip()

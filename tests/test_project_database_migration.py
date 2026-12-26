@@ -491,6 +491,7 @@ def test_imported_reuse_reads_donor_and_records_destination_after_migration(tmp_
         with stores[1].tx() as db:db.execute("UPDATE functions SET status='matched',matched_source='int function(void){return 0;}'")
         twins=Twins(net)
         twins.prints=lambda proj:{proj['id']*10:Print('same',[],64)}
+        twins.prints_of=lambda proj,ids:{fid:Print('same',[],64) for fid in ids}
         twins._fork_names=lambda *args:{'function':'function'}
         seen=[]
         def judge(actor,proj,a,b,source,**kwargs):

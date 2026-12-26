@@ -190,6 +190,7 @@ def test_agents_suggest_a_compiler_and_the_user_applies_it(tmp_path):
     if not (build / "SLUS_999.99").exists():
         subprocess.run([sys.executable, str(DEMO / "build.py"), tc], check=True)
     net = RomNetwork(tmp_path / "app.db", tmp_path)
+    net.auto_compiler = False  # (on by default: a proven suggestion would apply itself before the user is asked)
     slug = net.import_rom(build / "SLUS_999.99", confirmed=True, log=lambda *_: None, toolchain="ee-gcc-3.2")
     addr = {s.name: s["st_value"] for s in ELFFile(open(build / "demoq_ps2.elf", "rb")).get_section_by_name(".symtab")
             .iter_symbols()}["entity_default_hp"]

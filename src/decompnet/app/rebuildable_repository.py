@@ -242,6 +242,43 @@ def boundaries_behind(net, slug, root):
                and not (row['rom_offset'] is None and row['vram'] in vrams))
 
 
+def layout_behind(net, slug, root):
+    """How many of the app's matches the build has under another name or in another place than the app would give them,
+    where only a new export can correct it. A function renamed after the export kept its old name in src/ for good (one
+    N64 game's 2,800 matches were func_... there), so the save never saw the build had it and kept a copy of each. On a
+    console whose build takes no match by itself (`build_sync_exports`: a GBA game with 972 functions filed in folders
+    had a flat src/) it also counts C the build lacks or has in another folder. C written by hand is left out: an
+    export keeps it where it is."""
+    from . import build_copies
+    root = Path(root)
+    try:
+        functions = json.loads((root/'build.json').read_text(encoding='utf-8')).get('functions') or []
+        state = json.loads((root/repository_sync.STATE).read_text(encoding='utf-8')) if (root/repository_sync.STATE).is_file() else {}
+    except (OSError, ValueError):
+        return 0
+    owned = state.get('owned') or {}
+    places = {(f.get('vram'), f.get('rom')): f for f in functions}
+    proj = net.project_row(slug)
+    exports = net.console(proj).build_sync_exports
+    held = build_copies.in_build(net, proj['id'], root) if exports else {}
+    behind = 0
+    for row in net.project_store(slug).all(
+            "SELECT name, vram, rom_offset, source_folder FROM functions WHERE project_id=? AND status='matched' "
+            "AND matched_source IS NOT NULL AND matched_source!=''", proj['id']):
+        fn = places.get((row['vram'], row['rom_offset']))
+        if fn is None or (fn.get('c') and fn['c'] not in owned):
+            continue
+        filed = row['source_folder']
+        behind += (fn.get('name') != row['name'] or exports and (
+            row['name'] not in held or bool(filed) and Path(fn['c']).parent.as_posix() != 'src/' + filed))
+    return behind
+
+
+def behind(net, slug, root):
+    """How many matches wait for the build to be exported again: moved boundaries, new names, folders."""
+    return boundaries_behind(net, slug, root) or layout_behind(net, slug, root)
+
+
 def reexport(net, slug, root, log):
     """Export a committed repository's build again, with the app's current function boundaries, and commit it.
 

@@ -59,6 +59,24 @@ def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, bi
     return list(dict.fromkeys(out))
 
 
+def needed_types(source, header_a, header_b, names, syms):
+    """What `source` is written with that only the donor's header declares, with what those declarations need (a donor in
+    another file of the game: without its record types its C doesn't build here)."""
+    from ..seeds import declarations
+    from .similar_matches import donor_types
+    if header_a == header_b:
+        return ''
+    items, wanted, kept = declarations(donor_types(header_a, header_b, names, syms)), set(re.findall(r'[A-Za-z_]\w*', source)), set()
+    for _ in range(8):
+        more = {k for k, d in enumerate(items) if k not in kept and wanted & set(d.names)}
+        if not more:
+            break
+        kept |= more
+        for k in more:
+            wanted |= set(re.findall(r'[A-Za-z_]\w*', items[k].text))
+    return ''.join(items[k].text.strip() + '\n' for k in sorted(kept))
+
+
 def look_alikes(net, proj, fn, header, floor=FLOOR, ratio=RATIO, count=DONORS, partial=False):
     """[(donor row, similarity, sources, its C under the target's name)] from `fn`'s closest matched look-alikes in its own
     game, closest first. `partial`: a donor whose names conflict is kept, for a fit that sorts them out."""
@@ -90,10 +108,11 @@ def look_alikes(net, proj, fn, header, floor=FLOOR, ratio=RATIO, count=DONORS, p
                 continue  # a different shape of memory access: its C was never this function's
             header_a = net._context(proj['id'], donor['unit'])['header']
             sources = transplant(donor, fn, syms, pa, pb, ops_a, ops_b, header_a, header, big, partial)
+            types = needed_types(donor['matched_source'], header_a, header, {donor['name']: fn['name']}, syms)
         except Exception:  # noqa: BLE001 - a donor the alignment can't read costs only its candidate
             continue
         if sources:
-            out.append((donor, score, sources[:3], apply(donor['matched_source'], {donor['name']: fn['name']})))
+            out.append((donor, score, [types + s for s in sources[:3]], types + apply(donor['matched_source'], {donor['name']: fn['name']})))
     return out
 
 
