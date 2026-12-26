@@ -28,11 +28,17 @@ by score alone (the older search; docs/learnings/finding/row-coverage-combinatio
 
     prove_chain.py --slug SLUG --function FUNC [SOURCE.c] [--families a,b,c | all] [--steps 8] [--children 80]
                    [--max-judged 400] [--combine 10] [--out BEST.c] [--list] [--flags '...' | --fp-flip]
+                   [--near FINISHED.c]
 
 `--in-order` applies the named families in the order given instead, worse steps kept (families that build on each other).
 
 `--flags` / `--fp-flip` judge and propose under another profile (the function's flags with the other `-mfp32`/`-mfp64`):
 the families' children are built and scored under it, as the Deep Permuter's profile climb does.
+
+`--near FINISHED.c` judges only the children that change a line SOURCE.c doesn't share with FINISHED.c. It is for asking
+whether any family makes one edit of a finished match (SOURCE.c: the match with that edit undone): on a function of
+1,000 instructions and more every family together offers thousands of children a step, a capped run judges a tenth of
+them, and "nothing improves" then says nothing about the edit.
 
 SOURCE.c defaults to the app's saved best (read through the app, no claim). `--list` prints which families produce
 children for the source and how many, then exits (a family that produces none cannot be in the chain). Each step prints
@@ -41,6 +47,7 @@ It scores with the app's judge, so a chain that reaches 0 is a candidate for com
 Run it with the python of a setup.py session (it imports decompnet): `$UV_PROJECT_ENVIRONMENT/bin/python prove_chain.py`.
 """
 import argparse
+import difflib
 import itertools
 import os
 import sys
@@ -519,6 +526,39 @@ def generator(judge, name, families=None):
     return generate
 
 
+def changed_lines(before, after):
+    """The indexes of `before`'s lines that `after` changes, blanks at the ends of a line aside. Lines `after` only
+    inserts count as changing the two lines around them."""
+    old, new = ([line.strip() for line in text.splitlines()] for text in (before, after))
+    # A child changes a few lines: comparing only from the first to the last of them keeps thousands of children cheap.
+    head = next((i for i, (a, b) in enumerate(zip(old, new)) if a != b), min(len(old), len(new)))
+    tail = next((i for i, (a, b) in enumerate(zip(reversed(old[head:]), reversed(new[head:]))) if a != b),
+                min(len(old), len(new)) - head)
+    matcher = difflib.SequenceMatcher(None, old[head:len(old) - tail], new[head:len(new) - tail], autojunk=False)
+    lines = set()
+    for tag, start, end, _, _ in matcher.get_opcodes():
+        if tag == "insert":
+            lines.update((head + start - 1, head + start))
+        elif tag != "equal":
+            lines.update(range(head + start, head + end))
+    return lines
+
+
+def near(generate, finished, log=print):
+    """`generate`, keeping only the children that change a line where the source still differs from `finished`."""
+    def generate_near(source):
+        found = list(generate(source))
+        wanted = changed_lines(source, finished)
+        touched = {}  # several families can propose one child
+        for _, child in found:
+            if child not in touched:
+                touched[child] = bool(wanted & changed_lines(source, child))
+        kept = [pair for pair in found if touched[pair[1]]]
+        log(f"near: {len(kept)} of {len(found)} children change a line that differs from the finished source")
+        return kept
+    return generate_near
+
+
 def settler(judge, generate, name):
     """`prove`'s `settle` for a judge, or None where the compiler's allocator is not one fence_plans replays."""
     from decompnet.app import fence_plans, register_settle, repair_follow
@@ -565,6 +605,8 @@ def main(argv=None):
     ap.add_argument("--lookahead-children", type=int, default=DEFAULT_LOOKAHEAD_CHILDREN)
     ap.add_argument("--no-dead-end", action="store_true",
                     help="don't demote children that turn a block-local value global (one extra compile per ranked child)")
+    ap.add_argument("--near", metavar="FINISHED.c",
+                    help="judge only the children that change a line where the source differs from this finished one")
     ap.add_argument("--out")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--home")
@@ -591,6 +633,7 @@ def main(argv=None):
         source = judge.App(a.home).function(a.slug, a.function).get("source") or ""
         if not source:
             sys.exit("the app has no saved C for that function: give SOURCE.c")
+    finished = Path(a.near).read_text() if a.near else ""  # a wrong path is said before the judge starts
     judge = fast_judge.Judge(a.slug, a.function, home=a.home)
     try:
         if a.toolchain:
@@ -603,6 +646,8 @@ def main(argv=None):
             print(f"profile: {judge.compiler['toolchain']} {' '.join(judge.compiler['flags'])}")
         families = None if a.families == "all" else {f.strip() for f in a.families.split(",") if f.strip()}
         generate = generator(judge, a.function, None if a.list else families)
+        if a.near:
+            generate = near(generate, finished)
         if a.list:
             counts = {}
             for family, _ in generate(source):

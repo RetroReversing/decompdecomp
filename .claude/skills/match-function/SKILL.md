@@ -1550,6 +1550,10 @@ each step's family and score (a step first judges a few children of every family
 seen before a small one is taken): the cheap answer to "would the library have reached this from here". When edits are each
 worse alone, `--combine 10` merges a stalled step's 10 best children in pairs and triples (off by default: it found
 none on three three-edit functions, whose edits ranked far below the 10 best; narrow `--families` first).
+On a long function every family together offers thousands of children a step, so a capped run proves nothing about one
+edit. To ask whether any family makes an edit of your match, undo that edit in a copy and run
+`prove_chain.py ... EDIT_UNDONE.c --near FINISHED.c`: only the children that change a line still different from the
+finished source are judged (func_800178D0, func_80030978: a full run left over 85% of about 2,000 children unjudged).
 The Deep Permuter does the same after its operand pass (`Search.repair_pair_pass`, `app/pair_search.py`: the best 30 children
 from different families composed in pairs, judged by a pool of two workers).
 

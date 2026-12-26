@@ -495,3 +495,56 @@ def test_a_plain_run_from_the_command_line_reaches_the_chain(monkeypatch, tmp_pa
     prove_chain.main([str(tmp_path / "f.c"), "--slug", "s", "--function", "f", "--home", str(tmp_path), "--children", "7",
                       "--out", str(tmp_path / "out.c")])
     assert (tmp_path / "out.c").read_text() == "fixed" and "score 0" in capsys.readouterr().out
+
+
+def test_near_keeps_the_children_that_change_a_line_the_finished_source_has_otherwise():
+    source = "int f(void) {\n    a = 1;\n    b = 2;\n    c = 3;\n    d = 4;\n}\n"
+    finished = source.replace("b = 2", "b = 9")
+    fixes = source.replace("b = 2", "b = 9")
+    also_declares = source.replace("int f", "extern int b;\nint f").replace("b = 2", "b = 8")
+    elsewhere = source.replace("d = 4", "d = 5")
+    spaces = source.replace("    b = 2;", "  b = 2; ")
+    children = [("fix", fixes), ("other", fixes), ("declares", also_declares), ("elsewhere", elsewhere), ("blank", spaces)]
+    log = []
+    kept = prove_chain.near(lambda text: children, finished, log.append)(source)
+    assert kept == [("fix", fixes), ("other", fixes), ("declares", also_declares)]
+    assert log == ["near: 3 of 5 children change a line that differs from the finished source"]
+
+
+def test_near_finds_a_line_the_finished_source_only_adds():
+    source, finished = "a;\nb;\nc;\nd;\n", "a;\nb;\nx;\nc;\nd;\n"
+    children = [("adds", "a;\nb;\ny;\nc;\nd;\n"), ("joins", "a;\nb; x;\nc;\nd;\n"), ("far", "a;\nb;\nc;\nz;\n")]
+    kept = prove_chain.near(lambda text: children, finished, lambda line: None)(source)
+    assert [family for family, _ in kept] == ["adds", "joins"]
+
+
+def test_near_from_the_command_line_judges_only_those_children(monkeypatch, tmp_path, capsys):
+    start, done, far = "a = 1;\nb = 2;\nc = 3;\n", "a = 1;\nb = 9;\nc = 3;\n", "a = 1;\nb = 2;\nc = 7;\n"
+    (tmp_path / "f.c").write_text(start)
+    (tmp_path / "done.c").write_text(done)
+    judged = []
+
+    class Judge:
+        asm, arch, header, compiler, request = "", "mips", "", {"flags": ["-O2"], "toolchain": "t"}, {}
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def score(self, text):
+            judged.append(text)
+            return {start: 40, done: 0}.get(text, 90)
+
+        def rows(self, text):
+            return self.score(text), []
+
+        def close(self):
+            pass
+    monkeypatch.setattr(prove_chain.fast_judge, "Judge", Judge)
+    monkeypatch.setattr(prove_chain.claimlost, "warn", lambda: None)
+    monkeypatch.setattr(prove_chain, "settler", lambda *args: None)
+    monkeypatch.setattr(prove_chain, "generator",
+                        lambda *args: lambda text: [("far", far), ("fix", done)] if text == start else [])
+    prove_chain.main([str(tmp_path / "f.c"), "--slug", "s", "--function", "f", "--home", str(tmp_path),
+                      "--near", str(tmp_path / "done.c")])
+    out = capsys.readouterr().out
+    assert "near: 1 of 2 children" in out and "score 0" in out and far not in judged
