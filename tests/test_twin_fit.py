@@ -17,6 +17,7 @@ from decompnet.app import (
     twin_packets,
     twin_shapes,
     twin_statements,
+    twin_unset,
 )
 from decompnet.arch import mips_values
 from decompnet.compiler import compile_source
@@ -116,6 +117,59 @@ def test_a_statement_or_value_of_only_one_of_them_is_dropped_added_or_changed(fi
     text = HEAD + 'void f(s32 *p) {\n%s}\n'
     fit, body = fitted(text % donor, text % truth)
     assert body.exact, (fit.log, body.source)
+
+
+@pytest.mark.parametrize('donor, truth', [
+    ('    play(1);\n    t = p[1] - p[2];\n    p[4] = t;\n    stop((t << 16) >> 17);\n', '    play(1);\n    p[4] = 0;\n    stop(3);\n'),
+    ('    t = p[1] * p[2];\n    if (p[0]) {\n        play(t);\n    }\n    stop(5);\n', '    if (p[0]) {\n        play(p[3]);\n    }\n    stop(5);\n'),
+])
+def test_a_local_still_read_keeps_the_statement_that_sets_it(fitted, donor, truth):
+    """Dropping it scored lower each time (279 and 200), and the fit stopped there with C that reads a local nothing set."""
+    text = HEAD + 'void f(s32 *p) {\n    s32 t;\n%s}\n'
+    fit, body = fitted(text % donor, text % truth)
+    assert body.exact and not twin_unset.unset(body.source, 'f'), (fit.log, body.source)
+
+
+def test_statements_are_dropped_together_without_the_one_a_local_needs():
+    source = 'void f(s32 *p) {\n    s32 t;\n    s32 u;\n    t = p[1];\n    u = 1;\n    u = 2;\n    p[2] = 7;\n    play(t + u);\n}\n'
+    def edits(*lines):
+        return [(source.index(line), source.index(line) + len(line), '') for line in lines]
+    fit = SimpleNamespace(fn={'name': 'f'}, unset=frozenset())
+    def kept(*lines):
+        return twin_adapt.Fit._droppable(fit, source, edits(*lines))
+    assert kept('t = p[1];', 'u = 1;', 'p[2] = 7;') == edits('u = 1;', 'p[2] = 7;')
+    assert kept('u = 1;', 'u = 2;', 'p[2] = 7;') == edits('u = 2;', 'p[2] = 7;')  # (one of the two can go, not both)
+    assert kept('t = p[1];', 'play(t + u);') == edits('t = p[1];', 'play(t + u);')
+    fit.unset = frozenset({('t',)})
+    assert kept('t = p[1];') == edits('t = p[1];')
+
+
+def test_a_start_made_from_other_c_has_not_lost_its_locals(fitted):
+    text = HEAD + 'void f(s32 *p) {\n    s32 t;\n%s    play(t);\n}\n'
+    whole = text % '    t = p[1];\n'
+    fit, _ = fitted(whole, whole)
+    assert fit.run([text % ''], of=whole) is None and fit.run([text % '']) is not None
+    assert fit.run([text % ''], of=text % '') is not None  # (it read that local unset before)
+
+
+@pytest.mark.parametrize('body, found', [
+    ('s32 a; play(a);', {('a',)}),
+    ('s32 a = 1, b; play(a + b);', {('b',)}),
+    ('s32 a; if (a == 2) { a += 1; }', {('a',)}),
+    ('s32 a; wait((s32) &a); play(a);', set()),
+    ('s32 a, b; b = 6; play(b & a);', {('a',)}),
+    ('s32 a; asm("li %0, 1" : "=r"(a)); play(a);', set()),
+    ('s32 a[4]; a[0] = 1; play(a[0] + a[0x1]);', {('a', 1)}),
+    ('s32 a[4]; a[D_A] = 1; play(a[1]);', set()),
+    ('s32 a[4]; wait((s32) a); play(a[1]);', set()),
+    ('s32 a[2] = { 1, 2 }; play(a[1]);', set()),
+    ('Car a; a.speed = 1; play(a.speed + a.turn);', {('a', 'turn')}),
+    ('Car a, b; b = *p; a = b; play(a.turn);', set()),
+    ('Car *a; a->speed = 1;', {('a',)}),
+    ('extern s32 a; play(a); play(p->turn);', set()),
+])
+def test_the_locals_nothing_sets(body, found):
+    assert twin_unset.unset(HEAD + RECORD + 'void f(Car *p) {\n    ' + body + '\n}\n', 'f') == found
 
 
 CAR = 'typedef struct { s32 id; float x, y, w, h; s32 mode; s32 hits; char rest[0x20]; } Car;\n'
@@ -357,7 +411,7 @@ def lane(monkeypatch, body, *, best=100, judged=50, own=KMC, donor=KMC, stop=Fal
             self.settings = settings
             seen.fits.append(settings)
 
-        def run(self, starts, fallback=''):
+        def run(self, starts, fallback='', of=''):
             return body
     result = SimpleNamespace(ok=True, obj=b'o')
     net = SimpleNamespace(

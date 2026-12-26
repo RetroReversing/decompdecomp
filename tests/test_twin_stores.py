@@ -135,7 +135,7 @@ def test_the_autopilot_keeps_the_calls_when_they_come_closer_than_the_saved_c_al
     monkeypatch.setattr(twin_fit_autopilot, '_look_alikes', lambda *a: False)
     called, starts = 'void f(void) { turn_inline(); }', []
 
-    def fit(self, sources, fallback=''):
+    def fit(self, sources, fallback='', of=''):
         starts.append(sources)
         body = near(50 if called in sources else score)
         body.source = sources[0]

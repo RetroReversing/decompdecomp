@@ -39,7 +39,7 @@ FLOOR = .7      # below this the donors measured shared a compiler's habits, not
 RATIO = .6      # sizes at most this far apart
 DONORS = 2      # a third added one match in 200 for a fifth more compiles
 ELSEWHERE = 2   # and this many more from the user's other games (twin_elsewhere.py)
-REVISION = 14   # bump when the fit learns something: functions tried before get it too
+REVISION = 15   # bump when the fit learns something: functions tried before get it too
 RECORD = 'twin-fit:'
 OWN = 'twin-own:'
 
@@ -94,7 +94,7 @@ def _saved(net, agent, proj, fn, context, stop) -> bool:
             again = twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
             try:
                 starts = step(again)
-                made = again.run(starts) if starts else None
+                made = again.run(starts, of=source) if starts else None
             except (ValueError, IndexError, KeyError):  # (what the fit alone reached is kept)
                 logging.getLogger('decompdecomp').warning('twin fit: a step for the saved C of %s', fn['name'], exc_info=True)
                 continue
