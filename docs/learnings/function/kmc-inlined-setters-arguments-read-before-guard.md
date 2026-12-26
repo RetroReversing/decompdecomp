@@ -17,9 +17,9 @@ bodies as `static inline` and the file's `static inline u8` state predicates the
 
 - a `u8` accessor declared `u16` here (`andi 0xFFFF` on its result): 60;
 - the setter's word store first, `obj = arg1;` before the float stores, not between the fifth and sixth where the
-  setter's own standalone match has it: 0. The standalone function gets its arguments from the stack and does not tell the
-  two orders apart in the same way; here the store's place decides the pointer's live length and so whether it is
-  coloured first (`$a0`) or after four of the converted halfwords (`$t0`).
+  setter's own standalone match has it: 0. The standalone function is exact with either order (both judged 0), so its match
+  could not tell; here the store's place decides the pointer's live length and so whether it is coloured first (`$a0`)
+  or after four of the converted halfwords (`$t0`). An inlined copy is what fixes a matched callee's statement order.
 
 In the first arm the state word is tested, and tested again after a call, through one pointer in `$s0`
 (`if (!busy(4)) { u16 *p = &G; if (*p < 0x40) { f(4); if (*p == 1 || *p == 3) ..`): by name the frame has no `$s0` at all.
