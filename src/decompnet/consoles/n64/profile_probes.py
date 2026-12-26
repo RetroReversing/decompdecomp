@@ -23,7 +23,10 @@ game needed a profile of its own, and each had a tell in the target:
   better (of 50 such near-misses of KMC games, 36 were closer as they stood under one of the two);
 - a table indexed through `$at` on an SN GCC 2.8.1 function (`table_access_through_at`): 2.8.1 splits addresses itself
   by default, so the same flags with `-mno-split-addresses` (of the matched functions built with that option 7 of 203
-  show it, of the 36,000 built without it 23; an audio library's switch went 510 -> 0 with no source edit);
+  show it, of the 36,000 built without it 23; an audio library's switch went 510 -> 0 with no source edit), and with
+  `-fforce-addr` beside it: one game's libultra and libaudio were built with both (six routines exact so, in the SDK's
+  own C; two of them, which divide by a constant, with `-ffast-math` too). A symbol's address
+  kept in a register (`keeps_symbol_address`) is a weaker sign: it leads the plan for known library code only;
 - one access to a table whose address sits in a register of its own (`builds_table_address`), on a KMC function at
   -O2: SN GCC 2.8.1, then SN 2.7.2's 0004 build with `-G8 -mips2` (37 of 40 such near-misses were closer under an SN
   compiler, against 19 of 40 KMC near-misses without it; one queue function went 200 -> 0 with one array rewrite
@@ -56,6 +59,7 @@ SN_272_FLAGS = (['-G8', '-mips2', '-O2'], ['-G0', '-mips3', '-O2', '-mgas', '-me
 SN_281_FLAGS = ['-G0', '-mips3', '-O2', '-mgas', '-meb', '-mcpu=VR4300', '-mhard-float', '-mfp64']
 KMC_LIBRARY_FLAGS = ['-G0', '-mips3', '-O2', '-mgp32', '-mfp32']
 NO_SPLIT = '-mno-split-addresses'
+FORCE_ADDR = '-fforce-addr'
 AS0004 = 'sn-n64-272-0001-as0004'  # 0001's compiler, 0004's assembler: the one that writes `ldc1`
 # the pack's flag sets, in the order to judge them: the game's own, then the two older SN 2.7.2 ones
 SN_AS_281 = 'gcc-2.8.1-pm-sn-as'
@@ -129,7 +133,7 @@ def compiler_addresses(facts) -> list[dict]:
 def probes(facts) -> list[dict]:
     own = facts.own['toolchain']
     out = library(own, facts.words) if facts.sdk else []
-    out += compiler_addresses(facts) + unsplit_addresses(facts)
+    out += compiler_addresses(facts) + unsplit_addresses(facts) + forced_addresses(facts)
     if rules.uses_ldc1(facts.words):
         # A double loaded with `ldc1` (2.7.2's 0001 assembler splits it into two `lwc1`): the 0004 assembler writes it,
         # and 0001's compiler is the one games used with it. This holds on any profile and with any epilogue: a delay slot
@@ -191,6 +195,26 @@ def unsplit_addresses(facts) -> list[dict]:
     if any(f in fp_fingerprints.FP_FLAGS for f in flags) and fp_fingerprints.why(flags, code, facts.rows, facts.big_endian):
         out.append({'toolchain': own, 'flags': [*fp_fingerprints.flipped(flags), NO_SPLIT], 'family': 'no_split_addresses_fp',
                     'lead': True, 'why': why + ', and its float registers the other file'})
+    return out
+
+
+def forced_addresses(facts) -> list[dict]:
+    """SN GCC 2.8.1 with `-mno-split-addresses` and `-fforce-addr` together, and with `-ffast-math` where the target
+    multiplies floats. Not `refuted`: the saved C was tuned under other flags and may well score worse
+    (3182 for the right C where the tuned best had 420)."""
+    own, flags = facts.own['toolchain'], list(facts.own.get('flags') or ())
+    if own != SN_281 or FORCE_ADDR in flags:
+        return []
+    table, kept = rules.table_access_through_at(facts.words), rules.keeps_symbol_address(facts.words)
+    if not table and not kept:
+        return []
+    lead = table or facts.sdk
+    why = "its symbol addresses look like an SDK library's built with -mno-split-addresses and -fforce-addr"
+    pair = [*flags, *(f for f in (NO_SPLIT, FORCE_ADDR) if f not in flags)]
+    out = [{'toolchain': own, 'flags': pair, 'family': 'force_addresses', 'lead': lead, 'why': why}]
+    if '-ffast-math' not in flags and rules.multiplies_floats(facts.words):
+        out.append({'toolchain': own, 'flags': [*pair, '-ffast-math'], 'family': 'force_addresses_fast_math', 'lead': lead,
+                    'why': why + ', and it multiplies where the C may divide by a constant'})
     return out
 
 

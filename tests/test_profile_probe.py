@@ -1129,6 +1129,31 @@ def test_a_table_indexed_through_at_leads_with_unsplit_addresses_on_sn_281():
     assert not family(own, [LUI_V1, ADDU_V1_S0, LBU_V1_V1, JR, NOP]) and not family(KMC_O1, words)
 
 
+def test_library_addresses_kept_in_registers_bring_the_force_addr_pair():
+    lui, addiu, store = 0x3C038030, 0x24631234, 0xA4620000  # lui $v1; addiu $v1, $v1, %lo(G); sh $v0, 0($v1)
+    kept = [lui, addiu, store, JR, NOP]
+    assert evidence.keeps_symbol_address(kept)
+    assert not evidence.keeps_symbol_address([lui, addiu, store | 4, JR, NOP])  # a record's other member
+    assert not evidence.keeps_symbol_address([lui, addiu, 0x00001821, store, JR, NOP])  # $v1 written over
+    own = {'toolchain': 'sn-n64-281', 'flags': ['-G0', '-mips3', '-O2']}
+    both = ['-mno-split-addresses', '-fforce-addr']
+
+    def flags(words, own=own, **more):
+        return [p['flags'] for p in N64.profile_probes(facts(own=own, words=words, **more)) if p['family'].startswith('force_')]
+    assert flags(kept, sdk=True) == [[*own['flags'], *both]]
+    assert flags(kept) == [[*own['flags'], *both]]
+    # game code reads a record's first member the same way: tried there too, after what the target says more plainly
+    assert [[p['lead'] for p in N64.profile_probes(facts(own=own, words=kept, sdk=sdk)) if p['family'] == 'force_addresses']
+            for sdk in (True, False)] == [[True], [False]]
+    table = [LUI_AT_HI, ADDU_AT_S0, (0x23 << 26) | (1 << 21) | (16 << 16) | 0x8110, JR, NOP]
+    assert flags(table) == [[*own['flags'], *both]]
+    mul, div = 0x46020002, 0x46020003
+    assert flags([*table, mul]) == [[*own['flags'], *both], [*own['flags'], *both, '-ffast-math']]
+    assert len(flags([*table, div])) == 1
+    assert flags(table, {**own, 'flags': [*own['flags'], both[0]]}) == [[*own['flags'], *both]]  # half of it already
+    assert flags(table, {**own, 'flags': [*own['flags'], *both]}) == [] == flags(table, KMC_O1)
+
+
 def test_flags_only_this_function_has_are_judged_without_them_and_told():
     own = {**SN, 'flags': [*SN['flags'], '-ffast-math', '-fno-strength-reduce']}
     plain = [p for p in profile_probe.plan(N64, facts(own=own, default=SN)) if p['family'] == 'searched_flags']
