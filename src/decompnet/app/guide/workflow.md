@@ -28,7 +28,8 @@ Only when a few instructions can't come from this compiler, and the C around the
 2. `needs_inline_asm(function, evidence)`: each group's exact addresses (`"0x08001234-0x0800123A"` or `"+0x20"`), a
    `reason` the app can check, and `why` in your words. Reasons: `never_emitted` (no function matched in plain C here
    has this instruction form; on ARM and Thumb a `bx` to a constant address that sets no return address is a form of its
-   own, name the `bx` alone) for every processor; for ARM and Thumb also `no_effect` (a delay that changes nothing),
+   own, name the `bx` alone; on MIPS a jump with two or more `nop`s behind it is one too, name the jump, all its
+   `nop`s and what loads its address) for every processor; for ARM and Thumb also `no_effect` (a delay that changes nothing),
    `special_register`, `pc_call` (a call that sets its own return address through pc) and `saved_around_call` (a
    register pushed and popped around one call).
 3. The app checks all of it: the instructions are there, a function matched in C here doesn't have the same form, your

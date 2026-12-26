@@ -41,6 +41,18 @@ def test_a_group_is_followed_to_its_fixed_point_and_every_step_and_end_is_offere
     assert len(repair_companions.closures('a', endless('a'), endless, groups=GROUPS)) < repair_companions.LIMIT
 
 
+def test_a_group_whose_steps_fit_anything_waits_for_the_family_that_tells():
+    told = (Group(('drop_copy', 'size_matrix'), ('order',), when=('size_matrix',)),)
+    assert repair_companions.closures(START, generate(START), generate, groups=told) \
+        == repair_companions.closures(START, generate(START), generate, groups=GROUPS)
+    plain = 'copy copy order'  # no matrix: another kind of function
+    assert repair_companions.closures(plain, generate(plain), generate, groups=told) == []
+    assert repair_companions.closures(plain, None, generate, groups=told) == []
+    assert repair_companions.closures(START, None, generate, groups=told)
+    # a call that names families without the telling one does not run the group
+    assert repair_companions.closures(START, generate(START), generate, {'drop_copy', 'order'}, told) == []
+
+
 def test_a_chain_takes_what_only_helps_together(monkeypatch):
     monkeypatch.setattr(repair_companions.closures, '__defaults__', (None, GROUPS))
     monkeypatch.syspath_prepend(str(SCRIPTS))

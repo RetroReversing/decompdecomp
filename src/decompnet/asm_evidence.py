@@ -333,7 +333,24 @@ def _occurs(arch_id: str, ops) -> set[tuple[str, str]]:
     a = arch.get(arch_id)
     if a.asm_forms is not None:
         return a.asm_forms.occurs(ops, a.register_names)
-    return {(asm_forms.NEVER_EMITTED, asm_forms.shape(op, a.register_names)) for op in ops}
+    return {(asm_forms.NEVER_EMITTED, asm_forms.shape(op, a.register_names)) for op in ops} | \
+        {(asm_forms.NEVER_EMITTED, form) for _, form in _unfilled(a, ops).values()}
+
+
+def _unfilled(a, ops) -> dict[int, tuple[int, str]]:
+    return asm_forms.unfilled_jumps(ops, a.register_names) if a.ends_in_delay_branch is not None else {}
+
+
+def _common_forms(a, target, at: list[int]) -> set[tuple[str, str]]:
+    """The forms of the instructions `at`, for a processor without a reader of its own. A jump named with all the nops
+    behind it is one form, and what makes its address goes with it: an N64 game's `lui $a0, 0x8030; jalr $a0; nop; nop`
+    was asm("li $4,0x80300000; jalr $4; nop"), every instruction of which is common in compiled code."""
+    left, out = set(at), set()
+    for jump, (end, form) in _unfilled(a, target).items():
+        if left.issuperset(range(jump, end)):
+            left -= {*range(jump, end), *asm_forms.jump_address(target, jump, left)}
+            out.add((asm_forms.NEVER_EMITTED, form))
+    return out | {(asm_forms.NEVER_EMITTED, asm_forms.shape(target[i], a.register_names)) for i in left}
 
 
 def check_forms(net, proj, fn, groups: list[dict], target) -> None:
@@ -345,7 +362,7 @@ def check_forms(net, proj, fn, groups: list[dict], target) -> None:
             if a.asm_forms is not None:
                 found = a.asm_forms.forms(group["reason"], target, group["at"])
             else:
-                found = {(asm_forms.NEVER_EMITTED, asm_forms.shape(target[i], a.register_names)) for i in group["at"]}
+                found = _common_forms(a, target, group["at"])
         except ValueError as error:
             raise NotProven(str(error)) from None
         if seen is None:

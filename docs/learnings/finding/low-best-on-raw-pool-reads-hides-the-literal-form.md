@@ -45,6 +45,11 @@ score. Isolated judge; the final sources are the app's matches:
 | animation chooser, 197 instructions | 100 | 700 | a position read as `*(s32 *)` beside a float comparison read as `f32` (`float_word_access_type`) | 0 |
 | push-back with two distances, 264 instructions | 100 | 4300 | the second distance's squares in its sum, not in place, and its fence opened (10), the angle's first two terms in one statement (90 alone) (`fenced_squares_written_in_sum`) | 0 |
 | two decision functions, 88 and 82 instructions | 110 | 900 | the local holding `150.0f` written inline (1685 alone) and the fence round it opened (725 alone) (`fenced_literal_limit_local_direct`) | 0 |
+| angle to a target, 181 instructions (`-ffast-math`) | 175 | 180 | three locals holding literals written at their uses (`float_literal_local_inline` reaches it) | 0 |
+| light list builder, 137 instructions | 200 | 2352 | the local set to `1000000.0f` before each of two loops written at its three stores (same family; as one chain stored in rising order 40) | 0 |
+| spark emitter, 193 instructions | 190 | 810 | the loop's literals and its counter's start out of a `do { } while (0)` before the loop, and the fence opened (each half alone is worse) (`fenced_loop_preheader_literal_locals_direct`) | 0 |
+| row of drawn columns, 380 instructions | 120 | 930 (literal zero alone) | a fenced stepped local as `col * 28 + 180` (60 on the raw reads), the callee's `s16` parameter declared `s32` with the literal | 0 |
+| particle ring, 323 instructions | 135 | 7677 | the literals and the global's address out of their locals, two zero stores as one chain (`loop_held_float_literals_and_global_alias_direct`) | 0 |
 
 Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
 load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900

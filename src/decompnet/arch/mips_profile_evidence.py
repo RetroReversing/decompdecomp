@@ -29,6 +29,7 @@ def float_pool_through_at(words) -> bool:
 
 
 GPR_LOADS = (0x20, 0x21, 0x23, 0x24, 0x25, 0x27, 0x37)  # lb lh lw lbu lhu lwu ld
+ACCESSES = (*GPR_LOADS, 0x28, 0x29, 0x2B, 0x3F, 0x31, 0x35, 0x39, 0x3D)  # and sb sh sw sd lwc1 ldc1 swc1 sdc1
 
 
 def word_load_through_at(words) -> bool:
@@ -58,10 +59,35 @@ def table_access_through_at(words) -> bool:
     left `lw $rT, X($rB)` to the assembler. A compiler that splits addresses writes both halves itself, in registers of
     its own (GCC never allocates `$at`), so on such a pack it is a sign of `-mno-split-addresses`. A sign only: a table
     at a literal address is left to the assembler either way."""
-    accesses = (*GPR_LOADS, 0x28, 0x29, 0x2B, 0x3F, 0x31, 0x35, 0x39, 0x3D)  # and sb sh sw sd lwc1 ldc1 swc1 sdc1
     return any(lui >> 16 == 0x3C01 and add >> 26 == 0 and add & 63 in (0x21, 0x2D) and (add >> 11) & 31 == 1
-               and 1 in ((add >> 21) & 31, (add >> 16) & 31) and access >> 26 in accesses and (access >> 21) & 31 == 1
+               and 1 in ((add >> 21) & 31, (add >> 16) & 31) and access >> 26 in ACCESSES and (access >> 21) & 31 == 1
                for lui, add, access in zip(words, words[1:], words[2:]))
+
+
+def keeps_symbol_address(words) -> bool:
+    """A symbol's whole address built in a register of its own and first used with offset 0 (`lui $v1; addiu $v1, $v1, X;
+    sh $v0, 0($v1)`): `-fforce-addr` does that to every global. Weak alone, since a pointer to a record's first member or
+    an array's first element looks the same (417 of 35,993 matched SN GCC 2.8.1 functions built without the option)."""
+    for i, (lui, add) in enumerate(zip(words, words[1:])):
+        reg = (add >> 16) & 31
+        if lui >> 26 != 0x0F or add >> 26 != 0x09 or (add >> 21) & 31 != (lui >> 16) & 31 or reg in (0, 1):
+            continue
+        for word in words[i + 2:i + 14]:
+            op = word >> 26
+            if op in ACCESSES and (word >> 21) & 31 == reg:
+                if word & 0xFFFF == 0:
+                    return True
+                break
+            if op in (4, 5, 0x14, 0x15) or op in ACCESSES[len(GPR_LOADS):]:
+                continue  # a branch or a store writes no register
+            if ((word >> 11) & 31 if op == 0 else (word >> 16) & 31) == reg:
+                break
+    return False
+
+
+def multiplies_floats(words) -> bool:
+    """It multiplies single floats (`mul.s`), as `-ffast-math` makes a division by a constant."""
+    return any(word >> 21 == 0x230 and word & 63 == 2 for word in words)
 
 
 def moves_with_daddu(words) -> bool:
@@ -155,9 +181,6 @@ def reads_through_held_address(words) -> bool:
         if len(offsets) >= 2:
             return True
     return False
-
-
-ACCESSES = (*GPR_LOADS, 0x28, 0x29, 0x2B, 0x3F, 0x31, 0x35, 0x39, 0x3D)  # and sb sh sw sd lwc1 ldc1 swc1 sdc1
 
 
 def _general_writes(word) -> set[int]:

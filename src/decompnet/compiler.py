@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -656,7 +656,7 @@ def _compile_here(cfg: CompilerConfig, context_header: str, source: str, trusted
                 # A C attempt that said nothing has no error worth showing: agbcp refuses C with a bare exit 1, so an
                 # `extern "C"` function with a C++ mistake answered "compiler exited with 1" and agents gave up on it
                 if cpp.ok or _CPP.search(source) or _SILENT.fullmatch(result.log):
-                    result = cpp
+                    result = _told_as_cpp(cpp, source, result.log)
             return result
         # Capture the actual staged headers, configuration and environment, never a guessed source-only key.
         # Cancellable searches reuse only their own completed results; artifact readers always run privately.
@@ -732,7 +732,30 @@ def _compile_here(cfg: CompilerConfig, context_header: str, source: str, trusted
 
 _CPP = re.compile(r"::|\bclass\b|\btemplate\b|\bnew\b|\bdelete\b|\bvirtual\b|\boperator\b|\bnamespace\b|\bthis\b"
                   r'|\bextern\s*"C(?:\+\+)?"')
+AS_CPP = "This is not valid C, so it was compiled as C++, whose code can differ: fix the C error, or write C++ on purpose."
 _SILENT = re.compile(r"compiler exited with -?\d+")  # (_compile_as, when the compiler printed nothing)
+
+
+def _told_as_cpp(cpp: CompileResult, source: str, c_log: str) -> CompileResult:
+    """`cpp`, a C source that only compiled as C++, with that and C's first error in front of what the compiler said.
+
+    The two front ends write different code, and nothing said which one ran: a prototype that conflicts with the project
+    header's is an error in C and an overload in C++, so a formatted-print core was judged 3075 as C++ without a word,
+    and 175 as C once the prototype was gone. C++ written as C++ needs no telling."""
+    if not cpp.ok or _CPP.search(source):
+        return cpp
+    said = [line.strip() for line in c_log.splitlines() if line.strip()]
+    error = next((line for line in said if re.search(r"\b(?:error|conflicting|undeclared|redefinition|redeclar\w*|invalid)\b", line, re.I)),
+                 next((line for line in said if not re.search(r"\bwarning\b|: In function|^In file included", line)), ""))
+    if not error or _SILENT.fullmatch(error):
+        return cpp
+    told = f"{AS_CPP} The C error: {error}"
+    return replace(cpp, log=f"{told}\n{cpp.log}".rstrip())
+
+
+def cpp_note(log: str) -> str:
+    """The line `_told_as_cpp` put in front of a compile's log, or ''."""
+    return log.split("\n", 1)[0] if log.startswith(AS_CPP) else ""
 
 
 def _compile_as(cfg: CompilerConfig, work: Path, root: str, source: str, ext: str) -> CompileResult:
