@@ -49,7 +49,6 @@ The last three rows were added later the same day by another session. The messag
 of a plain rewrite, and opening its fence without the inlining changes nothing (3645). From the literal form the library
 finishes the integrator (`loop_step_slide`) and, once the locals are inlined, the handler (`explicit_loop_backedge`); it
 makes no child for the inlining itself (requests 1798246856-0cbb, straight line, and 1798247312-8522, loops and arms).
-In the spawner every order of the last five stores but one, the field copy last, cost at least the two rows it swaps.
 
 Library: `float_literal_global` and `double_literal_global` write the literals, but on 2026-12-26 neither they nor
 `float_literal_words.py` read the `(0x1005E0 >> 16)` spelling of these listings (on the repair list). Until then write
