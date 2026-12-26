@@ -43,3 +43,6 @@ One function, read from its `.lreg` dump and the asm. The no-op copy back is not
 scaffolding that reproduces what a second, real set of the locals did in the original (where that set was is
 unknown). The match is not finished: the target's select loads the slots before the copies, which no shape tried
 reproduces, and the global float registers (`angle`, `angle2`, `h`, `u`) are still permuted.
+
+Since matched (2026-12-26): the second set is most likely a step by zero, `r1 = red; red -= redStep;` with `redStep` 0, placed
+after the first two vertex calls. Use that, not the copy back: `sn281-zero-colour-steps-spill-constant-bytes.md`.
