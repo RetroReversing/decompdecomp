@@ -70,6 +70,29 @@ def test_leftovers_glued_to_a_functions_first_word_are_cut_and_the_rest_joined(t
     assert pieces(net) == [('prev', 16), (f'func_{AT + 8:08X}', 28)]
 
 
+LEAF = [sw(0, A0, 0), sw(0, A0, 4), JR_RA, addiu(V0, A0, 0)]  # a constructor: no frame of its own
+
+
+@pytest.mark.parametrize('junk', [[0x53335354], [0x63647472, 0x01495020, 0x53335354]])
+def test_leftovers_that_made_a_constructor_look_handwritten_are_cut(tmp_path, monkeypatch, junk):
+    prev = [addiu(V0, 0, 1)] * (6 - len(junk)) + [JR_RA, NOP]
+    entry = BASE + 32
+    net, _ = project(tmp_path, monkeypatch, [
+        ('prev', prev, 'matched', []), ('ctor', junk + LEAF, 'asm', []), ('user', calling(entry), 'open', [])])
+    assert fixed(net) == [('trim_start', 'ctor')]
+    assert (f'func_{entry:08X}', 16) in pieces(net)
+
+
+@pytest.mark.parametrize('why', ['nothing enters the aligned address', 'the first word is called', 'compiled as it is'])
+def test_words_before_an_aligned_address_stay_when_the_entry_is_not_proven(tmp_path, monkeypatch, why):
+    first = addiu(V0, 0, 3) if why == 'compiled as it is' else 0x53335354
+    target = {'nothing enters the aligned address': 0x80023D58, 'the first word is called': BASE + 28}.get(why, BASE + 32)
+    net, _ = project(tmp_path, monkeypatch, [
+        ('prev', [addiu(V0, 0, 1)] * 5 + [JR_RA, NOP], 'matched', []), ('ctor', [first, *LEAF], 'asm', []),
+        ('user', calling(target), 'open', [])])
+    assert fixed(net) == []
+
+
 @pytest.mark.parametrize('why', ['matched', 'called', 'pointed at', 'called from code no entry holds'])
 def test_a_piece_that_is_a_function_of_its_own_is_never_joined(tmp_path, monkeypatch, why):
     a = [addiu(SP, SP, -0x18), sw(RA, SP, 0x10), 0x10800002, NOP]

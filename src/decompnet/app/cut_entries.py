@@ -21,7 +21,9 @@ overruled: those are suggestions.
 that nothing enters, zeros and leftovers mixed (`nop` then 0x000F5A4F). Zeros alone and a single leftover word had
 rules; a run of both had none. Words that hold a return are never filler: `jr $ra; nop` is an empty function, and four
 in five of the two-word runs this found at first were just that. `glued` finds such words at the front of an entry whose
-own code goes on in the next piece, `trailing` finds them at the end of one.
+own code goes on in the next piece, `trailing` finds them at the end of one. `fronted` finds them by what they do to
+the verdict: a constructor behind such words ("S3ST", "cdtr") "read $t2 before setting it" and was set aside as
+hand-written, sixteen of them in one N64 game, though each compiled to the byte from its real, aligned entry.
 
 MIPS ROM projects, as every boundary repair here is (boundary_repairs._supported).
 """
@@ -215,6 +217,38 @@ def glued(layout, row, read):
     return None
 
 
+def fronted(layout, row, read, asm_reason):
+    """(the real entry's address, why) when `row` is taken for hand-written only because of the leftover words before
+    its 16-byte aligned entry, or None. `asm_reason(code)`: the console's reason no compiler made this code."""
+    segment = layout.segment(row)
+    rom, vram = row['rom_offset'], row['vram']
+    skip = -vram % 16  # an object's code starts on a 16-byte boundary, so the gap ends on the next one
+    entry = vram + skip
+    if (segment is None or not 0 < skip < row['size'] or rom - 8 < segment.rom_start
+            or layout.word(rom - 8) != fixes.JR_RA):
+        return None
+    words = fixes._words(row['target'], layout.big_endian)
+    k = skip // 4
+    # the entry is known to other code; the words before it are entered by nothing and hold no return
+    if (not (layout.called(entry, vram, vram + row['size']) or layout.stored(entry)
+             or layout.stored(0x0C000000 | entry >> 2 & 0x3FFFFFF))
+            or layout.entered(vram, entry, vram, entry)
+            or any(w & 0xFC1FFFFF == 8 for w in words[:k])
+            or any(layout.stored(at) or layout.stored(0x0C000000 | at >> 2 & 0x3FFFFFF) for at in range(vram, entry, 4))):
+        return None
+    before = asm_reason(row['target'])
+    if not before or asm_reason(row['target'][skip:]):
+        return None
+    rest = {**row, 'rom_offset': rom + skip, 'vram': entry, 'size': row['size'] - skip, 'target': row['target'][skip:]}
+    stop = _reach(rest['target'], 0, entry, layout.order, layout.cpu, {})
+    if stop is None or not _balanced(words[k:k + stop]) or 4 * stop != rest['size'] and not trailing(layout, rest, read):
+        return None
+    return entry, [f'The code before 0x{vram:08X} returns, and nothing enters the {k} word{"s" if k > 1 else ""} '
+                   f'before 0x{entry:08X}, a 16-byte boundary that other code calls or points at.',
+                   f'Only with those words does it look hand-written ({before.rstrip(".")}); from 0x{entry:08X} it reads as '
+                   'compiled code.']
+
+
 def trailing(layout, row, read):
     """(where the function really ends, why) when its last one to three words are leftovers, or None."""
     code = row['target']
@@ -240,7 +274,7 @@ def add_fixes(net, proj, live, relocs, found, image, segments, stored=frozenset(
     from .boundary_repairs import _decided
     from .extent_entries import _reader
     layout = Layout(live, relocs, image, segments, bool(proj['big_endian']), net.console(proj).cpu_variant, stored.__contains__)
-    metas = {}
+    metas, asm_reason = {}, net.console(proj).asm_reason
 
     def decided(row):
         if row['id'] not in metas:
@@ -278,6 +312,8 @@ def add_fixes(net, proj, live, relocs, found, image, segments, stored=frozenset(
         if why := filler(layout, row):
             found[name] = fixes.Fix(name, row['vram'], 'padding', row['vram'], 'auto', why)
         elif got := glued(layout, row, _reader(net, proj, row)):
+            found[name] = fixes.Fix(name, row['vram'], 'trim_start', got[0], 'auto', got[1])
+        elif got := fronted(layout, row, _reader(net, proj, row), asm_reason):
             found[name] = fixes.Fix(name, row['vram'], 'trim_start', got[0], 'auto', got[1])
         elif got := trailing(layout, row, _reader(net, proj, row)):
             found[name] = fixes.Fix(name, row['vram'], 'adjust', got[0], 'auto', got[1])
