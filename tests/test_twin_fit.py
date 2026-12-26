@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from decompnet import scoring, toolchains
-from decompnet.app import twin_adapt, twin_drafts, twin_evidence, twin_fit_autopilot
+from decompnet.app import twin_adapt, twin_drafts, twin_evidence, twin_fit_autopilot, twin_statements
 from decompnet.arch import mips_values
 from decompnet.compiler import compile_source
 from decompnet.elfobj import extract_function
@@ -105,10 +105,82 @@ def test_a_statement_or_value_of_only_one_of_them_is_dropped_added_or_changed(fi
     assert body.exact, (fit.log, body.source)
 
 
+CAR = 'typedef struct { s32 id; float x, y, w, h; s32 mode; s32 hits; char rest[0x20]; } Car;\n'
+
+
+@pytest.mark.parametrize('donor, truth', [
+    # a statement more, computed from what the C has names for
+    ('    car->id = n;\n    play(car->id);\n', '    car->id = n;\n    car->hits = car->mode + n * 3;\n    play(car->id);\n'),
+    # under a guard of its own
+    ('    play(car->id);\n    stop(n);\n', '    play(car->id);\n    if (car->mode != 0) {\n        car->hits = n;\n    }\n    stop(n);\n'),
+    # a guard with one test more
+    ('    if (n == 0) {\n        play(1);\n    }\n    stop(n);\n', '    if (n == 0 || car->mode == 4) {\n        play(1);\n    }\n    stop(n);\n'),
+    # another expression in a statement both have
+    ('    car->hits = car->mode + n;\n    play(n);\n', '    car->hits = car->mode - car->id;\n    play(n);\n'),
+])
+def test_what_the_target_computes_and_the_look_alike_does_not_is_written_with_its_names(fitted, donor, truth):
+    text = HEAD + CAR + 'void f(Car *car, s32 n) {\n%s}\n'
+    fit, body = fitted(text % donor, text % truth)
+    assert body.exact, (fit.log, body.source)
+
+
+def test_a_parameter_only_the_target_has_is_added(fitted):
+    text = HEAD + CAR + 'void f(Car *car%s) {\n    car->id = %s;\n    play(2);\n}\n'
+    fit, body = fitted(text % ('', '5'), text % (', s32 id', 'id'))
+    assert body.exact, (fit.log, body.source)
+
+
+def test_a_result_only_the_target_returns_is_returned(fitted):
+    text = HEAD + CAR + '%s f(Car *car) {\n    car->id = 5;\n    car->hits = 0;\n%s}\n'
+    fit, body = fitted(text % ('void', ''), text % ('s32', '    return car->mode;\n'))
+    assert body.exact, (fit.log, body.source)
+
+
+def test_a_file_built_with_debug_information_is_tried_when_the_rounds_stop_helping(tmp_path):
+    if not toolchains.installed(KMC['toolchain']):
+        pytest.skip('needs gcc-2.7.2-kmc')
+    source = HEAD + CAR + 'void f(Car *car, s32 n) {\n    if (car->id) {\n        car->mode = n / car->hits;\n    }\n    play(car->mode);\n}\n'
+    net = Net(tmp_path, source)
+    debug = {**KMC, 'flags': [*KMC['flags'], '-g']}
+    built = compile_source(compiler_config(tmp_path, {'compiler': debug}), '', source)
+    net.truth = extract_function(built.obj, 'f')
+    if net.truth.code == net.fn['target']:
+        pytest.skip('this body is the same code with -g')
+    net.fn.update(target=net.truth.code, size=len(net.truth.code),
+                  relocs=json.dumps([[r.offset, r.type, ADDRESSES.get(r.symbol, 0)] for r in net.truth.relocs]))
+    fit = twin_adapt.Fit(net, net.proj, net.fn, '')
+    body = fit.run([source])
+    assert body.exact and fit.settings == debug, fit.log
+
+
+def test_a_new_parameter_goes_where_its_type_fits_the_registers(fitted):
+    text = HEAD + CAR + 'void f(Car *car, float w%s) {\n    car->id = %s;\n    car->w = w;\n    play(2);\n}\n'
+    fit, body = fitted(text % ('', '5'), text.replace('Car *car, ', 'Car *car, s32 id, ') % ('', 'id'))
+    assert body.exact, (fit.log, body.source)
+
+
+def test_two_float_zeros_stored_from_a_register_are_one_chained_assignment(fitted):
+    text = HEAD + CAR + 'void f(Car *car) {\n%s    play(2);\n}\n'
+    fit, body = fitted(text % '    car->x = 0.0f;\n    car->y = 0.0f;\n', text % '    car->x = car->y = 0.0f;\n')
+    assert body.exact, (fit.log, body.source)
+
+
+def test_members_declared_together_are_told_apart():
+    assert twin_statements.one_name_each('typedef struct { float x, y; int *p, n; } V;\nint a, b;') .count('float') == 2
+
+
+def test_stores_line_up_by_how_far_their_members_moved():
+    def stores(*offsets):
+        return [(k, ((4, False), 'p', at, ('int', 0))) for k, at in enumerate(offsets)]
+    assert twin_statements._lined_up(stores(0, 4, 8, 12), stores(0, 4, 0x10, 0x14)) == [(0, 0), (1, 1), (2, 2), (3, 3)]
+    # one the look-alike hasn't is left out, not paired with its neighbour's
+    assert twin_statements._lined_up(stores(0, 4, 12, 16), stores(0, 4, 8, 12, 16)) == [(0, 0), (1, 1), (2, 3), (3, 4)]
+
+
 def test_the_compiles_are_bounded_and_the_closest_source_is_kept(fitted):
     text = HEAD + 'void f(s32 *p) {\n    p[4] = %s;\n    play(%s);\n    stop(p[%s] * %s);\n}\n'
     fit, body = fitted(text % (300, 300, 2, 3), text % (301, 5000, 7, 11), budget=3)
-    assert fit.spent == 3 and fit.net.compiled == 3
+    assert fit.spent <= 9 and fit.net.compiled == fit.spent  # (3, then twice that lined up the other way)
     assert body is not None and body.score == min(score for _, score in fit.log)
 
 
@@ -161,6 +233,13 @@ def test_statements_get_lines_of_their_own_and_for_headers_stay_whole():
     assert split.replace('\n', '').replace(' ', '') == source.replace('\n', '').replace(' ', '')
 
 
+def test_a_look_alike_from_another_file_brings_the_types_only_its_header_declares():
+    theirs = 'typedef int s32;\ntypedef struct { s32 a; } Part;\ntypedef struct { Part *part; } Car;\ntypedef struct { s32 b; } Other;\n'
+    types = twin_drafts.needed_types('void f(Car *car) {}', theirs, 'typedef int s32;\n', {}, SymbolTable([]))
+    assert types.index('Part;') < types.index('Car;') and 'Other' not in types and 'int s32' not in types
+    assert twin_drafts.needed_types('void f(Car *car) {}', theirs, theirs, {}, SymbolTable([])) == ''
+
+
 def test_the_look_alike_s_description_is_left_behind():
     source = 'extern int D_A; /* a table */\n/* Opens the left door. */\nvoid f(void) {\n    D_A = 1; /* open */\n}\n'
     left = twin_evidence.undescribed(source, 'f')
@@ -190,6 +269,7 @@ def lane(monkeypatch, body, *, best=100, judged=50, own=KMC, donor=KMC, stop=Fal
         spent = 1
 
         def __init__(self, net, proj, fn, header, settings=None, stop=None):
+            self.settings = settings
             seen.fits.append(settings)
 
         def run(self, starts, fallback=''):
