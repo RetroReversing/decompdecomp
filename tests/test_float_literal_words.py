@@ -262,6 +262,18 @@ def test_raw_pool_loads_of_an_overlay_without_kseg0_name_their_word_by_address()
     assert float_literal_words.read(net, PROJ, fn) == {'D_0020E3D4': 0x3D4CCCCD, 'D_0020E3DC': 0x40000000}
 
 
+def test_a_raw_pool_zero_is_handed_over_only_beside_a_constant_of_the_same_pool():
+    """A zero word may be a variable, so 0.0 counts only where the pool plainly holds constants; a named symbol's zero
+    never does (test_a_double_that_is_zero_...)."""
+    fn = {'name': 'f', 'vram': 0x80269000, 'asm': RAW_ASM}
+    def read(first, second):
+        net = Net({0x20E3D4: struct.pack('>I', first), 0x20E3DC: struct.pack('>I', second)}, {})
+        net.symbols = lambda project_id: SymbolTable([])
+        return float_literal_words.read(net, PROJ, fn)
+    assert read(0, 0x40000000) == {'D_0020E3D4': 0, 'D_0020E3DC': 0x40000000}
+    assert read(0, 0) == {}
+
+
 def test_two_lwc1_through_at_are_one_eight_byte_load():
     asm = ('lui $at, %hi(D_80092328)\nlwc1 $f19, %lo(D_80092328)($at)\nlwc1 $f18, %lo(D_80092328 + 0x4)($at)\n'
            'lui $at, %hi(D_80092000)\nlwc1 $f4, %lo(D_80092000)($at)\n')
