@@ -151,7 +151,7 @@ def test_the_tool_follows_the_order_and_saves_only_what_beats_the_saved_best(mon
             return None
 
         def _project(self, slug):
-            return {}
+            return {'arch': 'mips'}  # (every project has one; the register settler asks for it, #10026)
 
         def cfg(self, proj):
             return {}

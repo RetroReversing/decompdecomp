@@ -107,16 +107,25 @@ def names(families):
 
 
 def generator(generate, name):
-    """`generate(source) -> [(family, child)]` (prove_chain.generator) asked for one family at a time, so the others'
-    children are not made only to be thrown away: all of them take minutes on some functions."""
+    """`generate(source) -> [(family, child)]` (prove_chain.generator) asked for the named families only, so the others'
+    children are not made only to be thrown away: all of them take minutes on some functions. `of(source, family)` gives
+    that family's children; `of.pairs(source, families)` asks for several in one request, which reads the listing, the
+    callees and the diffs once instead of once a family."""
     import types
 
     from . import repair_generation
     holder = types.SimpleNamespace()  # one cache for the call: the beam's sources come back for every family
 
+    def pairs(source, families):
+        families = set(families)
+        if not families:
+            return []
+        with repair_generation.session(holder, ('prove_chain in order', name, *sorted(families)), None, families):
+            return [(found, child) for found, child in generate(source) if found in families]
+
     def of(source, family):
-        with repair_generation.session(holder, ('prove_chain in order', name, family), None, {family}):
-            return [child for found, child in generate(source) if found == family]
+        return [child for _, child in pairs(source, {family})]
+    of.pairs = pairs
     return of
 
 

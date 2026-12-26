@@ -288,7 +288,8 @@ def test_local_repairs_chain_from_saved_improvements_with_fresh_diffs(monkeypatc
     monkeypatch.setattr(Permuter, '_permute', lambda *args: pytest.fail('Local repairs should match first'))
     result = deep_permuter.run(net, 'game', 'f', 1, 10, Log())
     assert result['matched'] and result['tested'] == 3
-    assert generated == [original, 'better', 'best']
+    # (the first: the repairs that only help together ask once about the start, before the local ones; not for a fork)
+    assert generated == [original] * (not imported) + [original, 'better', 'best']
     assert stack_rows == [[], ['better'], ['best']]
     assert tested == [(s, 'fork' if imported else None) for s in ['better', 'best', 'exact']]
     assert net.store.one('SELECT COUNT(*) n FROM claims')['n'] == 0
@@ -296,6 +297,7 @@ def test_local_repairs_chain_from_saved_improvements_with_fresh_diffs(monkeypatc
 
 def test_chained_local_repairs_share_the_original_compile_limit(monkeypatch):
     net = setup(monkeypatch)
+    original = net.function()['best_source']
     monkeypatch.setattr(deep_permuter.Search, '_grant', lambda self: None)  # the hard limit, not the renewal
     generated = []
     def variants(source, *args, **kwargs):
@@ -309,7 +311,8 @@ def test_chained_local_repairs_share_the_original_compile_limit(monkeypatch):
     monkeypatch.setattr(Permuter, '_score', judge)
     result = deep_permuter.run(net, 'game', 'f', 1, 2, Log())
     assert result['reason'] == 'Variant limit reached'
-    assert result['tested'] == 2 and len(generated) == 2
+    # (the first: the repairs that only help together ask once about the start, and nothing is judged for it)
+    assert result['tested'] == 2 and generated == [original, original, original + ' ']
     assert net.function()['best_score'] == 38
     assert net.store.one('SELECT COUNT(*) n FROM claims')['n'] == 0
 
@@ -841,7 +844,9 @@ def test_a_new_winner_revisits_one_pass_scaffolding_before_broad_search(monkeypa
     result = deep_permuter.run(net,'game','f',1,10,Log())
     assert result['matched']
     assert len(visited)==2 and 'do {' not in visited[1]
-    assert generated == [original]  # cleanup precedes broad proposal generation
+    # cleanup precedes broad proposal generation: only the start was asked about, once by the repairs that only help
+    # together and once by the local ones, never the improved source
+    assert generated == [original, original]
 
 
 def test_failed_cleanup_resumes_broad_search_without_repeating_inverse(monkeypatch):
@@ -870,7 +875,7 @@ def test_failed_cleanup_resumes_broad_search_without_repeating_inverse(monkeypat
     assert result['matched'] and visited[-1]=='exact'
     assert len(visited)==len(set(visited))
     assert source not in visited
-    assert len(generated)==1
+    assert generated==[source, source]  # once by the repairs that only help together, once by the broad search
 
 
 @pytest.mark.parametrize('imported', [False, True])

@@ -50,22 +50,29 @@ GROUPS = (
 
 def closures(source, options, generate, families=None, groups=GROUPS):
     """[(the families applied, joined by `+`; the source)] of every group with a child among `options` ([(family,
-    child)] of `source`; None: not made yet). `generate(source) -> [(family, child)]`, asked for one family at a time
-    (repair_follow): all of them take minutes on some functions; `families`: the only ones allowed, None for all."""
+    child)] of `source`; None: not made yet). `generate(source) -> [(family, child)]`, asked only for the families that
+    are followed (repair_follow): all of them take minutes on some functions; `families`: the only ones allowed, None for
+    all."""
     from .repair_follow import generator
     of = generator(generate, 'companions')
+    seen = {source, *(child for _, child in options or ())}
+    groups = [Group(*([family for family in names if not families or family in families] for names in group))
+              for group in groups if not group.when or not families or set(group.when) & set(families)]
     made = options is not None
-    out, seen = [], {source, *(child for _, child in options or ())}
-    for group in groups:
-        steps, last, when = ([family for family in names if not families or family in families] for names in group)
-        if made and not any(family in (when if group.when else steps) for family, _ in options):
+    if not made:
+        # What tells whether each group fits, in one request: most functions have a child for none of them, and a request
+        # for each family read the same source, listing and diffs twelve times to find that out.
+        options = of.pairs(source, {family for group in groups for family in group.when or group.steps})
+    out = []
+    for steps, last, when in groups:
+        if not any(family in (when or steps) for family, _ in options):
             continue
-        if not made and group.when and not any(of(source, family) for family in when):
-            continue
+        # (a group with a `when` was asked only for that: its steps now that it fits)
+        first = of.pairs(source, steps) if when and not made else options
         path, current, visited = [], source, {source}
         while len(path) < APPLICATIONS:
             for family in steps:
-                children = of(current, family) if path or not made else [child for name, child in options if name == family]
+                children = of(current, family) if path else [child for name, child in first if name == family]
                 fresh = next((child for child in children if child not in visited), None)
                 if fresh is not None:
                     break
