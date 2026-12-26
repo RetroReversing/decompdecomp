@@ -59,10 +59,10 @@ EE-GCC 2.96 and retain that project selection for an existing 2.96 game; changin
 to another compiler version is not needed to resolve the missing-build warning.
 
 
-Original EGCS 1.1.2-4 and GCC 4.4.0 have passed real macOS-to-VM compilation,
-ordinary engine byte-match comparisons, calls/data relocation checks, floating
-point, branches, export-style relative-path builds, timeouts and cancellation
-on Apple Silicon. The GNU integration tests use only homemade code.
+Original EGCS 1.1.2-4 and GCC 4.4.0 don't need this on a Mac either: both are
+[built natively at install](learnings/finding/egcs112-4-and-gcc440-native-on-macos.md). They passed real
+macOS-to-VM compilation, engine byte-match comparisons, export-style builds, timeouts and cancellation before
+that; an earlier install in the VM is not used, so install them again in **Compilers & tools**.
 
 The SGI packs (IDO 4.1/5.2/6.0, IDO 5.3 C++ and MIPSpro 7.4.4) were connected to the same runner
 before their native builds (below), and a Linux or WSL computer still runs them the same way,
@@ -94,8 +94,8 @@ case-preserving archive path is used for these packs on Windows/WSL.
 The runner is shared by `CompilerConfig`, function compilation and `run_in`, so
 ROM-mode diagnostics and exported build helpers use the same path. Imported
 projects retain their own build scripts; arbitrary imported Make/Ninja builds
-are not automatically moved into the VM. Native rebuilds of the original GNU
-packs and native modern-macOS IRIX emulation remain future options.
+are not automatically moved into the VM. Of the packs that used it, only EE-GCC still needs
+the VM on a Mac.
 
 PS2 Apple Silicon checks cover all five EE-GCC packs and both CodeWarrior packs: hand-encoded exact/wrong-C
 engine judgments, C++ fallback and nested relative output paths. The EE-GCC 2.96

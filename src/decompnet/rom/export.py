@@ -1068,7 +1068,8 @@ def standalone_tools(build: dict) -> dict:
             tc = toolchains.get(tid)
         except toolchains.ToolchainError:
             continue
-        if tid != "binutils-mips" and (tc.prelude or not (_runs_alone(tc) or tc.cc and not tc.cmd and not tc.requires)):
+        # linux_vm: its Linux programs need a runtime build.py can't set up, though a Mac runs a native build of them
+        if tid != "binutils-mips" and (tc.prelude or tc.linux_vm or not (_runs_alone(tc) or tc.cc and not tc.cmd and not tc.requires)):
             continue
         tools[tid] = _pinned_tool(tc)
         for dep in tc.requires:

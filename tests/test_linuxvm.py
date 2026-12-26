@@ -32,13 +32,13 @@ def vm(monkeypatch, tmp_path):
 
 def test_only_opted_in_linux_packs_use_vm_and_native_profiles_keep_their_paths(vm, monkeypatch):
     monkeypatch.setattr(toolchains, 'current_platform', lambda: 'macos-arm64')
-    assert toolchains.get('gcc-4.4.0-n64').via_vm
+    assert toolchains.get('ee-gcc-2.96').via_vm
     assert not toolchains.get('gcc-2.7.2-kmc').via_vm
-    assert toolchains.path('gcc-4.4.0-n64') == vm / 'toolchains/linux-vm/gcc-4.4.0-n64'
+    assert toolchains.path('ee-gcc-2.96') == vm / 'toolchains/linux-vm/ee-gcc-2.96'
     assert toolchains.path('gcc-2.7.2-kmc') == vm / 'toolchains/gcc-2.7.2-kmc'
     monkeypatch.setattr(toolchains, 'current_platform', lambda: 'linux-x86_64')
-    assert not toolchains.get('gcc-4.4.0-n64').via_vm
-    assert toolchains.path('gcc-4.4.0-n64') == vm / 'toolchains/gcc-4.4.0-n64'
+    assert not toolchains.get('ee-gcc-2.96').via_vm
+    assert toolchains.path('ee-gcc-2.96') == vm / 'toolchains/ee-gcc-2.96'
 
 
 def test_readiness_never_starts_vm_and_ignores_remote_docker_environment(vm, monkeypatch):
@@ -139,14 +139,20 @@ def test_compile_and_export_use_the_same_vm_runner(vm, monkeypatch):
 
 
 def test_vm_config_uses_guest_python_and_dependency_paths(vm, monkeypatch):
+    from dataclasses import replace
+
+    # A Mac runs a native build of every pack with a driver: take one's Linux half, as a pack without that build is.
+    monkeypatch.setattr(toolchains, 'current_platform', lambda: 'linux-x86_64')
+    linux = toolchains.get('ido-5.2')
+    linux = replace(linux, parts=linux.parts_for('linux-x86_64'))
+    get = toolchains.get
+    monkeypatch.setattr(toolchains, 'get', lambda tid: linux if tid == 'ido-5.2' else get(tid))
     monkeypatch.setattr(toolchains, 'current_platform', lambda: 'macos-arm64')
     monkeypatch.setattr(toolchains, 'runtime_dirs', lambda _: (vm / 'compiler', vm / 'dependency'))
     monkeypatch.setattr(linuxvm, 'prepare_tools', lambda dirs: tuple(f'/tools/cache/{i}' for i in range(len(dirs))))
     cfg = compiler_config(vm, {'compiler': {'toolchain': 'ido-5.2'}})
     assert cfg.linux_vm and not cfg.wsl and cfg.cmd[:3] == ['/usr/bin/env', 'LD_LIBRARY_PATH=/tools/cache/1', 'python3']
     assert '/tools/cache/2/irix.py' in cfg.cmd and '/tools/cache/0' in cfg.cmd
-    cfg = compiler_config(vm, {'compiler': {'toolchain': 'gcc-4.4.0-n64'}})
-    assert 'LD_LIBRARY_PATH=/tools/cache/1' in cfg.cmd
 
 
 def test_vm_transfers_headers_and_only_requested_outputs(vm, monkeypatch):
@@ -225,14 +231,12 @@ def test_worker_limits_paths_before_reading_input(vm):
 
 
 @pytest.mark.parametrize('tid,code', [('gcc-egcs-1.1.2-4','03e0000800851021'), ('gcc-4.4.0-n64','03e0000800a41021')])
-def test_real_mac_vm_engine_comparison_and_export_compile(tmp_path, tid, code):
-    import os
-
+def test_real_mac_engine_comparison_and_export_compile(tmp_path, tid, code):
     from decompnet.app.engine import RomNetwork
     from decompnet.elfobj import extract_function
 
-    if os.environ.get('DECOMP_LINUX_VM_TESTS') != '1' or not toolchains.get(tid).via_vm or not toolchains.installed(tid):
-        pytest.skip('explicit opt-in with an isolated VM and installed free compiler packs')
+    if not toolchains.current_platform().startswith('macos-') or not toolchains.installed(tid):
+        pytest.skip(f'needs {tid} built on a Mac')
     target = bytes.fromhex(code)
     (tmp_path / 'homemade.bin').write_bytes(target)
     flags = toolchains.get(tid).flags
@@ -296,7 +300,7 @@ def test_vm_installs_are_separate_and_keep_dependency_routing(vm, monkeypatch):
     monkeypatch.setattr(linuxvm, 'status', lambda: (True, ''))
     original = toolchains.registry()
     profiles = {}
-    for tid in ['gcc-4.4.0-n64', 'runtime-gcc-math']:
+    for tid in ['ee-gcc-2.96', 'runtime-i386']:
         source = vm / tid
         source.mkdir()
         (source / 'example').write_bytes(b'original pinned file')
@@ -308,18 +312,18 @@ def test_vm_installs_are_separate_and_keep_dependency_routing(vm, monkeypatch):
     monkeypatch.setattr(toolchains, 'registry', lambda: profiles)
     original_registered = toolchains._registered
     monkeypatch.setattr(toolchains, '_registered', lambda tid: toolchains.registry().get(tid) or original_registered(tid))
-    native = toolchains.path('gcc-4.4.0-n64', vm=False)
+    native = toolchains.path('ee-gcc-2.96', vm=False)
     native.mkdir(parents=True)
     (native / 'preserved').write_text('native install')
-    installed = toolchains.install('gcc-4.4.0-n64', log=lambda *_: None)
-    assert installed == vm / 'toolchains/linux-vm/gcc-4.4.0-n64'
+    installed = toolchains.install('ee-gcc-2.96', log=lambda *_: None)
+    assert installed == vm / 'toolchains/linux-vm/ee-gcc-2.96'
     assert (native / 'preserved').read_text() == 'native install'
-    metadata = toolchains.installed('runtime-gcc-math')
-    assert metadata['archive_parts'][0]['sha256'] == profiles['runtime-gcc-math'].parts[0]['sha256']
-    assert not (vm / 'toolchains/linux-vm/runtime-gcc-math/example').exists()
-    assert (vm / 'toolchains/linux-vm/runtime-gcc-math' / metadata['archive_parts'][0]['archive']).is_file()
-    assert toolchains.installed('gcc-4.4.0-n64')['linux_vm'] is True
-    assert toolchains.installed('gcc-4.4.0-n64')['wsl'] is False
+    metadata = toolchains.installed('runtime-i386')
+    assert metadata['archive_parts'][0]['sha256'] == profiles['runtime-i386'].parts[0]['sha256']
+    assert not (vm / 'toolchains/linux-vm/runtime-i386/example').exists()
+    assert (vm / 'toolchains/linux-vm/runtime-i386' / metadata['archive_parts'][0]['archive']).is_file()
+    assert toolchains.installed('ee-gcc-2.96')['linux_vm'] is True
+    assert toolchains.installed('ee-gcc-2.96')['wsl'] is False
 
 
 def test_guest_cache_wraps_compiler_but_never_the_runtime_library(vm, monkeypatch):

@@ -157,10 +157,10 @@ normalizes that path, with a regression test for relative sandbox inputs.
 The picker also offers original EGCS 1.1.2-4, GCC 4.4.0, IDO 4.1/5.2/6.0,
 IDO 5.3's separate C++ frontend and MIPSpro 7.4.4. These downloads contain
 Linux x86 executables. Windows uses WSL; macOS can use the optional
-[local Linux VM runner](linux-compiler-vm.md), except for the SGI compilers, which are built natively there at install
+[local Linux VM runner](linux-compiler-vm.md) for others, but builds all of these natively at install
 ([6.0 and 5.3 C++](learnings/finding/ido60-and-ido53-cxx-native-on-macos.md),
-[4.1, 5.2 and MIPSpro](learnings/finding/ido41-ido52-and-mipspro744-native-on-macos.md)). Native macOS builds of the original GNU releases
-remain a gap. Existing native IDO 5.3/7.1 and reconstructed EGCS remain available on macOS. A listed compiler is not evidence that a retail game used it.
+[4.1, 5.2 and MIPSpro](learnings/finding/ido41-ido52-and-mipspro744-native-on-macos.md)). The original GNU releases are
+[built from their sources](learnings/finding/egcs112-4-and-gcc440-native-on-macos.md). Existing native IDO 5.3/7.1 and reconstructed EGCS remain available on macOS. A listed compiler is not evidence that a retail game used it.
 
 Original EGCS uses the pinned 32-bit runtime. GCC 4.4 includes pinned Debian
 GMP/MPFR host libraries, without requiring system package installation. Both

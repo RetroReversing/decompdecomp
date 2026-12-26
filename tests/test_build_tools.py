@@ -151,3 +151,14 @@ def test_a_build_an_unrecorded_sync_upgraded_is_still_upgraded(repository):
     assert build_tools.outdated(root)
     (root/'build.py').write_text((root/'build.py').read_text() + '# mine\n')
     assert not build_tools.outdated(root)
+
+
+@pytest.mark.parametrize('tid', ['gcc-egcs-1.1.2-4', 'gcc-4.4.0-n64', 'ido-6.0'])
+def test_a_pack_native_only_on_a_mac_is_not_offered_to_a_standalone_build(tid, monkeypatch):
+    """A Mac runs these with nothing else, but build.py on Linux would get programs without their runtime."""
+    from decompnet import toolchains
+    from decompnet.rom import export
+
+    monkeypatch.setattr(toolchains, 'current_platform', lambda: 'macos-arm64')
+    assert toolchains.get(tid).requires == [] and not toolchains.get(tid).cmd
+    assert tid not in export.standalone_tools({'compiler': {'toolchain': tid}})

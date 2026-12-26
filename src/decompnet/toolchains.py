@@ -1047,6 +1047,10 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 _build_gcc_kmc(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "binutils-2.6-kmc":
                 _build_binutils_kmc(archive, dest, part.get("subdir"), log)
+            elif part.get("build") in ("egcs-1.1.2-4", "gcc-4.4.0"):
+                (_build_egcs_1_1_2_4 if part["build"] == "egcs-1.1.2-4" else _build_gcc_4_4_0)(archive, dest, part, log)
+                pinned.extend({"url": part[f"{key}_url"], "sha256": part[f"{key}_sha256"]}
+                              for key in ("egcs", "binutils", "gmp", "mpfr") if f"{key}_url" in part)
             elif part.get("build") == "ido-recomp":
                 _build_ido_recomp(archive, dest, part, log)
                 if part.get("irix_url"):
@@ -1902,12 +1906,14 @@ _OLD_GNU_QUIET = ("-DDARWIN -Wno-return-type -Wno-error -Wno-implicit-function-d
                   "-Wno-int-conversion -Wno-incompatible-pointer-types -Wno-deprecated-non-prototype")
 
 
-def _old_gnu_build(source: Path, commands: list[list[str]], quiet: str, what: str, log) -> None:
+def _old_gnu_build(source: Path, commands: list[list[str]], quiet: str, what: str, log,
+                   extra: dict[str, str] | None = None) -> None:
     """Run an old GNU package's configure and make with Xcode's clang and nothing else from PATH (a modern bison
     makes parsers that don't build). The CFLAGS reach configure too: its probes fail under a newer clang's
     errors otherwise (gas then decided `inline` doesn't exist and macOS's ctype.h defined its functions twice)."""
     env = {k: v for k, v in os.environ.items() if k not in ("CC", "CXX", "CFLAGS", "CPPFLAGS", "LDFLAGS")}
     env.update(PATH="/usr/bin:/bin:/usr/sbin:/sbin", CC="/usr/bin/clang", CFLAGS=quiet)
+    env.update(extra or {})
     for argv in commands:
         log(f"  building native {what} for {_NATIVE_HOST} (first install only): {Path(argv[0]).name} "
             + " ".join(a for a in argv[1:] if not a.startswith("-") and "=" not in a))
@@ -2452,6 +2458,204 @@ def _build_gcc_kmc(archive: Path, dest: Path, subdir: str | None, log) -> None:
                 raise ToolchainError(f"The {what} build did not produce {name} ({binary}).")
             shutil.copy2(source / binary, dest / name)
             (dest / name).chmod(0o755)
+
+
+# The original EGCS 1.1.2-4 and GCC 4.4.0 for the N64 are Linux programs. A Mac builds both from the sources they were
+# built from, and the packs keep the originals' own headers, specs and libgcc (docs/learnings/finding/
+# egcs112-4-and-gcc440-native-on-macos.md). What only Apple arm64 minds: a function pointer declared with `...` passes
+# its arguments on the stack, but the insn generators it points to take them in registers.
+#
+# The decompals EGCS tree is EGCS 1.1.2 with Red Hat's MIPS patches, as 1.1.2-4 is, and then conveniences of its own:
+# unnamed structs (another layout than the original gives), -mabi and -irix-symtab. Those come out again: the C front
+# end's files from the EGCS 1.1.2 release, the rest by these edits.
+_EGCS_1124_C_FRONT_END = ("c-decl.c", "c-parse.c", "c-parse.h", "c-parse.in", "c-parse.y", "c-typeck.c")
+_EGCS_1124_EDITS = {
+    "expr.h": (("insn_gen_function[]) PROTO ((rtx, ...));", "insn_gen_function[]) ();"),),
+    "expr.c": tuple((old.format(name), new.format(name)) for name in ("move", "clear") for old, new in (
+        ("{}_by_pieces_1\tPROTO((rtx (*) (rtx, ...),", "{}_by_pieces_1\tPROTO((rtx (*) (),"),
+        ("\n{}_by_pieces_1 (genfun, mode, data)\n     rtx (*genfun) PROTO ((rtx, ...));",
+         "\n{}_by_pieces_1 (genfun, mode, data)\n     rtx (*genfun) ();"))),
+    "config/mips/mips.c": (("  //if (mips_abi_string)\n  //  error (", "  if (mips_abi_string)\n    error ("),),
+    "config/mips/mips.h": (('  { "abi=",\t&mips_abi_string\t},\t\t\t\t\\\n', ""),),
+}
+_EGCS_1124_AS_OPTIONS = " %{mabi*} %{irix-symtab}"  # six times in gcc.c's specs
+# macOS declares sys_nerr itself, as a const
+_BINUTILS_295_EDITS = {"libiberty/strerror.c": (
+    ("#else\n\nextern int sys_nerr;\nextern char *sys_errlist[];\n", "#else\n\n#include <stdio.h>\n"),)}
+_GCC_440_EDITS = {
+    "recog.h": (("(*insn_gen_fn) (rtx, ...);", "(*insn_gen_fn) ();"),),
+    "expr.c": tuple((f"{name} (rtx (*{arg}) (rtx, ...)", f"{name} (rtx (*{arg}) ()")
+                    for name in ("move_by_pieces_1", "store_by_pieces_2") for arg in ("", "genfun")),
+}
+_GNU_MODERN_QUIET = ("-std=gnu89 -w -Wno-error -Wno-implicit-function-declaration -Wno-implicit-int -Wno-int-conversion "
+                     "-Wno-incompatible-pointer-types -Wno-incompatible-function-pointer-types -Wno-return-type")
+# What each original compiler makes of this at its profile's flags (the whole object, run on Linux): float constants,
+# a switch's table, block copies, 64-bit arithmetic. A build that makes anything else isn't installed.
+_GNU_PROBE = """\
+struct Big { int a[18]; char z[9]; };
+extern struct Big big; extern int out[]; extern int call(int, float);
+double scale(double x) { return x * 1e300 + 4294967296.0; }
+float small(float x) { return x * 3e38f - 0.1f; }
+struct Big copy(struct Big b) { big = b; return b; }
+long long wide(long long a, long long b) { return a * b + (a >> 3) - (b << 7); }
+int pick(int c) {
+  switch (c) { case 1: return call(5, 1.5f); case 2: return out[9]; case 3: return 2; case 4: return -88;
+               case 5: return out[c] / 7; case 9: return 4; default: return c % 10; }
+}
+void loop(int n) { int i; for (i = 0; i < n; i++) out[i] = out[i + 1] * 13 + (n - i); }
+"""
+_GNU_PROBE_OBJECTS = {
+    "gcc-egcs-1.1.2-4": "69d0793b163d6aa17945fea14d83b2b12425aa7468a3f88576350d7e130ce10a",
+    "gcc-4.4.0-n64": "257c0a9dc9315f87fdb2c1b81db756aa5e58721973b082ab601a1745d08f0363",
+}
+
+
+def _part_extra(part: dict, key: str, log) -> Path:
+    """The second (third, ...) archive a source build takes, `<key>_url` with its `<key>_sha256`, kept with the
+    other downloads."""
+    downloads = root() / ".downloads"
+    downloads.mkdir(parents=True, exist_ok=True)
+    archive = downloads / (part.get(f"{key}_file") or Path(part[f"{key}_url"]).name)
+    if not archive.exists() or _sha256(archive) != part[f"{key}_sha256"]:
+        _download(part[f"{key}_url"], archive, log)
+    if _sha256(archive) != part[f"{key}_sha256"]:
+        archive.unlink()
+        raise ToolchainError(f"checksum mismatch for {part[f'{key}_url']}")
+    return archive
+
+
+def _check_gnu_probe(tid: str, dest: Path, tmp: Path, what: str) -> None:
+    """The installed pack, run at its profile's flags, writes the original's object of _GNU_PROBE byte for byte, and
+    reports a compile error."""
+    tc = get(tid)
+    folder = tmp / "probe"  # an object names its source file: the same name, no folder
+    folder.mkdir()
+    (folder / "probe.c").write_text(_GNU_PROBE, encoding="utf-8")
+    (folder / "broken.c").write_text("int f(void) { return undeclared; }\n", encoding="utf-8")
+    cc = [arg.replace("{tc}", str(dest)) for arg in tc.cc]
+    runs = {}
+    for name in ("probe", "broken"):
+        try:
+            runs[name] = subprocess.run([*cc, *tc.flags, f"{name}.c", "-o", f"{name}.o"], cwd=folder, timeout=60,
+                                        capture_output=True, text=True, errors="replace")
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ToolchainError(f"The native {what} failed its check: {error}") from error
+    obj = folder / "probe.o"
+    if runs["probe"].returncode or not obj.is_file() or _sha256(obj) != _GNU_PROBE_OBJECTS[tid]:
+        raise ToolchainError(f"The native {what} doesn't write the original compiler's code; not installing it.\n"
+                             + runs["probe"].stderr[-2000:])
+    if runs["broken"].returncode <= 0 or "undeclared" not in runs["broken"].stderr:
+        raise ToolchainError(f"The native {what} doesn't report compile errors; not installing it.\n"
+                             + runs["broken"].stderr[-2000:])
+
+
+def _place(files: dict[str, Path], dest: Path, what: str) -> None:
+    for name, built in files.items():
+        if not built.is_file():
+            raise ToolchainError(f"The {what} build did not produce {name} ({built.name}).")
+        (dest / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(built, dest / name)
+        (dest / name).chmod(0o755)
+
+
+def _build_egcs_1_1_2_4(archive: Path, dest: Path, part: dict, log) -> None:
+    """EGCS 1.1.2-4 and its assembler (binutils 2.9.5, 19991011) from source, for the Mac this runs on."""
+    what = "EGCS 1.1.2-4"
+    _need_build_tools(what)
+    release, binutils = _part_extra(part, "egcs", log), _part_extra(part, "binutils", log)
+    with tempfile.TemporaryDirectory(prefix="decomp-egcs-") as tmp:
+        root_ = Path(tmp)
+        source, original, tools = root_ / "source", root_ / "egcs", root_ / "binutils"
+        for folder in (source, original, tools):
+            folder.mkdir()
+        _extract(archive, source, part.get("subdir"))
+        _extract(release, original, "egcs-1.1.2", keep={f"gcc/{n}": n for n in _EGCS_1124_C_FRONT_END})
+        _extract(binutils, tools, part["binutils_subdir"])
+        for name in _EGCS_1124_C_FRONT_END:
+            shutil.copy2(original / name, source / "gcc" / name)
+        _edit_exactly(source / "gcc", {}, _EGCS_1124_EDITS, what)
+        driver = source / "gcc" / "gcc.c"
+        text = driver.read_text(encoding="latin-1")
+        if text.count(_EGCS_1124_AS_OPTIONS) != 6:
+            raise ToolchainError(f"The pinned {what} gcc.c no longer has the options this build takes out.")
+        driver.write_text(text.replace(_EGCS_1124_AS_OPTIONS, ""), encoding="latin-1")
+        _edit_exactly(tools, {}, _BINUTILS_295_EDITS, "binutils 2.9.5")
+        header = source / "decomp-arm64-varargs.h"
+        header.write_text(_GCC_PM_VARARGS, encoding="latin-1")
+        _date_generated(source, ("gcc/c-parse.c", "gcc/c-parse.h", "gcc/cexp.c", "gcc/cp/parse.c", "gcc/cp/parse.h"), what)
+        jobs = "-j" + str(min(6, os.cpu_count() or 1))
+        quiet = "-DDARWIN " + _GNU_MODERN_QUIET + " -Wno-deprecated-non-prototype"
+        _old_gnu_build(source, [
+            ["./configure", "--target=mips-linux", "--prefix=/opt/cross", "--with-gnu-as", "--disable-gprof",
+             "--disable-gdb", "--disable-werror", "--host=i386-apple-darwin", "--build=i386-apple-darwin"],
+            # the prototypes go into GCC's own files, not the generators, which have a static fatal()
+            ["/usr/bin/make", jobs, "-C", "gcc", "xgcc", "cc1", "cpp", "CC=/usr/bin/clang",
+             f"CFLAGS={quiet} -include {header}", f"HOST_CFLAGS=$(INTERNAL_CFLAGS) $(X_CFLAGS) $(T_CFLAGS) {quiet}"],
+        ], quiet, what, log)
+        quiet = "-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 " + _GNU_MODERN_QUIET
+        _old_gnu_build(tools, [
+            # its config.sub knows no macOS; the host only names a default the build doesn't use
+            ["./configure", "--target=mips-linux", "--prefix=/opt/cross", "--disable-gprof", "--disable-gdb",
+             "--disable-werror", "--host=i386-pc-linux", "--build=i386-pc-linux"],
+            *[["/usr/bin/make", jobs, "-C", folder, "CC=/usr/bin/clang", f"CFLAGS={quiet}"]
+              for folder in ("libiberty", "bfd", "opcodes", "intl", "gas")],
+        ], quiet, "binutils 2.9.5", log)
+        gcc = source / "gcc"
+        _place({"mips-linux-gcc": gcc / "xgcc", "cc1": gcc / "cc1", "cpp": gcc / "cpp", "as": tools / "gas" / "as-new"},
+               dest, what)
+        _check_gnu_probe("gcc-egcs-1.1.2-4", dest, root_, what)
+
+
+def _build_gcc_4_4_0(archive: Path, dest: Path, part: dict, log) -> None:
+    """GCC 4.4.0 for mips64-elf with its assembler and tools (the binutils snapshot of 2009-09-04), configured as the
+    Linux release was, with the GMP and MPFR it was built with."""
+    what = "GCC 4.4.0"
+    _need_build_tools(what)
+    extras = {name: _part_extra(part, name, log) for name in ("binutils", "gmp", "mpfr")}
+    with tempfile.TemporaryDirectory(prefix="decomp-gcc-440-") as tmp:
+        root_ = Path(tmp)
+        for name, file in {"gcc": archive, **extras}.items():
+            (root_ / name).mkdir()
+            (root_ / f"build-{name}").mkdir()
+            _extract(file, root_ / name, part.get("subdir") if name == "gcc" else part[f"{name}_subdir"])
+        _edit_exactly(root_ / "gcc" / "gcc", {}, _GCC_440_EDITS, what)
+        math, path = root_ / "math", root_ / "path"
+        jobs = "-j" + str(min(6, os.cpu_count() or 1))
+
+        def build(name: str, title: str, quiet: str, configure: list[str], *makes: list[str], **env: str) -> Path:
+            folder = root_ / f"build-{name}"
+            _old_gnu_build(folder, [[str(root_ / name / "configure"), *configure],
+                                    *[["/usr/bin/make", *goals] for goals in makes]], quiet, title, log, env)
+            return folder
+
+        build("gmp", "GMP 6.2.1", "-O2", [f"--prefix={math}", "--disable-shared"], [jobs], ["install"])
+        build("mpfr", "MPFR 4.1.0", "-O2", [f"--prefix={math}", "--disable-shared", f"--with-gmp={math}"],
+              [jobs, "-C", "src"], ["-C", "src", "install"])
+        tools = build("binutils", "binutils 2.19.51", "-O2 " + _GNU_MODERN_QUIET,
+                      ["--target=mips64-elf", "--prefix=/opt/mips64-elf", "--disable-werror", "--disable-nls",
+                       "--disable-shared", "--disable-gprof", "--disable-gold", "MAKEINFO=true"],
+                      [jobs, "all-gas", "all-ld", "all-binutils", "MAKEINFO=true"])
+        built = {"as": "gas/as-new", "ld": "ld/ld-new", "ar": "binutils/ar", "nm": "binutils/nm-new",
+                 "objcopy": "binutils/objcopy", "objdump": "binutils/objdump", "ranlib": "binutils/ranlib",
+                 "readelf": "binutils/readelf", "strip": "binutils/strip-new"}
+        # GCC's configure asks the target's assembler and linker what they can do, and its code generation follows
+        _place({f"mips64-elf-{name}": tools / file for name, file in built.items()}, path, "binutils 2.19.51")
+        # a host GCC 4.4 has no files of its own for: its generic host is what a Mac needs
+        gcc = build("gcc", what, "-O1 -fno-strict-aliasing " + _GNU_MODERN_QUIET,
+                    ["--prefix=/opt/mips64-elf", "--target=mips64-elf", "--host=arm-unknown-elf",
+                     "--build=arm-unknown-elf", "--disable-werror", "--disable-threads", "--disable-libssp",
+                     "--enable-languages=c", "--with-newlib", "--enable-multilib", "--disable-shared", "--with-gcc",
+                     "--with-gnu-ld", "--with-gnu-as", "--disable-nls", "--disable-libmudflap", "--disable-libgomp",
+                     "--with-system-zlib", f"--with-gmp={math}", f"--with-mpfr={math}", "MAKEINFO=true"],
+                    [jobs, "all-gcc", "MAKEINFO=true"],
+                    PATH=f"{path}:/usr/bin:/bin:/usr/sbin:/sbin", gcc_cv_readelf=str(path / "mips64-elf-readelf")) / "gcc"
+        _place({"bin/mips64-elf-gcc": gcc / "xgcc", "bin/mips64-elf-cpp": gcc / "cpp",
+                "libexec/gcc/mips64-elf/4.4.0/cc1": gcc / "cc1",
+                "libexec/gcc/mips64-elf/4.4.0/collect2": gcc / "collect2",
+                **{f"bin/mips64-elf-{name}": tools / file for name, file in built.items()},
+                **{f"mips64-elf/bin/{name}": tools / file for name, file in built.items() if name != "readelf"}},
+               dest, what)
+        _check_gnu_probe("gcc-4.4.0-n64", dest, root_, what)
 
 
 def _build_binutils_kmc(archive: Path, dest: Path, subdir: str | None, log) -> None:

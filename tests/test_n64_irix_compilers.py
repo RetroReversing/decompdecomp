@@ -15,8 +15,8 @@ from decompnet.rom.match import RomTarget, link
 from decompnet.rom.symbols import Symbol, SymbolTable
 
 SGI = ['ido-4.1', 'ido-5.2', 'ido-5.3-cxx', 'ido-5.3-tables4', 'ido-6.0', 'ido-6.0-tables4', 'mipspro-7.4.4']
-MAC_NATIVE = SGI  # built on a Mac from source: no Linux VM
 GNU = ['gcc-egcs-1.1.2-4', 'gcc-4.4.0-n64']
+MAC_NATIVE = SGI + GNU  # built on a Mac from source: no Linux VM
 
 
 @pytest.mark.parametrize('tid', SGI + GNU)
@@ -286,7 +286,16 @@ def test_native_mac_packs_need_no_vm_and_no_emulator(tid, platform, monkeypatch)
     monkeypatch.setattr(linuxvm, 'wanted', lambda: True)
     tc = toolchains.get(tid)
     assert tc.supported and not tc.via_vm and tc.requires == []
-    assert not any('LD_LIBRARY_PATH' in a for a in tc.cmd)
+    assert not any('LD_LIBRARY_PATH' in a or 'GLIBC' in a for a in tc.cmd)
+    if tid in GNU:  # the original's own headers and libraries, and its programs built from source
+        original, built = tc.parts_for()
+        (linux,) = tc.parts_for('linux-x86_64')
+        assert (original['url'], original['sha256']) == (linux['url'], linux['sha256'])
+        assert 'bin' not in original['keep'] and 'cc1' not in original['keep']
+        extras = [k.removesuffix('_url') for k in built if k.endswith('_url')]
+        assert built['build'] and extras and all(len(built[f'{k}_sha256']) == 64 for k in extras)
+        assert toolchains._GNU_PROBE_OBJECTS[tid]
+        return
     (part,) = tc.parts_for()
     (source,) = [p for p in toolchains.get('ido-5.3').parts if p.get('build')]
     if tid == 'ido-4.1':  # not ELF: translated from the Linux pack's own archive (tests/test_ecoff_recomp.py)
@@ -294,6 +303,39 @@ def test_native_mac_packs_need_no_vm_and_no_emulator(tid, platform, monkeypatch)
         assert (part['url'], part['sha256'], part['build']) == (linux['url'], linux['sha256'], 'ecoff-recomp')
         return
     assert (part['url'], part['sha256'], part['build']) == (source['url'], source['sha256'], source['build'])
+
+
+def test_gnu_probe_refuses_a_build_that_writes_other_code(tmp_path, monkeypatch):
+    """A native GCC is installed only if its object is the original compiler's, byte for byte."""
+    import hashlib
+
+    made = {'code': b'original'}
+
+    def run(argv, cwd, **_):
+        assert argv[0] == str(tmp_path / 'pack' / 'mips-linux-gcc') and '-O2' in argv
+        broken = 'broken.c' in argv
+        if not broken:
+            (Path(cwd) / 'probe.o').write_bytes(made['code'])
+        return SimpleNamespace(returncode=int(broken), stdout='', stderr="`undeclared' undeclared" if broken else '')
+
+    monkeypatch.setattr(toolchains.subprocess, 'run', run)
+    monkeypatch.setitem(toolchains._GNU_PROBE_OBJECTS, 'gcc-egcs-1.1.2-4', hashlib.sha256(b'original').hexdigest())
+    for name, code in (('good', b'original'), ('bad', b'another')):
+        made['code'] = code
+        (tmp_path / name).mkdir()
+        if name == 'good':
+            toolchains._check_gnu_probe('gcc-egcs-1.1.2-4', tmp_path / 'pack', tmp_path / name, 'EGCS')
+        else:
+            with pytest.raises(toolchains.ToolchainError, match="original compiler's code"):
+                toolchains._check_gnu_probe('gcc-egcs-1.1.2-4', tmp_path / 'pack', tmp_path / name, 'EGCS')
+
+
+def test_original_egcs_runs_with_a_forward_memcpy_on_linux(monkeypatch):
+    """Its assembler copies overlapping instructions with memcpy: the runtime's SSSE3 one garbled switch table loads."""
+    monkeypatch.setattr(toolchains, 'current_platform', lambda: 'linux-x86_64')
+    cmd = toolchains.get('gcc-egcs-1.1.2-4').cmd
+    assert cmd[:2] == ['/usr/bin/env', 'GLIBC_TUNABLES=glibc.cpu.hwcaps=-SSSE3,-SSE2']
+    assert '{flags}' in cmd and '-I{include}' in cmd and cmd[-1] == '{obj}'
 
 
 def test_native_ido_6_is_built_from_the_linux_packs_own_archive_and_the_same_edit():
@@ -364,6 +406,8 @@ def test_recompiler_patch_ships_with_the_app():
     ('ido-4.1', 'extern int g; int probe(int a) { switch (a) { case 0: return g; case 1: g++; return 2; case 2: return g * 3; case 3: g = a; return 9; case 4: return 5; } return a; }'),
     ('ido-5.2', 'double d; float probe(float x) { return x * 0.1f + d / 3.7; }'),
     ('mipspro-7.4.4', 'double d; float probe(float x) { return x * 0.1f + d / 3.7; }'),
+    ('gcc-egcs-1.1.2-4', 'double d; float probe(float x) { return x * 0.1f + d / 3.7; }'),
+    ('gcc-4.4.0-n64', 'int g; int probe(int a) { switch (a) { case 0: return g; case 1: g++; return 2; case 2: return g * 3; case 3: g = a; return 9; case 4: return 5; } return a; }'),
     # an array `new`: edgcpfe writes a CVT record without its last argument, and uopt aborted on what was left there
     ('ido-5.3-cxx', 'struct S { int a[4]; S(); }; extern "C" S *probe(int n) { return new S[n]; }'),
     # a template: edgcpfe makes its ii_files folder
