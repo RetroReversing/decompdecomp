@@ -19,5 +19,9 @@ Failed experiments that would otherwise be repeated: splitting only the shared l
 reaches 0 in one step (`arm_private_rename`). So the missing step is the literals: repair list 1798245714-3e5e, whose
 listing spelling `(0xADDR >> 16)` the literal families do not read.
 
+Reading the scores: until the whole function is exact, a right literal can cost exactly 300 in the judge though the linked bytes
+agree. Here 40 with the 2^31 ladder's raw read became 340 with the plain conversion and the same register rows. Don't drop a
+correct literal for that (repair list 1798246709-179b).
+
 What is controlled evidence and what is one function: one function. See also
 docs/learnings/finding/raw-pool-literals-unrelocated-overlay.md.
