@@ -2,7 +2,7 @@
 title: gba gcc3 compared value argument, void callee order and a switch list loop
 kind: finding
 compiler: gcc-3.0-gba
-evidence: match
+evidence: verified
 date: 2026-12-26
 ---
 
