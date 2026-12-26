@@ -25,4 +25,7 @@ Failed experiments that would otherwise be repeated: the table as a record membe
 literal address (10 at best, 962 and worse as a literal), an element pointer in the loop (10), base pointer locals (690),
 a separate counter (450), C++ (10), zero locals, an unsigned compare (210), `do { } while (0)` fences.
 
-What is controlled evidence and what is one function: one function, still open.
+Solved since: a `do/while` clear loop with three arms in the retry loop, 10 -> 0. "It needs two more doublings" above was wrong:
+only the `la` has to stay, and two more insns and a shorter lifetime do it (finding/sn272-clear-loop-address-stays-by-two-insns.md).
+
+What is controlled evidence and what is one function: one function.
