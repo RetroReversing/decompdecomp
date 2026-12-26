@@ -2,7 +2,7 @@
 
 `mips.asm_reason` can't use this, as it doesn't know the compiler. IDO starts its temporaries at $t6 and keeps variables in
 $a2, $a3, $t0, ..., so a leaf that works in those and leaves $v0/$v1 alone may well be IDO's C. GCC hands registers out by
-number, so its first free one is $v0: of the 29,439 leaves matched with a GCC in 230 N64 games, none that uses a $t
+number, so its first free one is $v0: of the 29,439 leaves matched with a GCC in 159 N64 games, none that uses a $t
 register leaves $v0 and $v1 out. Only for o32: EABI passes arguments in $t0-$t3.
 """
 
