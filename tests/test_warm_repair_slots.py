@@ -412,7 +412,12 @@ def test_tool_falls_back_to_the_build_that_refuses_the_fewest_rules(env):
     def build(slot, refuses, age):
         path = Path(slot) / "target" / "release" / "decomprepair"
         path.parent.mkdir(parents=True)
-        path.write_text(f'#!/bin/sh\nshift 2\ncat "$@" | grep -qE \'"({refuses})"\' && exit 1\nexit 0\n')
+        path.write_text(f"""#!/bin/sh
+echo run >>"{path}.runs"
+shift 2
+for f; do grep -qE '"({refuses})"' "$f" && bad=1 && echo "$f: unknown key" || echo "$f: ok"; done
+[ -z "$bad" ]
+""")
         path.chmod(0o755)
         os.utime(path, (time.time() - age,) * 2)
         return path
@@ -426,6 +431,8 @@ def test_tool_falls_back_to_the_build_that_refuses_the_fewest_rules(env):
     result = run(env, "tool")
     assert result.stdout.strip() == str(closest)
     assert "newest.json" in result.stderr and "newer.json" not in result.stderr
+    # one check a build and call of `tool`, not one a rule: main has thousands
+    assert Path(f"{closest}.runs").read_text().splitlines() == ["run"]
 
 
 def test_tool_prints_the_newest_built_binary_that_knows_every_rule_on_main(env):

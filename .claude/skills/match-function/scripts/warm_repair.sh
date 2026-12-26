@@ -481,10 +481,13 @@ tool() {  # the built `decomprepair` of any slot that accepts the most rules of 
   tar -x -f "$rules/rules.tar" -C "$rules"
   while IFS= read -r bin; do
     [ -x "$bin" ] || continue
-    if "$bin" rules check "$rules"/rules/*.json >/dev/null 2>&1; then echo "$bin"; return; fi
+    if "$bin" rules check "$rules"/rules/*.json >"$rules/checked" 2>/dev/null; then echo "$bin"; return; fi
     # One rule written for an engine nobody has built yet must not leave every matcher without a checker (they build
     # nothing), so keep the build that refuses the fewest, the newest of equals, and say which rules it can't read.
-    refused="$(for f in "$rules"/rules/*.json; do "$bin" rules check "$f" >/dev/null 2>&1 || basename "$f"; done)"
+    # Read from the one check above ("FILE: ok" a rule it takes): asking again a rule at a time was 3,800 processes a
+    # build, minutes on a busy machine, each time one rule on main was newer than the newest build.
+    refused="$(printf '%s\n' "$rules"/rules/*.json |
+      awk 'FILENAME != "-" { said[$0]; next } !(($0 ": ok") in said) { sub(/.*\//, ""); print }' "$rules/checked" -)"
     # refusing everything is a broken or ancient build, not one that is a little behind
     [ "$(wc -l <<<"$refused")" -lt "$(ls "$rules"/rules/*.json | wc -l)" ] || continue
     if [ -z "$fewest" ] || [ "$(wc -l <<<"$refused")" -lt "$(wc -l <<<"$fewest")" ]; then best="$bin"; fewest="$refused"; fi
