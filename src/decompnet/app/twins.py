@@ -1370,6 +1370,8 @@ class Twins:
             try:
                 with borrowed(other['id']):
                     matched += self._search_donor(agent, proj, other, wanted, mine, job)
+            except ReadPending:  # (already waited for: an error report logged it as a failure) the next search asks it
+                log.info("twins: donor %s is still being prepared; the next search tries it", other['slug'])
             except (NetworkError, OSError, ValueError):
                 log.exception("twins: donor %s for %s", other['slug'], slug)
         for other in others:

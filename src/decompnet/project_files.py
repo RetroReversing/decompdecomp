@@ -1,5 +1,6 @@
 """Strict catalog-to-project file registry and recoverable project publication."""
 import json
+import sqlite3
 import threading
 import time
 from collections import OrderedDict
@@ -290,10 +291,21 @@ class Files:
         try:
             cursor = reader.conn.execute(sql, args)
             value = [dict(row) for row in cursor.fetchall()] if many else cursor.fetchone()
+        except sqlite3.OperationalError as error:
+            reader.conn.close()
+            if not str(error).startswith(('no such column', 'no such table')):
+                raise
+            # Last opened by an older version: opening a project brings its database up to date, a read-only look can't
+            # (an error report: after an update that added a column, the whole project list failed on it).
+            with self.borrowed(pid):  # (no name for the store: a reference held here would keep it open)
+                value = ([dict(row) for row in self.get(pid).all(sql, *args)] if many
+                         else self.get(pid).one(sql, *args))
+            stamp = self._stamp(path)
         except BaseException:
             reader.conn.close()
             raise
-        self._return_peek_reader(pid, path, reader)
+        else:
+            self._return_peek_reader(pid, path, reader)
         if not many:
             value = None if value is None else dict(value)
         if remember:  # (many rows only when asked: those can carry code blobs)

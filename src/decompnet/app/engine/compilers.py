@@ -176,8 +176,8 @@ class CompilerMixin:
             return None
         cached = self._cmaps.get(proj["id"])
         if cached and cached[0] == self._cmap_key(proj):
-            if hasattr(self._cmaps, 'move_to_end'):
-                self._cmaps.move_to_end(proj["id"])
+            from .core import _lru_touch
+            _lru_touch(self._cmaps, proj["id"])
             return cached[1]
         building = self._cmap_builds.setdefault(proj["id"], threading.Lock())
         if cached and not fresh:

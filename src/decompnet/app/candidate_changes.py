@@ -8,7 +8,8 @@ def remember(net, agent, fn, source, *, attempt=None, selection=''):
     cache[agent.id,fn['id']]={'revision':hashlib.sha256(source.encode()).hexdigest()[:20],
                              'attempt':attempt,'selection':selection}
     while len(cache)>128:
-        del cache[next(iter(cache))]
+        # (popped, not deleted: two agents' calls can pick the same oldest entry at once; an error report's KeyError)
+        cache.pop(next(iter(cache),None),None)
 
 
 def describe(net, agent, fn, source):

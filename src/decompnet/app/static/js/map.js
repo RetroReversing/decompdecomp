@@ -11,16 +11,26 @@ function resetMap() {
 }
 
 // a 1×1 canvas turns any CSS colour (oklch, color-mix, color(srgb …)) into the sRGB bytes the map is drawn with
-const swatch = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+const newSwatch = () => document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+let swatch = newSwatch();
 function cssColor(name) {
   const probe = document.createElement("i");
   probe.style.color = `var(${name})`;
   document.body.append(probe);
-  swatch.clearRect(0, 0, 1, 1);
-  swatch.fillStyle = getComputedStyle(probe).color;
-  swatch.fillRect(0, 0, 1, 1);
+  const color = getComputedStyle(probe).color;
   probe.remove();
-  return [...swatch.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+  // WebKit can refuse to read a canvas back ("The object is in an invalid state", an error report: the project never
+  // finished opening): a new canvas is tried once, then the colour's own numbers.
+  for (let tries = 0; tries < 2; tries++) {
+    try {
+      swatch.clearRect(0, 0, 1, 1);
+      swatch.fillStyle = color;
+      swatch.fillRect(0, 0, 1, 1);
+      return [...swatch.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+    } catch { swatch = newSwatch(); }
+  }
+  const rgb = /^rgba?\((\d+)[ ,]+(\d+)[ ,]+(\d+)/.exec(color);
+  return rgb ? rgb.slice(1).map(Number) : [128, 128, 128];
 }
 function readColors() {
   colors = { open: cssColor("--todo"), tried: cssColor("--tried"), work: cssColor("--hl"), boundary: cssColor("--boundary-review"), match: cssColor("--match"), polished: cssColor("--polished"), hi: cssColor("--match-hi"), ink: cssColor("--ink"),

@@ -78,9 +78,11 @@ class BriefMixin:
         """warm_briefs in the background, then the machine drafts: when a project opens, or helpers start on it."""
         def work() -> None:
             try:
-                self.warm_briefs(self._project(slug))
+                self.warm_briefs(patiently(lambda: self._project(slug), what="the project"))
             except NetworkError:
                 return  # removed meanwhile
+            except ReadPending:
+                pass  # (an error report: this thread ended here, and the drafts below never started) warmed at the next open
             self.drafter.start(slug)  # every open function's machine draft, kept up to date
         threading.Thread(target=work, daemon=True, name=f"briefs-{slug}").start()
 
@@ -440,8 +442,9 @@ class BriefMixin:
                 _lru_put(self._asm_names, proj["id"], names, MAX_ASM_NAMES)
             else:
                 self._asm_names[proj["id"]] = names
-        elif hasattr(self._asm_names, 'move_to_end'):
-            self._asm_names.move_to_end(proj["id"])
+        else:
+            from .core import _lru_touch
+            _lru_touch(self._asm_names, proj["id"])
         # Return-contract evidence needs the name and assembly too; partial rows stopped
         # the whole background drafter before any stale seed could be regenerated.
         rows = self.project_store(proj['id']).all("SELECT id, name, size, unit, vram, rom_offset, asm, meta, seed, seed_key, "
@@ -703,10 +706,10 @@ class BriefMixin:
                 for old in keys[:-8]:
                     del base[old]
             return base[key]
-        if proj["id"] in self._xrefs:
-            if hasattr(self._xrefs, 'move_to_end'):
-                self._xrefs.move_to_end(proj["id"])
-            return self._xrefs[proj["id"]]
+        if (known := self._xrefs.get(proj["id"])) is not None:
+            from .core import _lru_touch
+            _lru_touch(self._xrefs, proj["id"])
+            return known
         funcs = self.project_store(proj['id']).all("SELECT id, name, vram, size, relocs FROM functions WHERE project_id=?", proj["id"])
         starts = {f["vram"] for f in funcs}
         calls, called_by, uses, used_by, used_by_ids = {}, {}, {}, {}, {}
@@ -1055,8 +1058,8 @@ class BriefMixin:
         layout = self._layout_key(proj)
         known = self._ops.get(proj["id"])
         if known and known[0] == layout:
-            if hasattr(self._ops, 'move_to_end'):
-                self._ops.move_to_end(proj["id"])
+            from .core import _lru_touch
+            _lru_touch(self._ops, proj["id"])
             return known[1]
         cache = dict(known[1]) if known else {}  # a new dict: a reader of the old one never sees it change
         rows = self.project_store(proj['id']).all("SELECT vram, size, target FROM functions WHERE project_id=? AND target IS NOT NULL", proj["id"])

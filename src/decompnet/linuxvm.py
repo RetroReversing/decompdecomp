@@ -215,15 +215,18 @@ def _restart() -> None:
     try:
         log.warning('The Linux compiler VM %s stopped answering while Colima lists it as running: restarting it.', name)
         # A plain `colima restart` waited 7 minutes on the dead VM's graceful shutdown; force skips it.
+        # (the step is in the message itself: an error report carries those words, and never what Colima said)
+        failed = 'Could not restart the Linux compiler VM %s (stopping it): %s'
         _plain([executable('colima'), 'stop', '--force', name], 120)
+        failed = 'Could not restart the Linux compiler VM %s (starting it): %s'
         result = _plain([executable('colima'), 'start', name, '--activate=false'], 300)
         if result.returncode:
-            log.error('Could not restart the Linux compiler VM %s: %s', name,
+            log.error('Could not restart the Linux compiler VM %s (Colima refused to start it): %s', name,
                       result.stderr.decode(errors='replace')[-1000:])
         else:
             log.warning('The Linux compiler VM %s is running again.', name)
     except (OSError, subprocess.TimeoutExpired) as error:
-        log.error('Could not restart the Linux compiler VM %s: %s', name, error)
+        log.error(failed, name, error)
     finally:
         with _status_lock:
             _status = None

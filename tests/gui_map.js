@@ -150,6 +150,21 @@ const settle = async () => { for (let i = 0; i < 50; i++) await new Promise((r) 
 const fills = (name) => drawn[name].filter(([k]) => k === "fill").length;
 const reset = () => { drawn.base.length = 0; drawn.map.length = 0; };
 
+{ // WebKit refusing to read a canvas back (an error report) must not stop a project from opening: the colour's own
+  // numbers do, and a canvas that works again is used again.
+  const { createElement } = document, style = ctx.getComputedStyle;
+  ctx.getComputedStyle = () => ({ color: "rgb(10, 20, 30)" });
+  document.createElement = (tag) => (tag !== "canvas" ? createElement(tag) : { getContext: () => ({ clearRect() {}, fillRect() {},
+    getImageData() { throw new Error("The object is in an invalid state."); } }) });
+  vm.runInContext("swatch = newSwatch()", ctx);
+  assert.deepEqual([...vm.runInContext("cssColor('--todo')", ctx)], [10, 20, 30]);
+  document.createElement = createElement;
+  vm.runInContext("swatch = newSwatch()", ctx);
+  assert.deepEqual([...vm.runInContext("cssColor('--todo')", ctx)], [1, 2, 3]);
+  ctx.getComputedStyle = style;
+  reset();
+}
+
 (async () => {
   hold = 'annotations';
   await ctx.openProject("a");

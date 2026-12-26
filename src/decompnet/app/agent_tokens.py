@@ -52,10 +52,10 @@ def candidate(net, agent, slug, function):
         snapshots = net._agent_snapshots = {}
     history = snapshots.setdefault((agent.id,fn['id']),{})
     while len(snapshots)>64:
-        del snapshots[next(iter(snapshots))]
+        snapshots.pop(next(iter(snapshots),None),None)  # (as candidate_changes.remember: several threads trim it)
     history[revision] = source
     while len(history)>8:
-        del history[next(iter(history))]
+        history.pop(next(iter(history),None),None)
     return source, revision
 
 
