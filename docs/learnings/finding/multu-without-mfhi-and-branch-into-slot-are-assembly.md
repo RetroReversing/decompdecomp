@@ -21,6 +21,6 @@ Three neighbouring functions of one N64 game (63, 63 and 138 instructions: list 
   of its hand-written matrix file. (hand-written-fixed-point-math-file-signs.md)
 - A `nop` after a load whose result the next instruction reads, in `-mips3` code.
 
-The two 63-instruction leaves have only the last three kinds of sign, so they rest on the `multu` control and on standing in one block with the third.
+The two 63-instruction leaves have only the `multu` and the three `nop`s, so they rest on the `multu` control and on standing in one block with the third.
 
 Not tested: IDO, which writes `multu` for unsigned products; the check is only for games built with GCC.
