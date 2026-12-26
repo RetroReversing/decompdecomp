@@ -2931,6 +2931,17 @@ class Progress:
         if not ok:raise prepared
         files, _ = prepared
         manifest = json.loads(files[saves.MANIFEST])
+        # Matches a full repository's build holds have no copy in the save (build_copies.py). The build is outside the
+        # save, so what it holds can change with no change to those functions here.
+        built = {name for name, info in manifest["functions"].items() if "build" in info}
+        before = json.loads(baseline.projected.manifest)["functions"] if baseline.projected.manifest else {}
+        if not full and any("build" in info and name not in built and "matched_by" in manifest["functions"].get(name, {})
+                            for name, info in before.items()):
+            # One whose build file was edited or removed needs its copy again.
+            full = True
+            files, _ = saves._render(net, slug, folder, readme_key=readme_key, write_readme=False)
+            manifest = json.loads(files[saves.MANIFEST])
+            built = {name for name, info in manifest["functions"].items() if "build" in info}
         if saves._manifest_revision(manifest) != saves._next_revision(net, current_proj, folder):
             return False
         changes = {name: text for name, text in files.items()
@@ -2941,6 +2952,7 @@ class Progress:
             removed.update({name: None for name in redundant if name in baseline.disk.files and name not in files})
         else:
             possible = {f"src/{saves._source_file(name)}" for name in names} | {f"best/{saves._source_file(name)}" for name in names}
+            possible |= {f"src/{saves._source_file(name)}" for name in built}
             if flags.headers:
                 possible |= {name for name in baseline.projected.files if name.startswith("include/")}
             removed = {name: None for name in possible

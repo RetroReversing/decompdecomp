@@ -241,7 +241,10 @@ def register(app):
                 with lock:syncing.discard(repository)
             def work(log):
                 if automatic:return auto_repository_sync.sync_now(app.net,slug,folder,log)
-                if commit_push:return repository_sync.run(app.net,slug,folder,log,commit_push=True)
+                if commit_push:
+                    from .. import auto_repository_sync as exports
+                    exports.export_behind(app.net,slug,folder,log)
+                    return repository_sync.run(app.net,slug,folder,log,commit_push=True)
                 return repository_sync.run(app.net,slug,folder,log)
             def start_sync():
                 # Reserve before starting a job; a second click must not launch another build. Both happen here, so a

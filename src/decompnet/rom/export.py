@@ -772,7 +772,7 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
             if not linked.exact:
                 as_fallback.append((row['name'], 'overlay C no longer matches its bytes and relocation bindings'))
                 continue
-            src = out / 'src' / f"uso_{placement['section']:X}" / f"{row['name']}.{'cpp' if compiled.language == 'c++' else 'c'}"
+            src = out / 'src' / (row.get('source_folder') or f"uso_{placement['section']:X}") / f"{row['name']}.{'cpp' if compiled.language == 'c++' else 'c'}"
             src.parent.mkdir(parents=True, exist_ok=True)
             compiler = compiler_for(cfg, row['vram'], row)
             prelude = toolchains.source_prelude(toolchains.get(compiler['toolchain']), row['matched_source'] + "\n" + hdr)
