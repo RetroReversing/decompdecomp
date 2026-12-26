@@ -1223,6 +1223,19 @@ class Search(Permuter):
             self.log(f'Trying repairs that only help together: {len(candidates)}.')
         return self._first_better(agent, proj, fn, source, candidates, best, fork)
 
+    def spill_slots_pass(self, agent, proj, fn, best, fork):
+        """The spilled locals declared in the order of the target's stack slots (spill_slots.py), when the diff exchanges
+        slots: at most one candidate. The score reached, or `best`."""
+        from . import spill_slots
+        source = _candidate_source(fn, best)
+        if not best or not source or fork:
+            return best
+        rows = repair_ranking.instruction_rows(repair_ranking.evidence(self.net, fn['id'], getattr(agent, 'id', None)))
+        candidates = spill_slots.proposals(self.net, proj, fn, source, rows)
+        if candidates:
+            self.log("Trying the spilled locals in the order of the target's stack slots.")
+        return self._first_better(agent, proj, fn, source, candidates, best, fork)
+
     def _first_better(self, agent, proj, fn, source, candidates, best, fork):
         """The score of the first of `candidates` ([(family, C)], made from `source`) that beats `best`, else `best`."""
         for family, candidate in self._trial_proposals(agent, proj, fn, candidates, fork):
@@ -3177,6 +3190,8 @@ def _run(net, slug, name, minutes, max_variants, log, compiler_profiles=1, *, la
                         baseline = search.symbol_neighbours_pass(agent, proj, fn, baseline, fork)
                         fn = net._function(name, slug)
                         baseline = search.companions_pass(agent, proj, fn, baseline, fork)
+                        fn = net._function(name, slug)
+                        baseline = search.spill_slots_pass(agent, proj, fn, baseline, fork)
                         fn = net._function(name, slug)
                     if prepass_only and baseline and not fork and not search.can_relabel_switch(fn):
                         # The Rust search knows only the function's own settings, and the Python passes after this return hold
