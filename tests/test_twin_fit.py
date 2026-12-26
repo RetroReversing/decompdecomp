@@ -13,6 +13,7 @@ from decompnet.app import (
     twin_elsewhere,
     twin_evidence,
     twin_fit_autopilot,
+    twin_inlined,
     twin_shapes,
     twin_statements,
 )
@@ -368,11 +369,12 @@ def lane(monkeypatch, body, *, best=100, judged=50, own=KMC, donor=KMC, stop=Fal
     monkeypatch.setattr(twin_adapt, 'Fit', Fit)
     monkeypatch.setattr(twin_drafts, 'look_alikes', lambda *a, **kw: [(look, .8, ['void f(void) {}'], '')])
     monkeypatch.setattr(twin_shapes, 'donors', lambda *a: [])
+    monkeypatch.setattr(twin_inlined, 'donors', lambda *a: [])
     monkeypatch.setattr(twin_elsewhere, 'closest', lambda *a: [])
     monkeypatch.setattr(toolchains, 'installed', lambda t: True)
     monkeypatch.setattr(scoring, 'diff', lambda a, b: SimpleNamespace(score=judged, bytes_match=judged == 0))
     monkeypatch.setattr('decompnet.app.trial_bookkeeping.count', lambda s, sql, args, key, **kw: s.settings.update([args]))
-    proj = {'id': 1, 'slug': 'p', 'arch': 'mips', 'config': json.dumps({'compiler': own})}
+    proj = {'id': 1, 'slug': 'p', 'arch': 'mips', 'big_endian': 1, 'config': json.dumps({'compiler': own})}
     return seen, lambda: twin_fit_autopilot.run(net, None, proj, fn)
 
 
