@@ -42,7 +42,7 @@ Failed experiments that would otherwise be repeated:
 
 - The last four rows: a `u8` local for the row index, a cast of the table, `*(T[A] + B)`, `B + T[A]`, `(*pos)++`, and a local for
   the row table all compile to the same 140. An `s32` local for the position 1305, for the position plus one 1505, a row pointer 795, an inline
-  accessor 1505 to 2622, `extern u8 B[]` 920. The row sum in integer arithmetic, `(s16 (*)[10]) (B * 0x14 + (u32) T[A])`, is
+  accessor 795 to 2622, `extern u8 B[]` 920. The row sum in integer arithmetic, `(s16 (*)[10]) (B * 0x14 + (u32) T[A])`, is
   also exact.
 - `single_use_inline` and `ido_spill_home_order` write `*pos` for the cached local after `*pos = cur + 1`, which reads one entry
   too far and scores better (a repair request asks for the guard).
