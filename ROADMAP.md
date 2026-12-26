@@ -1154,6 +1154,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Agents read a pass function from the compiler's installed source (`compiler_source`) | ✓ GCC, checked on KMC 2.7.2 (IDO —: no source) | ✓ GCC with a pinned source, unchecked | ✓ GCC with a pinned source, unchecked | — unchecked | — unchecked | ✓ GCC with a pinned source, unchecked | — unchecked | — Metrowerks has no source | — MSVC has no source | — MSVC has no source | — MSVC has no source | — Metrowerks has no source | ✓ GCC with a pinned source, unchecked |
 | Agents grid statement orders, edit combinations and marked grids up to 2000 with the exact judge (`score_permutations`) | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — judge worker is ROM-only | — judge worker is ROM-only | — | — | — judge worker is ROM-only | — judge worker is ROM-only |
 | Agents run a bounded greedy chain of repair families (`prove_chain`) | ✓ ROM | ✓ ROM | ✓ ROM | — | — | ✓ ROM | — | — judge worker is ROM-only | — judge worker is ROM-only | — | — | — judge worker is ROM-only | — judge worker is ROM-only |
+| Spilled locals declared in the order of the target's stack slots (`spilled_locals_in_slot_order`) | ✓ SN and KMC GCC | — | — | — | — | — | — | — | — | — | — | — | — |
 | The autopilot gives a new near-miss a short run of the repair library (`library_round`) | ✓ ROM | ✓ ROM, not run yet | ✓ ROM, not run yet | — | — | ✓ ROM, not run yet | — | — judge worker is ROM-only | — judge worker is ROM-only | — | — | — judge worker is ROM-only | — judge worker is ROM-only |
 | Agents search the recorded matching evidence by symptom (`search_learnings`) | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout | ✓ checkout |
 | Agents search the original game for instructions or bytes (`search_rom`) | ✓ ROM | ✓ ROM | ✓ ROM | ✓ ROM | — project assembly not stored | ✓ ROM | ✓ ROM | — project assembly not stored | — project assembly not stored | — project assembly not stored | — project assembly not stored | — project assembly not stored | — project assembly not stored |
@@ -2807,6 +2808,10 @@ reuse the saved map. See [ROM Explorer](docs/ROM_EXPLORER.md) for support and li
   project-mode units compile through their own build. `score_permutations` needs a standalone objdiff judge worker
   for project mode (`app/score_permutations.py`, `app/compiler_passes.py`); `prove_chain` needs the same
   (`app/prove_chain.py`).
+- **Spilled locals in the target's slot order on other GCC packs.** `app/spill_slots.py` reads which local owns a stack
+  slot from SN's COFF and KMC's DWARF 1 debug information, so it works on N64 games built with those. The other GCC
+  2.x packs (PS1, PS2, PSP, GCC 2.8.1 on the N64) write stabs or DWARF 2, which need a reader and a run each; project
+  mode compiles through its own build.
 - **The permuter's real rewrites in forks.** decomp-permuter got no header in a fork, so it refused every
   function ("Syntax error in base.c": `u16` was no type it knew) and only the six simple rewrites ran, in every
   fork and on DS. It now reads what the function's file includes and declares.
