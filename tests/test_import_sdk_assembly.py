@@ -407,6 +407,18 @@ def test_cache_writeback_variant_is_a_complete_sdk_assembly_body(monkeypatch):
     assert pack.identify(bytes(44)) is None
 
 
+def test_probe_tlb_is_known_in_both_assemblings(monkeypatch):
+    # The 200-byte build has four more nops than the archives' 184-byte one, so games with it showed plain assembly.
+    for digest, size in (('12b6f5b60134817aeedf2b981de4b804b3c6fa887e20414084efbbacb88b0052', 184),
+                         ('bb04e15ad1dbb5dfecba8c1316289292e3ec2609969ea0eed9fe6f432fca07ab', 200)):
+        monkeypatch.setattr(pack.hashlib, 'sha256', lambda _, digest=digest: SimpleNamespace(hexdigest=lambda: digest))
+        proof = pack.identify(bytes(size))
+        assert proof['name'] == '__osProbeTLB' and proof['bytes'] == size and not proof.get('from_c')
+        assert proof['reference'].endswith('/os/probetlb.s')
+        assert pack.identify(bytes(size), big_endian=False) is None
+        assert pack.identify(bytes(384 - size)) is None  # the other build's size with this digest
+
+
 def test_sdk_archive_fingerprints_are_unambiguous_and_cover_every_build():
     """The table read from the SDK's libultra archives (2.0I to 2.0L): one name per body, and the routines every
     port replaces (cache, coprocessor 0 and TLB accessors, the interrupt mask pair, the MGU matrix helpers)."""

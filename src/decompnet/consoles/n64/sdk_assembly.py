@@ -110,6 +110,12 @@ KNOWN = {
         ('__osPopThread', 24, 'libultra 2.0I debug library', 'os/exceptasm.s'),
     '12b6f5b60134817aeedf2b981de4b804b3c6fa887e20414084efbbacb88b0052':
         ('__osProbeTLB', 184, 'libultra 2.0I–2.0L', 'os/probetlb.s'),
+    # The same routine, 200 bytes, as another assembler left it: compared instruction by instruction with the 184-byte
+    # build above. Four more `nop`s, each after an `mfc0`; the two unconditional branches are `bgez $zero`, not
+    # `beq $zero, $zero`, to the same instructions; and the `bnez` after `tlbp` counts two of those `nop`s. All else,
+    # registers and immediates included, is equal. Found in an N64 action game; several others had it as plain assembly.
+    'bb04e15ad1dbb5dfecba8c1316289292e3ec2609969ea0eed9fe6f432fca07ab':
+        ('__osProbeTLB', 200, 'another assembling: four more nops, `bgez` branches', 'os/probetlb.s'),
     'b6f58a0412d63a52440645623c5a49320459a39befc7ea4359a374051eceb105':
         ('__osRestoreInt', 28, 'libultra 2.0I–2.0L', 'os/interrupt.s'),
     '65b1fd11f742080022b6c80ad8a186368a39dfe694d15c89dcaa68d6e5a2cf40':
