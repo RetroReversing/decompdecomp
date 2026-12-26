@@ -78,7 +78,7 @@ def callee_evidence(net, proj, fn, source):
         store = net.project_store(proj['id'])
         records = _mips_callee_seed_evidence(store, proj['id'], unmatched) if insns <= 64 else []
         if console and '-mabi=eabi' not in (console.as_flags or ()) and unmatched:
-            records += callee_arity_evidence.evidence(store, proj['id'], console.big_endian, fn, unmatched)
+            records += callee_arity_evidence.evidence(store, proj['id'], console.big_endian, fn, unmatched, source)
             records += sdk_nested_forward.evidence(store, proj, cfg, console, fn, source)
         if console and '-mabi=eabi' not in (console.as_flags or ()):
             records += split_double_wrapper.evidence(net, proj, fn, source, rows)

@@ -8,7 +8,8 @@ from decomprepair.integer_repair_support import IDENT, edit, locals_for, split_a
 from decomprepair.pattern_repairs import close
 from decomprepair.repair_preflight import _PROTO
 
-from ..arch.mips_arity_evidence import MAX_WORDS, unused_second_argument
+from ..arch.mips_arity_evidence import MAX_WORDS, THIRD_ARG, unused_argument, unused_second_argument
+from ..arch.mips_profile_evidence import words_of
 from ..forks.csource import _blank, find
 
 FAMILY = 'callee_arity_trim'
@@ -25,6 +26,8 @@ _SIGNED_CALL_PAIR = re.compile(
     r'addiu\s+\$a0, \$zero, 0x1$', re.M,
 )
 _MARKER = re.compile(rf'^/\* decompdecomp MIPS unused second argument: ({IDENT}) \*/$', re.M)
+_THIRD_MARKER = re.compile(rf'^/\* decompdecomp MIPS unused third argument: ({IDENT}) \*/$', re.M)
+_ADDRESS = re.compile(rf'(?:\(\s*void\s*\*\s*\*\s*\)\s*)?&\s*({IDENT})')
 _WORD_TYPES = frozenset(('s8', 'u8', 's16', 'u16', 's32', 'u32'))
 _RETURN_TYPES = _WORD_TYPES | {'void', 's64', 'u64', 'f32', 'f64'}
 _LITERAL = re.compile(r'-?(?:0[xX][0-9a-fA-F]+|[0-9]+)[uUlL]*')
@@ -32,16 +35,36 @@ _LITERAL = re.compile(r'-?(?:0[xX][0-9a-fA-F]+|[0-9]+)[uUlL]*')
 
 def without_markers(text):
     """Only the app's immutable-target reader can supply this evidence."""
-    return _SIGNED_FOLLOWUP.sub('', _MARKER.sub('', text))
+    return _THIRD_MARKER.sub('', _SIGNED_FOLLOWUP.sub('', _MARKER.sub('', text)))
 
 
 def markers(callees):
     """Retain the verified facts when masking C preprocessor directives."""
-    return '\n'.join(hit[0] for pattern in (_MARKER, _SIGNED_FOLLOWUP)
+    return '\n'.join(hit[0] for pattern in (_MARKER, _THIRD_MARKER, _SIGNED_FOLLOWUP)
                      for hit in pattern.finditer(callees))
 
 
-def evidence(store, project_id, big_endian, fn, names):
+def _unused_third(store, project_id, callee, big_endian):
+    calls = sum(word >> 26 == 3 for word in words_of(callee['target'], big_endian))
+    if calls > 1 or callee['vram'] is None:
+        return False
+
+    def leaf_unused(address):
+        leaves = store.all(
+            'SELECT target FROM functions WHERE project_id=? AND vram=? AND gone_mark IS NULL LIMIT 2',
+            project_id, address,
+        )
+        if len(leaves) != 1 or not leaves[0]['target']:
+            return False
+        leaf = bytes(leaves[0]['target'])
+        return (len(leaf) <= MAX_WORDS * 4 and not any(word >> 26 == 3 for word in words_of(leaf, big_endian))
+                and unused_argument(leaf, big_endian, THIRD_ARG))
+
+    return unused_argument(bytes(callee['target']), big_endian, THIRD_ARG,
+                           vram=callee['vram'], callee_unused=leaf_unused)
+
+
+def evidence(store, project_id, big_endian, fn, names, source=''):
     """Record generation-only facts about referenced, open callees."""
     if not names or not fn['asm']:
         return []
@@ -54,18 +77,24 @@ def evidence(store, project_id, big_endian, fn, names):
         'ORDER BY name LIMIT 4',
         project_id, MAX_WORDS, json.dumps(names),
     )
-    verified = [
-        row['name']
+    verified = {
+        row['name']: row
         for row in rows
         if call_evidence.direct(fn['asm'], [row['name']], row['vram'])
         and unused_second_argument(bytes(row['target']), big_endian)
-    ]
+    }
     facts = [
         f"/* decompdecomp MIPS unused second argument: {name} */" for name in verified
     ]
     assembly = re.sub(r'^/\*[^*\n]*\*/[ \t]*', '', fn['asm'], flags=re.M)
-    facts.extend(f'/* decompdecomp MIPS signed halfword followup: {hit["callee"]} {hit["following"]} */'
-                 for hit in _SIGNED_CALL_PAIR.finditer(assembly) if hit['callee'] in verified)
+    for hit in _SIGNED_CALL_PAIR.finditer(assembly):
+        callee = hit['callee']
+        if callee not in verified:
+            continue
+        facts.append(f'/* decompdecomp MIPS signed halfword followup: {callee} {hit["following"]} */')
+        if (re.search(rf'\b{re.escape(callee)}\s*\([^;{{}}]+,\s*(?:\(\s*void\s*\*\s*\*\s*\)\s*)?&\s*{IDENT}\s*\)',
+                      _blank(source)) and _unused_third(store, project_id, verified[callee], big_endian)):
+            facts.append(f'/* decompdecomp MIPS unused third argument: {callee} */')
     return facts
 
 
@@ -123,6 +152,54 @@ def _signed_followup(source, part, opening, first, following, edits):
     return None
 
 
+def _signed_single_local(source, part, opening, callee, following, edits, arguments, extra, prelude):
+    """Recover a cast-at-use form when all three actuals have established provenance."""
+    if not following or arguments[0] != arguments[1]:
+        return None
+    declarations = [p for p in _PROTO.finditer(prelude) if p[1] == following]
+    if len(declarations) != 1:
+        return None
+    following_type = callee_contracts.signature('void', declarations[0][2], named=False)
+    if not following_type or following_type[1] != ('s32', 's32'):
+        return None
+    word = arguments[0]
+    address = _ADDRESS.fullmatch(extra)
+    if not re.fullmatch(IDENT, word) or not address or address[1] == word:
+        return None
+    symbol = re.escape(address[1])
+    # Dropping an address expression does not evaluate the referenced object.
+    # Require a plain external identifier so this cannot hide a call or indexing.
+    if not re.search(rf'^\s*extern\s+{IDENT}\s*\*\s*{symbol}\s*;', prelude, re.M):
+        return None
+    decls = [decl for decl in locals_for(part) if decl['name'] == word]
+    if len(decls) != 1 or not re.fullmatch(rf'\s*s32\s+{word}\s*;', decls[0].group()):
+        return None
+    run = re.compile(
+        rf'\b{word}\s*=\s*\(s16\)\s*(?P<value>[^;{{}}]+);\s*'
+        rf'{re.escape(callee)}\s*(?P<call>\([^;{{}}]+\))\s*;\s*'
+        rf'{re.escape(following)}\s*\(\s*1\s*,\s*{word}\s*\)\s*;',
+    )
+    for hit in run.finditer(part.clean, decls[0].end(), part.end):
+        if hit.start('call') != opening or not part.clean[part.opening+1:hit.start()].rstrip().endswith(('{', ';')):
+            continue
+        decl = decls[0]
+        if any(not (hit.start() <= ref.start() < hit.end() or decl.start() <= ref.start() < decl.end())
+               for ref in re.compile(rf'\b{word}\b').finditer(part.clean)):
+            continue
+        value = source[hit.start('value'):hit.end('value')].strip()
+        if (not value.startswith('(') or close(value, 0) != len(value)
+                or re.search(rf'\b{word}\b', hit['value']) or re.search(r'/[/*]', source[hit.start():hit.end()])):
+            continue
+        indent = source[source.rfind('\n', 0, hit.start()) + 1:hit.start()]
+        if indent.strip():
+            indent = '    '
+        return edit(source, [
+            *edits, (hit.start(), hit.end(),
+                     f'{word} = {value[1:-1]};\n{indent}{callee}({word});\n{indent}{following}(1, (s16){word});'),
+        ])
+    return None
+
+
 def variants(source, part, name, header, callees):
     """Trim only a plain trailing word in a candidate-owned two-word declaration."""
     names = set(_MARKER.findall(callees))
@@ -139,6 +216,7 @@ def variants(source, part, name, header, callees):
         signature[1],
     ))
     signed_followups = dict(_SIGNED_FOLLOWUP.findall(callees))
+    unused_thirds = set(_THIRD_MARKER.findall(callees))
     candidates = []
     from ..seeds import M2C_MACROS
     declarations = part.clean[:span[0]]
@@ -160,9 +238,11 @@ def variants(source, part, name, header, callees):
         result = re.sub(r'^(?:extern|static)\s+', '', result)
         types = callee_contracts.signature(result, proto[2], named=False)
         if types:
-            if len(types[1]) != 2:
+            if len(types[1]) not in (2, 3):
                 continue
-            result, (first, second) = types
+            result, (first, second, *trailing) = types
+            if trailing and (first != 's16' or trailing != ['void**'] or callee not in unused_thirds):
+                continue
             if result not in _RETURN_TYPES and not result.endswith('*'):
                 continue
             if (first not in _WORD_TYPES and not first.endswith('*')) or second not in _WORD_TYPES:
@@ -175,14 +255,22 @@ def variants(source, part, name, header, callees):
             continue
         actual = part.clean[opening + 1:end - 1]
         args = split_args(actual)
-        if len(args) != 2:
+        count = len(types[1]) if types else 2
+        if len(args) != count:
             continue
-        extra = actual[args[1][0]:args[1][1]].strip()
+        actuals = [actual[start:end].strip() for start, end in args]
+        extra = actuals[1]
         if types:
             declared = split_args(proto[2])
             edits = [(proto.start(2) + declared[0][1], proto.end(2), '')]
         else:
             edits = [(proto.start(2), proto.end(2), 's16')]
+        if count == 3:
+            combined = _signed_single_local(source, part, opening, callee, signed_followups.get(callee),
+                                            edits, actuals[:2], actuals[2], declarations)
+            if combined:
+                candidates.append((FAMILY, combined))
+            continue
         if (types and first == 's16') or (not types and actual.lstrip().startswith('(s16)')):
             combined = _signed_followup(source, part, opening, callee, signed_followups.get(callee), edits)
             if combined:
