@@ -17,8 +17,12 @@ The source changes, from the saved best scoring 275 (app's judge, standalone):
 - both: 0. The `void *` parameter and the typed local copied from it give the `move $t0, $a2`: with one typed parameter
   and no copy, a full typed rewrite has that row and the counter's register wrong.
 
-Hypothesis, not traced in the dumps: `hdr[0]` is a plain dereference and `hdr[k]` an address sum, which GCC 2.7.2 marks
-differently for aliasing, so the count's load moves over the member stores; in a record every read is a member.
+Why, read in the dumps of both forms: `hdr[k]` is an address sum, which GCC 2.7.2 marks as part of an aggregate (`mem/s`),
+and `hdr[0]` a plain dereference (`mem`). That mark on the count's load is the only difference in the code before the first
+scheduler. Between the set-up and the loop the function stores the table's pointer to a scalar global, and sched.c's
+`true_dependence` lets a load at a varying address pass a store to a scalar at a fixed address only when the load is marked:
+the member's load moves above that store, the plain one gets a dependence on it and waits. (An earlier version of this entry
+guessed the reverse, the plain load passing the member stores.)
 
 decomp-repair rule `word_header_cached_bound_reread_in_record` offers both as one child (275 -> 0).
 One function; the scores of the single edits are controlled.
