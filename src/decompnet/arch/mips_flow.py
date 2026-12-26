@@ -83,6 +83,15 @@ def subtract(a, b):
     return ('op', '-', a, b)
 
 
+def _placed(value, ref):
+    """The address a `%lo` completes in a register: `lui $at, %hi(T); addu $at, $at, i; lw r, %lo(T)($at)` reads `T + i`."""
+    if value[0] == 'op' and value[1] == '+':
+        for one, other in (value[2:4], value[3:1:-1]):
+            if one[0] == 'high':
+                return ('op', '+', other, ('address', ref[1], ref[2]))
+    return ('address', ref[1], ref[2])
+
+
 class Flow:
     """`loads`: {index: ((size, signed, float), base, offset)}; `stores`: {index: ((size, float), base, offset, value)}; `calls`: {index: {argument: value}} ($a0-$a3 0-3, the stack's
     from 4, 'f12'/'f14'); `tests`: {index of a conditional branch: (condition it is taken on, where it goes)}; `defined`:
@@ -258,7 +267,7 @@ class Flow:
         if op == 15:
             put(rt, ('high', ref[1]) if ref and ref[0] == HI16 else ('int', (word & 0xffff) << 16))
         elif op in (8, 9):
-            put(rt, ('address', ref[1], ref[2]) if ref and ref[0] == LO16 else add(get(rs), ('int', here & 0xffffffff)))
+            put(rt, _placed(get(rs), ref) if ref and ref[0] == LO16 else add(get(rs), ('int', here & 0xffffffff)))
         elif op in (12, 13, 14):
             a, b = get(rs), ('int', word & 0xffff)
             if a[0] == 'int':
@@ -269,7 +278,7 @@ class Flow:
             a = get(rs)
             put(rt, ('op', '<', a if op == 10 else ('cast', 'unsigned int', a), ('int', here & 0xffffffff)))
         elif op in LOADS:
-            base, offset = (('address', ref[1], ref[2]), 0) if ref and ref[0] == LO16 else (get(rs), here)
+            base, offset = (_placed(get(rs), ref), 0) if ref and ref[0] == LO16 else (get(rs), here)
             if base[0] == 'op' and base[1] == '+' and base[3][0] == 'int':
                 base, offset = base[2], offset + _wide(base[3][1])
             self.loads[i] = (LOADS[op], base, offset)
@@ -286,7 +295,7 @@ class Flow:
             value = get(FLOATS + rt if real else rt)
             if real and value[0] == 'def' and size == 4 and rt not in state:
                 value = ('def', i, FLOATS + rt)
-            base, offset = (('address', ref[1], ref[2]), 0) if ref and ref[0] == LO16 else (get(rs), here)
+            base, offset = (_placed(get(rs), ref), 0) if ref and ref[0] == LO16 else (get(rs), here)
             if base[0] == 'op' and base[1] == '+' and base[3][0] == 'int':
                 base, offset = base[2], offset + _wide(base[3][1])
             if base[0] == 'frame':

@@ -4,11 +4,12 @@ Renaming a donor's symbols is exact for a twin and leaves everything else that d
 functions of one N64 game from an 80-97 % look-alike by moving a record's members to the offsets the target reads, writing the target's
 strings and constants, and dropping or adding a statement, each read from the target's own instructions. This does those steps: each round builds the
 C, lines it up with the target, and tries what the difference asks for (twin_evidence.py: which token built which instruction;
+twin_records.py: what one element is, and what is passed by pointer;
 twin_statements.py: what the target computes and this doesn't, written with its names; regional_edits.py: small edits on the line
 an instruction came from), keeping only what the judge scores lower.
 
-Bounded: BUDGET compiles for the first way of lining the two up, three times that for the second (again from the
-first's best when it came no closer), and SECONDS, probes included. Only the caller records anything.
+Bounded: BUDGET compiles for the first way of lining the two up, four times that for the second (again from the
+first's best when it came no closer), twice for a function without branches written from the target alone, and SECONDS, probes included. Only the caller records anything.
 """
 from __future__ import annotations
 
@@ -20,15 +21,16 @@ from .. import arch as processors
 from .. import elfobj, scoring, source_lines, toolchains
 from ..arch.mips_flow import Flow
 from ..network import NetworkError
-from . import regional_adapt, regional_edits, twin_evidence, twin_statements
+from . import regional_adapt, regional_edits, twin_evidence, twin_records, twin_statements
 from .twin_evidence import Body
 
-BUDGET = 60      # compiles the first climb may spend, probes included (the second: three times that)
+BUDGET = 60      # compiles the first climb may spend, probes included (run says what the others may)
 SECONDS = 60     # and the time it may take (a compiler under wine is slower than the budget assumes)
 ROUNDS = 8       # edits kept, at most
 PER_ROUND = 16   # single edits tried a round
 # SN's GCC writes no line table the app reads: another GCC of its time says which statement made what, near enough
 LINES = {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-G0', '-mips3', '-mgp32', '-mfp32', '-O2', '-g']}
+AFTER = 16       # proposals still tried in a round once one of them helped: the rest are made for a source left behind
 SINGLE = 6       # renames tried one by one when all of them together don't build
 
 
@@ -159,8 +161,8 @@ class Fit:
     def numbers(self, body):
         if body.flow:
             body = replace(body, pairs=twin_statements.alike(body, self.flow))
-        found = twin_evidence.numbers(body, self.target, self.probe)
-        return [found] if found else []
+        found = [twin_evidence.numbers(body, self.target, self.probe, shared) for shared in (True, False)]
+        return [source for source in dict.fromkeys(found) if source]
 
     def lines(self, body):
         """{instruction: C line}, from the compiler's line table: this object's, else one built again with `-g`, whose
@@ -190,6 +192,22 @@ class Fit:
         self.at = {}
         return self._writer(body).parameters() if body.flow else []
 
+    def records(self, body):
+        self.at = {}
+        named = (self._writer(body).signature or (0, 0, None))[2] if body.flow else None
+        return twin_records.records(body, self.target, self.flow, self.syms.resolve, self.name_at,
+                                    [name for name, _ in named], self.fn['name']) if named is not None else []
+
+    def vectors(self, body):
+        self.at = {}
+        return twin_records.vectors(body, self.flow, self._writer(body).signature, self.struct_sizes) if body.flow else []
+
+    def exchanged(self, body):
+        return twin_records.exchanged(body, self.flow, self.struct_sizes) if body.flow else []
+
+    def strides(self, body):
+        return twin_records.strides(body, self.flow, self.struct_sizes) if body.flow else []
+
     def statements(self, body):
         """Sources with the constants the target stores and passes, without what it lacks, with what only it does."""
         self.at = self.lines(body)
@@ -201,6 +219,7 @@ class Fit:
         out += [[edit] for edit in [*extra[:SINGLE], *missing[:SINGLE]]]
         moved = twin_evidence.named_members(body, self.target, self.at, self.struct_sizes)
         written = self._writer(body).sources(extra) if body.flow else []
+        written += self._writer(body).ordered() if body.flow else []
         written += twin_statements.chained(body, self.flow, self.fn['name']) if body.flow else []
         return ([moved] if moved else []) + written + [twin_evidence.replace(body.source, group) for group in out]
 
@@ -227,13 +246,18 @@ class Fit:
         for self.computed, again in ((False, False), (True, False), (True, True)):
             if again and self.closest is not first:
                 break
-            self.left = self.budget * (3 if self.computed else 1)  # (it has more to propose)
+            self.left = self.budget * (4 if self.computed else 1)  # (it has more to propose)
             self.proj, self.debug, self.settings, self.with_g = at if again else keep
             self._climb([first.source] if again else starts, fallback)
             if self.closest is None or self.closest.exact:
                 break
             if not self.computed:
                 first, at = self.closest, (self.proj, self.debug, self.settings, self.with_g)
+        if self.closest is not None and not self.closest.exact and self.closest.flow:
+            # A function that never branches can also be written from the target alone, which is a start of its own.
+            self.at, self.left = {}, self.budget * 2
+            self.proj, self.debug, self.settings, self.with_g = at if self.closest is first else (self.proj, self.debug, self.settings, self.with_g)
+            self._climb(self._writer(self.closest).straight(), '')
         self.settings = self.closest_settings if self.closest else self.settings
         return self.closest
 
@@ -292,7 +316,7 @@ class Fit:
     def _round(self):
         """Every evidence step once, then the first single edit that helps. False when nothing did."""
         moved = False
-        for step in (self.symbols, self.strings, self.layouts, self.numbers, self.parameters):
+        for step in (self.symbols, self.strings, self.records, self.strides, self.vectors, self.exchanged, self.layouts, self.numbers, self.parameters):
             before = self.best
             for source in step(before):
                 if self._try(step.__name__, source, sideways=self.best is before):
@@ -306,9 +330,11 @@ class Fit:
             self._try('lines', split, sideways=True)
         for step in (self.statements, self.edits):
             sources, before = step(self.best), self.best
+            tried = 0
             for source in sources:
+                tried += self.best is not before
                 self._try(step.__name__, source)
-                if self.best.exact:
+                if self.best.exact or tried >= AFTER:
                     break
             if self.best is not before:
                 return True

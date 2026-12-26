@@ -79,7 +79,8 @@ def _kinds(words):
 def is_other_width(donor, target):
     """'wide' when the target is the donor in double precision, 'narrow' when it is in single, else None."""
     def doubles(words):
-        return sum(w >> 26 in (53, 61) or w >> 26 == 17 and w >> 21 & 31 == 17 for w in words)
+        # (but not the float registers a function keeps for its caller, saved as pairs)
+        return sum(w >> 26 in (53, 61) and w >> 21 & 31 != 29 or w >> 26 == 17 and w >> 21 & 31 == 17 for w in words)
     if bool(doubles(donor)) == bool(doubles(target)):
         return None
     way = 'wide' if doubles(target) else 'narrow'
