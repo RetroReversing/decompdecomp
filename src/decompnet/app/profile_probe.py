@@ -82,8 +82,9 @@ NEIGHBOUR_MIN = 3  # matched neighbours on one other profile that make it the fi
 NEIGHBOUR_SHARE = 2 / 3
 NOTE_AT = 0.9  # a non-exact profile is told to the next agent when it scores at most this share of the saved C's own score
 COMMON_MIN = 5  # functions of the project on one per-function profile before it is worth judging under an unrelated one
-CHILD_PROBES = 64  # compiles the autopilot's pass allows for repair children (judge_children), on top: two profiles, two texts
+CHILD_PROBES = 64  # compiles the autopilot's pass allows for repair children (judge_children)
 CXX_CHILDREN = 8  # repair children of each text judged under a C++ profile (target_signs)
+IDO_ISA_CHILDREN = 8  # children per text for one close sibling ISA, within CHILD_PROBES
 COMMON_PROBES = 2  # ... at most this many of them, the most used first
 RESERVE = 3  # compiles left in a search's allowance before one more profile: its own, and the two an exact apply rechecks with
 # v2: a v1 pass that ran in the Deep Permuter's batch right after the profile sweep kept no scores for the pairs the sweep
@@ -526,8 +527,11 @@ def level_probes(facts) -> list[dict]:
     if other:
         # at the function's own level, after its -g3 twin
         at = 1 if flag_sets and flag_sets[0] == opt_levels.ido_debug_twin(own['flags']) else 0
-        out.insert(at, probe({'toolchain': own['toolchain'], 'flags': other}, 'level',
-                             'the target does not show that its flags name the right MIPS instruction set'))
+        item = probe({'toolchain': own['toolchain'], 'flags': other}, 'level',
+                     'the target does not show that its flags name the right MIPS instruction set')
+        if '-mips3' not in own['flags']:
+            item['ido_isa_sibling'] = True
+        out.insert(at, item)
     return out
 
 
@@ -535,11 +539,13 @@ def with_levels(planned, levels) -> list[dict]:
     """The evidence's strongest first (the neighbours' vote, a console's settling hint), then the levels, then the rest:
     a profile in both is judged once, where it comes first."""
     first = [p for p in planned if p.get('lead') or p['family'] == 'neighbours']
+    siblings = {key(item) for item in levels if item.get('ido_isa_sibling')}
     out, seen = [], set()
     for item in [*first, *levels, *planned]:
-        if key(item) not in seen:
-            seen.add(key(item))
-            out.append(item)
+        profile = key(item)
+        if profile not in seen:
+            seen.add(profile)
+            out.append({**item, 'ido_isa_sibling': True} if profile in siblings else item)
     return out
 
 
@@ -744,7 +750,9 @@ def marker_lead(net, proj, fn, own):
         unshown = opt_levels.ido_unshown_isa(own.get('toolchain') or '', own.get('flags') or (), words)
     except Exception:  # noqa: BLE001 - as above
         unshown = None
-    lead = (lead, 'other isa') if unshown and not own.get('cmd') else lead
+    if unshown and not own.get('cmd'):
+        # Old passes only judged the source there. The sibling now also judges close repairs.
+        lead = (lead, 'other isa' if '-mips3' in own.get('flags', ()) else 'other isa repairs')
     lead = _target_lead(net, proj, own, words, lead) if words else lead
     # (the GBA's sibling compilers, consoles/gba/profile_probes.py: passes finished before they were planned look again)
     lead = ((lead, 'gba siblings 3') if own.get('toolchain') in ('agbcc', 'old_agbcc', 'camelot-gcc', 'gcc-3.0-gba')
@@ -1206,26 +1214,35 @@ def judge_children(search, agent, proj, fn, texts, facts, planned, scores=None) 
     since it can be worse under the right compiler than under the wrong one. True when one was exact. Under a C++
     profile each text is also taken as the front end can read it (cpp_adapt), and the closest child is added to
     `scores`, so a clearly closer one is searched from."""
-    from . import cpp_adapt, deep_profiles, draft_repairs, repair_asm
+    from . import capture_followup_repairs, cpp_adapt, deep_profiles, draft_repairs, neighbour_levels, repair_asm
     for item in planned:
         profile = {'toolchain': item['toolchain'], 'flags': item['flags']}
         best, cxx = None, cpp_adapt.applies(item['toolchain'])
-        wanted = [t for t in texts if t and item.get('children')]
+        sibling = item.get('ido_isa_sibling')
+        budget = item.get('children', 0)
+        if sibling:
+            # The edited text can be worse at the configured ISA and exact at its sibling.
+            nearby = [fn['best_score'], *(entry['score'] for entry in scores or () if key(entry) == key(item))]
+            if any(score is not None and score <= neighbour_levels.CLOSE_SCORE for score in nearby):
+                budget = max(budget, IDO_ISA_CHILDREN)
+        wanted = [t for t in texts if t and budget]
         if cxx:
             wanted += [cpp_adapt.adapted(item['toolchain'], t) for t in wanted]
         for text in dict.fromkeys(wanted):
             search.check()
             try:
                 asm, labels = repair_asm.current(search.net, proj, facts.asm, text), {}
+                callees = capture_followup_repairs.callee_evidence(search.net, proj, fn, text) if sibling else ''
                 children = draft_repairs.variants(text, fn['name'], facts.arch, asm, flags=item['flags'],
-                                                  header=facts.header, labels=labels, limit=None)
-                # a call's arguments first: what they are is what another register order shows (one such child was 17th)
-                children = sorted(children, key=lambda child: cpp_first(child, labels) if cxx
-                                  else 'argument' not in labels.get(child, ''))
+                                                  header=facts.header, labels=labels, limit=None, callees=callees)
+                # A call's prototype or ROM offset can be exact only at the sibling ISA.
+                first = {'forwarded_call_contracts', 'ido_integer_rom_start_argument'} if sibling else set()
+                children = sorted(children, key=lambda child: cpp_first(child, labels) if cxx else
+                                  (labels.get(child) not in first, 'argument' not in labels.get(child, '')))
             except Exception:  # noqa: BLE001 - a repair family that fails leaves the text as judged
                 logging.getLogger('decompdecomp').info('profile probe: no repairs of %s', fn['name'], exc_info=True)
                 continue
-            for child in children[:item['children']]:
+            for child in children[:budget]:
                 if search.limit - search.tested < RESERVE:
                     return False
                 search.check()

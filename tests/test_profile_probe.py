@@ -727,6 +727,50 @@ def test_an_ido_function_whose_code_shows_no_instruction_set_is_judged_under_the
     assert opt_levels.ido_unshown_isa('gcc-2.7.2-kmc', ['-O2', '-mips2'], words) is None
 
 
+
+@pytest.mark.parametrize(('own_score', 'sibling_score', 'family', 'expected'), [
+    (70, 10, 'ido_integer_rom_start_argument', True),
+    (20, 250, 'forwarded_call_contracts', True),
+    (380, 400, 'forwarded_call_contracts', False),
+])
+def test_close_ido_isa_sibling_judges_call_repairs_without_climbing(
+    monkeypatch, own_score, sibling_score, family, expected,
+):
+    from decompnet.app import capture_followup_repairs, deep_profiles, draft_repairs
+
+    words = [LW_T0, LUI_AT]
+    sibling, = [item for item in profile_probe.level_probes(facts(own=IDO_PROJECT, words=words))
+               if item.get('ido_isa_sibling')]
+    assert '-mips1' in sibling['flags']
+    # Neighbour evidence can already have selected exactly the same profile.
+    neighbour = profile_probe.probe(sibling, 'neighbours', 'matched neighbours')
+    planned = profile_probe.with_levels([neighbour], [sibling])
+    assert len(planned) == 1 and planned[0]['family'] == 'neighbours'
+    search, _ = arrange(monkeypatch, {}, planned)
+    judged = []
+    evidence = []
+
+    def probe(search_, agent, proj, fn, source, profile, **kw):
+        judged.append((source, profile['flags']))
+        search_.tested += 1
+        return 0 if source == 'REPAIRED' else sibling_score
+
+    def variants(source, name, arch, asm, *, flags, labels, callees, **kw):
+        assert '-mips1' in flags
+        evidence.append(callees)
+        ordinary = [f'candidate {i}' for i in range(profile_probe.IDO_ISA_CHILDREN)]
+        labels['REPAIRED'] = family
+        return [*ordinary, 'REPAIRED']
+
+    monkeypatch.setattr(deep_profiles, 'probe', probe)
+    monkeypatch.setattr(draft_repairs, 'variants', variants)
+    monkeypatch.setattr(capture_followup_repairs, 'callee_evidence', lambda *a: 'PROVEN CALLEE')
+    assert profile_probe.run(search, None, PROJ, {**FN, 'best_score': own_score}, 'SOURCE', climb=False) is expected
+    wanted = ['SOURCE', 'REPAIRED'] if expected else ['SOURCE']
+    assert judged == [(source, sibling['flags']) for source in wanted]
+    assert evidence == (['PROVEN CALLEE'] if expected else [])
+
+
 def test_an_ido_function_is_judged_under_the_instruction_set_its_loads_show():
     """Five near-misses of one game were exact as they stood under `-mips1`, which no probe tried on a `-mips2` default."""
     got = profile_probe.level_probes(facts(own=IDO_PROJECT, words=[LW_T0, NOP, USE_T0]))
