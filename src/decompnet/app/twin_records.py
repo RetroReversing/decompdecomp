@@ -5,6 +5,7 @@ The function works on element `n` of an array of records where its look-alike ha
 so no single row says it: the scale of the index does.
 """
 import re
+from collections import Counter
 
 from ..forks import csource
 from . import regional_adapt, twin_evidence
@@ -246,3 +247,37 @@ def exchanged(body, flow, sizes):
                 spans = [re.search(rf'\b{re.escape(x)}\b', item.body) for x in (name, second)]
                 out.append(twin_evidence.replace(body.source, [(at + s.start(), at + s.end(), x) for s, x in zip(spans, (second, name))]))
     return out[:4]
+
+
+# ------------------------------------------------------------------ elements stored one after the other through a stepped pointer
+
+STEPS = 4  # stores each followed by the pointer's step before the target is taken to walk it
+
+
+def stepped(source, function, words):
+    """[the C with a run `p[0] = a; p[1] = b; ...` as `*p++ = a; *p++ = b; ...`] where the target steps a pointer between its stores.
+
+    GCC keeps the step after every store; the elements by number, which m2c writes (`((s32 *) p)[1] = 0;` too), are stored through one base."""
+    steps = Counter()
+    for i, word in enumerate(words):
+        if word >> 26 == 9 and word >> 21 & 31 == word >> 16 & 31 != 29 and word & 0xffff in (1, 2, 4, 8):
+            near = words[max(0, i - 3):i] + words[i + 1:i + 4]
+            steps[word >> 16 & 31] += any(w >> 26 in (40, 41, 43, 57, 61, 63) and w >> 21 & 31 == word >> 16 & 31 and not w & 0xffff for w in near)
+    span, code = csource.find(source, function), regional_adapt._code_only(source)
+    if not span or max(steps.values(), default=0) < STEPS:
+        return []
+    out, run = [], []
+    for m in [*re.finditer(r'(?<=[;{}])\s*(?:\(\s*\([^()]*\*\s*\)\s*(?=\w+\s*\)))?([A-Za-z_]\w*)\s*\)?\s*\[\s*(\d+)\s*\]\s*=(?!=)([^;]*);', code[span[0]:span[1]]), None]:
+        follows = m and run and m.start() == run[-1].end() and m[1] == run[-1][1] and int(m[2]) == len(run)
+        if not follows:
+            if len(run) >= STEPS:
+                name = rf'(?<![\w.>]){run[0][1]}\b'
+                if not any(re.search(name, r[3]) for r in run) and not re.search(name, code[span[0] + run[-1].end():span[1]]):
+                    text = source
+                    for r in reversed(run):
+                        text = text[:span[0] + r.start() + len(r[0]) - len(r[0].lstrip())] + f'*{r[1]}++ =' + text[span[0] + r.start(3):]
+                    out.append(text)
+            run = []
+        if m and (follows or int(m[2]) == 0):
+            run.append(m)
+    return out

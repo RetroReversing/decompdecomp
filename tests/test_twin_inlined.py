@@ -1,5 +1,10 @@
 """A matched function the target has inlined, put back as a `static inline` copy and a call (app/twin_inlined.py)."""
+import io
+import json
+import struct
 from types import SimpleNamespace
+
+from elftools.elf.elffile import ELFFile
 
 from decompnet.app import twin_adapt, twin_evidence, twin_inlined
 from tests.test_twin_fit import ADDRESSES, HEAD, Net, fitted  # noqa: F401
@@ -43,9 +48,24 @@ SAVED = HEAD + CALLER.replace('Tone *', 'char *') % ('    s32 n;\n    u8 *e;\n  
 ''')
 
 
+def _linked(net):
+    """The function's code with the addresses it calls and reads in it, as a game has them."""
+    code, relocs = bytearray(net.fn['target']), json.loads(net.fn['relocs'])
+    for row in relocs:
+        offset, kind, address = row
+        if kind == 6 and address == ADDRESSES.get('.rodata'):  # (the toy judge names every number of a file's pool alike)
+            row[2] = address = address + (int.from_bytes(code[offset + 2:offset + 4], 'big'))
+        if kind == 4:
+            code[offset:offset + 4] = (3 << 26 | address >> 2 & 0x3ffffff).to_bytes(4, 'big')
+        elif kind in (5, 6):
+            code[offset + 2:offset + 4] = (address + 0x8000 >> 16 if kind == 5 else address & 0xffff).to_bytes(2, 'big')
+    net.fn.update(target=bytes(code), relocs=json.dumps(relocs))
+    return net
+
+
 def _matched(tmp_path, source, name):
     ADDRESSES.setdefault(name, 0x80003000)
-    net = Net(tmp_path, source, name)
+    net = _linked(Net(tmp_path, source, name))
     return {**net.fn, 'id': 9, 'status': 'matched', 'matched_source': source, 'n_insns': len(net.fn['target']) // 4}
 
 
@@ -65,6 +85,60 @@ def test_an_inlined_function_is_found_and_called(fitted, tmp_path, monkeypatch):
     assert body.exact and not alone.exact, (alone.score, body.score, body.source)
 
 
+def test_two_functions_that_differ_in_what_they_call_are_each_put_in_their_place(fitted, tmp_path, monkeypatch):  # noqa: F811
+    """A sine and a cosine wrapper, their numbers named after where they lie in the game and copied for each place they are inlined."""
+    head = HEAD + 'typedef float f32; typedef double f64;\ns16 sinTable(s32); s16 cosTable(s32);\n'
+    wrap = '%sf32 %s(f32 angle) {\n    f32 x;\n    s32 at;\n    x = angle;\n    while (x < 0.0f) {\n        x = (f64)x + %s;\n    }\n' \
+           '    at = (s32)((f64)x * %s);\n    return (f64)%s(at & 0xFFFF) * %s;\n}\n'
+    literals = '6.25', '10430.5', '0.0078125'
+    names = {'sinTable': 0x80003100, 'cosTable': 0x80003200, 'sine': 0x80003300, 'cosine': 0x80003400, 'D_K': 0x80200000, '.rodata': 0x80210000}
+    for name, address in names.items():
+        monkeypatch.setitem(ADDRESSES, name, address)
+    data = {0x80200000: struct.pack('>ddd', *(float(x) for x in literals))}
+    monkeypatch.setattr(Net, 'reader', lambda self, proj, fn: lambda address, size: data[address & 0xffff0000][address & 0xffff:][:size])
+    body = 'void f(f32 *out, f32 turn) {\n    f32 s;\n    f32 c;\n%s    out[0] = c;\n    out[1] = s;\n}\n'
+    truth = head + ''.join(wrap % ('static __inline__ ', name, literals[0], literals[1], table, literals[2])
+                           for name, table in (('cosine', 'cosTable'), ('sine', 'sinTable'))) + body % '    c = cosine(turn);\n    s = sine(turn);\n'
+    written = ''.join(f'    a = turn;\n    while (a < 0.0f) {{\n        a = (f64)a + {literals[0]};\n    }}\n    n = (s32)((f64)a * {literals[1]});\n'
+                      f'    {to} = (f64){table}(n & 0xFFFF) * {literals[2]};\n' for to, table in (('c', 'cosTable'), ('s', 'sinTable')))
+    saved = head + body % ('    f32 a;\n    s32 n;\n' + written)
+    named = head + 'extern f64 D_K[3];\n'
+    donors = [{**_matched(tmp_path, named + wrap % ('', name, 'D_K[0]', 'D_K[1]', table, 'D_K[2]'), name), 'id': k}
+              for k, (name, table) in enumerate((('cosine', 'cosTable'), ('sine', 'sinTable')), 8)]
+    net = _linked(Net(tmp_path, truth))
+    data[0x80210000] = ELFFile(io.BytesIO(net._compile(net.proj, '', truth, net.fn).obj)).get_section_by_name('.rodata').data()
+    words = twin_evidence.words(net.fn['target'], True)
+    found = [twin_inlined.regions(twin_evidence.words(d['target'], True), words) for d in donors]
+    assert [len(f) for f in found] == [1, 1] and found[0][0][1] < found[1][0][0]
+    made = twin_inlined.sources(net, net.proj, net.fn, twin_adapt.Fit(net, net.proj, net.fn, ''), saved, donors)
+    assert 'c = cosine_inline(turn);' in made[0] and 's = sine_inline(turn);' in made[0] and 's32 n;' not in made[0].split('void f(')[1] and 'D_K[' not in made[0].replace('D_K[3]', ''), made[0]
+    body = twin_adapt.Fit(net, net.proj, net.fn, '').run(made)
+    assert body.exact, (body.score, [r for r in body.rows if r[0] != ' '], body.source)
+
+
+def test_numbers_read_by_name_are_written_only_where_another_place_holds_the_same():
+    source = 'extern f64 D_K[2];\nextern f32 D_V;\nf64 g(f64 x) {\n    D_V = 1.0f;\n    return x * D_K[1] + D_V;\n}\n'
+    wide, single = (8, False, True), (4, False, True)
+    mine = SimpleNamespace(loads={1: (wide, ('int', 0x80100000), 8), 2: (single, ('int', 0x80100000), 0x20)})
+    its = SimpleNamespace(loads={5: (wide, ('int', 0x80100000), 0x48), 6: (single, ('int', 0x80100000), 0x20)})
+    symbols = SimpleNamespace(resolve={'D_K': 0x80100000, 'D_V': 0x80100020}.get)
+    made = twin_inlined.constants(source, mine, its, [(5, 6, {})], lambda a, size: struct.pack('>d', -2.5)[:size], symbols, True)
+    assert 'x * (-2.5) + D_V' in made and 'D_V = 1.0f' in made
+    other = twin_inlined.constants(source, mine, its, [(5, 6, {})], lambda a, size: struct.pack('>d', float(a & 0xff)), symbols, True)
+    assert other == source
+
+
+def test_elements_stored_in_order_step_the_pointer_where_the_target_does(fitted):  # noqa: F811
+    from decompnet.app import twin_records
+    rows = [f'    ((s32 *) p)[{k}] = n;\n' if k % 2 else f'    p[{k}] = {k};\n' for k in range(6)]
+    saved = HEAD + 'void f(s32 *p, s32 n) {\n' + ''.join(rows) + '}\n'
+    truth = HEAD + 'void f(s32 *p, s32 n) {\n' + ''.join(f'    *p++ = {"n" if k % 2 else k};\n' for k in range(6)) + '}\n'
+    fit, body = fitted(saved, truth)
+    assert body.exact and '*p++ = n;' in body.source, (fit.log, body.source)
+    assert twin_records.stepped(saved, 'f', [0] * 40) == []  # (nothing in the target steps)
+    assert twin_records.stepped(saved.replace('    ((s32 *) p)[5]', '    play(p[1]);\n    ((s32 *) p)[5]').replace('p[4]', 'p[7]'), 'f', fit.target.words) == []
+
+
 def test_a_function_that_shares_little_is_not_called(fitted, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setitem(ADDRESSES, 'readTone', 0x80003000)
     other = HEAD + 's32 readTone(s32 *p, s32 n) {\n    s32 i;\n    s32 got;\n    got = 0;\n    for (i = 0; i < n; i++) {\n        got += p[i] * 5;\n        wait(got);\n    }\n    return got;\n}\n'
@@ -82,6 +156,8 @@ def test_a_name_both_files_declare_is_declared_once():
     mine, theirs = twin_inlined.once(copied, caller, 'f', '')
     assert 'extern s32 D_A[];' in mine and 'D_A' not in theirs   # only the copy uses it
     assert 'void play' not in mine and 'void play(s32);' in theirs  # the caller calls it too
+    line = 's16 one(s32); s16 two(s32);\n'
+    assert twin_inlined.once(line, 'extern s16 one(s32);\nvoid f(void) {\n    one(1);\n}\n', 'f', '')[0] == ' s16 two(s32);\n'
     assert twin_inlined.once('void stop(s32);\n', 'void f(void) {\n}\n', 'f', 'void stop(int);')[0] == ''
 
 

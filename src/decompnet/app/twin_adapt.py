@@ -229,6 +229,9 @@ class Fit:
     def exchanged(self, body):
         return twin_records.exchanged(body, self.flow, self.struct_sizes) if body.flow else []
 
+    def stepped(self, body):
+        return twin_records.stepped(body.source, self.fn['name'], self.target.words)
+
     def strides(self, body):
         return twin_records.strides(body, self.flow, self.struct_sizes) if body.flow else []
 
@@ -344,7 +347,7 @@ class Fit:
     def _round(self):
         """Every evidence step once, then the first single edit that helps. False when nothing did."""
         moved = False
-        for step in (self.symbols, self.strings, self.records, self.strides, self.vectors, self.exchanged, self.layouts, self.numbers,
+        for step in (self.symbols, self.strings, self.records, self.stepped, self.strides, self.vectors, self.exchanged, self.layouts, self.numbers,
                      self.pooled, self.parameters):
             before = self.best
             for source in step(before):
