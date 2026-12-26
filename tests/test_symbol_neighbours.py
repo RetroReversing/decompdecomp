@@ -159,3 +159,48 @@ def test_a_long_comment_after_a_declaration_is_read_at_once():
     start = time.process_time()
     symbol_neighbours.variants(source, 'take', WRITE.format('gCursor'), {'gCursor': 0x80001100, 'sPool': 0x80001000})
     assert time.process_time() - start < 2
+
+
+MENU = '''extern u8 gMenu;
+extern u8 D_80001001;
+
+void fill(s32 i) {
+    *(&gMenu + i * 2) = 1;
+    *(&D_80001001 + i * 2) = 2;
+}
+'''
+
+
+def record_family(asked):
+    """A stand-in for a library module that joins `D_<address>` globals: like them, it reads addresses off the names."""
+    def variants(source, name, header='', asm=''):
+        asked.append((source, header, asm))
+        if 'extern u8 D_80001000;' not in source:
+            return [('typed_record_loops', source.replace('= 2;', '= 3;'))]
+        return [('typed_record_loops', source.replace('*(&D_80001000 + i * 2)', 'D_80001000[i].unk0')),
+                ('typed_record_loops', source.replace('= 2;', '= 3;'))]
+    needs = ('source', 'name', 'header', 'asm')
+    return SimpleNamespace(module='typed_record_loops', families=('typed_record_loops',), needs=needs,
+                           arguments=lambda context: {key: context[key] for key in needs}), variants
+
+
+def test_record_families_read_named_globals_by_address(monkeypatch):
+    from decompnet.app import library_registry
+    asked = []
+    repair, variants = record_family(asked)
+    other = SimpleNamespace(module='unrelated', families=('unrelated',), needs=(), arguments=lambda context: {})
+    monkeypatch.setattr(library_registry, 'runnable', lambda *a, **k: [other, repair])
+    monkeypatch.setattr(library_registry, 'library_rules', lambda: [repair])
+    monkeypatch.setattr(library_registry, 'run_rule', lambda module, **context: variants(**context))
+    asm = 'lui $at, %hi(func_80001000)\nsb $v0, %lo(gMenu)($at)\n'
+    addresses = {'gMenu': 0x80001000, 'D_80001001': 0x80001001}
+    children = symbol_neighbours.variants(MENU, 'fill', asm, addresses, header='extern s32 gMenuOther;\n')
+    # the child has the global's own name again, and what the family offers without the addresses isn't repeated
+    assert only(children, 'typed_record_loops') == [MENU.replace('*(&gMenu + i * 2)', 'gMenu[i].unk0')]
+    assert 'extern u8 D_80001000;' in asked[0][0] and '%hi(D_80001000)' in asked[0][2] and '%lo(D_80001000)' in asked[0][2]
+    # nothing named, the address spelled already by another symbol of the C, or no address: nothing to ask
+    asked.clear()
+    assert only(symbol_neighbours.variants(MENU.replace('gMenu', 'D_80001000'), 'fill', asm, addresses), 'typed_record_loops') == []
+    symbol_neighbours.variants('extern u8 D_80001000;\n' + MENU, 'fill', asm, addresses)
+    symbol_neighbours.variants(MENU, 'fill', asm, {'D_80001001': 0x80001001})
+    assert asked == []
