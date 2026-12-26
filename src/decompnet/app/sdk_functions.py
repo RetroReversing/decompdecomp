@@ -29,6 +29,7 @@ class Entry:
     name: str
     library: str
     description: str
+    zero_arguments: bool = False
 
 
 _CACHE: dict[tuple[str, float], dict[str, Entry]] = {}
@@ -48,7 +49,7 @@ def load_catalog(console) -> dict[str, Entry]:
         text = " ".join(str(item.get("description") or "").split())
         if not text:
             continue
-        entry = Entry(str(name), str(item.get("library") or "sdk"), text)
+        entry = Entry(str(name), str(item.get("library") or "sdk"), text, item.get("zero_arguments") is True)
         out[entry.name] = entry
         for alias in item.get("aliases") or ():
             out.setdefault(str(alias), entry)

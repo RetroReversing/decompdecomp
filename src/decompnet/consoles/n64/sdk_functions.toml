@@ -2058,6 +2058,7 @@ description = "Builds a floating-point matrix from roll, pitch, yaw, scale and t
 
 [functions.guRandom]
 library = "libultra"
+zero_arguments = true
 description = "Returns a pseudo-random 32-bit number."
 
 [functions.guRotate]

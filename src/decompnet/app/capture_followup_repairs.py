@@ -8,9 +8,9 @@ from decomprepair.pattern_repairs import close
 
 from ..forks.csource import _blank, find
 from ..project import settings
-from . import callee_arity_evidence, lookalike_donors
+from . import callee_arity_evidence, lookalike_donors, sdk_nested_forward
 
-FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY)
+FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY,sdk_nested_forward.FAMILY)
 TYPE = rf'(?:{INTEGER}|void|float|double|f32|f64|{IDENT})(?:\s*\*)*'
 PARAM = re.compile(rf'\s*(?P<type>{TYPE})\s*\b(?P<name>{IDENT})\s*')
 
@@ -69,7 +69,7 @@ def callee_evidence(net, proj, fn, source):
             text = re.sub(r'^(\s*(?:static\s+)?)(?:s8|u8|s16|u16|s32|u32|int|unsigned\s+int)\b',
                           lambda hit, result=proof['return_type']: hit[1] + result, text, count=1)
         if text and sum(map(len,parts))+len(text) <= 32000:
-            parts.append(callee_arity_evidence.without_markers(text))
+            parts.append(sdk_nested_forward.without_facts(callee_arity_evidence.without_markers(text)))
     insns = dict(fn).get('n_insns') or 0
     if dict(proj).get('arch') == 'mips' and 0 < insns <= 128:
         # Only short callers can currently use this evidence. A machine seed is
@@ -79,11 +79,12 @@ def callee_evidence(net, proj, fn, source):
         records = _mips_callee_seed_evidence(store, proj['id'], unmatched) if insns <= 64 else []
         if console and '-mabi=eabi' not in (console.as_flags or ()) and unmatched:
             records += callee_arity_evidence.evidence(store, proj['id'], console.big_endian, fn, unmatched)
+            records += sdk_nested_forward.evidence(store, proj, cfg, console, fn, source)
         for item in records:
             if sum(map(len, parts)) + len(item) <= 32000:
                 parts.append(item)
     if cfg.get('kind') == 'rom' and (alike := lookalike_donors.evidence(net, proj, fn)):
-        parts.append(callee_arity_evidence.without_markers(alike))
+        parts.append(sdk_nested_forward.without_facts(callee_arity_evidence.without_markers(alike)))
     return '\n'.join(parts)
 
 
@@ -137,17 +138,19 @@ def variants(source, name, header='', callees='', _masked=False):
         return []
     if re.search(r'^\s*#',_blank(context),re.M):
         if _masked:return []
-        from ..seeds import M2C_MACROS
-        if callee_arity_evidence.markers(callees) and M2C_MACROS in source:
-            ordinary = header+'\n'+source.replace(M2C_MACROS, '', 1)+'\n'+callees
+        plain_source = sdk_nested_forward.ordinary_source(source)
+        if plain_source != source:
+            ordinary = header+'\n'+plain_source+'\n'+callees
             if not re.search(r'^\s*#', _blank(ordinary), re.M):
-                return callee_arity_evidence.variants(source, part, name, header, callees)
+                return (callee_arity_evidence.variants(source, part, name, header, callees)
+                        + sdk_nested_forward.variants(source, part, name, header, callees))
         from decomprepair import macro_repairs
         safe_header,_,_ = macro_repairs.prepare(header+'\n'+callees)
         if safe_header is None:return []
         arity = callee_arity_evidence.markers(callees)
         return macro_repairs.variants(source,name,lambda masked:variants(masked,name,safe_header,arity,True),header+'\n'+callees)
-    out = callee_arity_evidence.variants(source, part, name, header, callees)
+    out = (callee_arity_evidence.variants(source, part, name, header, callees)
+           + sdk_nested_forward.variants(source, part, name, header, callees))
     def add(family, edits):
         proposal = edit(source,edits)
         if proposal != source and (family,proposal) not in out:
