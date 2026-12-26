@@ -64,6 +64,12 @@ score. Isolated judge; the final sources are the app's matches:
 | star field, three loop nests | 1115 | 2260 | a typed rewrite, exact on its first compile: `positions[k]` in counted loops, a 0x30-byte matrix record | 0 |
 | spot-light drawer, 253 instructions (`-ffast-math`) | 1145 | - | a typed rewrite (3887): `while (--n != -1)` (725), one float local for the squared distance, the squared projection and the falloff (430 with the last two in their own) and a counter for each loop (60), the count read before the pointer | 0 |
 | light set-up, 255 instructions | 1270 | - | a typed rewrite (8657): the centre loaded once into three floats (2845), its x and z sums held in locals and stored after z (`point_outer_components_stored_last`) | 0 |
+| warp-gate state machine, 394 instructions | 735 | 2515 | the hand-expanded conversion as a plain store to a `u8` member, `h.bytes[3] = G[0] * 100.0f;`, a masked constant address as its `extern`, `volatile` locals as `u32` | 0 |
+| camera turner, 362 instructions | 830 | 5630 | rewritten: the best lacked one store; the arms' constants through an `s8` (sn-281-arm-constants-cse-already-holds.md) | 0 |
+| enemy state machine, 494 instructions | 635 | 1535 | case labels read from the jump table; `if (p->f-- <= 0.0f)` for a local stored back less one (520 alone, `float_member_postdecrement_tested`); one call an arm for a picked float | 0 |
+| ribbon trail drawer, 244 instructions | 2917 | 5907 | a typed rewrite: elements read by the counters, not through cursors (11182 to 3713), the inner loop's bound copied inside its guard, `if (n) { m = n; do { .. } while (j < m); }` (265 to 0) | 0 |
+| sphere-mapped texture coordinates, 253 instructions (`-ffast-math`) | 2950 | 10331 | a typed rewrite: every step of a float product in a local of its own, set once (3435 with one local stepped in place) | 0 |
+| logo screen, 182 instructions | 3055 | 3355 | a typed rewrite: the matched callee's own `s16`/`u8` prototype (6185 to 4526), the read table `const` (870), the default alpha set below the test (0) | 0 |
 
 Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
 load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900
