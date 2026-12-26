@@ -23,17 +23,18 @@ cast alone 530, both without the second copy 3490).
 **A keyframe setter (5700 -> 4665 -> 1335 -> 460 -> 0).** m2c shows a symbol a member, each with `lui $at; addu $at, $at, $s1; swc1`:
 one record array of stride 0x2C. Scalar casts at the same addresses stay at 880 with everything else right, because a load through a
 pointer may not pass them. Then each arm's own stores in place of two joined float locals, the word copied straight after the
-pointer's store, and `s16` parameters. Only one of six orders of the five first stores is exact (180 next).
+pointer's store, and `s16` parameters. Only one of the twenty orders tried for the first five stores is exact (180 next).
 
 **A path segment setter (7795 -> 4855 -> 4655 -> 625 -> 120 -> 60 -> 0).** `lhu 0($v0); addiu $v0, 2` six times is `*p++` into halfword
 locals, not a new pointer a step; the goto pair behind two `subu; bltz` tests is `ABS(a) < ABS(b)`; the flag is stored before the
-last converted float in each arm. Here the pointer load and the record's word had to be cast reads (as members 120).
+last converted float in each arm. Here the pointer load and the record's word had to be cast reads (the pointer as a member 390, the word 120).
 
 Rules: decomp-repair `early_return_arms_tail_into_both_arms`, `pointer_global_read_once_before_guard_chain` (#6726),
 `m2c_symbol_offset_stores_record_array_members`, `arm_float_pair_member_stores_into_arms`,
 `stored_pointer_word_copied_before_float_run` (#6743), `m2c_halfword_run_postincrement_cursor`,
 `m2c_absolute_differences_compared_goto_ternaries` (#6751). With them each draft goes to 0 by library steps alone.
 
-Failed before: every family from the saved bests stopped at 845, 5220, 2010 and 2065; a record version of the keyframe setter with the
+Failed before: every family from the saved bests stalled at 5220 on the second, and had reached 845, 2010 and 2065 on the others when the
+cap of judged variants (400, 1500, 1500) ended the run; a record version of the keyframe setter with the
 parameters copied to early locals scored 6005, worse than the draft. The scores are of single functions; the cast-or-member difference
 (120 to 390 points here) is the controlled part, undone and redone with nothing else changed.
