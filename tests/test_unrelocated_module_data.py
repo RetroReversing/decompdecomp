@@ -4,7 +4,13 @@ setting the bit only on entries that are the candidate's own code pointers."""
 
 import struct
 
+import pytest
+import yaml
+
+from decompnet.app import switch_tables
+from decompnet.app.engine import RomNetwork
 from decompnet.rom import split
+from decompnet.rom.link import DataMismatch, LinkResult
 from decompnet.rom.match import unrelocated_pointers
 
 DISPATCH = [0x3C020000, 0x24422000, 0x00041880, 0x00621821, 0x8C620000, 0x00400008, 0x00000000, 0x03E00008,
@@ -56,3 +62,88 @@ def test_a_module_linked_above_its_rom_offset_maps_from_its_first_byte():
     # the same module whose table would sit before the ROM's first byte proves nothing
     rom[0x1000:0x1004] = struct.pack(">I", 0x3C020000)
     assert split.slot_data(cfg, bytes(rom)) == []
+
+
+# addiu $v1,$a0,-1; sltiu $v0,$v1,3; beqz $v0; lui/addiu table 0x2000; sll; addu; lw; jr; nop; two arms; the end
+SWITCH = [0x2483FFFF, 0x2C620003, 0x1040000A, 0x3C020000, 0x24422000, 0x00031880, 0x00621821, 0x8C620000, 0x00400008,
+          0x00000000, 0x24050001, 0x24050002, 0x24050003, 0x03E00008, 0x00000000, 0x00000000]
+ONE, TWO = 0x80001028, 0x8000102C
+
+
+@pytest.fixture
+def module(tmp_path):
+    """Code linked at 0x00001000, run at 0x80001000 and stored at ROM 0x5000: its table is link address 0x2000."""
+    rom_offset, vram, table = 0x5000, 0x80001000, 0x2000
+    rom = bytearray(0x8000)
+    code = struct.pack(">16I", *SWITCH)
+    rom[rom_offset:rom_offset + len(code)] = code
+    stored = struct.pack(">3I", 0x1028, 0x102C, 0x1028)
+    # where the table's bytes are: the code's own ROM offset, moved as far as the relocated table is from the code
+    at = rom_offset + (0x80000000 | table) - vram
+    assert at == 0x6000
+    rom[at:at + 12] = stored
+    rows = {"segments": [{"name": "module", "type": "code", "start": rom_offset, "vram": vram},
+                         {"type": "bin", "start": rom_offset + len(code)}, [len(rom)]]}
+    (tmp_path / "rom.z64").write_bytes(rom)
+    (tmp_path / "game.yaml").write_text(yaml.safe_dump(rows))
+
+    class Engine:
+        _roms: dict = {}
+        config = {"platform": "n64", "rom": {"file": "rom.z64", "sha1": None},
+                  "segments": [vars(s) for s in split.segments_from_config_data(rows)]}
+
+        def cfg(self, proj):
+            return self.config
+
+        def is_rom(self, proj):
+            return True
+
+        def _rom(self, proj):
+            return RomNetwork._rom(self, proj)
+
+        def reader(self, proj, function=None):
+            return RomNetwork.reader(self, proj, function)
+
+        def symbols(self, pid):
+            return type("Symbols", (), {"resolve": staticmethod(lambda name: table)})
+
+    engine = Engine()
+    engine._roms = {}
+    proj = {"id": 1, "root": str(tmp_path), "config": "{}", "arch": "mips", "big_endian": True}
+    fn = {"name": "f", "target": code, "vram": vram, "size": len(code), "rom_offset": rom_offset, "asm": ""}
+    return engine, proj, fn, table, stored
+
+
+def _mismatch(table, stored, *candidate):
+    return LinkResult(None, False, instructions_exact=True, data_mismatches=[
+        DataMismatch(table, stored, struct.pack(">3I", *candidate), frozenset({0, 4, 8}))])
+
+
+def test_the_case_report_reads_a_module_table_as_the_game_loads_it(module):
+    """Every switch of such a module stuck at score 1 (case labels alone wrong) had no case rows: the report compared
+    the stored 0x00001028 with the loaded 0x80001028 and gave up."""
+    net, proj, fn, table, stored = module
+    assert net.reader(proj, fn)(table, 12) == stored  # as stored: the judge's own reading is untouched
+    assert switch_tables.tables(net, proj, fn) == [(table, 1, [ONE, TWO, ONE])]
+    rows = switch_tables.differences(net, proj, fn, _mismatch(table, stored, ONE, ONE, TWO))
+    assert rows == [{"table": table, "case": 2, "target": TWO, "candidate": ONE},
+                    {"table": table, "case": 3, "target": ONE, "candidate": TWO}]
+
+
+def test_the_case_report_refuses_bytes_that_are_not_the_table(module):
+    net, proj, fn, table, _ = module
+    other = struct.pack(">3I", 0x102C, 0x1028, 0x1028)
+    assert switch_tables.differences(net, proj, fn, _mismatch(table, other, ONE, ONE, TWO)) == []
+
+
+def test_only_a_table_below_kseg0_of_code_above_it_gets_the_bit():
+    assert switch_tables._loaded(0x2000, 0x80001000, [0x1028]) == [ONE]
+    assert switch_tables._loaded(0x80002000, 0x80001000, [0x1028]) == [0x1028]
+    assert switch_tables._loaded(0x2000, 0x1000, [0x1028]) == [0x1028]
+
+
+def test_a_table_read_through_the_assembly_gets_the_bit_too(module):
+    """A dispatch the binary reader can't follow is read from the assembly's `%hi(jtbl_...)`."""
+    net, proj, fn, table, _ = module
+    asm = "addiu $v1, $a0, -1\nsltiu $v0, $v1, 3\nbeqz $v0, .L\nlui $v0, %hi(jtbl_2000)\n"
+    assert switch_tables.read(net, proj, dict(fn, target=bytes(64), asm=asm)) == [(1, [ONE, TWO, ONE])]
