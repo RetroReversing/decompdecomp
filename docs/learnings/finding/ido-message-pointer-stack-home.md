@@ -18,6 +18,11 @@ Moving the table pointer ahead of the message pointer instead still scored 2. It
 the 0x24 spill and reload but enlarged the frame to 0x30 bytes. No body edit was needed.
 The app reverified and saved the exact source and per-function profile.
 
-The existing `declaration_front` repair offers the exact source when starting from the
-candidate scored at 2. This evidence is one function and compares declaration orders with
-a fixed body and compiler profile.
+A second function from the same N64 game, a 48-instruction Controller Pak query, saved a
+file-description pointer across `osPfsNumFiles`. The original IDO 7.1 MIPS II profile scored 1072.
+Under the same IDO 5.3 MIPS I profile, the candidate scored 2 because its pointer used stack offset
+`0x28` instead of `0x2C`. Declaring the pointer ahead of the status word recovered both rows in
+the unchanged 0x30-byte frame. The app recorded 0 for this function too.
+
+The existing `declaration_front` repair generates the exact source from both candidates scored
+at 2. These measurements compare declaration orders with a fixed body and compiler profile.
