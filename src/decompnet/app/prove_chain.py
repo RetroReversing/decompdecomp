@@ -100,11 +100,12 @@ def room(left, offset, first_round_size):
 
 
 def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN, check=lambda: None,
-          max_judged=None, look=LOOK):
+          max_judged=None, look=LOOK, companions=True):
     """The greedy chain. `generate(source) -> [(family, child)]`, `score([sources]) -> [int | None]` (None: didn't
     compile). At most `max_judged` children are judged in all (not the start; None: the caller's `check` or `score`
     bounds it); at the cap an improving child already found is still taken. `look`: how many
-    more one weak step may judge (`weak`; a near-miss of 720 lost two later steps when the cap paid for it). Returns (final source, final score or None,
+    more one weak step may judge (`weak`; a near-miss of 720 lost two later steps when the cap paid for it).
+    `companions`: whether to follow the repairs that only help together (repair_companions.py). Returns (final source, final score or None,
     [(family, score, scored, offered)], notes)."""
     left = float('inf') if max_judged is None else max_judged
     current = source
@@ -117,7 +118,7 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
     def together(options):
         """(repairs that only help together, their scores): repair_companions.closures, within the cap and the time."""
         nonlocal left
-        if left <= 0:
+        if left <= 0 or not companions:
             return [], []
         try:
             ends = repair_companions.closures(current, options, generate, families)

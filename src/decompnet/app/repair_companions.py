@@ -5,8 +5,8 @@ row left a stack offset; six rules each remove one or two frame words or size a 
 44 on the way to `ido_sp_declaration_order`'s 0. No search that wants each step to improve takes them, and the lookahead
 of one step past a worse child stops short.
 
-So `prove_chain`, the profile climb's chain and the Deep Permuter (once, before its other phases) follow each group below whose rules have a child: the first child of its first rule that has one, again
-and again until none has, then every child of the group's `last` families. It does so at a step that found nothing
+So `prove_chain` and the Deep Permuter (once, before its other phases) follow each group below whose rules have a child:
+the first child of its first rule that has one, again and again until none has, then every child of the group's `last` families. It does so at a step that found nothing
 better, and once before a step from a score of `NEAR` or less, where the code is about right and the frame is what may be
 left (that function's 71 was 0 after 12 compiles; by single steps it takes 2,469, more than a call's cap). At most `LIMIT`
 sources come out, each judged like any other child: the group says what belongs together, the judge whether it helped."""
@@ -31,8 +31,8 @@ GROUPS = (
 
 def closures(source, options, generate, families=None, groups=GROUPS):
     """[(the families applied, joined by `+`; the source)] of every group with a child among `options` ([(family,
-    child)] of `source`; None: not made yet). `generate(source) -> [(family, child)]`, asked for one family at a time (repair_follow):
-    all of them take minutes on some functions; `families`: the only ones allowed, None for all."""
+    child)] of `source`; None: not made yet). `generate(source) -> [(family, child)]`, asked for one family at a time
+    (repair_follow): all of them take minutes on some functions; `families`: the only ones allowed, None for all."""
     from .repair_follow import generator
     of = generator(generate, 'companions')
     made = options is not None
