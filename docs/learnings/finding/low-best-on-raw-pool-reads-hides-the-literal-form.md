@@ -38,6 +38,13 @@ score. Isolated judge; the final sources are the app's matches:
 | two copies of a nearest-object search, 129 instructions | 80 | 355 | the local holding the last literal written inline | 0 |
 | ground effect, 89 instructions | 70 | 70 | the pointer global read by address as an `extern` (10 alone), the hand-expanded conversion as `(u32) f` (60 alone); also 0 on the raw reads | 0 |
 | lowest vertex test, 95 instructions | 80 | 355 | the test after the `if`/`else` written in both arms on the literal, `if (h < -0.8f) { f(); break; }` (once, inline, 565) | 0 |
+| path row picker, 133 instructions | 85 | 985 | the sum stepped: `p = path->list; p += path->index;` (`float_sum_stepped_in_place` reaches it) | 0 |
+| collision box set-up, 75 instructions | 90 | 390 | the fence opened, each vector's stores together, one zero store last (each alone 560 to 1955; decomp-repair `fenced_vector_stores_grouped_zero_last`) | 0 |
+| beam drawer, 284 instructions | 90 | 4040 | two vector address locals and the local holding `1.0f` written at their uses (`address_locals_and_float_literal_argument_direct`) | 0 |
+| credits scroller, 124 instructions | 100 | 400 | the default moved into an else arm (default-in-else-arm-leaves-a-jump-over-nothing.md) | 0 |
+| animation chooser, 197 instructions | 100 | 700 | a position read as `*(s32 *)` beside a float comparison read as `f32` (`float_word_access_type`) | 0 |
+| push-back with two distances, 264 instructions | 100 | 4300 | the second distance's squares in its sum, not in place, and its fence opened (10), the angle's first two terms in one statement (90 alone) (`fenced_squares_written_in_sum`) | 0 |
+| two decision functions, 88 and 82 instructions | 110 | 900 | the local holding `150.0f` written inline (1685 alone) and the fence round it opened (725 alone) (`fenced_literal_limit_local_direct`) | 0 |
 
 Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
 load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900
