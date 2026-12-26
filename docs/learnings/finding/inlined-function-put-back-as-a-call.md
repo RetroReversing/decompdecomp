@@ -17,8 +17,9 @@ parameter, and writes the copy and the call over the lines of the saved C the ru
 - A local that goes on from a parameter nothing reads afterwards (`p = arg + 1;`) is that parameter: `arg += 1;` (815 to 590 there).
 - That function went from 1305 to 275 by this alone, and to 0 with the merged rule `masked_shift_or_in_place_steps`.
 
-Measured on the saved C of 427 open functions of eight N64 games: 24 have such a run whose lines are found. In 8 the call beats the fit
-of the saved C (1846 to 585, 4405 to 2770, 3160 to 2655, 1005 to 275 ...); in the other 16 it does not and is not kept. Finding out that nothing is inlined takes 0.05 s.
+Measured on open functions' saved C, against today's fit of the same C: mission-impossible and scooby-doo, 302 functions, 30 with such a run
+whose lines are found, 14 closer by the call (4405 to 2770, 2415 to 1176, 2623 to 1478, 1555 to 1000, 1005 to 275 ...); brunswickbowling and
+shadowman, 11 tried, 2 closer. Where it is no closer it is not kept. Finding out that nothing is inlined takes 0.03 to 0.05 s.
 Short matched functions (about 20 instructions) are found by chance in long ones and rarely help.
 
 Wrappers that differ only in the function they call (a sine beside a cosine) are told apart by that call. A wrapper matched alone reads its
