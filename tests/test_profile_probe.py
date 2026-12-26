@@ -1117,6 +1117,18 @@ def test_the_sn_assembler_probe_needs_a_gnu_as_pack_and_the_tell():
     assert all(p['family'] != 'sn_assembler' for p in profile_probe.plan(N64, facts(own=KMC_O1, words=gnu)))
 
 
+def test_a_table_indexed_through_at_leads_with_unsplit_addresses_on_sn_281():
+    same = (0x23 << 26) | (1 << 21) | (16 << 16) | 0x8110      # lw $s0, %lo(X)($at): the base is the destination
+    own = {'toolchain': 'sn-n64-281', 'flags': ['-G0', '-mips3', '-O2']}
+    family = lambda own, words: [p for p in profile_probe.plan(N64, facts(own=own, words=words))  # noqa: E731
+                                 if p['family'].startswith('no_split')]
+    words = [LUI_AT_HI, ADDU_AT_S0, same, JR, NOP]
+    assert [(p['toolchain'], p['flags'], p['lead']) for p in family(own, words)] == [
+        ('sn-n64-281', [*own['flags'], '-mno-split-addresses'], True)]
+    assert not family({**own, 'flags': [*own['flags'], '-mno-split-addresses']}, words)
+    assert not family(own, [LUI_V1, ADDU_V1_S0, LBU_V1_V1, JR, NOP]) and not family(KMC_O1, words)
+
+
 def test_complete_draft_externs_supplies_undeclared_globals_and_symbol_types():
     draft = (
         '#ifndef M2C_DEFINES\n#define M2C_DEFINES\ntypedef s32 M2C_UNK;\n#endif\n'

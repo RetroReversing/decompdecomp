@@ -8,6 +8,7 @@ from decomprepair.pattern_repairs import close
 
 from ..forks.csource import _blank, find
 from ..project import settings
+from . import lookalike_donors
 
 FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments')
 TYPE = rf'(?:{INTEGER}|void|float|double|f32|f64|{IDENT})(?:\s*\*)*'
@@ -76,6 +77,8 @@ def callee_evidence(net, proj, fn, source):
         for item in _mips_callee_seed_evidence(net.project_store(proj['id']), proj['id'], unmatched):
             if sum(map(len, parts)) + len(item) <= 32000:
                 parts.append(item)
+    if cfg.get('kind') == 'rom' and (alike := lookalike_donors.evidence(net, proj, fn)):
+        parts.append(alike)
     return '\n'.join(parts)
 
 
