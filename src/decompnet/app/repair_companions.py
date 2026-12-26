@@ -20,6 +20,7 @@ NEAR = 200
 class Group(NamedTuple):
     steps: tuple[str, ...]  # applied in this order, each as often as it still makes a child
     last: tuple[str, ...]  # one more step from where they end: every child of these
+    when: tuple[str, ...] = ()  # only for a source that one of these has a child for: steps that fit nearly any source
 
 
 GROUPS = (
@@ -31,6 +32,14 @@ GROUPS = (
     Group(('float_literal_global', 'double_literal_global', 'void_address_fence_strip', 'block_float_literal_inline'),
           ('block_initialised_float_literal_inline', 'condition_product_into_float_parameter',
            'literal_address_scalar_read_as_const_extern', 'fence_strip')),
+    # a turned sprite whose saved C is full of what a search added: its scaffolding off, the corners as scalars, the
+    # globals as what they are. The first steps score worse, 8298 -> 4230 at the end and 0 two single steps later
+    Group(('scaffold_strip', 'one_shot_unwrap', 'rotated_corner_array_to_address_scalars', 'halfword_extern_element_word_scalar',
+           'element_address_running_index_first'), ('inline_helper_global_sum_other_order', 'allocation_lever'),
+          when=('rotated_corner_array_to_address_scalars',)),
+    # m2c's second cursor and bound copy folded away: 20 -> 20 -> 210 -> 450, and 0 with the loads in the other order
+    Group(('expanded_field_record_view', 'm2c_value_temporaries_readback', 'lockstep_pointer_fold'), ('adjacent_init_swap',),
+          when=('lockstep_pointer_fold',)),
 )
 
 
@@ -43,8 +52,10 @@ def closures(source, options, generate, families=None, groups=GROUPS):
     made = options is not None
     out, seen = [], {source, *(child for _, child in options or ())}
     for group in groups:
-        steps, last = ([family for family in names if not families or family in families] for names in group)
-        if made and not any(family in steps for family, _ in options):
+        steps, last, when = ([family for family in names if not families or family in families] for names in group)
+        if made and not any(family in (when if group.when else steps) for family, _ in options):
+            continue
+        if not made and group.when and not any(of(source, family) for family in when):
             continue
         path, current, visited = [], source, {source}
         while len(path) < APPLICATIONS:
