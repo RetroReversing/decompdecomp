@@ -22,13 +22,22 @@ from .. import scoring, toolchains
 from ..network import NetworkError
 from ..project import compiler_for
 from ..repair_feedback import trial as repair_trial
-from . import lookalike_profiles, twin_adapt, twin_drafts, twin_elsewhere, twin_evidence, twin_inlined, twin_shapes
+from . import (
+    lookalike_profiles,
+    twin_adapt,
+    twin_drafts,
+    twin_elsewhere,
+    twin_evidence,
+    twin_inlined,
+    twin_packets,
+    twin_shapes,
+)
 
 FLOOR = .7      # below this the donors measured shared a compiler's habits, not C
 RATIO = .6      # sizes at most this far apart
 DONORS = 2      # a third added one match in 200 for a fifth more compiles
 ELSEWHERE = 2   # and this many more from the user's other games (twin_elsewhere.py)
-REVISION = 9    # bump when the fit learns something: functions tried before get it too
+REVISION = 10   # bump when the fit learns something: functions tried before get it too
 RECORD = 'twin-fit:'
 OWN = 'twin-own:'
 
@@ -69,12 +78,18 @@ def _saved(net, agent, proj, fn, context, stop) -> bool:
     fit = twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
     try:
         body = fit.run([source])
-        if inside and body is not None and not body.exact:  # and with a matched function the target has inlined called (twin_inlined.py)
-            called = twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
-            copies = twin_inlined.sources(net, proj, fn, called, source, inside)
-            other = called.run(copies) if copies else None
-            if other is not None and (other.exact, -other.score) > (body.exact, -body.score):
-                fit, body = called, other
+        # and with matched functions the target has inlined called (twin_inlined.py), or its display lists from the target's words (twin_packets.py)
+        steps = [lambda f: twin_inlined.sources(net, proj, fn, f, source, inside)] if inside else []
+        if body is not None and not body.exact and twin_packets.wanted(fit):
+            steps.append(lambda f: twin_packets.sources(f, source))
+        for step in steps:
+            if body is None or body.exact:
+                break
+            again = twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
+            starts = step(again)
+            made = again.run(starts) if starts else None
+            if made is not None and (made.exact, -made.score) > (body.exact, -body.score):
+                fit, body = again, made
     except (ValueError, IndexError, KeyError):  # C its readers can't take apart
         logging.getLogger('decompdecomp').warning('twin fit: the saved C of %s', fn['name'], exc_info=True)
         body = None

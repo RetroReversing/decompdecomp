@@ -377,6 +377,8 @@ class Writer:
                 return text
             if value[1] in SWAPPED and (value[2][0] in ('int', 'float') or value[2][0] == 'load' and self._constant(value[2])):
                 value = ('op', SWAPPED[value[1]], value[3], value[2])  # (`x > 2.0f`: the other way round loads the number first)
+            if value[1] == '+' and value[3][0] == 'int' and value[3][1] >= 0xffff8000:
+                value = ('op', '-', value[2], ('int', 0x100000000 - value[3][1]))
             left, right = (f'(char *) {self._part(side)}' if value[1] in '+-' and side[0] == 'address' else self._part(side) for side in value[2:4])
             if value[1] in '+-' and value[2][0] in ('param', 'call', 'phi', 'load') and value[3][0] == 'int' and self._points(value[2], left):
                 left = f'(char *) {left}'
