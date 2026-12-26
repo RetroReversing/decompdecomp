@@ -149,6 +149,20 @@ class GameBoyAdvance(Console):
     image_ext = ".gba"
     asm_preamble = '.syntax unified\n.text\n'
 
+    # the logo is Nintendo's, and the console checks the rest before it starts the game (header.py)
+    rom_header = ((0, 0xC0, "Cartridge header: start-up branch, logo, title, codes and checksum"),)
+
+    def loose_bytes(self, image, start, end):
+        """The halfword that aligns a function, or Thumb code from a function's first instruction to a return. A cheat
+        cartridge copies 16-byte routines to RAM from between its functions, and nothing calls them where they are."""
+        from . import candidates
+
+        code = image[start:end]
+        if len(code) == 2 and processors.get("thumb").is_padding(code, False):
+            return "padding"
+        found = candidates.opens(image, start) and candidates.plausible_function(image, start, end - start)
+        return "code" if found else None
+
     def asset_regions(self, image, *, context=None, check=lambda: None, progress=lambda _: None):
         from decompassets import gba
 

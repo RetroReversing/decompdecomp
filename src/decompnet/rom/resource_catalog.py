@@ -1,4 +1,4 @@
-"""Portable font and embedded ELF recognition, and bounded text/pointer inspection for every console."""
+"""Portable font, checksum table and embedded ELF recognition, and bounded text/pointer inspection for every console."""
 import re
 import struct
 
@@ -42,7 +42,9 @@ def elf_extent(data,start):
 
 
 def regions(image,*,check=lambda:None):
-    result=[]
+    from decompassets import crc_tables
+
+    result=crc_tables.regions(image,check=check)
     for i,match in enumerate(re.finditer(rb'\x72\xb5\x4a\x86',image)):
         if i>=16384:break
         check();offset=match.start();info=font(image,offset)

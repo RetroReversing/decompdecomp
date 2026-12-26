@@ -1053,6 +1053,12 @@ class Console:
         Initialised data runs from the end of a code segment's text up to it (app/data_units.py)."""
         return None
 
+    def loose_bytes(self, image: bytes, start: int, end: int) -> str | None:
+        """What bytes inside a segment that no function covers are, "code" or "padding", where the console can tell
+        better than the processor's instructions alone (the GBA: Thumb, which nearly any halfwords decode as), or None:
+        ROM Explorer then tries the processor's own."""
+        return None
+
     # for agents
 
     known_assembly_sizes: tuple[int, ...] = ()
