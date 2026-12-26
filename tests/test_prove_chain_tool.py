@@ -254,3 +254,27 @@ def test_a_source_saved_under_an_older_name_is_proposed_under_the_current_one():
         'void storePair(int a) { }\n'
     assert prove_chain.current_name(source, 'storePair', 0x80001000) == source  # nothing says it is the same function
     assert prove_chain._meta({'meta': '{"naming": {"original_name": "x"}}'}) == {'naming': {'original_name': 'x'}}
+
+
+def test_the_static_helpers_the_target_inlines_are_asked_for_too(monkeypatch):
+    from types import SimpleNamespace
+
+    from decompnet.app import draft_repairs
+    asked = []
+
+    def variants(source, name, arch, asm, flags, labels, **options):
+        asked.append((name, options['entry_scope']))
+        return []
+    monkeypatch.setattr(draft_repairs, 'variants', variants)
+    monkeypatch.setattr(draft_repairs, 'pairs', lambda texts, labels: [('statement_slide', f'child of {asked[-1][0]}'), ('any', 'the same')])
+    monkeypatch.setattr('decompnet.app.switch_tables.read', lambda *a: ())
+    monkeypatch.setattr('decompnet.app.float_literal_words.read', lambda *a: {})
+    monkeypatch.setattr(draft_repairs.promoted_entry_repairs, 'scope', lambda *a: 'scope')
+    monkeypatch.setattr(draft_repairs.capture_followup_repairs, 'callee_evidence', lambda *a: '')
+    generate = prove_chain.generator(SimpleNamespace(_context=lambda *a: None), {'id': 1, 'arch': 'mips'},
+                                     {'name': 'f', 'unit': '', 'vram': 0, 'asm': '', 'meta': None}, [])
+    source = ('static inline void set(int *p) {\n    *p = 1;\n}\nstatic void unused(void) {\n}\n'
+              'void f(int *p) {\n    set(p);\n}\n')
+    # the function's own first, then the helper it calls; a child both offer comes once
+    assert generate(source) == [('statement_slide', 'child of f'), ('any', 'the same'), ('statement_slide', 'child of set')]
+    assert asked == [('f', 'scope'), ('set', None)]
