@@ -52,6 +52,9 @@ MAX_DONOR_UNIT_BYTES = 2 * 1024 * 1024
 # Per-compile resource caps (address space, CPU seconds, output file size) and a global
 # concurrency cap, so a hostile submission can't take the host down with it.
 LIMITS = ["--as=2147483648", "--cpu=30", "--fsize=67108864"]
+# Under FEX-Emu (wibo on Linux Arm) the emulator reserves everything above its 32-bit guest's 4 GB as it starts, so no
+# address-space limit lets it run (it failed even at 256 GB); the guest itself can't go past 4 GB.
+EMULATED_LIMITS = [limit for limit in LIMITS if not limit.startswith("--as=")]
 def concurrency_limit():
     default = max(2, (os.cpu_count() or 4) - 1)
     try:
@@ -307,6 +310,7 @@ class CompilerConfig:
     ro_paths: tuple[str, ...] = ()
     include_dirs: tuple[str, ...] = ()  # absolute paths of extra (static) header dirs
     runtime32: str | None = None  # 32-bit x86 C runtime for old i386 compiler binaries (see toolchains)
+    emulated: bool = False  # its x86 programs run under an emulator here (toolchains.emulated): no address-space cap
     wsl: bool = False  # a Linux toolchain on Windows: runs inside WSL 2, `cmd` holds WSL paths (see wsl.py)
     intrinsics: str = ""  # module selected by the pinned toolchain, never by submitted source
     prelude: str = ""  # the toolchain's prelude (Toolchain.prelude)
@@ -381,7 +385,7 @@ def _reads(cfg: CompilerConfig) -> tuple[str, ...]:
 def _wrap(cfg: CompilerConfig, work: Path, argv: list[str], *, confine: bool = True) -> list[str]:
     mode = _sandbox_mode(cfg)
     if mode in ("none", "bwrap") and _which("prlimit"):
-        argv = ["prlimit", *LIMITS, "--", *argv]
+        argv = ["prlimit", *(EMULATED_LIMITS if cfg.emulated else LIMITS), "--", *argv]
     if mode == "none":
         # (a program that isn't there must fail to launch as itself, not inside sandbox-exec)
         if confine and cfg.sandbox == "auto" and seatbelt.available() and _can_start(argv[0], work):

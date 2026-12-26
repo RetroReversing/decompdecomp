@@ -37,7 +37,8 @@ SERVICE = "offload-worker"
 VM = "decomp-offload"
 ZONE = "us-central1-a"
 MACHINE = "c2d-highcpu-16"
-# A project whose compilers all have Linux Arm builds (KMC GCC, IDO: #8014) runs on an Arm spot VM from the arm64 image
+# A project whose compilers all have Linux Arm builds (KMC GCC, IDO: #8014; SN64, its original packs through wibo under
+# FEX-Emu) runs on an Arm spot VM from the arm64 image
 # (#8034): its 16 vCPUs are 16 whole cores (C2D's are 8, two threads each) at about the same spot price per vCPU.
 ARM_MACHINE = "t2a-standard-16"
 ARM_TAG = "arm64"
