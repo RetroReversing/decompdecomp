@@ -7,7 +7,7 @@ date: 2026-12-26
 ---
 
 A 77-instruction loop over 8-byte commands, by their first byte: 1 adds a base to the second word, 0xFD relocates a texture
-address, 0xDF ends the loop. Saved best 1660 after some thirty tries at ladders and named constants.
+address, 0xDF ends the loop. Two earlier agents stopped at a saved best of 1660.
 
 - `beq 0xDF; slti 0xE0; beq 1; beq 0xFD` is GCC's tree for `switch (p->cmd)` with cases 1, 0xDF and 0xFD: 1660 -> 430.
 - The target sets `$s0 = $s1 + 4` after the constants moved out of the loop (0xFD, the masks): strength reduction made
