@@ -521,11 +521,20 @@ ELEMENTS = {'f32': 4, 'float': 4, 's32': 4, 'int': 4, 'u32': 4, 's16': 2, 'short
 SLOT = r'(?P<kind>(?:unsigned\s+|signed\s+|struct\s+)?[A-Za-z_]\w*\s*\**)\s*sp(?P<at>[0-9A-F]+)\s*(?:\[\s*(?P<count>\w+)\s*\])?\s*;'
 
 
+def _apart(source):
+    """The source with each member of a record declared for itself: `f32 x, y;` as `f32 x; f32 y;`."""
+    def record(m):
+        return re.sub(r'((?:struct\s+)?[A-Za-z_]\w*(?:\s+[A-Za-z_]\w*)*?)\s+([A-Za-z_]\w*(?:\s*\[\w+\])*(?:\s*,\s*[A-Za-z_]\w*(?:\s*\[\w+\])*)+)\s*;',
+                      lambda d: ' '.join(f'{d[1]} {name.strip()};' for name in d[2].split(',')), m[0])
+    return re.sub(r'\bstruct\b[^{};()]*\{[^{}]*\}', record, source)
+
+
 def _records(fit, writer, donor, named, given):
     """[(the record's name, its type, where it starts above $sp, its size, its members)] for the record pointers of a donor that are given the caller's own
     frame: m2c splits such a record into an array for each run of members, and none of them is the whole one the function takes."""
     bottom = min((state[29][1] for state in writer.theirs.before if state and state.get(29, ('',))[0] == 'frame'), default=0)
-    items, out = regional_adapt.structs(donor['matched_source']), []
+    written = _apart(donor['matched_source'])
+    items, out = regional_adapt.structs(written), []
     given_as = signed(donor['matched_source'], donor['name'])[3]
     for (parameter, kind), values in zip(named, given):
         pointed = re.fullmatch(r'(?:struct\s+)?([A-Za-z_]\w*)\s*\*', kind)
@@ -543,7 +552,7 @@ def _records(fit, writer, donor, named, given):
             continue
         if where is None or k is None:
             continue
-        sizes = fit.struct_sizes(donor['matched_source'], items)
+        sizes = fit.struct_sizes(written, items)
         if sizes:
             name = f'{RECORD}{len(out) or ""}'
             parts = [(at, size, re.sub(rf'\s*\b{re.escape(member)}\s*$', '', declared).strip(), member)

@@ -282,6 +282,10 @@ def test_a_word_of_a_float_member_is_a_float():
     assert '((s32 *) ((char *) &rec + 0x0))[1] = 7;' in twin_inlined.framed(kept, 'f', [('rec', 'R', 0x14, 16, [(0, 12, 'V', 'a'), (12, 4, 's32', 'n')], '')])
 
 
+def test_members_declared_together_are_read_one_by_one():
+    assert twin_inlined._apart('typedef struct { f32 x, y; u8 a[2], b; } Q;\ns32 a, b;\n') == 'typedef struct { f32 x; f32 y; u8 a[2]; u8 b; } Q;\ns32 a, b;\n'
+
+
 def test_what_the_result_may_go_to():
     code = 's32 f(s32 n) {\n    s32 at, got;\n    at = 0;\n    got = 0;\n    if (n) {\n        s32 k = n;\n        got = k + 1;\n    }\n    return got + at;\n}\n'
     writer = SimpleNamespace(code=code, span=(0, len(code)))
