@@ -75,6 +75,15 @@ def configure(settings: dict) -> None:
 QUEUE_POLL_SECONDS = 0.5  # how often a queued one looks for a slot (and whether it was stopped meanwhile)
 
 
+def _receipt_plan(net, plan, proj, fn, ctx, context):
+    """The draft's plan with everything else its other drafts are made from, for its receipt (draft_reports.key)."""
+    from .. import by_value_records, matched_types
+    plan = matched_types.marked(plan, net, proj, fn, ctx['header'], context)
+    if fn['asm'] and by_value_records.applies(net.cfg(proj)):
+        plan = by_value_records.marked(plan, net._asm_text(fn, proj), bool(proj['big_endian']))
+    return plan
+
+
 class AutopilotMixin:
     # Settings' "Autopilot" switch (server.py keeps it): off, nothing matches functions by itself, and that includes
     # the machine drafts' judging (drafts.py), which goes through the same _autopilot_one (#6919).
@@ -483,7 +492,7 @@ class AutopilotMixin:
     def _autopilot_one_work(self, agent, proj, fid: int, *, repair_only=False, retry_draft=False) -> str:
         now = time.time()
         store = self.project_store(proj['id'])
-        from .. import autopilot_claims, draft_reports, matched_types
+        from .. import autopilot_claims, by_value_records, draft_reports, matched_types
         if _draft_pipeline.get() and not repair_only and not retry_draft:
             previous = draft_reports.read(self, fid, project_id=proj['id'])
             if previous.get('complete'):
@@ -493,7 +502,7 @@ class AutopilotMixin:
                 ctx = self._context(proj['id'], fn['unit'])
                 plan, _, known = self._draft_plan(fn, proj, ctx=ctx)
                 data_asm = '\n'.join(self._jtbl_asm(proj, fn))
-                inputs = draft_reports.key(matched_types.marked(plan, self, proj, fn, ctx['header'], known), ctx['header'], data_asm, fn)
+                inputs = draft_reports.key(_receipt_plan(self, plan, proj, fn, ctx, known), ctx['header'], data_asm, fn)
                 if draft_reports.reusable(previous, inputs, compiler_for(self.cfg(proj), fn['vram'], fn)):
                     return 'skip'  # No candidate to judge, so there is no claim to acquire or release.
         identities = autopilot_claims.identities(self,store)
@@ -524,7 +533,7 @@ class AutopilotMixin:
             own = compiler_for(self.cfg(proj), fn["vram"], fn)
             data_asm = "\n".join(self._jtbl_asm(proj, fn))
             from .. import initial_draft_repairs
-            input_key = draft_reports.key(matched_types.marked(plan, self, proj, fn, ctx['header'], context), ctx['header'], data_asm, fn)
+            input_key = draft_reports.key(_receipt_plan(self, plan, proj, fn, ctx, context), ctx['header'], data_asm, fn)
             previous = draft_reports.read(self, fid, project_id=proj['id'])
             if not retry_draft and draft_reports.reusable(previous, input_key, own):
                 return 'skip'
@@ -592,6 +601,16 @@ class AutopilotMixin:
                                                                        valid=True, strict=True, timeout=20,
                                                                        resolve=lambda symbol: self.symbols(proj['id']).resolve(symbol)),
                                                                    draft):
+                        candidates.append((family, f"{note}{seeds.with_m2c_macros(source)}\n"))
+                if by_value_records.applies(self.cfg(proj)):
+                    # records passed or returned by value, which m2c reads as words (app/by_value_records.py: at most two m2c
+                    # runs, only where the code shows one)
+                    for family, source in by_value_records.candidates(target_asm, fn['name'], draft, context,
+                                                                      lambda record_asm, typed: seeds.generate_from_asm(
+                                                                          record_asm, fn['name'], toolchain, typed, data_asm,
+                                                                          valid=True, strict=False, timeout=20,
+                                                                          resolve=lambda symbol: self.symbols(proj['id']).resolve(symbol)),
+                                                                      bool(proj['big_endian'])):
                         candidates.append((family, f"{note}{seeds.with_m2c_macros(source)}\n"))
                 if twin_drafts.enabled(self.cfg(proj)):
                     # a close matched look-alike's C with this function's names (app/twin_drafts.py)
