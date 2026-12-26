@@ -18,6 +18,10 @@ from .. import toolchains
 
 LEVEL = re.compile(r'-O(?:\d|s|g)?(,[ps])?')  # (CodeWarrior writes -O4,p: the suffix stays)
 LEVELS_MAX = 7  # the most other levels a family has: what an allowance for them has to hold
+# families whose games are seen to mix -O2 and -Os function by function, so the other one is worth a compile per text even
+# before a matched function uses it (profile_drafts.py). GCC 3.0: a GBA cheat device's functions at 220, 335 and 370 under
+# its -O2 default were exact as they stood at -Os, and waited for an agent to try it.
+SIZE_LEVEL_MIXED = ('gcc3-gba',)
 IDO_G3_LEVELS = ('-O2', '-O1')  # the levels -g3 is tried at besides the function's own, the most used first
 
 
@@ -87,6 +91,17 @@ def ido_unshown_isa(toolchain: str, flags, words) -> list[str] | None:
         return None
     swap = {'-mips1': '-mips2', '-mips2': '-mips1'}
     return [swap.get(f, f) for f in flags]
+
+
+def size_twin(toolchain: str, flags) -> list[str] | None:
+    """`flags` at -Os when they say -O2, or at -O2 when they say -Os, for a compiler whose games mix the two
+    (SIZE_LEVEL_MIXED). None for any other compiler or level."""
+    flags = flags.split() if isinstance(flags, str) else list(flags)
+    level = next((f for f in reversed(flags) if LEVEL.fullmatch(f)), None)
+    other = {'-O2': '-Os', '-Os': '-O2'}.get(level)
+    if other is None or family(toolchain) not in SIZE_LEVEL_MIXED:
+        return None
+    return [other if LEVEL.fullmatch(f) else f for f in flags]
 
 
 def variants(toolchain: str, flags) -> list[list[str]]:

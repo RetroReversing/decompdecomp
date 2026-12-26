@@ -21,7 +21,8 @@ What runs, for each open function, smallest first:
   (`Console.library_profiles`: libultra under IDO), which no matched function need use yet; before all of them but the
   neighbours' level, for old GCC, the function's own flags with `-g` (debug_pairs.debug_flags), however far its C is:
   in one N64 game most hand matches needed `-g` for that one function, some on a machine draft scoring near 2000, and
-  no score gate let those be tried; and for a MIPS GCC function whose
+  no score gate let those be tried; next to it, for a compiler whose games mix -O2 and -Os (GCC 3.0 on the GBA), the
+  function's own flags at the other of the two (opt_levels.size_twin); and for a MIPS GCC function whose
   target's float registers point to the other register file (fp_fingerprints.why), the other `-mfp` flag of its own
   profile and of each of those;
 - the profile the compiler comparison scored the function's C best under, when that C was far from matching and
@@ -150,7 +151,7 @@ def library_profiles(net, proj, fn, own) -> list[dict]:
 
 
 def plan(arch, own, used, code, big_endian=True, near=(), level=None, lead=None, library=(), debug=None,
-         signed=()) -> list[dict]:
+         signed=(), size=None) -> list[dict]:
     """The profiles to judge one function's texts under, in order: the used ones (at most MAX_USED), those of its
     matched neighbours (`near`) not among them, then the other float-register file of its own profile and of each of
     those. Never its own profile, never one twice. `level` (neighbour_levels.finding) goes first: the function's own
@@ -158,6 +159,7 @@ def plan(arch, own, used, code, big_endian=True, near=(), level=None, lead=None,
     whether or not it is among the most used: the profile the compiler comparison scored the function's C best under.
     `library` (library_profiles): what the SDK library was built with, for a library function, before the used ones.
     `debug` (debug_pairs.debug_flags): the function's own flags with `-g`, next after `level`.
+    `size` (opt_levels.size_twin): the function's own flags at the other of -O2 and -Os, next after `debug`.
     `signed` (ido_releases.candidates): what the target's own code points to, first of all."""
     seen, out = {key(own)}, []
     words = words_of(bytes(code or b""), big_endian) if arch == "mips" else []
@@ -175,6 +177,8 @@ def plan(arch, own, used, code, big_endian=True, near=(), level=None, lead=None,
         add(level["profile"], f"{level['count']} of its {level['of']} nearest matched neighbours use {level['level']}")
     if debug is not None:
         add({"toolchain": own["toolchain"], "flags": debug}, "its own flags with -g, which old GCC's assembler heeds")
+    if size is not None:
+        add({"toolchain": own["toolchain"], "flags": size}, "this compiler's games build some functions at -O2 and some at -Os")
     for profile in library:
         add(profile, profile["why"])
     if lead is not None and _ready(lead["profile"]["toolchain"]):
@@ -299,7 +303,7 @@ def run_one(net, agent, proj, fn, used, cancelled=lambda: False) -> str:
                if _ready(p["toolchain"])] if arch == "mips" else [])
     profiles = plan(arch, own, used, bytes(fn["target"] or b""), big, near,
                     probe_level, comparison_leads.lead(net, proj, fn, own), library_profiles(net, proj, fn, own), debug,
-                    signed)
+                    signed, opt_levels.size_twin(own["toolchain"], own["flags"]))
     # the draft is repaired under the release the target shows, or that its neighbours were built with, closer or not:
     # its own release hid every step of one function's repairs (3,781 under 7.1 and 3,900 under 5.3, 0 under 5.3
     # three edits later)

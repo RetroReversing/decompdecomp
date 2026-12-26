@@ -16,6 +16,7 @@ from decompnet.app import (
     draft_repairs,
     drafts,
     neighbour_levels,
+    opt_levels,
     profile_attempts,
     profile_drafts,
 )
@@ -501,6 +502,25 @@ def test_a_far_draft_is_judged_with_g_though_no_matched_function_uses_it(monkeyp
     net, store, held, judged, kept = with_g(monkeypatch, {('-g', 'F'): 0})
     assert profile_drafts.run_one(net, None, PROJ, {**FN, 'best_score': 2000}, []) == 'matched'
     assert judged == [('-g', 'D'), ('-g', 'F')]
+
+
+GCC3 = {'toolchain': 'gcc-3.0-gba', 'flags': ['-mthumb', '-O2']}
+
+
+def test_a_gcc_3_gba_function_is_judged_at_the_other_of_o2_and_os_though_no_matched_function_uses_it(monkeypatch):
+    """Three functions of a GBA game stood at 220 to 370 at its -O2 default and were exact, unchanged, at -Os."""
+    net, store, held, judged, kept = arrange(monkeypatch, {('-Os', 'S'): 0})
+    monkeypatch.setattr('decompnet.project.compiler_for', lambda cfg, vram, fn=None: GCC3)
+    assert profile_drafts.run_one(net, None, {**PROJ, 'arch': 'arm'}, FN, []) == 'matched'
+    assert judged == [('-Os', 'D'), ('-Os', 'F'), ('-Os', 'S')]
+    (outcome, feedback), = store.trials.values()
+    assert outcome == 'matched' and feedback['best']['flags'] == ['-mthumb', '-Os']
+
+
+def test_only_a_compiler_whose_games_mix_the_two_gets_the_other_level():
+    assert opt_levels.size_twin('gcc-3.0-gba', '-Os -mthumb') == ['-O2', '-mthumb']
+    assert opt_levels.size_twin('gcc-3.0-gba', ['-O1', '-mthumb']) is None
+    assert opt_levels.size_twin(KMC['toolchain'], KMC['flags']) is None
 
 
 def test_where_the_target_shows_g_the_draft_is_repaired_with_it_even_when_another_text_is_closer(monkeypatch):
