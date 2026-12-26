@@ -318,6 +318,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
 - **One missing `lw` of a spilled value just after a store to it (ours reuses the spill register):** reload inherits a
   stored spill until a label; write the `if` before the reload as an `if`/`else` whose `else` starts the use
   (`default_expression_into_then`; docs/learnings/function/spilled-limit-reload-after-else-label.md).
+- **KMC GCC 2.7.2, m2c's `f = 1; if (!(G & K)) { f = 0; }` read as `f & 0xFF`, more than once:** a `static inline u8` predicate
+  (`if (G & mask) return 1; return 0;`). With it: `!flag & (a != K)`, never `(flag ^ 1) & ..`; the switch's arms in the order of
+  the target's blocks; one store an arm; a choice of `NULL` or a global written in the call. 6421 -> 650 at the first typed
+  compile -> 0 (decomp-repair #7012's rules, docs/learnings/function/kmc-weapon-fire-state-bit-predicates-from-draft.md).
 - **KMC GCC 2.7.2, a straight-line float matrix leaf (cofactors, inverse) whose m2c draft is 60 `spXX` and 70 `temp_*` locals:** write it from
   the maths, `f32 m00 = m[0]; ...` for every input (a store through the output makes GCC forget fields read in place), one statement a
   store, the statements in the order of their lowest spill slot, not of the `swc1`s (50867 -> 0 at the first compile;
