@@ -15,6 +15,13 @@ did neither, because the callee stands before it in the file and never mentions 
 in front the unit was exact (1975 -> 0 for a 1,065-instruction N64 function). `held_over_call` sees the extra access in
 the diff, and the callee alone is offered first, then every matched function from it to the entry.
 
+A third sign: IDO -O1's ugen carries state from one function to the next. Behind some functions (one ending in a
+`switch` whose `default:` arm breaks, then `return` of a local) the first float the next one stores to a local is
+loaded again, not reused from its register. A 79-instruction distance check whose twin has the same source stood at
+235 for that one `lwc1` after about 100 spellings; its nearest predecessor in front took it to 40, and two operand
+orders to 0 (docs/learnings/finding/ido-o1-predecessor-switch-drops-first-cached-float.md). `float_reload` sees it in
+the diff, `reloads_float` in the target alone when the entry's own profile says nothing about it (`profiled`).
+
 The sources are the predecessors' own matched C, never invented padding or stand-in functions. Joining several
 matched files needs their file-scope declarations reconciled: a function prototyped differently in two of them (an
 m2c `M2C_UNK f(M2C_UNK *, void *)` beside `void f()`) is declared once without a prototype, a prototype that
@@ -41,6 +48,7 @@ can never place it. The lane offers the units that start there first (up to `MAX
 `predecessor_context.MAX_FUNCTIONS` less the entry), then the nearest one to three.
 """
 import re
+from collections import Counter
 
 from ..forks.csource import _blank, find
 
@@ -431,6 +439,71 @@ def _callee_units(net, proj, fn, source, asm, rows):
     return [unit(_sources(group) + [source], fn['name']) for group in groups]
 
 
+_FLOAT_STORE = re.compile(r'swc1\s+(\$\w+),\s*(\w+)\(\$sp\)$')
+_FLOAT_LOAD = re.compile(r'lwc1\s+\$\w+,\s*(\w+)\(\$sp\)$')
+_JUMP = re.compile(r'(?:b|j)[a-z0-9]*\b(?!.*\$sp)')
+_JUMP_TARGET = re.compile(r'(?:\.L|0x)([0-9A-Fa-f]+)$')
+
+
+def _float_reloads(lines, labels=()):
+    """Counter of the stack slots a float is loaded from in the block (up to a label, a branch or a call) that stored
+    it there. `lines` are instructions; `labels` the indexes among them where a block starts. A call's own result is
+    left out: IDO -O1 always stores that and loads it again."""
+    out, stored, ends = Counter(), set(), None
+    for at, line in enumerate(lines):
+        if at in labels or at == ends:
+            stored.clear()
+        if _JUMP.match(line):
+            ends = at + 2  # (after its delay slot)
+        elif store := _FLOAT_STORE.match(line):
+            slot = int(store[2], 0)
+            (stored.discard if store[1] in ('$f0', '$fv0') else stored.add)(slot)
+        elif (load := _FLOAT_LOAD.match(line)) and int(load[1], 0) in stored:
+            out[int(load[1], 0)] += 1
+    return out
+
+
+def float_reload(rows) -> bool:
+    """Whether one side of the diff loads a float again that its block has just stored, where the other reuses it."""
+    sides = []
+    for column in (1, 2):
+        lines = [row[column].strip() for row in rows if row[column].strip()]
+        labels = {int(target[1], 16) // 4 for line in lines
+                  if not line.startswith('jal') and _JUMP.match(line) and (target := _JUMP_TARGET.search(line))}
+        sides.append(_float_reloads(lines, labels))
+    target, ours = sides
+    return bool(target - ours) != bool(ours - target)
+
+
+def reloads_float(asm) -> bool:
+    """Whether the target's text loads a float again that its block has just stored."""
+    lines, labels = [], set()
+    for line in (asm or '').splitlines():
+        line = re.sub(r'/\*.*?\*/', '', line).split('#', 1)[0].strip()
+        if re.match(r'\.?L\w+:?$', line) or line.endswith(':') or line.startswith('jlabel'):
+            labels.add(len(lines))
+        elif line and not line.startswith(('.', 'glabel', 'endlabel', 'nonmatching')):
+            lines.append(line)
+    return bool(_float_reloads(lines, labels))
+
+
+def _ido_o1(profile) -> bool:
+    flags = profile.get('flags') or []
+    flags = flags.split() if isinstance(flags, str) else flags
+    levels = [flag for flag in flags if re.fullmatch(r'-O\d', flag)]
+    return (not profile.get('cmd') and str(profile.get('toolchain') or '').startswith('ido-')
+            and levels in ([], ['-O1']))  # (IDO's default level)
+
+
+def _reload_units(net, proj, fn, source, rows):
+    """Units for `float_reload`: the nearest one to NEAREST matched predecessors in front."""
+    from ..project import compiler_for
+    if not float_reload(rows) or not _ido_o1(compiler_for(net.cfg(proj), fn['vram'], fn)):
+        return []
+    chain = predecessors(net, proj, fn)[-NEAREST:]
+    return [unit(_sources(chain[-count:]) + [source], fn['name']) for count in range(1, len(chain) + 1)]
+
+
 _MULTIPLY = re.compile(r'mul\.[sd]$')
 
 
@@ -474,10 +547,14 @@ def profiled(net, proj, fn, source, asm):
     with that profile. A predecessor is linked exact with the entry, so under the entry's profile such a unit can never
     be. Two threads of an N64 game (43 and 61 instructions) stood at 100 and 140 under the project's ido-7.1 behind two
     functions matched only under ido-5.3, and were exact under it. A unit whose predecessors have two profiles other
-    than the entry's says nothing about its file, so it is left out."""
+    than the entry's says nothing about its file, so it is left out.
+
+    Also the nearest one to NEAREST predecessors matched at IDO -O1 where the target loads a just-stored float again
+    (reloads_float): that distance check's own profile was -O2, so no diff of its C could show the sign."""
     from ..project import compiler_for
     from .similar_matches import codegen_key
-    if not find(source, fn['name']) or epilogue_at(asm) is None:
+    epilogue = epilogue_at(asm) is not None
+    if not find(source, fn['name']) or not (epilogue or reloads_float(asm)):
         return []
 
     def flags_of(profile):
@@ -490,7 +567,11 @@ def profiled(net, proj, fn, source, asm):
     own = compiler_for(cfg, fn['vram'], fn)
     if own.get('cmd'):
         return []
-    chain, counts = _placed(net, proj, fn, asm)
+    if epilogue:
+        chain, counts = _placed(net, proj, fn, asm)
+    else:
+        chain = predecessors(net, proj, fn)[-NEAREST:]
+        counts = range(1, len(chain) + 1)
     profiles = [compiler_for(cfg, row['vram'], row) for row in chain]
     out = []
     for count in counts:
@@ -498,6 +579,8 @@ def profiled(net, proj, fn, source, asm):
         if len(others) != 1:
             continue
         (other,) = others.values()  # (the nearest predecessor's, of those that compile alike)
+        if not epilogue and not _ido_o1(other):
+            continue
         if text := unit(_sources(chain[-count:]) + [source], fn['name']):
             out.append((text, {'toolchain': other['toolchain'], 'flags': flags_of(other)}))
     return out
@@ -506,7 +589,7 @@ def profiled(net, proj, fn, source, asm):
 def variants(net, proj, fn, source, asm, rows=()):
     """[(family, unit)] with matched predecessors in front of `source`: a called one where the diff `rows` show a global
     saved over its call, the nearest (matched or not) before a leading float multiply (leading_multiply), and the last
-    one, two and three before a dead epilogue. `asm` is the target's text
+    one, two and three before a dead epilogue or (IDO -O1) where one side loads a just-stored float again. `asm` is the target's text
     (repair_asm.current)."""
     if not find(source, fn['name']):
         return []
@@ -517,6 +600,8 @@ def variants(net, proj, fn, source, asm, rows=()):
             seen.add(text)
             out.append((FAMILY, text))
     for text in _callee_units(net, proj, fn, source, asm, rows):
+        add(text)
+    for text in _reload_units(net, proj, fn, source, rows):
         add(text)
     # A 15-instruction vector length of an N64 game (KMC GCC 2.7.2) was one leading `nop` off alone and exact with its
     # neighbour's C in front, though that neighbour was still open.

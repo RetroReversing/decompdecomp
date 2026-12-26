@@ -356,3 +356,60 @@ def test_a_unit_is_offered_under_the_profile_its_predecessors_were_matched_with(
     assert pu.profiled(net, proj, fn, C, PLAIN_ASM) == []
     profiles.update(first=own, second=own)
     assert pu.profiled(net, proj, fn, C, LOOP_ASM) == []
+
+
+# A distance check's diff, shortened: the target squares `dx` after loading it again from the home it was just stored to.
+FLOAT_ROWS = [(' ', 'sub.s $f8, $f4, $f6', 'sub.s $f8, $f4, $f6'), (' ', 'swc1 $f8, 0x1c($sp)', 'swc1 $f8, 0x1c($sp)'),
+              ('|', 'lwc1 $f6, 0x1c($sp)', 'nop'), ('r', 'mul.s $f8, $f6, $f6', 'mul.s $f6, $f8, $f8'),
+              (' ', 'jal root', 'jal root'), (' ', 'nop', 'nop'), (' ', 'swc1 $f0, 0x24($sp)', 'swc1 $f0, 0x24($sp)'),
+              (' ', 'lwc1 $f10, 0x24($sp)', 'lwc1 $f10, 0x24($sp)')]
+FLOAT_ASM = 'glabel entry\n' + ''.join(f'  {row[1]}\n' for row in FLOAT_ROWS)
+
+
+def _float_case(monkeypatch, own):
+    from decompnet import project
+    rows = [_row('far', 0x80000F00, 0x80, source='void far(void) {\n}\n'), _row('zeroth', 0x80000F80, 0x80, source='void zeroth(void) {\n}\n'),
+            _row('first', 0x80001000, 0x80, source=A), _row('second', 0x80001080, 0x80, source=B)]
+    profiles = {'entry': own}
+    monkeypatch.setattr(project, 'compiler_for', lambda cfg, vram, row: profiles.get(row['name'], own))
+    net = _Net(rows)
+    net.cfg = lambda proj: {}
+    return net, {'id': 1, 'arch': 'mips'}, {'name': 'entry', 'vram': 0x80001100}, profiles
+
+
+def test_a_float_loaded_again_right_after_its_store_takes_the_nearest_predecessors(monkeypatch):
+    """IDO -O1 reloads a function's first stored float behind some functions: 235 alone, 40 with the predecessor."""
+    own = {'toolchain': 'ido-5.3', 'flags': ['-g3', '-O1', '-mips1']}
+    net, proj, fn, _ = _float_case(monkeypatch, own)
+
+    def units(rows):
+        return [text for _, text in pu.variants(net, proj, fn, C, FLOAT_ASM, rows)]
+    out = units(FLOAT_ROWS)
+    assert len(out) == 3 and 's32 second(s32 arg0)' in out[0] and 'void first(u8 *arg0)' not in out[0] and 'void far(' not in out[-1]
+    assert len(units([(mark, ours, target) for mark, target, ours in FLOAT_ROWS])) == 3  # ours loads it, the target not
+    # a label between (a branch further down goes back to the load), or a branch: the load is only a new block's
+    assert units([*FLOAT_ROWS, (' ', 'bnez $v0, 0x8', 'bnez $v0, 0x8')]) == []
+    assert units([*FLOAT_ROWS, (' ', 'bc1f .L8', 'bc1f .L8')]) == []
+    split = FLOAT_ROWS[:2] + [(' ', 'beqz $v0, 0x40', 'beqz $v0, 0x40'), (' ', 'nop', 'nop')] + FLOAT_ROWS[2:]
+    assert units(split) == []
+    assert units([row for row in FLOAT_ROWS if '0x1c' not in row[1] or 'lwc1' in row[1]]) == []  # no earlier store
+    assert units([(' ', row[1], row[1]) for row in FLOAT_ROWS]) == []                            # both load it
+    own['flags'] = ['-O2', '-mips2']
+    assert units(FLOAT_ROWS) == []
+    own.update(toolchain='gcc-2.7.2-kmc', flags=['-O1'])
+    assert units(FLOAT_ROWS) == []
+
+
+def test_a_reloaded_float_offers_the_units_under_the_predecessors_o1_profile(monkeypatch):
+    """The distance check's own profile was -O2, its neighbours' -O1: only the target can show the sign there."""
+    own = {'toolchain': 'ido-7.1', 'flags': ['-O2', '-mips2']}
+    net, proj, fn, profiles = _float_case(monkeypatch, own)
+    o1 = {'toolchain': 'ido-5.3', 'flags': ['-g3', '-O1', '-mips1']}
+    profiles.update(second=o1, first=o1, zeroth=o1, far=o1)
+    out = pu.profiled(net, proj, fn, C, FLOAT_ASM)
+    assert len(out) == 3 and all(profile == o1 for _, profile in out) and 's32 second(s32 arg0)' in out[0][0]
+    assert pu.profiled(net, proj, fn, C, FLOAT_ASM.replace('  lwc1 $f6', '.L80001008:\n  lwc1 $f6')) == []
+    # a call's result is always stored and loaded again at -O1
+    assert pu.profiled(net, proj, fn, C, FLOAT_ASM.replace('  lwc1 $f6, 0x1c($sp)\n', '')) == []
+    profiles.update(dict.fromkeys(('second', 'first', 'zeroth', 'far'), {'toolchain': 'ido-5.3', 'flags': ['-O2']}))
+    assert pu.profiled(net, proj, fn, C, FLOAT_ASM) == []

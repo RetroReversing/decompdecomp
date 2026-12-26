@@ -34,7 +34,8 @@ Which functions leave ugen like that (IDO's own `cc -S`, the same second functio
 
 How to tell: one extra `lwc1 K($sp)` (or a missing one) of a local the same block has just stored, everything else
 following from it, and a matched twin with the same source that does not have it. Compile it behind its real
-predecessor before trying any spelling. Send the unit with `suggest(function, compiler, flags, source)`.
+predecessor before trying any spelling (`app/predecessor_units.py`, `float_reload`, offers the nearest one to three to
+the Deep Permuter). Send the unit with `suggest(function, compiler, flags, source)`.
 
 Failed experiments that would otherwise be repeated:
 
