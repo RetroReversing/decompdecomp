@@ -1129,6 +1129,19 @@ def test_a_table_indexed_through_at_leads_with_unsplit_addresses_on_sn_281():
     assert not family(own, [LUI_V1, ADDU_V1_S0, LBU_V1_V1, JR, NOP]) and not family(KMC_O1, words)
 
 
+def test_flags_only_this_function_has_are_judged_without_them_and_told():
+    own = {**SN, 'flags': [*SN['flags'], '-ffast-math', '-fno-strength-reduce']}
+    plain = [p for p in profile_probe.plan(N64, facts(own=own, default=SN)) if p['family'] == 'searched_flags']
+    assert [p['flags'] for p in plain] == [SN['flags']]
+    hint = profile_probe.searched_flags_hint(own, {'compiler': SN, 'function_compilers': {'1': own}})
+    assert '-ffast-math -fno-strength-reduce is set for this function only' in hint
+    shared = Counter({profile_probe.key(own): profile_probe.COMMON_MIN})  # a library's own flags
+    assert not profile_probe.searched_flags(own, SN, shared)
+    assert not profile_probe.searched_flags(SN, SN, Counter())
+    assert not profile_probe.searched_flags(own, {**SN, 'toolchain': 'gcc-2.7.2-kmc'}, Counter())  # (project_default's)
+    assert profile_probe.searched_flags_hint(SN, {'compiler': SN}) == ''
+
+
 def test_complete_draft_externs_supplies_undeclared_globals_and_symbol_types():
     draft = (
         '#ifndef M2C_DEFINES\n#define M2C_DEFINES\ntypedef s32 M2C_UNK;\n#endif\n'
