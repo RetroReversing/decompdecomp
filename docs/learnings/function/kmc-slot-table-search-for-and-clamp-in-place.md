@@ -26,7 +26,7 @@ The library now does both: decomp-repair rules `stored_sum_local_clamp_in_place`
 -> 0 after the existing families), `m2c_halfword_search_goto_u16_for` (2426 -> 641, then `typed_record_loops` 10, `flag_temp_inline` 0).
 
 Failed experiments that would otherwise be repeated: a counter of its own for the second search leaves register rows only (85);
-`if (i >= N || i == 0) return;` 795; a word parameter copied to a `u16` local 640 and up.
+`if (i >= N || i == 0) return;` 795; a word parameter copied to a `u16` local 285.
 
 What is controlled evidence and what is one function: each edit was undone alone on the exact source of func_80041CB8 (85, 100,
 185, 285, 370; the `s0` copy of the member changes nothing). The nested-test row is one function.
