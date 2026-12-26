@@ -575,8 +575,8 @@ class BriefMixin:
                 ido_isa_hint,
                 ido_release_hint,
                 neighbour_profile_hint,
-                searched_flags_hint,
                 refuted_hint,
+                searched_flags_hint,
                 unoptimised_hint,
                 unscheduled_hint,
             )
