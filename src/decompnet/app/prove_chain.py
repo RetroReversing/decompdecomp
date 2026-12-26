@@ -250,6 +250,7 @@ def generator(net, proj, fn, flags):
         draft_repairs,
         float_literal_words,
         library_registry,
+        register_partition,
         repair_asm,
         spill_slots,
         switch_tables,
@@ -273,6 +274,7 @@ def generator(net, proj, fn, flags):
             return draft_repairs.pairs(texts, labels)
         # every family of a source: `families` may name any of them
         found = [*symbol_neighbours.proposals(net, proj, fn, source, asm, header), *spill_slots.measured(net, proj, fn, source),
+                 *register_partition.measured(net, proj, fn, source),
                  *library(fn['name'], scope)]
         # A family edits the function it is given, so the static helpers the target inlines are asked for too, as the Deep
         # Permuter does: with four vectors set in a helper, the function's own children stopped at 1465, the helper's reach 0.

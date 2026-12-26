@@ -1766,3 +1766,8 @@ store order and target-supported subarray anchors together. A nearby volatile wo
 does not make ordinary sibling fields volatile. Preserve actual volatile access
 order and the saved physical source lines. A 99.8% result remains unmatched until
 the ordinary linked-byte/data judge reports exact.
+
+An unaligned word copied from a symbol with `lui $at; lwl $v0, %lo(S)($at); lui $at;
+lwr $v0, %lo(S+3)($at)` and no `addiu` is the built-in `memcpy` or `strcpy` of a
+four-byte string literal (`memcpy(p->id, "ABC", 4)`), whose bytes are at S. A struct
+copy or `memcpy` from an `extern` symbol forms the address in a register first.
