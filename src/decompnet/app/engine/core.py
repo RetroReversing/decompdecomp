@@ -452,12 +452,17 @@ class Core(Network):
         console = self.console(proj)
         if not (sizes := console.support_sizes):
             return
-        for fn in store.all(f"SELECT vram, size, target FROM functions WHERE project_id=? AND size IN "
-                            f"({','.join('?' for _ in sizes)}) ORDER BY vram", project_id, *sizes):
-            if name := console.support_identity(bytes(fn["target"] or b"")):
-                table.alias(Symbol(name, fn["vram"], fn["size"], "func"))
-                if table.resolve(name) != fn["vram"]:  # another copy (a ROM holding its program twice): by its address
-                    table.alias(Symbol(f"{name}_{fn['vram']:08X}", fn["vram"], fn["size"], "func"))
+        rows = [(fn["vram"], fn["size"], bytes(fn["target"] or b"")) for fn in store.all(
+            f"SELECT vram, size, target FROM functions WHERE project_id=? AND size IN "
+            f"({','.join('?' for _ in sizes)}) ORDER BY vram", project_id, *sizes)]
+        named = {vram: (name, size) for vram, size, code in rows if (name := console.support_identity(code))}
+        # a routine reached through a linker's veneer is called at the veneer, so that has the name first
+        entries = [(vram, named[to][0], size) for vram, size, code in rows
+                   if vram not in named and (to := console.support_entry(code, vram)) in named]
+        for vram, name, size in [*entries, *((vram, name, size) for vram, (name, size) in named.items())]:
+            table.alias(Symbol(name, vram, size, "func"))
+            if table.resolve(name) != vram:  # another copy (a ROM holding its program twice): by its address
+                table.alias(Symbol(f"{name}_{vram:08X}", vram, size, "func"))
 
     def _rom(self, proj) -> tuple[bytes, list[split.Segment]]:
         """(ROM bytes, segments), kept while the project's settings name the same image and segments. A reimport drops

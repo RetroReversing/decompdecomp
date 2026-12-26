@@ -741,6 +741,11 @@ class Console:
         calls to that name, and the project's symbol table then resolves it to the game's copy (app/engine/core.py)."""
         return None
 
+    def support_entry(self, code: bytes, address: int) -> int | None:
+        """The address this function at `address` only passes its callers on to, or None: a linker's veneer, which is
+        where compiled code calls a support routine that is code of the processor's other mode."""
+        return None
+
     sdk_entry_stub: bool = False  # the cartridge's entry stub is SDK boot code (sdk_assembly_identity tells it by shape)
     rom_header: tuple = ()  # ((start, end, label), ...): the image's fixed layout the console reads, never the game
     # (the N64's cartridge header and IPL3): the ROM Explorer records these bytes instead of calling them unknown

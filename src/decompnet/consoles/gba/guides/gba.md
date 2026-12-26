@@ -16,7 +16,8 @@ Reading the code
 - The ARM7 has no divide instruction and no FPU: `/`, `%` and float arithmetic call the runtime's helpers
   (`__divsi3`, `__modsi3`, `__mulsf3`...). Write the plain operator; the runtime supplies the call.
   The judge links `__divsi3`, `__modsi3`, `__udivsi3` and `__umodsi3` to the game's own copies when their bytes are
-  agbcc's libgcc. For any other helper refused as unknown, give the game's routine that name with rename_symbol.
+  agbcc's or GCC 3.0's libgcc (GCC 3.0's are ARM code: a Thumb caller's `bl` goes to the linker's veneer, `bx pc`,
+  and that is where the name links). For any other helper refused as unknown, give the game's routine that name with rename_symbol.
 - A BIOS call is `swi #n`. No C compiler emits `swi`, so such a stub is hand-written assembly: decompdecomp sets
   it aside. The project's headers wrap the BIOS functions by name; use the wrapper.
 - A branch into the middle of a symbol, or code that returns without having saved the registers it restores, is a

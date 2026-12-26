@@ -13,11 +13,17 @@ left out of the digest. Every other byte must be the routine's.
 
 `__muldi3` is libgcc2.c's C as old_agbcc -O2 builds it without -mthumb-interwork (`pop {r4-r7, pc}`): it calls
 nothing, so its whole body is the digest. Its 64-bit types are lost in a machine draft, which never reaches it.
+
+GCC 3.0's divisions are ARM code (gcc/config/arm/lib1funcs.asm, with interworking), whose call to __div0 is an ARM `bl`.
+Thumb code can't call them: the linker put a veneer for each (`bx pc; nop`, then an ARM `b`), and a game's `/` calls that.
+So the compiler's name belongs to the veneer (`veneer_target`), for a routine its own bytes prove.
 """
 
 from __future__ import annotations
 
 import hashlib
+
+from ...arch.arm import arm_b_dest, thumb_bl_dest
 
 # name, length, offset of the `bl __div0` (None: no call), SHA-256 of the body with those four bytes zeroed
 _ROUTINES = (
@@ -31,8 +37,17 @@ _ROUTINES = (
     ("__modsi3", 216, 206, "7fef1553e6e57b34415ec56bd8962736172cae432f154e2a91e89286822b5cf3"),
     ("__muldi3", 112, None, "d857546c6b037216853d139ba1d164c2a71b81b8d73a96fb15ff7e29fe79d669"),
 )
+# the ARM ones, the same way: their call is an ARM `bl`
+_ARM_ROUTINES = (
+    ("__udivsi3", 156, 140, "f9fec2c3ceef3bee89885862ba3fe98e01b7b3ce8834a0d9366f60646d24f11a"),
+    ("__umodsi3", 196, 180, "1055be4c7fa8cdb586f43690752a035792e1c3de04de549d42f87b8f94e684fc"),
+    ("__divsi3", 180, 164, "d6d3d3f585de81bd08c066d5c9189382b85329c1d327c892cda112b93d4b11fc"),
+    ("__modsi3", 216, 200, "0d20f48c4864e74eaac5cdafcaf5820bf433a8240cc1962b8220391a4c387dd7"),
+)
+VENEER = 8  # the size of the linker's Thumb-to-ARM veneer
 _PADDING = (b"", b"\x00\x00", b"\xc0\x46")  # what a split may leave after the body, up to the next word
-SIZES = tuple(sorted({length + len(pad) for _, length, _, _ in _ROUTINES for pad in _PADDING}))
+SIZES = tuple(sorted({length + len(pad) for _, length, _, _ in _ROUTINES for pad in _PADDING}
+                     | {length for _, length, _, _ in _ARM_ROUTINES}))
 
 
 def identity(code: bytes) -> str | None:
@@ -47,9 +62,30 @@ def zero_call(code: bytes) -> int | None:
     return found[1] if found else None  # (__muldi3 calls nothing)
 
 
+def zero_dest(code: bytes, address: int) -> int | None:
+    """The address of the __div0 that a proven division routine at `address` calls; None for any other function."""
+    if (at := zero_call(code)) is None:
+        return None
+    dest = (arm_b_dest if _is_arm(code) else thumb_bl_dest)(code, at, address + at)
+    return None if dest is None else dest & 0xFFFFFFFF
+
+
+def veneer_target(code: bytes, address: int) -> int | None:
+    """Where the ARM code is that this function at `address` jumps to, when it is a linker's veneer: `bx pc; nop`, then
+    an ARM `b`. None for anything else."""
+    if len(code) != VENEER or code[:4] != b"\x78\x47\xc0\x46" or code[7] != 0xEA:
+        return None
+    return arm_b_dest(code, 4, address + 4)
+
+
 def returns_at_once(code: bytes) -> bool:
-    """Whether a body is libgcc's __div0: a bare `mov pc, lr` (or `bx lr`, with interworking) and its alignment."""
-    return code[:2] in (b"\xf7\x46", b"\x70\x47") and code[2:] in _PADDING
+    """Whether a body is libgcc's __div0: a bare `mov pc, lr` (or `bx lr`, with interworking) and its alignment, in
+    Thumb or ARM code."""
+    return code in (b"\x0e\xf0\xa0\xe1", b"\x1e\xff\x2f\xe1") or code[:2] in (b"\xf7\x46", b"\x70\x47") and code[2:] in _PADDING
+
+
+def _is_arm(code: bytes) -> bool:
+    return any(len(code) == length and code[call + 3] == 0xEB for _, length, call, _ in _ARM_ROUTINES)
 
 
 def _routine(code: bytes) -> tuple[str, int | None] | None:
@@ -62,5 +98,9 @@ def _routine(code: bytes) -> tuple[str, int | None] | None:
                 continue
             body = body[:call] + bytes(4) + body[call + 4:]
         if hashlib.sha256(body).hexdigest() == digest:
+            return name, call
+    for name, length, call, digest in _ARM_ROUTINES:
+        if len(code) == length and code[call + 3] == 0xEB and \
+                hashlib.sha256(code[:call] + bytes(4) + code[call + 4:]).hexdigest() == digest:
             return name, call
     return None

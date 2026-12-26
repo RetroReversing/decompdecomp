@@ -262,8 +262,7 @@ def placed(rows, read) -> dict[int, dict]:
                 f"All {whole.size} bytes of the library object around it are here unbroken, {member} among them, "
                 "with a function its own bytes prove", made == "c", whole.libraries, code[at:at + size]))
     # every division calls the same __div0, by that name
-    calls = {thumb_bl_dest(code, at, vram + at) & 0xFFFFFFFF for _, vram, code in rows
-             if (at := libgcc.zero_call(code)) is not None}
+    calls = {dest for _, vram, code in rows if (dest := libgcc.zero_dest(code, vram)) is not None}
     if len(calls) == 1:
         found_at.setdefault(calls.pop(), {}).setdefault("__div0", (
             "The compiler's division routines call it for a division by zero", False, COMPILER, b""))

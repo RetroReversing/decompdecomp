@@ -15,7 +15,7 @@ checksum; its built ROM isn't committed).
 - missed.py: the split's last step: functions luvdis left out or cut short, found by following calls, pointers and what
   stands between the others (ARM ones that save nothing too), and starts that are inside another function. Add missed
   functions and Check again run it on a project that exists, and a split or a moved end is read by it too.
-- libgcc.py: agbcc's division routines and __muldi3, told by their bytes, so a candidate's `/` and `%` link to the game's copies.
+- libgcc.py: agbcc's and GCC 3.0's division routines and __muldi3, told by their bytes, so a candidate's `/` and `%` link to the game's copies.
 - sdk_library.py: Nintendo's SDK functions and the compiler's runtime, told by their bytes with no SDK on the user's
   computer (sdk_signatures.tsv: hashes and names, made by tools/gba_sdk_signatures.py), or by their place in a whole
   library object; named and set aside on import and by Check again (app/sdk_assembly.py). The published third-party
@@ -66,6 +66,7 @@ from . import (
     accuracy,
     behaviour,
     emulator,
+    libgcc,
     matched,
     native,
     profile_probes,
@@ -229,11 +230,14 @@ class GameBoyAdvance(Console):
         return profile_probes.probes(facts)
 
     # A candidate's `/`, a structure copy's memcpy and its own calls by an SDK name link to the game's copies.
-    support_sizes = sdk_library.sizes()
+    support_sizes = tuple(sorted({*sdk_library.sizes(), libgcc.VENEER}))
 
     def support_identity(self, code: bytes) -> str | None:
         found = sdk_library.identify(code)
         return found["name"] if found else None
+
+    def support_entry(self, code: bytes, address: int) -> int | None:
+        return libgcc.veneer_target(code, address)
 
     sdk_assembly_sizes = sdk_library.sizes()
 
