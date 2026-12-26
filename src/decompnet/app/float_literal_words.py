@@ -38,9 +38,10 @@ def raw_loads(asm: str) -> dict[str, int]:
     `lui $at, 0x21` then `lwc1 $f0, -0x1C2C($at)` (no symbol, so no `%lo`): the name is the address the pair makes
     (`D_0020E3D4`), as the library's raw_float_loads reads it. An address the code also reaches any other way through
     `$at` (a store, a word load, `addiu`) is a variable and left out, as the library does."""
+    from ..rom.split import pool_loads_as_numbers
     high = None
     sizes: dict[str, int] = {}
-    for _, code in ((0, re.sub(r'/\*.*?\*/', ' ', line).strip()) for line in (asm or '').splitlines()):
+    for _, code in ((0, re.sub(r'/\*.*?\*/', ' ', line).strip()) for line in pool_loads_as_numbers(asm or '').splitlines()):
         if not code or code.endswith(':'):
             continue
         lui = _LUI_AT.match(code)
