@@ -216,7 +216,11 @@ class Fit:
 
     def parameters(self, body):
         self.at = {}
-        return self._writer(body).parameters() if body.flow else []
+        if not body.flow:
+            return []
+        from . import twin_params
+        writer = self._writer(body)
+        return writer.parameters() + twin_params.rearranged(writer)  # (one more at a time first: the whole list only where that is closer)
 
     def records(self, body):
         self.at = {}
@@ -250,9 +254,17 @@ class Fit:
         arms = twin_arms.sources(self._writer(body), self.read, 'big' if self.big else 'little') if body.flow and 'switch' in body.source else []
         written = arms + self._writer(body).sources(extra) if body.flow else []
         written += self._writer(body).ordered() if body.flow else []
+        written += self._conditions(body) if body.flow else []
         written += twin_statements.chained(body, self.flow, self.fn['name']) if body.flow else []
         written += twin_packets.arguments(writer) if body.flow and (writer := self._writer(body)).packets else []
         return ([moved] if moved else []) + written + [twin_evidence.replace(body.source, group) for group in out]
+
+    def _conditions(self, body):
+        from . import twin_params
+        writer, out = self._writer(body), []
+        for write, in twin_params.tests(writer):
+            writer._try(out, write)
+        return out
 
     def edits(self, body):
         rows, index = {}, 0

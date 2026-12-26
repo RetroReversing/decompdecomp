@@ -37,7 +37,7 @@ FLOOR = .7      # below this the donors measured shared a compiler's habits, not
 RATIO = .6      # sizes at most this far apart
 DONORS = 2      # a third added one match in 200 for a fifth more compiles
 ELSEWHERE = 2   # and this many more from the user's other games (twin_elsewhere.py)
-REVISION = 11   # bump when the fit learns something: functions tried before get it too
+REVISION = 12   # bump when the fit learns something: functions tried before get it too
 RECORD = 'twin-fit:'
 OWN = 'twin-own:'
 
