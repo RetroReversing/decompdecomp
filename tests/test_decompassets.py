@@ -350,3 +350,27 @@ def test_the_gba_console_draws_a_stream_the_bios_unpacks():
     assert (stream['kind'], stream['confidence'], stream['size']) == ('compressed', 'validated', len(packed))
     assert (picture['kind'], picture['confidence']) == ('image', 'tentative')
     assert console.asset_preview(image, picture, {})['details']['width'] == 64
+
+
+def test_the_gba_console_lists_a_cheat_cartridges_own_cheats():
+    """A cheat cartridge's list was "strings" and its Pucrunch streams were unexplained data."""
+    import struct
+
+    from decompnet.consoles import get
+
+    def name(text):
+        return text.encode().ljust(20)
+
+    data = (b'GBA_'+bytes(60)+struct.pack('<I', 1)+name('Some Game')+struct.pack('<I', 1)
+            + struct.pack('<I', 0x80000002)+name('Lives')+struct.pack('<2I', 0x1234, 0x5678))
+    # 63 literal bytes, then the end mark, in a stream whose escape is the two bits 11.
+    bits = ''.join(f'{n:08b}' for n in range(1, 64))+'11'+'100'+'1'*14
+    packed = bytes(int(bits[at:at+8].ljust(8, '0'), 2) for at in range(0, len(bits), 8))
+    stream = struct.pack('<H2sHBHBBBBHB', 0x900, b'pu', 0x800+len(packed), 3, 0x258, 2, 8, 128, 0, 0xffff, 0)+packed
+    image = bytes(0x200)+data+stream+b'\xff'*0x100
+    console = get('gba')
+    found = {r['layout']: r for r in console.asset_regions(image)}
+    cheats, packed_bytes = found['gba-cheat-list'], found['gba-pucrunch']
+    assert (cheats['offset'], cheats['size'], cheats['confidence']) == (0x200, len(data), 'validated')
+    assert console.asset_preview(image, cheats, {})['table']['rows'][0]['code'] == '00001234 00005678'
+    assert (packed_bytes['size'], packed_bytes['expanded_size']) == (len(stream), 63)
