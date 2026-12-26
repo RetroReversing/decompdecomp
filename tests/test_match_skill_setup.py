@@ -2,6 +2,7 @@
 
 A stand-in for the app answers the three calls the skill's judge.py makes (function, claim, release), so nothing here
 touches a real app or claims a real function."""
+import contextlib
 import importlib.util
 import json
 import os
@@ -370,6 +371,39 @@ def test_a_failed_uv_sync_prints_its_error(world, monkeypatch, tmp_path):
     with pytest.raises(SystemExit) as failure:
         setup.make_venv(root, root / "sync.log")
     assert "decomprepair==9.9 is unavailable" in str(failure.value) and "sync.log" in str(failure.value)
+
+
+@pytest.mark.parametrize("older", ["0123456789abcdef", None])
+def test_an_older_repair_library_is_said_on_the_terminal(world, monkeypatch, tmp_path, capsys, older):
+    """Only sync.log said it, so matchers with a library weeks old reported newer rules as not firing."""
+    setup, app, home, primary = world
+    root, cache = tmp_path / "session", tmp_path / "cache"
+    (root / "repo").mkdir(parents=True)
+    library = cache / "0123456789abcdef" / "library"
+    library.parent.mkdir(parents=True)
+    library.write_bytes(b"")
+    os.utime(library, (1764849600, 1764849600))  # 2025-12-04, noon UTC
+    package = Path(sys.prefix) / "decomprepair"
+    from decompnet.app import native_library as native
+    for name, stub in {"package_folder": lambda: package, "ensure_repair_library": lambda *a, **k: None,
+                       "install_newest_built": lambda *a: older, "repair_library_pin": lambda: {},
+                       "_repair_library_cache": lambda pin: cache / "pinned", "_rust_lib_name": lambda: "library"}.items():
+        assert hasattr(native, name)
+        monkeypatch.setattr(native, name, stub)
+
+    def fake_run(cmd, **kwargs):
+        if cmd[0] == "uv":
+            kwargs["stdout"].write("Resolved 9 packages\n")
+        else:
+            with contextlib.redirect_stdout(kwargs["stdout"]):
+                exec(cmd[-1], {})
+        kwargs["stdout"].flush()
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    setup.make_venv(root, root / "sync.log")
+    said = capsys.readouterr().out
+    assert said.startswith("WARNING: The pinned Rust repair library is not built") and "Resolved" not in said
+    assert ("built for 0123456789ab on 2025-12-0" in said) if older else ("Rust-only families are missing" in said)
 
 
 def test_try_submits_a_candidate_as_the_session_through_compile_and_diff(world, capsys, monkeypatch, tmp_path):
