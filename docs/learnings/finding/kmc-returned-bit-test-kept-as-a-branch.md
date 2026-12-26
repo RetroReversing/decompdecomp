@@ -10,7 +10,7 @@ What the function (or case) looked like and the exact compiler and flags:
 
 Five 8-instruction N64 flag getters, one file, that return whether one bit of a global word is set. The target keeps a
 branch: `andi $v0, $v0, M; bnez $v0; li $v0, 1; move $v0, $zero; jr $ra`, the `li` in the slot. m2c drafts
-`v = 1; if (!(G & M)) { v = 0; } return v;`, which GCC turns into a branchless `srl; andi 1`.
+`v = 1; if (!(G & M)) { v = 0; } return v;`, which GCC turns into a branchless `andi; sltu`.
 
 A sixth function of the game, 29 instructions, sets a byte from a clamped `s16` parameter. The code for `arg <= 0` stands
 between the two parts of the `arg > 0` path: `blez; lbu; beqz; .. j; <the zero store> j; <the clamp>`.
@@ -27,7 +27,7 @@ The source change, and the measured result before and after (scores, the judge u
 Failed experiments that would otherwise be repeated (the getters):
 
 - `if (G & M) return 1; return 0;` (either polarity, `u8`, `s32` or pointer result, a `goto`, a `switch`, a one-bit
-  field, `== M` in the test): 500. `? 1 : 0`, `&& 1` and `== M` returned: 710. A `u8` flag local: 950.
+  field, `== M` in the test): 500, `andi; sltu`. `? 1 : 0`, `&& 1` and `== M` returned: 710, `srl; andi 1`. A `u8` flag local: 950.
 - One local for both with a single `return t;` after the if/else: 300 (`bnel` with the `li` in its slot, no
   `move $v0, $zero`). The return in each arm is what the last 300 needed.
 
