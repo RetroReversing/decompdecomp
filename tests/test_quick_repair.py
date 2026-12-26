@@ -228,6 +228,17 @@ def test_a_batch_that_does_not_build_merges_nothing_and_gives_its_slot_back(worl
     assert "0 pull request(s)" in run("batch", "--without", 1, code=quick.NOT_YET)
 
 
+@needs_cargo
+def test_a_batch_runs_the_scan_that_stops_the_librarys_releases(world):
+    """tests/address_of.rs reads every module's source, and only the release ran it: decomp-repair #6290 was merged by a
+    batch with a bare `&`, and no release could be made until somebody read why (2026-12-26)."""
+    (world / "pulls.json").write_text(json.dumps([pull(world, 1, {
+        "src/modules/beta.rs": module("beta", '"beta"'),
+        "tests/address_of.rs": '#[test]\nfn no_bare_ampersand() { panic!("beta.rs:1") }\n'})]))
+    assert "nothing was merged" in run("batch", code=1)
+    assert not (world / "merged").exists()
+
+
 def test_a_batch_waits_for_company_but_not_forever():
     at = quick.calendar.timegm((2026, 1, 1, 0, 0, 0))
     one = {"createdAt": "2026-01-01T00:00:00Z"}
