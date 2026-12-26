@@ -36,8 +36,7 @@ static inline f32 cosine(f32 a) {
   body in a `static inline`
   (docs/learnings/finding/kmc272-param-copy-scheduled-past-constant-whole-body-inline.md).
 
-Three saved bests could never have matched: one negated twice, one wrote 15 of 16 elements with the cosine in the sine's place,
-one took the wrong operand order. Count the stores and branches against the target before tuning.
+Two saved bests could never have matched: one negated twice, one wrote 15 of 16 elements with the cosine in the sine's place. Count the stores and branches against the target before tuning.
 
 Failed experiments that would otherwise be repeated: `prove_chain.py --families all --combine 8` on the facing test's saved
 best stalled at 1162; from m2c's draft of the matrices at 3800 and 4025 (the heading's draft reaches 0 by itself). The missing
