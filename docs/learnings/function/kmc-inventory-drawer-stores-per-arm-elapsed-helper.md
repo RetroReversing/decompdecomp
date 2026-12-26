@@ -35,7 +35,24 @@ The elapsed-time test (`t / 60` or `t / 50` as a global says, against a limit):
 
 Both `(id != 0x19) & (id != 0x26)` and plain `&&` chains on a local give the target's non-short-circuit pairs.
 
+From m2c's untouched draft the library now gets there alone, each family once in this order (`branch_orientation` twice):
+`m2c_shifted_counter_carried_step_for` 19239, `two_arm_limit_flag_u8_inline_predicate` 18139, `call_buffer_two_loop_slots_trim`
+18139, `typed_draft` 5684, `call_negative_byte_literal_unsigned` 3284, `halfword_difference_shift_as_product` 1506,
+`switch_if_chain` 846, `o0_step_spelling` 416, `branch_orientation` 16, `halfword_externs_signed_by_loads` 0. What it taught:
+
+- `K - ((n - i) << 5)` taken as a halfword is narrowed to the unextended `n` and `i`; `(n - i) * 32` is not, and gives the
+  same `subu; sll`. With the shift one more saved register is live: 1876 on the matched source.
+- `extern u16 G;` read as `(s16) G` gives the same `lh`, but the frame is 16 bytes too large until every such global is
+  declared `s16`: 16, and still 16 with one of the two.
+- Members of one record that m2c gives a symbol each (`*((M2C_UNK *)((s8 *)&D_800A8E9E + (*p * 0x10)))`): an array of rows per
+  symbol is exact; a cast of the symbol's address to a row pointer is not (7129 as drafted, 4389 with the cast, 0).
+- A greedy chain takes `typed_draft` first (7309) and ends at 541: that child reads a pointer member as a byte where the row
+  offset was a shifted counter. The loops have to be written as `for` first.
+
 Controlled: put back one at a time on the matched source, the library's `branch_orientation`, `inverted_clamp_store_arms`,
 `override_store_split`, `call_negative_byte_literal_unsigned`, `single_use_inline`, `duplicate_tail_call_into_if_else_arms`
-and `loop_counter_block_scope` close their edit alone. Two had no family: decomp-repair rules
-`two_arm_limit_flag_u8_inline_predicate` (1100 -> 0) and `call_buffer_two_loop_slots_trim` (16 -> 0). One function.
+and `loop_counter_block_scope` close their edit alone. The others had no family: decomp-repair rules
+`two_arm_limit_flag_u8_inline_predicate` (1100 -> 0), `call_buffer_two_loop_slots_trim` (16 -> 0),
+`halfword_difference_shift_as_product`, `halfword_externs_signed_by_loads`, `m2c_unknown_symbol_rows_by_load_width` and the
+guarded sites of `m2c_shifted_counter_carried_step_for`. Why the frame shrinks in the two 16-byte cases is a hypothesis
+(stale slots of deleted shifts), not read from the dumps. One function.
