@@ -27,6 +27,7 @@ as a chain, `C.probe.x = C.lookTo.x = p1.x;`, in x, y, z order.
   left in `$f12` and `$f14`. Dropping arguments from the end keeps them and loses the pointers.
 - `p = D - 0xC; D[-0xC] = v; D[0] = v;` is `D[0] = D[-0xC] = v; p = D - 0xC;`. A chain's outermost address is formed first, and
   the rest is reached from it. Neither half does anything alone (2600 and 2600, together 0). The draft needs no record for it.
-- With every family offered instead, three greedy runs of up to 2400 judged variants ended at 1610 to 3509:
-  `frame_float_vectors` pairs the slots wrongly (0x28 with 0x30), and `symbol_address_local` names the address in a local.
-  Both score well early and lead away from the source.
+- Before all of these rules existed, three greedy runs with every family offered (up to 2400 judged variants each, from a draft
+  with the stale floats or the ladder already fixed) ended at 3509, 1824 and 1610: `frame_float_vectors` pairs the slots
+  wrongly (0x28 with 0x30), and `symbol_address_local` names the address in a local. Both score well early and lead away from
+  the source. With the rules, only the nine named families were run, not every family.
