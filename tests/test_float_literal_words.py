@@ -325,3 +325,37 @@ def test_a_pool_address_written_in_halves_is_read_as_its_numbers():
     assert '(0x3F800000 >> 16)' in text and '(0x102100 & 0xFFFF)($at)' in text  # neither is a float's address
     assert float_literal_words.loads(asm) == {'D_001005E0': 4, 'D_0020B290': 8}
     assert repair_asm.apply(asm, {}, 'void f(void) {}') == text  # what the library is given
+
+
+def test_a_symbol_the_function_changes_or_indexes_is_no_constant():
+    """A racing game's globals read as literals: the function that adds to a position every frame also loads it through $at."""
+    def words(more):
+        return float_literal_words.read(_net(), PROJ, dict(FN, asm=ASM + more))
+    assert words('/* 14 80077E94 */  swc1       $fv0, %lo(D_801700D4)($at)\n') == {'D_8000930C': 0x43FA0000}
+    assert words('/* 14 80077E94 */  addiu      $v0, $v0, %lo(D_8000930C + 0x4)\n') == {'D_8000930C': 0x43FA0000}  # (its neighbour)
+    assert words('/* 14 80077E94 */  swc1       $fv0, %lo(D_8000930C)($at)\n') == {}
+    assert words('/* 14 80077E94 */  addiu      $v0, $v0, %lo(D_8000930C)\n') == {}
+    assert words('/* 14 */  lui        $at, %hi(D_8000930C)\n/* 18 */  addu       $at, $at, $t3\n'
+                 '/* 1C */  lwc1       $ft2, %lo(D_8000930C)($at)\n') == {}
+
+
+def _unmapped(words, kind='data'):
+    """A net whose split maps none of `words` ({address: word}): only the bytes loaded with the code hold them."""
+    asm = ''.join(f'/* 0 */  lui        $at, %hi(D_{a:08X})\n/* 4 */  lwc1       $f0, %lo(D_{a:08X})($at)\n' for a in words)
+    net = _net()
+    net.memory, net.used_by = {}, {}
+    net.symbols = lambda project_id: SymbolTable([Symbol(f'D_{a:08X}', a, 4, kind) for a in words])
+    reader = net.reader(PROJ, FN)
+    reader.own_image = lambda address, size: struct.pack('>I', words[address])
+    net.reader = lambda proj, fn: reader
+    return float_literal_words.read(net, PROJ, dict(FN, asm=asm))
+
+
+def test_bytes_no_segment_maps_are_a_constant_only_when_somebody_would_write_it():
+    assert _unmapped({0x8016D208: 0xC1E6028D}) == {}  # -28.75124: another file's bytes where the image ends
+    for word in (0x43FA0000, 0x3E99999A, 0x4F000000, 0x3DAAAAAB, 0x3C8EFA35):  # 500, 0.3, 2^31, 1/12, pi/180
+        assert _unmapped({0x8000930C: word}) == {'D_8000930C': word}, hex(word)
+    # an odd value is a constant beside a plain one, not far from it
+    assert set(_unmapped({0x8000930C: 0x43FA0000, 0x80009310: 0xC1E6028D})) == {'D_8000930C', 'D_80009310'}
+    assert set(_unmapped({0x8000930C: 0x43FA0000, 0x8016D208: 0xC1E6028D})) == {'D_8000930C'}
+    assert _unmapped({0x8000930C: 0x43FA0000}, kind='bss') == {}
