@@ -916,6 +916,10 @@ The gateway deduplicates pending calls by connection, tool and arguments.
   decomprepair). Read the latest skill with `git fetch -q origin && git show origin/main:.claude/skills/match-function/SKILL.md`.
   Work in the session's worktree and private venv (`setup.py` makes them; by hand: `git worktree add` off `origin/main` and
   `UV_PROJECT_ENVIRONMENT=<private dir> uv sync`); run `fast_judge.py` or a judge-worker from it.
+  **Your shell starts in the primary checkout, and a failed `cd` leaves you there.** One matcher's `cd` failed, its script
+  went on, and it switched the user's app checkout to a new branch and wrote files into it. So never run a bare `git`:
+  give the folder every time, `git -C /tmp/dd-<holder>/repo ...`. Start a script with `set -e`, write `cd DIR || exit 1`,
+  and create files by absolute path. If it happens anyway, stop, change nothing more there, and report it.
 - On macOS, BSD `sed -i` needs `sed -i ''`. For long commands, use the client's background
   execution tools. In Claude Code, use `Monitor` when available. In Codex, poll the running command
   or session with its process tools.
