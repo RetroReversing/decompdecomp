@@ -55,6 +55,7 @@ class Flow:
     reached: dict[int, Ins] = field(default_factory=dict)
     pool: set[int] = field(default_factory=set)
     tables: dict[int, list[int]] = field(default_factory=dict)  # a switch's table -> its cases
+    copied: dict[int, int] = field(default_factory=dict)  # the address the code has for a table -> where it is (_copied_table)
     unresolved: bool = False  # a computed jump whose table wasn't found: what isn't reached may be its cases
     image: bytes = b""  # the whole program and the address it starts at, for tables kept outside the function
     base: int = 0
@@ -300,14 +301,30 @@ def _thumb_table(flow: Flow, jump: Ins) -> tuple[int, list[int]] | None:
             if cases := _cases(flow, table) or _guarded_cases(flow, table, jump):
                 return table, cases
         elif flow.image and jump.address - 24 < load.address and table % 4 == 0 and not flow.start <= table < jump.address:
-            if cases := _guarded_cases(flow, table, jump):
-                return table, cases
+            if cases := _guarded_cases(flow, table, jump) or _copied_table(flow, table, jump):
+                return flow.copied.get(table, table), cases
     return None
 
 
-def _guarded_cases(flow: Flow, table: int, jump: Ins) -> list[int] | None:
+def _copied_table(flow: Flow, table: int, jump: Ins) -> list[int] | None:
+    """The cases of a switch in a program's second copy, which still holds the first one's addresses (a cartridge may
+    hold its program twice, byte for byte): the table is right behind this jump, and the same code with the same table
+    is as far from `table` as it is from there."""
+    before = min(24, jump.address - flow.start)
+    for at in range(jump.address + jump.size + -(jump.address + jump.size) % 4, min(jump.address + 0x400, flow.end - 4), 4):
+        shift = at - table
+        first, last = jump.address - before, at + 4
+        home = first - shift - flow.base
+        if home >= 0 and shift and flow.image[home:home + last - first] == flow.code[first - flow.start:last - flow.start] \
+                and (cases := _guarded_cases(flow, at, jump, shift)):
+            flow.copied[table] = at
+            return cases
+    return None
+
+
+def _guarded_cases(flow: Flow, table: int, jump: Ins, shift: int = 0) -> list[int] | None:
     """The table's entries counted by the switch's range check (`cmp rN, #9` before the jump: ten), for a table that
-    code of no case follows."""
+    code of no case follows. `shift`: what the entries lack to be addresses here (_copied_table)."""
     for at in range(jump.address - 2, jump.address - 24, -2):
         ins = flow.reached.get(at)
         if ins is None or ins.mnemonic != "cmp" or not (found := _IMMEDIATE.search(ins.operands)):
@@ -316,7 +333,7 @@ def _guarded_cases(flow: Flow, table: int, jump: Ins) -> list[int] | None:
         words, base = (flow.code, flow.start) if flow.start <= table < flow.end else (flow.image, flow.base)
         if table < base or table + 4 * count > base + len(words):
             return None
-        cases = [int.from_bytes(words[table - base + 4 * i:table - base + 4 * i + 4], "little") for i in range(count)]
+        cases = [int.from_bytes(words[table - base + 4 * i:table - base + 4 * i + 4], "little") + shift for i in range(count)]
         ok = all(flow.start <= case < flow.end and not case % 2 and not table <= case < table + 4 * count for case in cases)
         return cases if ok else None
     return None
