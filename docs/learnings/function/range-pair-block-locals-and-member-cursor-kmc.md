@@ -9,7 +9,7 @@ date: 2026-12-26
 What the function (or case) looked like and the exact compiler and flags:
 
 Four N64 functions of one game (KMC GCC 2.7.2 `-G0 -mips3 -mgp32 -mfp32 -O2`), each stuck at 2938 to 3330 after 11 to
-24 attempts, all exact within three compiles once written as plain typed C.
+24 attempts, all exact within three batches of compiles once written as plain typed C.
 
 - A rotated bounding box (153 instructions): two corners converted, turned by a call and stored as a box whose ends are
   put in order. The target tests each pair with `lh $v0; mtc1; cvt.s.w; c.lt.s; bc1f` and `move $a0, $v0` in the slot.
