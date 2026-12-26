@@ -58,13 +58,13 @@ function boundarySuggestionsHTML(packet) {
     <p class="small">Instructions: ${item.citations.map(address=>`<a data-boundary-cite="${packet.assembly.some(l=>l.address===address)?'boundary-evidence-line':'boundary-edge'}-${address}" href="#${packet.assembly.some(l=>l.address===address)?'boundary-evidence-line':'boundary-edge'}-${address}">${hex8(address)}</a>`).join(', ')}</p>
     ${!item.stale&&!['unclear','trim_start','split_end'].includes(item.action)?`<button type="button" class="ghost" data-boundary-use="${index}">Review this proposal</button>`:''}</section>`).join('') || '<p class="small muted">No agent recommendation saved for this entry.</p>';
 }
-// The start and end fixes the importer makes (app/entry_fixes.py); listed as suggestions when they were left alone.
-const BOUNDARY_ENTRY_FIXES=['trim_start','split_end','padding'];
+// The start and end fixes the importer makes (app/entry_fixes.py, app/cut_entries.py); listed as suggestions when they were left alone.
+const BOUNDARY_ENTRY_FIXES=['trim_start','split_end','padding','adjust'];
 
 async function openBoundaryReview(initial='') {
   const slug=S.slug;
   const body=dialog('Review function boundaries',`<p>Inspect the original instructions, compare possible repairs, then review the exact change. An agent can investigate and explain a recommendation.</p>
-    <section class="boundary-safe"><p class="small">Apply safe fixes repairs every entry whose original bytes settle its boundary: a function that starts on another function's leftover words or swallowed the function after a loop that never returns, a jump missing its delay slot, code that runs on into the next piece without returning, a function's own ending split off after a call, a single filler word between a return and the next function (alignment some assemblers fill with leftover bytes), or an entry that only repeats part of another complete function. Existing matches are checked first, each fix can be undone from Repair history, and the rest stay here for review.</p>
+    <section class="boundary-safe"><p class="small">Apply safe fixes repairs every entry whose original bytes settle its boundary: a function that starts on another function's leftover words or swallowed the function after a loop that never returns, a jump missing its delay slot, a function cut into several pieces, code that runs on into the next piece without returning, a function's own ending split off after a call, filler words between a return and the next function (alignment some assemblers fill with leftover bytes), or an entry that only repeats part of another complete function. Existing matches are checked first, each fix can be undone from Repair history, and the rest stay here for review.</p>
       <div class="row"><button class="primary" type="button" data-boundary-safe>Apply safe fixes</button><button class="ghost" type="button" data-boundary-safe-stop hidden>Stop</button></div>
       <label class="check"><input type="checkbox" data-boundary-automatic checked> Fix proven start and end problems automatically on import and Check again</label><p class="small muted" data-boundary-automatic-status role="status"></p>
       <details class="more" data-boundary-safe-frame><summary>Safe fix log</summary><pre class="joblog" data-boundary-safe-log></pre></details></section>

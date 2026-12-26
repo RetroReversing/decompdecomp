@@ -266,6 +266,11 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
             if not (physical or virtual):continue
             # Another overlay loaded at the same addresses (its bytes outside this segment) is not in the way.
             if not physical and (lo is None or not owner.rom_start<=lo<owner.rom_end):continue
+            # The routine before may use this function's first instruction as its last jump's delay slot (an SDK's
+            # hand-written `j` with no `nop` after it, right before a routine four others call): one word of both.
+            if (physical and lo<start and hi==start+4 and row['vram']-address==lo-start and address==fn['vram']
+                    and rabbitizer.Instruction(int.from_bytes(image[start-4:start],'big' if proj['big_endian'] else 'little')).hasDelaySlot()):
+                continue
             if (not physical or row['vram']-address!=lo-start or not start<=lo<hi<=finish):
                 raise NetworkError('The preview overlaps another entry or overlay. Choose an extent that fully contains compatible pieces only.')
             if all(p['id']!=row['id'] for p in pieces):pieces.append(row)
@@ -1193,6 +1198,10 @@ def entry_findings(net, proj, *, layout=None, mapped=None, check=lambda: None):
         if not (row['status']=='open' or shape_only) or _decided(meta):
             fix.confidence='suggest'
             fix.warning=fix.warning or (f'{name} is {"set aside" if row["status"]=="asm" else row["status"]}: a decision on it is a person\'s.')
+    # Last: a function in several pieces is joined whole, over what the rules above said of two of them, and an agents'
+    # verdict on a piece ("a fragment, no C makes it") is about the cut, so only a person's decision holds it back.
+    from . import cut_entries
+    cut_entries.add_fixes(net,proj,live,relocs,found,image,segments,_Stored(image,proj['big_endian'],check),check)
     return found
 
 
@@ -1237,7 +1246,7 @@ def _apply_entry_fixes(net, slug, proj, log, *, preferred_entries=None):
         if not verified:
             # Matched code that refers into a changed extent is the code a new symbol could relink: build it
             # again first. Everything else is untouched, so a 2,000-match game doesn't recompile them all.
-            spans=[(min(f.vram,f.at),f.vram+next(r['size'] for r in layout if r['name']==f.name)) for f in todo]
+            spans=[(min(f.vram,f.at),max(f.at,f.vram+next(r['size'] for r in layout if r['name']==f.name))) for f in todo]
             matched=_referring(net,proj,spans)
             if matched:
                 log(f'Checking {len(matched)} matched functions that refer into the functions to fix…')
@@ -1254,7 +1263,7 @@ def _apply_entry_fixes(net, slug, proj, log, *, preferred_entries=None):
             try:
                 with _lookups(net):
                     if net._function(fix.name,slug)['gone_mark'] is not None:continue
-                    plan=preview(net,slug,fix.name,action,fix.at if action in ('trim_start','split_end') else None)
+                    plan=preview(net,slug,fix.name,action,fix.at if action in ('trim_start','split_end','adjust') else None)
                     result=_commit(net,proj,plan,fix.name,action,plan['revision'],plan['image'],note,automatic=True,preferred_entries=preferred_entries)
             except NetworkError as error:
                 # Claimed meanwhile or the layout moved: it stays a suggestion, tried again next time.
