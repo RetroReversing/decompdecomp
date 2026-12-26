@@ -1,0 +1,125 @@
+"""The right instructions in the wrong registers, brought to a match: a search for what no improving step leads to.
+
+`prove_chain` and the Deep Permuter take a repair when the score falls. A Game Boy Advance function whose handle resolve is
+spelled another way than the game's has the wrong loads in the wrong order, and the spelling that puts them right moves every
+register after it, so it scores far worse until the registers are settled too: 35 -> 4665 -> 0, 75 -> 160 -> 25 -> 0,
+615 -> 615 -> 0 were the ways to three matches, and the greedy chain spent its 400 judged children and stayed at 35, 75 and 250.
+
+So here a child is ranked by the rows that are not a register's (`fence_plans.other_rows`), not by its score:
+1. every spelling (`FORMS`) of the source, and of the source after each repair that only prepares one (`PREPARE`);
+2. for the `STARTS` with the fewest such rows, the fence depths solved from the compiler's allocation table (`fence_plans`);
+3. from the best `CLIMBERS` of those, one more fence at a time.
+It ends at the first exact match. At most `JUDGED` sources are judged, each like any other child; the pieces that decide
+what the C may become are the repair library's. Asked only when a spelling has a child, so other functions pay for one look."""
+from __future__ import annotations
+
+from . import fence_plans
+
+FORMS = ('thumb_handle_resolve_forms', 'thumb_handle_resolve_forms_one', 'resolve_dead_test_shared_addresses')
+PREPARE = ('thumb_member_halfword_store_fenced_address', 'thumb_flag_bit_flip_staged_byte', 'thumb_copied_originals_swap_values',
+           'thumb_shifted_pair_call_arguments_halfword_locals', 'indexed_slot_shared_locals', 'thumb_tested_member_own_local',
+           'copied_original_overwritten')
+FAMILIES = (*FORMS, *PREPARE, *fence_plans.FAMILIES)
+PREPARED = 3  # children of one preparing repair
+STARTS = 6
+CLIMBERS = 2
+CLIMBS = 2
+JUDGED = 300
+BATCH = 24  # judged together; the first exact match ends the search
+
+
+def search(source, of, judge, plans, fences, limit=JUDGED):
+    """(the families applied, joined by `+`; C; score; judged) of the best source found, or (None, None, None, judged)
+    when none beats `source`. `of(source, family) -> [child]`; `judge([sources]) -> [(score or None, rows)]`;
+    `plans(source, rows) -> [(family, child)]`; `fences(source) -> [(family, child)]`, one fence each."""
+    known = {}
+
+    def measure(sources):
+        fresh = [one for one in dict.fromkeys(sources) if one not in known][:max(0, limit - len(known))]
+        for at in range(0, len(fresh), BATCH):
+            batch = fresh[at:at + BATCH]
+            known.update(zip(batch, judge(batch), strict=True))
+            if any(known[one][0] == 0 for one in batch):
+                break
+        return [one for one in dict.fromkeys(sources) if one in known and known[one][0] is not None]
+
+    def best(sources):
+        return min(sources, key=lambda one: known[one][0], default=None)
+
+    found = {source: ()}
+    prepared = [(family, child) for family in PREPARE for child in of(source, family)[:PREPARED]]
+    for path, parent in [((), source), *(((family,), child) for family, child in prepared)]:
+        found.setdefault(parent, path)
+        for family in FORMS:
+            for child in of(parent, family):
+                found.setdefault(child, (*path, family))
+    if len(found) == 1 + len({child for _, child in prepared}):  # no spelling: nothing to settle
+        return None, None, None, 0
+    # a preparing repair and the spellings after it are the rarer lead: judged before a cap could cut them
+    judged = measure([source, *sorted(found, key=lambda one: not (found[one] and found[one][0] in PREPARE))])
+    if source not in known or known[source][0] is None:
+        return None, None, None, len(known)
+    top = best(judged)
+    if known[top][0]:
+        outputs = {}
+        for one in sorted(judged, key=lambda one: (fence_plans.other_rows(known[one][1]), known[one][0])):
+            outputs.setdefault(tuple(map(tuple, known[one][1])), one)
+        ends = []
+        for start in list(outputs.values())[:STARTS]:
+            end = _planned(start, found, known, measure, best, plans)
+            ends.append(end)
+            if not known[end][0]:
+                break
+        # the lowest end is not always the one a last fence finishes: 15 stayed where another way's 25 went to 0
+        for end in sorted(dict.fromkeys(ends), key=lambda one: known[one][0])[:CLIMBERS]:
+            top = best([top, _climbed(end, found, known, measure, best, plans, fences)])
+            if not known[top][0]:
+                break
+    if known[top][0] >= known[source][0]:
+        return None, None, None, len(known)
+    return '+'.join(found[top]), top, known[top][0], len(known)
+
+
+def _climbed(end, found, known, measure, best, plans, fences):
+    """`end` with one more fence at a time, each step's plans solved again."""
+    for _ in range(CLIMBS):
+        if not known[end][0]:
+            break
+        fenced = fences(end)
+        for family, child in fenced:
+            found.setdefault(child, (*found[end], family))
+        better = best(measure([child for _, child in fenced]))
+        if better is None or known[better][0] >= known[end][0]:
+            break
+        end = _planned(better, found, known, measure, best, plans)
+    return end
+
+
+def _planned(start, found, known, measure, best, plans, rounds=2):
+    """The best source the fence plans lead to from `start`, `start` itself when none is better."""
+    for _ in range(rounds):
+        if not known[start][0]:
+            break
+        children = plans(start, known[start][1])
+        for family, child in children:
+            found.setdefault(child, (*found[start], family))
+        better = best(measure([child for _, child in children]))
+        if better is None or known[better][0] >= known[start][0]:
+            break
+        start = better
+    return start
+
+
+def settler(net, proj, fn, generate, judge):
+    """`search` for one function of a project, as prove_chain.settled_chain asks it: `settle(source)`, or None where the
+    compiler's allocator is not one `fence_plans` replays. `generate(source) -> [(family, child)]` (prove_chain.generator)."""
+    from .repair_follow import generator
+    if proj['arch'] != 'arm' or not fence_plans.covers(profile := fence_plans.profile_of(net, proj, fn)):
+        return None
+    header, name = (net._context(proj['id'], fn['unit']) or {'header': ''})['header'], fn['name']
+    of = generator(generate, name)
+
+    def settle(source):
+        return search(source, of, judge, lambda one, rows: fence_plans.safe(one, name, header, profile, rows),
+                      lambda one: fence_plans.fences(one, name))
+    return settle

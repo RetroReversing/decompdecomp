@@ -99,13 +99,47 @@ def room(left, offset, first_round_size):
     return max(left, first_round_size - offset)
 
 
+def settled_chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN, check=lambda: None,
+                  max_judged=None, settle=None, **more):
+    """`chain`, with what no improving step leads to asked first: `settle(source)` -> register_settle.search's answer.
+
+    An end at half the start's score or less is taken and the chain goes on from there, with what the search left of
+    `max_judged` (half of it at least). A smaller gain waits: the chain runs from the source as it always did, its cap
+    untouched, and the settled end is the answer only when it is the lower one (taken at once, 3495 -> 1990 cost a chain
+    that reached 595 by itself)."""
+    if settle is None or families:
+        return chain(source, generate, score, families, steps, children, check, max_judged, **more)
+    first = score([source])[0]
+    if not first:
+        return chain(source, generate, score, families, steps, children, check, max_judged, **more)
+    notes = []
+    try:
+        family, child, best, judged = settle(source)
+    except TimeoutError:
+        return source, first, [], ["out of time while settling registers"]
+    if child is None:
+        return chain(source, generate, score, families, steps, children, check, max_judged, **more)
+    step = (family, best, judged, judged)
+    if best * 2 > first:
+        final, reached, taken, notes = chain(source, generate, score, families, steps, children, check, max_judged, **more)
+        if reached is not None and reached <= best:
+            return final, reached, taken, notes
+        return child, best, [step], [*notes, f"the steps by themselves end at {reached}"]
+    if not best or steps < 2:
+        return child, best, [step], notes
+    left = max_judged and max(max_judged // 2, max_judged - judged)
+    final, reached, taken, notes = chain(child, generate, score, families, steps - 1, children, check, left, **more)
+    return final, reached, [step, *taken], notes
+
+
 def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN, check=lambda: None,
           max_judged=None, look=LOOK, companions=True):
     """The greedy chain. `generate(source) -> [(family, child)]`, `score([sources]) -> [int | None]` (None: didn't
     compile). At most `max_judged` children are judged in all (not the start; None: the caller's `check` or `score`
     bounds it); at the cap an improving child already found is still taken. `look`: how many
     more one weak step may judge (`weak`; a near-miss of 720 lost two later steps when the cap paid for it).
-    `companions`: whether to follow the repairs that only help together (repair_companions.py). Returns (final source, final score or None,
+    `companions`: whether to follow the repairs that only help together (repair_companions.py).
+    Returns (final source, final score or None,
     [(family, score, scored, offered)], notes)."""
     left = float('inf') if max_judged is None else max_judged
     current = source
@@ -248,6 +282,7 @@ def current_name(source, name, vram, asm='', meta=None):
 def generator(net, proj, fn, flags):
     from . import (
         draft_repairs,
+        fence_plans,
         float_literal_words,
         library_registry,
         local_array_initializers,
@@ -281,6 +316,7 @@ def generator(net, proj, fn, flags):
                  *rodata_literal.variants(source, fn['name'], literals),
                  *register_partition.measured(net, proj, fn, source),
                  *local_array_initializers.variants(source, fn['name'], arrays, bool(dict(proj).get('big_endian', True))),
+                 *fence_plans.measured(net, proj, fn, source),
                  *library(fn['name'], scope)]
         # A family edits the function it is given, so the static helpers the target inlines are asked for too, as the Deep
         # Permuter does: with four vectors set in a helper, the function's own children stopped at 1465, the helper's reach 0.
@@ -311,7 +347,7 @@ def _families(families):
 def run(net, agent, slug, function, revision, families=None, steps=STEPS, children=CHILDREN, max_judged=MAX_JUDGED,
         in_order=False):
     from . import repair_follow
-    search = repair_follow.chain(families, function) if in_order else chain
+    search = repair_follow.chain(families, function) if in_order else settled_chain
     fn = net._function(function, slug)
     if net.fork_slug(slug):
         raise NetworkError('prove_chain works in ROM projects only for now: this project is judged by its own build. '
@@ -325,29 +361,34 @@ def run(net, agent, slug, function, revision, families=None, steps=STEPS, childr
     proj = net._project(slug)
     own = compiler_for(net.cfg(proj), fn['vram'], fn)
     flags = own['flags'].split() if isinstance(own.get('flags'), str) else own.get('flags') or []
-    from . import judge_pool, native_agent_judge
+    from . import judge_pool, native_agent_judge, register_settle
     deadline = time.monotonic() + SECONDS
 
     def check():
         if time.monotonic() > deadline:
             raise TimeoutError
 
+    generate = generator(net, proj, fn, flags)
+
+    def extra(judge):
+        return {} if in_order else {'settle': register_settle.settler(net, proj, fn, generate, judge)}
+
     with native_agent_judge.session(net, proj, fn) as native:
         if native is not None:
             with native_agent_judge.BatchScorer(
                 native, slug, fn, own['toolchain'], flags, check, deadline, pool_workers=WORKERS
             ) as scorer:
-                final, best, taken, notes = search(source, generator(net, proj, fn, flags),
-                                                   scorer.score_many, _families(families), steps, children, check,
-                                                   max_judged)
+                final, best, taken, notes = search(source, generate, scorer.score_many, _families(families), steps, children,
+                                                   check, max_judged, **extra(scorer.rows_many))
                 if best is None:
                     scorer.ensure_error(source)
                 errors = scorer.errors
         else:
             with judge_pool.JudgePool(slug, fn, own['toolchain'], flags, size=WORKERS, net=net) as pool:
-                final, best, taken, notes = search(source, generator(net, proj, fn, flags),
+                final, best, taken, notes = search(source, generate,
                                                    lambda sources: pool.judge_many(sources, check=check, chunk=WORKERS * 4),
-                                                   _families(families), steps, children, check, max_judged)
+                                                   _families(families), steps, children, check, max_judged,
+                                                   **extra(lambda sources: pool.judge_rows_many(sources, check, WORKERS * 4)))
                 errors = list(pool.errors)
     from . import repair_rules
     return report(net, agent, slug, function, final, best, taken, notes + repair_rules.skipped_notes(), errors,

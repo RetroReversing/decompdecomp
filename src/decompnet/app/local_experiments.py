@@ -43,6 +43,7 @@ from . import (
     agent_tokens,
     draft_repairs,
     expression_recipes,
+    fence_plans,
     float_literal_words,
     local_array_initializers,
     pointer_index_scope,
@@ -63,7 +64,7 @@ from .repair_generation import call as _generated
 EXPERIMENTAL = ('experimental_bitfield_frame',)
 COUNTER_ROLES = (loop_counter_roles_repairs.FRESH, loop_counter_roles_repairs.REASSIGN, loop_counter_roles_repairs.MERGE,
                  loop_counter_roles_repairs.SWAP)  # which loops share a counter variable (decomp-repair 0.5.163; goto loops and guarded counters 0.5.170)
-FAMILIES = ('inferred_frame_reservation','frame_branch_tail_sequence','value_trace_bundle','verified_unit_helpers') + register_partition.FAMILIES + local_array_initializers.FAMILIES + rodata_literal.FAMILIES + independent_address_repairs.FAMILIES + focused_lifetime_repairs.FAMILIES + symbol_neighbours.FAMILIES + spill_slots.FAMILIES + (prototype_reuse.FAMILY, 'learned_expression', 'address_association', 'loop_address_hoist', *COUNTER_ROLES, switch_arm_store_repairs.FAMILY, 'call_initialization', *EXPERIMENTAL, 'masked_value_reuse', 'cfg_integer_lifetimes', 'table_slot_lifetime', 'unsigned_assignment_reuse', 'guard_forward_jump', 'constant_register_reuse', 'copy_register_reuse', 'last_shift_reuse', 'signedness','declaration_order','typed_temporary','branch_orientation','narrowing','source_lines',
+FAMILIES = ('inferred_frame_reservation','frame_branch_tail_sequence','value_trace_bundle','verified_unit_helpers') + register_partition.FAMILIES + local_array_initializers.FAMILIES + rodata_literal.FAMILIES + independent_address_repairs.FAMILIES + focused_lifetime_repairs.FAMILIES + symbol_neighbours.FAMILIES + spill_slots.FAMILIES + fence_plans.FAMILIES + (prototype_reuse.FAMILY, 'learned_expression', 'address_association', 'loop_address_hoist', *COUNTER_ROLES, switch_arm_store_repairs.FAMILY, 'call_initialization', *EXPERIMENTAL, 'masked_value_reuse', 'cfg_integer_lifetimes', 'table_slot_lifetime', 'unsigned_assignment_reuse', 'guard_forward_jump', 'constant_register_reuse', 'copy_register_reuse', 'last_shift_reuse', 'signedness','declaration_order','typed_temporary','branch_orientation','narrowing','source_lines',
             'address_temporary','operand_temporary','constant_local','comparison_load','stack_array','loop_induction',
             'parameter_width','value_lifetime','sum_shape','call_result_inline','comparison_reuse','integer_address_order','mmio_address','call_arity','struct_byte_offset','switch_call','paired_load_order','array_index_width','split_scalar_lifetime','pointer_before_store','store_address_lifetime','stack_padding','local_width','pointer_cast_inline',
             'local_widening','callee_parameter_width','callee_return_width','split_integer_lifetime','merge_integer_lifetimes','branch_call','goto_leaf','switch_layout') + ('mapped_spill_storage','mapped_register_lifetime','hazard_statement_lines','floating_initializer_order') + draft_repairs.AGENT_FAMILIES
@@ -288,6 +289,8 @@ def _available(net, agent, slug, fn, source, revision, requested, tried=None):
         pools[rodata_literal.FAMILY]=[s for _,s in _generated(rodata_literal.measured, net,proj,fn,source)]
     if register_partition.FAMILY in pools:
         pools[register_partition.FAMILY]=[s for _,s in _generated(register_partition.measured, net,proj,fn,source)]
+    if fence_plans.FAMILY in pools:
+        pools[fence_plans.FAMILY]=[s for _,s in _generated(fence_plans.measured, net,proj,fn,source)]
     if 'verified_unit_helpers' in pools:
         from . import verified_unit_context
         pools['verified_unit_helpers']=[s for _,s in _generated(verified_unit_context.variants, net,proj,fn,source)]

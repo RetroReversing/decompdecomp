@@ -1236,6 +1236,36 @@ class Search(Permuter):
             self.log("Trying the spilled locals in the order of the target's stack slots.")
         return self._first_better(agent, proj, fn, source, candidates, best, fork)
 
+    def register_settle_pass(self, agent, proj, fn, best, fork):
+        """The way through worse scores to the right instructions in the right registers (register_settle.py), for a
+        compiler whose allocation table it reads. Judged by a pool, as `paired_move_pass` does; what it finds is judged again
+        here. The score reached, or `best`."""
+        from . import judge_pool, prove_chain, register_settle
+        source = _candidate_source(fn, best)
+        if not best or not source or fork or self.limit - self.tested < 8 or self.deadline - time.monotonic() < 60:
+            return best
+        own = compiler_for(self.net.cfg(proj), fn['vram'], fn)
+        flags = own['flags'].split() if isinstance(own.get('flags'), str) else own.get('flags') or []
+        pool = None
+
+        def judge(sources):
+            nonlocal pool
+            pool = pool or judge_pool.JudgePool(proj['slug'], fn, own['toolchain'], flags, net=self.net)
+            return pool.judge_rows_many(sources, self.check)
+        settle = register_settle.settler(self.net, proj, fn, prove_chain.generator(self.net, proj, fn, flags), judge)
+        if settle is None:
+            return best
+        try:
+            family, child, score, judged = settle(source)
+        finally:
+            if pool is not None:
+                pool.close()
+        self.tested += -(-judged // 50)
+        if child is None or score * 2 > best:  # a smaller gain can end a better way down (prove_chain.settled_chain)
+            return best
+        self.log(f'Spellings with the right instructions, their registers settled: {best} to {score} ({judged} candidates judged).')
+        return self._first_better(agent, proj, fn, source, [(family, child)], best, fork)
+
     def _first_better(self, agent, proj, fn, source, candidates, best, fork):
         """The score of the first of `candidates` ([(family, C)], made from `source`) that beats `best`, else `best`."""
         for family, candidate in self._trial_proposals(agent, proj, fn, candidates, fork):
@@ -3192,6 +3222,8 @@ def _run(net, slug, name, minutes, max_variants, log, compiler_profiles=1, *, la
                         baseline = search.companions_pass(agent, proj, fn, baseline, fork)
                         fn = net._function(name, slug)
                         baseline = search.spill_slots_pass(agent, proj, fn, baseline, fork)
+                        fn = net._function(name, slug)
+                        baseline = search.register_settle_pass(agent, proj, fn, baseline, fork)
                         fn = net._function(name, slug)
                     if prepass_only and baseline and not fork and not search.can_relabel_switch(fn):
                         # The Rust search knows only the function's own settings, and the Python passes after this return hold
