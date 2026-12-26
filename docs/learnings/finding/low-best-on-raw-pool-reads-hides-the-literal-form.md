@@ -1,5 +1,5 @@
 ---
-title: A best of 5 to 20 on raw pool reads is a dead end: the literal form scores far worse, then one edit is exact
+title: A best of 5 to 20 on raw pool reads is a dead end: the literal form scores far worse, mostly by the judge's charge, then one edit is exact
 kind: finding
 compiler: SN GCC 2.8.1 (sn-n64-281) -G0 -mips3 -O2 -mgas -meb -mcpu=VR4300 -mhard-float -mfp64
 evidence: verified
@@ -21,6 +21,11 @@ score. Isolated judge; the final sources are the app's matches:
 | distance falloff, 35 instructions | 5 | 930 | the product local written into the parameter, `arg1 = arg1 * 1.5f` | 0 |
 | particle emitter, 135 instructions | 10 | 2155 | the loop's `f32 life = 8.0f;` written as `8.0f` at each read | 0 |
 | pow(), 93 instructions | 20 | 2270 | the locals holding `0.0` and the first `1.0` written inline | 0 |
+
+Most of the jump is the judge, not the code. While anything else differs, each literal costs 300: its `lui` and its
+load name a symbol where the target has a bare number, 150 a row (request 1798246709-179b). In the first row that is 900
+of the 930; its real difference is six register rows (30), still more than the best's one. So on such a game compare
+literal forms by their differing rows other than those pairs, never by the score against a raw-read best.
 
 Why the literal matters: an absolute read is a memory load, which a store or call may change, so the compiler gives each
 use its own pseudo and orders it with the stores. A pool constant is shared by cse and hoisted by loop.c. The leftover
