@@ -30,7 +30,7 @@ What the compiler does with them:
   the loop; `cx[j] > r->x0` keeps it inside (270 -> 0).
 - An inlined ladder that picks a flag byte leaves it in a scratch register, copied to a saved one before the loop
   (`addu $s4, $a1, $zero`), only when both the helper's return type and the local are `s16`. From 325: helper alone
-  1795, local alone 1585, both 0.
+  1590, local alone 1380, both 0.
 - `if (a < K && d < 0) return 0; if (a >= K && d > 0) return 0;` as one condition joined with an or lets cse carry the
   loaded angle and constant into the second half (1330 -> 590); as two statements both are loaded again.
 - MIN and MAX as plain ternary macros gave a segment's height range test exactly, copied into four switch arms.
