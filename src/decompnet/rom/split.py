@@ -1047,6 +1047,67 @@ def listing_instructions(text: str) -> list[tuple[int, str]]:
     return [(int(m[2], 16), f"{m[4]} {m[5]}".strip()) for line in text.splitlines() if (m := _INSN.match(line))]
 
 
+_UPPER = re.compile(r"(\$\w+), %hi\(([^()]+)\)$")
+_REGISTER = re.compile(r"\$\w+")
+
+
+def masks_as_numbers(text: str) -> str:
+    """MIPS: `lui $v0, %hi(D_80000001)` whose register is then OR-ed into another is a mask, not half of an address,
+    written as the number it is, and so is the `%lo` that was paired with it.
+
+    Every float-to-unsigned conversion sets the sign bit that way (`lui $v0, 0x8000; or $s5, $s5, $v0`). spimdisasm looks
+    for the low half and takes the next small constant added to a register the value reached: a loop's
+    `addiu $s1, $s1, 1` became `%lo(D_80000001)`, and m2c dropped the loop's `i += 1` with it. An address is put together
+    with `addiu` or a load's offset, and indexed with `addu`, so an `or` settles it. A symbol that some other `lui`
+    of the function does address keeps its name, and so does one read or written with a load or store
+    (`lw $v0, %lo(D_A0000000)($v0)` after `or $v0, $a0, $v0`, a physical address made uncached): nothing is lost
+    there, and the drafts' repairs know those routines by that name."""
+    if "%hi(" not in text:
+        return text
+    lines = text.splitlines()
+    rows = [(i, m) for i, line in enumerate(lines) if (m := _INSN.match(line))]
+    masks, addresses = {}, set()
+    for at, (i, m) in enumerate(rows):
+        if m[4] != "lui" or not (upper := _UPPER.match(m[5])):
+            continue
+        register, symbol = upper[1], upper[2]
+        for _, later in rows[at + 1:]:
+            operands = _REGISTER.findall(later[5])
+            if register in operands:
+                mask = (later[4] == "or" and len(operands) == 3 and operands[2] == register
+                        and operands[1] not in (register, "$zero"))
+                break
+            if later[4].startswith(("b", "j")):
+                mask = False  # (used in a branch's other arm, if at all: not followed)
+                break
+        else:
+            mask = False
+        if mask:
+            masks.setdefault(symbol, []).append(i)
+        else:
+            addresses.add(symbol)
+    halves = {}
+    for _, m in rows:
+        if paired := re.search(r"%lo\(([^()]+)\)", m[5]):
+            halves.setdefault(paired[1], set()).add(m[4])
+    masks = {symbol: found for symbol, found in masks.items()
+             if symbol not in addresses and halves.get(symbol, set()) == {"addiu"}}
+    if not masks:
+        return text
+    upper_lines = {i for found in masks.values() for i in found}
+    for i, m in rows:
+        low = int(m[3], 16) & 0xFFFF
+        if i in upper_lines:
+            operands = f"{_UPPER.match(m[5])[1]}, (0x{low << 16:X} >> 16)"
+        elif (paired := re.search(r"%lo\(([^()]+)\)", m[5])) and paired[1] in masks:
+            signed = low - 0x10000 if low & 0x8000 else low
+            operands = m[5].replace(paired[0], f"{'-' if signed < 0 else ''}0x{abs(signed):X}")
+        else:
+            continue
+        lines[i] = lines[i][:m.start(5)] + operands
+    return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+
+
 def draft_asm(text: str, name: str, vram: int | None = None, data_asm: str = '') -> str:
     """Recover labels lost by older imports without changing an instruction or extending a target.
 
@@ -1054,6 +1115,7 @@ def draft_asm(text: str, name: str, vram: int | None = None, data_asm: str = '')
     branch remains unresolved: inventing its code would hide a boundary problem.
     The row owns this assembly, so its entry name also follows subsequent renames.
     """
+    text = masks_as_numbers(text)
     lines = text.splitlines()
     instructions = [(i, _INSN.match(line)) for i, line in enumerate(lines)]
     instructions = [(i, m) for i, m in instructions if m]
