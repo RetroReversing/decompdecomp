@@ -73,15 +73,19 @@ class Antigravity(Agent):
                      if name and name in (row.get("id"), row.get("name"))), "")
 
     def session_command(self, exe: str, workdir: Path, mcp_url: str, token: str, model: str) -> tuple[list[str], dict]:
-        # The workspace's own MCP config; tool permission comes from the user's rule for decomp's tools (AGY_ALLOW).
-        # Antigravity CLI 1.1.3 ignored it and loaded only the user's settings; 1.4.2 reads it (October 2026: its
-        # helpers compiled and matched through it on the owner's machine). An older agy gets no tools: its helpers
-        # then pause after five failures, saying the agent never used the decomp tools.
-        (workdir / ".agents").mkdir(exist_ok=True)
-        (workdir / ".agents" / "mcp_config.json").write_text(json.dumps({"mcpServers": {"decomp": {
+        # The workspace's own MCP config and per-session settings: `--settings` allows decompdecomp's MCP tools
+        # (`AGY_ALLOW`) for this session only, without touching the user's global `~/.gemini/antigravity-cli/settings.json`.
+        # Antigravity CLI 1.1.3 ignored `.agents/mcp_config.json` and loaded only the user's settings; 1.4.2 reads it
+        # (October 2026: its helpers compiled and matched through it on the owner's machine). An older agy gets no
+        # tools: its helpers then pause after five failures, saying the agent never used the decomp tools.
+        agents_dir = workdir / ".agents"
+        agents_dir.mkdir(exist_ok=True)
+        (agents_dir / "mcp_config.json").write_text(json.dumps({"mcpServers": {"decomp": {
             "serverUrl": mcp_url, "headers": {"Authorization": f"Bearer {token}"}}}}), encoding="utf-8")
+        settings_path = agents_dir / "settings.json"
+        settings_path.write_text(json.dumps({"permissions": {"allow": [AGY_ALLOW]}}), encoding="utf-8")
         cmd = [exe, "--output-format", "stream-json", "--input-format", "stream-json", "--print-timeout",
-               AGY_PRINT_TIMEOUT]
+               AGY_PRINT_TIMEOUT, "--settings", str(settings_path)]
         return cmd + (["--model", model] if model else []), {}
 
     def stdin(self, prompt: str) -> str:
