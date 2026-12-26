@@ -113,6 +113,8 @@ class Flow:
     from 4, 'f12'/'f14'); `tests`: {index of a conditional branch: (condition it is taken on, where it goes)}; `defined`:
     {index: (register, value)}; `returns`: {index of the jr: $v0, $f0}."""
 
+    big = BIG
+
     def __init__(self, words, refs, own=None):
         """`refs`: {index: (relocation type, symbol or address, addend)}; `own`: the function's address, or its name in an object."""
         self.words, self.refs, self.own = words, refs, own
@@ -305,7 +307,7 @@ class Flow:
         def put(register, value):
             if register == 0:
                 return
-            if _size(value) > BIG:
+            if _size(value) > self.big:
                 value = ('def', i)
             state[register] = value
             self.defined[i] = (register, value)
