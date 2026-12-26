@@ -390,9 +390,10 @@ def thumb_asm(code: bytes, addr: int, name: str, entries=(), rom: bytes = b"") -
             if at in flow.tables:
                 out.append(f"_{at:08X}:")
             if at in table_words:
-                out.append(f"\t.4byte _{word:08X}")
+                out.append(f"\t.4byte _{table_words[at]:08X}")
             else:  # (the word that names a switch's table names its label)
-                out.append(f"_{at:08X}: .4byte " + (f"_{word:08X}" if word in flow.tables else f"0x{word:08X}"))
+                table = flow.copied.get(word, word)
+                out.append(f"_{at:08X}: .4byte " + (f"_{table:08X}" if table in flow.tables else f"0x{word:08X}"))
             continue
         if at in labels:
             out.append(f"_{at:08X}:")
@@ -637,6 +638,9 @@ def _asm_upto(text: str, size: int) -> str:
     return head + "\n" if tail.startswith("\tthumb_func_start cut\n") and "split from" not in tail else text
 
 
+_NAME_LINE = re.compile(r".*:(?:\s*@.*)?\Z")  # a label, or the function's own (`f: @ 08000100`, as thumb_asm writes it)
+
+
 def _asm_split(text: str, code: bytes, off: int, thumb: bool, new_name: str) -> tuple[str, str]:
     """Split luvdis assembly at byte offset `off`, counting instructions and .byte/.word data.
 
@@ -647,7 +651,7 @@ def _asm_split(text: str, code: bytes, off: int, thumb: bool, new_name: str) -> 
     consumed, cut = 0, None
     for i, line in enumerate(lines):
         stripped = re.sub(r"^_[0-9A-F]{8}:", "", line.strip()).strip()
-        if not stripped or stripped.startswith(("@", "#", "/*")) or stripped.endswith(":") or "_func_start" in stripped:
+        if not stripped or stripped.startswith(("@", "#", "/*")) or _NAME_LINE.match(stripped) or "_func_start" in stripped:
             continue
         if stripped.startswith(".byte"):
             size = len(re.findall(r"0x[0-9A-Fa-f]{2}", stripped))
@@ -680,7 +684,7 @@ def _rows_cut(lines: list[str], code: bytes, off: int, thumb: bool) -> list[str]
     consumed = 0
     for i, line in enumerate(lines):
         stripped = re.sub(r"^_[0-9A-F]{8}:", "", line.strip()).strip()
-        if not stripped or stripped.startswith(("@", "#", "/*")) or stripped.endswith(":") or "_func_start" in stripped:
+        if not stripped or stripped.startswith(("@", "#", "/*")) or _NAME_LINE.match(stripped) or "_func_start" in stripped:
             continue
         if stripped.startswith(".byte"):
             values = re.findall(r"0x[0-9A-Fa-f]{2}", stripped)
@@ -744,8 +748,22 @@ def _bytes_read(asm: str, code: bytes, addr: int, name: str) -> str:
     return thumb_asm(code, addr, name)
 
 
+def _alignment_behind(code: bytes, vram: int) -> int:
+    """The bytes at the end of a Thumb function that only align the next one (2, or 0): a zero or nop halfword its own
+    code ends before. An import leaves them out; kept by a cut, they are an instruction no C of the function has (100
+    points from a match, for good)."""
+    from ...arch import arm_flow
+    from .discover import _end
+
+    if len(code) < 4 or (vram + len(code)) % 4 or code[-2:] not in (b"\0\0", b"\xc0\x46"):
+        return 0
+    flow = arm_flow.read(code, vram, True)
+    return 2 if not flow.unresolved and _end(flow) == vram + len(code) - 2 else 0
+
+
 def split_function(row, at: int, new_name: str) -> tuple[GbaFunction, GbaFunction]:
-    """Cut a stored GBA function at `at`: a 2-byte Thumb boundary or a 4-byte ARM one."""
+    """Cut a stored GBA function at `at`: a 2-byte Thumb boundary or a 4-byte ARM one. The alignment behind either part
+    is in neither."""
     row = dict(row)
     fn = function_from_row(row)
     off = at - fn.vram
@@ -762,9 +780,16 @@ def split_function(row, at: int, new_name: str) -> tuple[GbaFunction, GbaFunctio
         tail_asm = _bytes_read(tail_asm, code[off:], at, new_name)
     head_refs = [r for r in refs if r[0] < off]
     tail_refs = [(r[0] - off, r[1], r[2]) for r in refs if r[0] >= off]
-    head = GbaFunction(fn.name, fn.vram, fn.rom, code[:off], head_asm, max(1, off // step), fn.thumb,
+    first, rest = code[:off], code[off:]
+    if fn.thumb and (pad := _alignment_behind(first, fn.vram)):
+        first = first[:-pad]
+        head_asm = _asm_upto(head_asm, len(first))
+    if fn.thumb and (pad := _alignment_behind(rest, at)):
+        rest = rest[:-pad]
+        tail_asm = _asm_upto(tail_asm, len(rest))
+    head = GbaFunction(fn.name, fn.vram, fn.rom, first, head_asm, max(1, len(first) // step), fn.thumb,
                        head_refs, fn.asm_only, fn.segment)
-    tail = GbaFunction(new_name, at, fn.rom + off, code[off:], tail_asm, max(1, (len(code) - off) // step),
+    tail = GbaFunction(new_name, at, fn.rom + off, rest, tail_asm, max(1, len(rest) // step),
                        fn.thumb, tail_refs, False, fn.segment)
     return head, tail
 
