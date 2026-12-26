@@ -74,8 +74,8 @@ def _indexed(store, proj, big):
         return dict(held)
 
 
-def donors(net, proj, fn, words):
-    """[matched function row] whose runs the target has, the longest first."""
+def donors(net, proj, fn, words, contained=CONTAINED, count=DONORS):
+    """[matched function row] whose runs the target has, the longest first; `contained`: how many of its own, `count`: rows at most."""
     store, kinds = net.project_store(proj['id']), [k for _, k in core(words)]
     if len(kinds) < SHORTEST:
         return []
@@ -83,9 +83,9 @@ def donors(net, proj, fn, words):
     for fid, runs in _indexed(store, proj, bool(proj['big_endian'])).items():
         if fid != fn['id'] and len(runs) >= SHORTEST - RUN and len(runs) < len(own):
             shared = sum(run in own for run in runs)
-            if shared >= CONTAINED * len(runs):
+            if shared >= contained * len(runs):
                 found.append((-shared, fid))
-    rows = [store.one("SELECT * FROM functions WHERE id=? AND status='matched'", fid) for _, fid in sorted(found)[:DONORS]]
+    rows = [store.one("SELECT * FROM functions WHERE id=? AND status='matched'", fid) for _, fid in sorted(found)[:count]]
     return [row for row in rows if row and row['matched_source'] and row['target']]
 
 

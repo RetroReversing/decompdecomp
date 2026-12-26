@@ -25,12 +25,14 @@ from ..repair_feedback import trial as repair_trial
 from . import (
     lookalike_profiles,
     twin_adapt,
+    twin_calls,
     twin_drafts,
     twin_elsewhere,
     twin_evidence,
     twin_inlined,
     twin_packets,
     twin_shapes,
+    twin_stores,
 )
 
 FLOOR = .7      # below this the donors measured shared a compiler's habits, not C
@@ -68,9 +70,11 @@ def _saved(net, agent, proj, fn, context, stop) -> bool:
             or stop is not None and stop.is_set():
         return False
     name = OWN + str(fn['id'])
-    inside = twin_inlined.donors(net, proj, fn, twin_evidence.words(fn['target'], bool(proj['big_endian'])))
+    words = twin_evidence.words(fn['target'], bool(proj['big_endian']))
+    inside, scattered = twin_inlined.donors(net, proj, fn, words), twin_stores.candidates(net, proj, fn, words)
     # (a function inlined in this one may be matched later: that is a new try)
-    key = _key(fn, _settings(net, proj, fn), [({'name': '', 'matched_source': row['best_source']}, context['header']), *((d, 0) for d in inside)])
+    key = _key(fn, _settings(net, proj, fn), [({'name': '', 'matched_source': row['best_source']}, context['header']),
+                                              *((d, 0) for d in inside), *((d, 1) for d in scattered)])
     tried = store.one('SELECT value FROM settings WHERE key=?', name)
     if tried is not None and tried['value'] == key:
         return False
@@ -80,14 +84,20 @@ def _saved(net, agent, proj, fn, context, stop) -> bool:
         body = fit.run([source])
         # and with matched functions the target has inlined called (twin_inlined.py), or its display lists from the target's words (twin_packets.py)
         steps = [lambda f: twin_inlined.sources(net, proj, fn, f, source, inside)] if inside else []
+        if scattered:  # (found by what they store, where they are no run: twin_stores.py)
+            steps.append(lambda f: twin_calls.sources(fn, f, source, twin_stores.copies(proj, fn, f, scattered)))
         if body is not None and not body.exact and twin_packets.wanted(fit):
             steps.append(lambda f: twin_packets.sources(f, source))
         for step in steps:
             if body is None or body.exact:
                 break
             again = twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
-            starts = step(again)
-            made = again.run(starts) if starts else None
+            try:
+                starts = step(again)
+                made = again.run(starts) if starts else None
+            except (ValueError, IndexError, KeyError):  # (what the fit alone reached is kept)
+                logging.getLogger('decompdecomp').warning('twin fit: a step for the saved C of %s', fn['name'], exc_info=True)
+                continue
             if made is not None and (made.exact, -made.score) > (body.exact, -body.score):
                 fit, body = again, made
     except (ValueError, IndexError, KeyError):  # C its readers can't take apart
