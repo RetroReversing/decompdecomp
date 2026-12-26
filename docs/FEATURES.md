@@ -836,6 +836,14 @@ decomp agents start south-park --agent claude --model haiku    # --count 3 for t
 decomp agents restart south-park                               # every stopped or paused one; --paused, or name ids
 ```
 
+Any of the running app's endpoints can be called the same way, for scripts and agents (a GET, or a POST when a JSON
+body follows the path; `--pretty` indents the answer):
+
+```bash
+decomp api '/api/job?id=JOB'
+decomp api /api/permuter/offload '{"slug": "south-park", "action": "start", "hours": 3}'
+```
+
 So can a project's default compiler, as its Settings' Compiler panel does it:
 
 ```bash

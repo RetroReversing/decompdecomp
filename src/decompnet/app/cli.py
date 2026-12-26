@@ -737,6 +737,36 @@ def import_cmd(args) -> int:
 AGENTS_WAIT_SECONDS = 30.0
 
 
+def api_cmd(args) -> int:
+    """Call one of the running app's endpoints and print its JSON answer: a GET, or a POST when a JSON body is given
+    (`decomp api /api/permuter/offload '{"slug": ..., "action": "start"}'`). It asks as `decomp stop` and `decomp
+    agents` do, with server.json's secret, so a script or an agent needs no copy of that secret, nor a helper of its
+    own in a temporary folder that a restart clears."""
+    running = _state(home_dir() / ".decomp" / "server.json")
+    if running is None:
+        print(f"{edition.NAME} isn't running for {home_dir()}: start it (`decomp`) first", file=sys.stderr)
+        return 1
+    if not args.path.startswith("/"):
+        print("give the endpoint's path from its first slash, such as /api/job?id=...", file=sys.stderr)
+        return 2
+    try:
+        body = json.loads(args.body) if args.body is not None else None
+    except ValueError as e:
+        print(f"the body isn't JSON: {e}", file=sys.stderr)
+        return 2
+    try:
+        answer = _call(running, args.path, body, timeout=args.timeout)
+    except urllib.error.HTTPError as e:
+        text = (e.read() or b"").decode("utf-8", "replace")
+        print(f"{edition.NAME} answered {e.code}: {text[:2000] or e.reason}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"{edition.NAME} didn't answer: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(answer, indent=2 if args.pretty else None))
+    return 0
+
+
 def agents_cmd(args) -> int:
     """The running app's helpers, from the command line: list them, start new ones, restart stopped or paused ones.
     It asks the app as the window does (server.json's secret, as `decomp stop` and `decomp import`): the helpers are
@@ -1657,6 +1687,11 @@ def main(argv: list[str] | None = None) -> int:
     im.add_argument("--toolchain", help="the compiler to start with (default: the app finds it)")
     im.add_argument("--yes", action="store_true", help="confirm it's your own legally obtained copy without asking")
     im.add_argument("--no-wait", action="store_true", help="start the import and return (the app shows its progress)")
+    api = sub.add_parser("api", help="call the running app's API and print its JSON answer (GET, or POST with a body)")
+    api.add_argument("path", help="the endpoint, such as /api/job?id=JOB")
+    api.add_argument("body", nargs="?", help="a JSON body: sends a POST")
+    api.add_argument("--timeout", type=float, default=60, help="seconds to wait for the answer (default 60)")
+    api.add_argument("--pretty", action="store_true", help="indent the JSON")
     ag = sub.add_parser("agents", help="list, start or restart the running app's helpers on a project")
     ag_sub = ag.add_subparsers(dest="action", required=True)
     ag_list = ag_sub.add_parser("list", help="the project's helpers: id, state, agent, model, why")
@@ -1809,7 +1844,7 @@ def main(argv: list[str] | None = None) -> int:
     limits.raise_open_file_limit()
     limits.no_core_dumps()
     return {"setup": setup, "stop": stop, "diagnostics": diagnostics_cmd, "shortcut": shortcut, "update": update_cmd, "import": import_cmd,
-            "agents": agents_cmd, "commit": repository_cmd, "push": repository_cmd,
+            "api": api_cmd, "agents": agents_cmd, "commit": repository_cmd, "push": repository_cmd,
             "pull": pull_cmd, "sync": sync_cmd, "reimport": reimport_cmd, "restore": restore_cmd, "auto-commit": auto_commit_cmd, "room": room_cmd,
             "compiler": compiler_cmd,
             "set-aside": set_aside_cmd, "boundary": boundary_cmd, "deep-pass": deep_pass_cmd, "work": work_cmd,
