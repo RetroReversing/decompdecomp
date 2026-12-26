@@ -641,22 +641,17 @@ fn generic_symbolize(ops: &str, target: &str) -> String {
     }
 }
 
-fn relative_jump(target: &str, address: i64) -> Result<String, String> {
+/// A jump inside its function by the offset it goes to (`scoring._jump_label`), as `mips_diff` labels it.
+fn jump_label(target: &str) -> Result<String, String> {
     let trimmed = target.trim();
-    let negative = trimmed.starts_with('-');
     let unsigned = trimmed.trim_start_matches('-');
     let hex_part = unsigned
         .strip_prefix("0x")
         .or_else(|| unsigned.strip_prefix("0X"))
         .unwrap_or(unsigned);
-    let mag = i64::from_str_radix(hex_part, 16).map_err(|e| e.to_string())?;
-    let val = if negative { -mag } else { mag };
-    let delta = val - address;
-    if delta < 0 {
-        Ok(format!(".L-{:x}", delta.unsigned_abs()))
-    } else {
-        Ok(format!(".L{delta:x}"))
-    }
+    let offset = u64::from_str_radix(hex_part, 16).map_err(|e| e.to_string())?;
+    let sign = if trimmed.starts_with('-') { "-" } else { "" };
+    Ok(format!(".L{sign}{offset:x}"))
 }
 
 fn disassemble_one(item: &DisasmItem) -> Result<Vec<DisasmInsn>, String> {
@@ -703,7 +698,7 @@ fn disassemble_one(item: &DisasmItem) -> Result<Vec<DisasmInsn>, String> {
                 && NUM_RE.is_match(raw_ops.trim())
                 && is_jump_insn(kind, bytes, insn.address())?
             {
-                relative_jump(raw_ops, offset)?
+                jump_label(raw_ops)?
             } else {
                 raw_ops.to_owned()
             };
@@ -877,7 +872,8 @@ pub fn serve(args: &[String]) -> i32 {
         println!(
             "decomp-mcp-gateway similarity: persistent NDJSON worker for shingle indexing, similarity ranking, and disassembly.\n\
              Commands: create_index, drop_index, add_batch, add_mips_batch, estimate_batch, estimate_mips_batch, \
-             query, query_mips, best, best_mips, rank, mips_shape_batch, disassemble_batch, aligned_relocs, put_header, donor_source, shutdown"
+             query, query_mips, best, best_mips, rank, mips_shape_batch, disassemble_batch, aligned_relocs, put_header, donor_source, shutdown\n\
+             Instructions: offset_labels (a jump in its function reads by the offset it goes to)"
         );
         return 0;
     }
@@ -1225,7 +1221,7 @@ mod tests {
     }
 
     #[test]
-    fn disassemble_mips_and_relative_jump() {
+    fn disassemble_mips_and_label_a_jump_by_its_offset() {
         // 0x00: beq $a0, $zero, +8 (target 0x0c)
         // 0x04: nop
         // 0x08: j 0x10 (bare numeric jump operand -> triggers is_jump_insn!)
@@ -1245,12 +1241,11 @@ mod tests {
         assert_eq!(insns.len(), 4);
         assert_eq!(insns[0].2, "beqz");
         assert_eq!(insns[2].2, "j");
-        assert_eq!(insns[2].3, ".L8");
+        assert_eq!(insns[2].3, ".L10");
         assert_eq!(insns[3].2, "jr");
         assert_eq!(insns[3].3, "$ra");
 
-        // Relative jump formatting matches Python's `_relative_jump`.
-        assert_eq!(relative_jump("0x664", 0x648).unwrap(), ".L1c");
-        assert_eq!(relative_jump("0x640", 0x658).unwrap(), ".L-18");
+        assert_eq!(jump_label("0x664").unwrap(), ".L664");
+        assert_eq!(jump_label("-0x18").unwrap(), ".L-18"); // before the function
     }
 }
