@@ -1236,10 +1236,11 @@ class Search(Permuter):
             self.log("Trying the spilled locals in the order of the target's stack slots.")
         return self._first_better(agent, proj, fn, source, candidates, best, fork)
 
-    def register_settle_pass(self, agent, proj, fn, best, fork):
+    def register_settle_pass(self, agent, proj, fn, best, fork, last=False):
         """The way through worse scores to the right instructions in the right registers (register_settle.py), for a
         compiler whose allocation table it reads. Judged by a pool, as `paired_move_pass` does; what it finds is judged again
-        here. The score reached, or `best`."""
+        here. `last`: the target's listing written out as C instead (register_settle.written_out), when the repairs are done.
+        The score reached, or `best`."""
         from . import judge_pool, prove_chain, register_settle
         source = _candidate_source(fn, best)
         if not best or not source or fork or self.limit - self.tested < 8 or self.deadline - time.monotonic() < 60:
@@ -1256,14 +1257,15 @@ class Search(Permuter):
         if settle is None:
             return best
         try:
-            family, child, score, judged = settle(source)
+            family, child, score, judged = settle.written_out(source) if last else settle(source)
         finally:
             if pool is not None:
                 pool.close()
         self.tested += -(-judged // 50)
         if child is None or score * 2 > best:  # a smaller gain can end a better way down (prove_chain.settled_chain)
             return best
-        self.log(f'Spellings with the right instructions, their registers settled: {best} to {score} ({judged} candidates judged).')
+        what = "The target's listing written out as C" if last else 'Spellings with the right instructions'
+        self.log(f'{what}, their registers settled: {best} to {score} ({judged} candidates judged).')
         return self._first_better(agent, proj, fn, source, [(family, child)], best, fork)
 
     def _first_better(self, agent, proj, fn, source, candidates, best, fork):
@@ -3311,6 +3313,7 @@ def _run(net, slug, name, minutes, max_variants, log, compiler_profiles=1, *, la
                         if best and not resume_local and (lane is None or lane.index == 0) and not relabel:
                             search.phase = 'neutral steps'
                             best = search.neutral_plateau_pass(agent, proj, net._function(name, slug), best, fork)
+                            best = search.register_settle_pass(agent, proj, net._function(name, slug), best, fork, last=True)
                         if best == 0:
                             reason = 'Matched'
                 finally:

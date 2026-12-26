@@ -104,6 +104,42 @@ def test_the_chain_goes_on_from_a_large_gain_with_what_is_left(monkeypatch, scri
     assert (final, best, taken) == ('last', 0, [('x', 10), ('one_step', 0)])
 
 
+WRITTEN = {('start', register_settle.WRITTEN_OUT[0]): ['listing']}
+
+
+def written_out(source, rows=5):
+    def judged(sources):
+        return [{'listing': (900, [ORDER] * rows + [REGISTER]), 'fenced': (0, [])}.get(one, (5, [ORDER])) for one in sources]
+    return register_settle.written_out(source, lambda s, family: WRITTEN.get((s, family), []), judged,
+                                       lambda one, rows: [('fence_depth_plan', 'worse'), ('fence_depth_plan', 'fenced')])
+
+
+def test_the_listing_written_out_is_the_answer_only_when_exact():
+    assert written_out('start') == ('thumb_register_transcription+fence_depth_plan', 'fenced', 0, 3)
+    assert written_out('start', rows=register_settle.OTHERS + 1) == (None, None, None, 1)
+    assert written_out('plain') == (None, None, None, 0)
+
+
+def test_the_chains_ask_for_it_last(script):
+    class Settle:
+        asked = 0
+
+        def __call__(self, source):
+            return None, None, None, 0
+
+        def written_out(self, source):
+            self.asked += 1
+            return written_out(source)
+    found = Settle()
+    final, best, taken, notes = prove_chain.settled_chain('start', generate, scores, settle=found)
+    assert (final, best, len(taken)) == ('fenced', 0, 1) and 'polish' in notes[-1]
+    assert script.settled_prove('start', generate, lambda s: CODE[s][0], None, log=lambda line: None, settle=found)[:2] == ('fenced', 0)
+    assert found.asked == 2
+    prove_chain.settled_chain('start', generate, scores, families={FORM}, settle=found)  # named families: only those
+    prove_chain.settled_chain('fenced', generate, scores, settle=found)  # exact already
+    assert found.asked == 2
+
+
 def test_the_deep_permuter_judges_what_it_found_again(monkeypatch):
     profile = {'toolchain': 'old_agbcc', 'flags': ['-O2']}
     monkeypatch.setattr(deep_permuter, 'compiler_for', lambda *a: profile)

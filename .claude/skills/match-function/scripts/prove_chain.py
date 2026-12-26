@@ -264,7 +264,19 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
     return current, best, chain
 
 
-def settled_prove(source, generate, score, families, steps=DEFAULT_STEPS, settle=None, log=print, max_judged=DEFAULT_MAX_JUDGED,
+def settled_prove(source, generate, score, families, steps=DEFAULT_STEPS, settle=None, log=print, **more):
+    """`_settled_prove`, then, when it is not exact, the target's listing written as C with its registers settled
+    (register_settle.written_out): exact or nothing, and no reader's C, so it is asked last."""
+    found = _settled_prove(source, generate, score, families, steps, settle, log, **more)
+    last = getattr(settle, 'written_out', None) if families is None and found[1] else None
+    if last is None:
+        return found
+    family, child, best, judged = last(source)
+    log(f"the listing written out as C: {'not exact' if child is None else 'score 0, polish it'} ({judged} judged)")
+    return found if child is None else (child, best, [(family, best)])
+
+
+def _settled_prove(source, generate, score, families, steps=DEFAULT_STEPS, settle=None, log=print, max_judged=DEFAULT_MAX_JUDGED,
                   **more):
     """`prove`, with what no improving step leads to asked first: `settle(source)` -> register_settle.search's answer. The
     same rule as the app's `prove_chain.settled_chain`: an end at half the score or less is where the chain goes on from,
@@ -513,10 +525,7 @@ def settler(judge, generate, name):
     if judge.arch != "arm" or not fence_plans.covers(judge.compiler):
         return None
     of, measure = repair_follow.generator(generate, name), tolerant(judge.rows, (None, []))
-    return lambda source: register_settle.search(
-        source, of, lambda sources: [measure(one) for one in sources],
-        lambda one, rows: fence_plans.safe(one, name, judge.header, judge.compiler, rows),
-        lambda one: fence_plans.fences(one, name))
+    return register_settle.Settler(of, lambda sources: [measure(one) for one in sources], name, judge.header, judge.compiler)
 
 
 def follow(source, generate, score, order, name, max_judged=DEFAULT_MAX_JUDGED, log=print):
