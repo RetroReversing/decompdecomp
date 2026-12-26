@@ -17,6 +17,7 @@ import threading
 import time
 
 from ... import arch, classes, kits, m2c_shared_hi, m2c_types, seeds, similarity, toolchains
+from ...arch import arm_frames
 from ...network import NetworkError, state_text
 from ...project import compiler_for
 from ...read_cache import ReadPending, patiently
@@ -347,6 +348,9 @@ class BriefMixin:
         # a switch written as bytes (a Thumb `mov pc` table) is read further than it was: an arm's pool word past the rows
         if re.search(r'\bmov\s+pc,', fn['asm'] or '') and '.byte' in (fn['asm'] or ''):
             inputs.append('switch arms with later pools')
+        # a Thumb frame over 508 bytes is now given to m2c as `sub sp`: the draft made without that never compiled
+        if arm_frames.large_frames_as_immediates(fn['asm'] or '') != (fn['asm'] or ''):
+            inputs.append(arm_frames.MARK)
         if refresh := generation(self,fn['id'],project_id=proj['id']):
             inputs.append(('regeneration',refresh))
         key = hashlib.sha1(json.dumps(inputs).encode()).hexdigest()[:16]
