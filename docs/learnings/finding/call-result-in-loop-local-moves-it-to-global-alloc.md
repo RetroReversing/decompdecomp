@@ -21,7 +21,7 @@ The other mention need not leave an instruction. The same local took the result 
 
 and combine folds that set into the test's own `sll $v0, $v0, 16; blez`. flow has counted the two blocks by then, and the count
 is not taken back. 20 -> 0, and the assignment as a statement of its own before the `if` gives 0 too. Putting the call result of
-the loop's own arm in the local instead gives 30: there it is compared in full, and that register is the target's `$v1`.
+the loop's own arm in the local instead gives 30.
 
 So with two registers exchanged between a short-lived value and something that outlives it, look for a local of the same type
 that the function sets elsewhere at no cost: a narrow call result that is only tested is one.
