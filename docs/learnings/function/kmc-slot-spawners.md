@@ -47,8 +47,10 @@ Second function, from a rewrite that compiled at 6180:
 - `addiu $a2, $s1, 0x20` in the slot of the branch to an arm, with `swc1 $f0, ($a2)` a few blocks later, is a pointer set before
   that `if`.
 
-Library: decomp-repair #7283 has a rule for each step it lacked (eight new, two extended). On the first function's draft the rules
-and the older families go from 17616 to 865 in about 20 steps, not to 0.
+Library: decomp-repair #7283 (eight new rules, two extended) and #7290 ("store-run order and a fenced successor
+local", three) have a rule for each step it lacked. With them and the older families the first function's draft goes from 17616
+to 0 in about 25 steps, each run by hand or by a chain in turn; no single unattended search was run from the draft. On the second
+only the finished source without its edits was tried, not the draft.
 
 Controlled: every edit undone alone (the tables), each rule run on the source without its edit and on the finished source (no
 child). Two functions of one game.
