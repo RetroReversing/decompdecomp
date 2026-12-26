@@ -87,6 +87,24 @@ def thumb_is_padding(code: bytes, big_endian: bool = False) -> bool:
     return _padding(code, big_endian, thumb=True)
 
 
+def code_shape(code: bytes, big_endian: bool = False) -> tuple[int, ...]:
+    """A Thumb function's instructions as opcode classes without registers, offsets or constants (its literal pool reads
+    as a few odd ones). ARM-mode code is read the same way, two halves a word: equal code still reads equal."""
+    out = []
+    for i in range(0, len(code) - 1, 2):
+        half = int.from_bytes(code[i:i + 2], "big" if big_endian else "little")
+        top = half >> 12
+        if half >> 11 == 3 or top == 5:  # add/sub of three registers; loads and stores with a register offset
+            out.append(half >> 9)
+        elif half >> 10 == 16:  # the ALU operations
+            out.append(0x1000 | half >> 6)
+        elif top in (4, 11, 13) and half >> 11 != 9:  # high registers and bx, push/pop/sp, conditional branches
+            out.append(0x2000 | half >> 8)
+        else:
+            out.append(0x4000 | half >> 11)
+    return tuple(out)
+
+
 def asm_reason(code: bytes, big_endian: bool = False, thumb: bool | None = None, **_facts) -> str | None:
     """Why this ARM or Thumb function can't come from a compiler (a BIOS call stub; in ARM code, the CPU's mode or
     coprocessor 15), or None. `thumb`: whether it's Thumb code, None when the object doesn't say."""
