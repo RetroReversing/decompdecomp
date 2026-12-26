@@ -15,7 +15,8 @@ Written once from the target with typed records:
 - the buffer as `idx ? mtx[1] : mtx[0]` at both uses: 1448; as an inline `p = mtx[0]; if (idx) p = mtx[1]; return p;`: 773.
   The target computes `mtx[0]` once into a saved register (`addiu $s2, $s1, 0xc8`, then `addu $a0, $s2, $zero` and
   `addu $t1, $s2, $zero` in the two branch slots);
-- `base = mtx[0];` as a local before the first use, both picks starting from it (`!idx ? base : mtx[1]`): 0;
+- `base = mtx[0];` as a local before the first use, both picks starting from it (`!idx ? base : mtx[1]`): 0. decomp-repair's
+  `repeated_default_pick_shared_base` makes this edit from either form, but not through the inline helper;
 - one local for the picked pointer, shared by both uses: 115 (an extra move of the base).
 
 From m2c's draft, the steps that lead to 0:
