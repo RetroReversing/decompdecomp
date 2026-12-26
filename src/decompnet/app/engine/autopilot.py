@@ -574,6 +574,14 @@ class AutopilotMixin:
                                                    resolve=lambda symbol: self.symbols(proj['id']).resolve(symbol))
                     if kept and kept != draft:
                         candidates.append(('m2c_kept_switch', f"{note}{seeds.with_m2c_macros(kept)}\n"))
+                if proj['arch'] == 'mips' and seeds.narrow_stack_stores_are_locals(target_asm) != target_asm:
+                    # the draft with the frame's narrow stores as m2c reads them says less but is sometimes the closer one
+                    # (seeds.narrow_stack_stores_are_locals; about one function in a hundred has such a store)
+                    kept = seeds.generate_from_asm(target_asm, fn['name'], toolchain, context, data_asm, valid=True, strict=False,
+                                                   timeout=20, options=(seeds.STACK_ARGUMENTS,),
+                                                   resolve=lambda symbol: self.symbols(proj['id']).resolve(symbol))
+                    if kept and kept != draft:
+                        candidates.append(('m2c_stack_arguments', f"{note}{seeds.with_m2c_macros(kept)}\n"))
                 from .. import draft_return_type, twin_drafts
                 if matched_types.enabled(self.cfg(proj)):
                     # the same assembly read with the types matched functions give its globals, callees and parameters
