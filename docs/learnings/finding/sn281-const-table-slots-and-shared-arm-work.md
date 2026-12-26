@@ -16,6 +16,7 @@ edits, the app's judge for the final sources. The 620 holds 300 for one float li
 | Sign in the target | Source | score |
 |---|---|---|
 | the prologue's `sw $ra` in the first branch's slot, or just before the first `jal`, after a table read; ours has it above the read | the table is ROM data: `extern const Row T[];`, read as `T[i].f` | 270 -> 0 (124 instructions), 270 -> 0 with the jump table's labels (200 instructions) |
+| three members copied x, y, z but stored x, z, y before the `mtc1` of a table's byte, and frame stores sitting between a table index's `lbu` and its shifts | the table is `extern const Row T[];` and the copies are in plain x, y, z order. const alone made the tuned best worse (382 -> 544): the statement order had to be redone with it | 382 -> 0 (183 instructions, with -ffast-math) |
 | `beqz $type, NEXT; li $a1, 1` where ours has `beql $type, NEXT; move $s0, $s1` and the `li` one branch later | `found = 1;` is a statement before `if (obj->type != NULL)`, not the initialiser of an inline predicate called inside it | 620 -> 0 (129 instructions) |
 | `beq x, y, RETURN; (slot); j INTO_THE_OTHER_ARM; nop` | the work is written in both arms, `if (A) { if (x != y) { WORK return 1; } } else if (C) { WORK return 1; } return 0;` | 350 -> 0 (74 instructions) |
 | a loop reading `-8($s0)`, `-4($s0)`, `0($s0)` after `addiu $s0, $v1, 0x2C` | the cursor is the record's start and the reads are members at 0x24, 0x28, 0x2C | 180 -> 0 with the next row (91 instructions) |
@@ -36,7 +37,7 @@ A best can score well and be wrong: the 350 returned 0 where the target runs the
 `switch` labels (at 300, twice, nothing else differed; at 270 the const table did too; see
 score-one-is-wrong-case-labels.md).
 
-What is controlled evidence and what is one function: the const table is two functions; every other row is one function.
+What is controlled evidence and what is one function: the const table is three functions; every other row is one function.
 The compiler's reasons are read from GCC's public source, not traced in SN's build.
 
 Library: decomp-repair rules `const_extern_read_table` (its record-table site), `else_if_work_shared_by_first_arm`,

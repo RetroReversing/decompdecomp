@@ -95,7 +95,7 @@ class Judge:
         self.asm_names = {}  # the assembly's renamed symbols (repair_asm.apply)
         self.big_endian = True
         self.tables, self.callees, self.entry_scope = [], "", None
-        self.words = {}
+        self.words, self.arrays, self.literals = {}, {}, {}
         self.jump_tables = []  # set by rows(): the linked jump-table differences of the last candidate (switch_tables.differences)
         if vram is None or target_hex is None or toolchain is None:
             info = self.ask({"op": "function", "slug": slug, "name": name, **({"vram": vram} if vram is not None else {})})
@@ -109,6 +109,8 @@ class Judge:
             self.tables = [(low, list(targets)) for low, targets in info.get("tables") or []]
             self.callees, self.entry_scope = info.get("callees") or "", info.get("entry_scope") or None
             self.words = {str(k): int(v) for k, v in (info.get("words") or {}).items()}  # float constants' words
+            self.arrays = info.get("arrays") or {}  # its local arrays' initializers, from the ROM (local_array_initializers)
+            self.literals = info.get("literals") or {}  # the strings it loads from .rodata (rodata_literal)
             self.addresses = info.get("addresses") or {}  # its data symbols' (symbol_neighbours)
         # the flags added to the function's own (--flags, else $DD_EXTRA_FLAGS): the diagnostics (passes.py,
         # explain_regs.py, dumps.py, alloc_roles.py) send them too, so a probe's dumps are of the compile it scored

@@ -24,5 +24,6 @@ without the loop: `extern const`, array or struct declarations of each global, l
 a comma expression, inline setters. Worse: chained `0.0f` (660), literal addresses (721 up, `$at` forms), a one-shot
 loop round the body (305 to 330).
 
-Unmatched. The empty loop is a probe, not the original source; what it shows is that the target's prologue was not
+Matched since, with no loop: the vector is an initialiser at its declaration
+(finding/sn281-vector-initialiser-keeps-ra-save-first.md). The empty loop is a probe, not the original source; what it shows is that the target's prologue was not
 scheduled with the body.

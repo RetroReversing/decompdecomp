@@ -264,6 +264,26 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
     return current, best, chain
 
 
+def settled_prove(source, generate, score, families, steps=DEFAULT_STEPS, settle=None, log=print, max_judged=DEFAULT_MAX_JUDGED,
+                  **more):
+    """`prove`, with what no improving step leads to asked first: `settle(source)` -> register_settle.search's answer. The
+    same rule as the app's `prove_chain.settled_chain`: an end at half the score or less is where the chain goes on from,
+    a smaller gain is the answer only when the chain by itself ends higher."""
+    first = score(source) if settle and families is None else None
+    family, child, best, judged = settle(source) if first else (None, None, None, 0)
+    if first:
+        log(f"spellings with their registers settled: {'nothing better' if child is None else best} ({judged} judged)")
+    if child is None or best * 2 > first:
+        found = prove(source, generate, score, families, steps, log=log, max_judged=max_judged, **more)
+        return found if child is None or found[1] <= best else (child, best, [(family, best)])
+    if not best or steps < 2:
+        log("matched: score 0" if not best else f"final score {best}")
+        return child, best, [(family, best)]
+    left = max_judged and max(max_judged // 2, max_judged - judged)
+    final, reached, chain = prove(child, generate, score, families, steps - 1, log=log, max_judged=left, **more)
+    return final, reached, [(family, best), *chain]
+
+
 def _together(current, best, options, generate, families, score, budget):
     """(score, families, source, None) of the best repairs that only help together (repair_companions), or None."""
     ends = closures(current, options, generate, families)[:budget.left()]
@@ -448,6 +468,13 @@ def generator(judge, name, families=None):
         found += spill_slots.variants(source, name, judge.header, judge.compiler, rows, judge.arch)
         from decompnet.app import register_partition  # the locals the target keeps in one register as one
         found += register_partition.variants(source, name, judge.header, judge.compiler, rows, judge.arch)
+        from decompnet.app import local_array_initializers  # the arrays the target copies from .rodata, with their values
+        found += local_array_initializers.variants(source, name, getattr(judge, "arrays", None), bool(getattr(judge, "big_endian", True)))
+        from decompnet.app import rodata_literal  # the strings it copies with the built-in memcpy
+        found += rodata_literal.variants(source, name, getattr(judge, "literals", None))
+        from decompnet.app import fence_plans, repair_generation  # the loop fences that give the target's registers
+        if judge.arch == "arm" and fence_plans.covers(judge.compiler) and repair_generation.wanted(fence_plans.FAMILY):
+            found += fence_plans.safe(source, name, judge.header, judge.compiler, rows)
         seen = set(found)
         try:
             gated = diff_gated_repairs.proposals(
@@ -478,6 +505,18 @@ def generator(judge, name, families=None):
             found += [pair for pair in map(tuple, measured) if pair not in seen and not seen.add(pair)]
         return found
     return generate
+
+
+def settler(judge, generate, name):
+    """`prove`'s `settle` for a judge, or None where the compiler's allocator is not one fence_plans replays."""
+    from decompnet.app import fence_plans, register_settle, repair_follow
+    if judge.arch != "arm" or not fence_plans.covers(judge.compiler):
+        return None
+    of, measure = repair_follow.generator(generate, name), tolerant(judge.rows, (None, []))
+    return lambda source: register_settle.search(
+        source, of, lambda sources: [measure(one) for one in sources],
+        lambda one, rows: fence_plans.safe(one, name, judge.header, judge.compiler, rows),
+        lambda one: fence_plans.fences(one, name))
 
 
 def follow(source, generate, score, order, name, max_judged=DEFAULT_MAX_JUDGED, log=print):
@@ -570,12 +609,12 @@ def main(argv=None):
                 print(f"final source -> {a.out}")
             return
         # a refused start is still the end (prove says so, after the note naming the judge's error)
-        final, _, _ = prove(source, generate, tolerant(judge.score, None), families,
+        final, _, _ = settled_prove(source, generate, tolerant(judge.score, None), families,
                             a.steps, a.children, combine=a.combine, combine_limit=a.combine_limit,
                             rows=None if a.no_rows else tolerant(judge.rows, (None, [])), lookahead=a.lookahead,
                             lookahead_children=a.lookahead_children,
                             rank_signal=None if a.no_dead_end or not a.combine else dead_end_signal(judge),
-                            max_judged=a.max_judged)
+                            max_judged=a.max_judged, settle=settler(judge, generate, a.function))
         if a.out:
             Path(a.out).write_text(final)
             print(f"final source -> {a.out}")

@@ -26,6 +26,7 @@ from . import (
     m2c_jump_tables,
     m2c_shared_hi,
     m2c_types,
+    m2c_unaligned_symbols,
     m2cfix,
     scoring,
     toolchains,
@@ -1177,6 +1178,7 @@ def run_m2c(asm_text: str, name: str, target: str, context_header: str = "", dat
     if target.startswith('mips'):
         from .rom.split import masks_as_numbers
         asm_text = masks_as_numbers(asm_text)  # (a mask read as an address took a loop's `i += 1` for its low half)
+        asm_text = m2c_unaligned_symbols.one_address(asm_text)
         if STACK_ARGUMENTS not in options:
             asm_text = narrow_stack_stores_are_locals(asm_text)
     asm_text = float_unsigned_conversions(place_unlabelled_targets(asm_text))
