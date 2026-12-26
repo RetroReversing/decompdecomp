@@ -20,3 +20,9 @@ parameter, and writes the copy and the call over the lines of the saved C the ru
 Measured on the saved C of 427 open functions of eight N64 games: 24 have such a run whose lines are found. In 8 the call beats the fit
 of the saved C (1846 to 585, 4405 to 2770, 3160 to 2655, 1005 to 275 ...); in the other 16 it does not and is not kept. Finding out that nothing is inlined takes 0.05 s.
 Short matched functions (about 20 instructions) are found by chance in long ones and rarely help.
+
+Wrappers that differ only in the function they call (a sine beside a cosine) are told apart by that call. A wrapper matched alone reads its
+numbers by the name of where they lie in the game; every inlined copy has numbers of its own, so the copy must have them as literals. With
+both a matrix builder went from 5850 to 505, its two inlined bodies byte-exact, and to 0 with the two element stores its saved C had wrong
+corrected by hand. Its elements are stored through a stepped pointer: `*p++ = a; *p++ = b;` keeps an `addiu` after every store,
+`p[0] = a; p[1] = b;` one base (4310 to 505 there).

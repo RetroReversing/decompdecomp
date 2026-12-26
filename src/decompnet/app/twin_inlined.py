@@ -9,6 +9,7 @@ become the call. The judge decides, as for every source of the look-alike fit (t
 from __future__ import annotations
 
 import re
+import struct
 import threading
 from array import array
 from collections import OrderedDict, defaultdict
@@ -16,9 +17,10 @@ from difflib import SequenceMatcher
 
 from ..arch.mips_flow import Flow
 from ..forks import csource
+from . import lookalike_profiles as literal_text
 from . import regional_adapt, twin_evidence
 from .twin_arms import _kind
-from .twin_statements import Unwritten
+from .twin_statements import Unwritten, places
 from .twin_statements import signature as signed
 
 SHORTEST, LONGEST = 14, 400  # instructions of a function worth finding inlined
@@ -26,6 +28,8 @@ RUN = 5           # instructions in a row that count as one piece of evidence
 CONTAINED = .55   # of its runs the target has
 ALIKE = .8        # of its instructions, in order, in the run
 DONORS = 3
+REPEATS = 6       # times one function may be inlined in another
+STARTS = 16       # sources judged for one function
 PROJECTS = 2
 _CACHE: OrderedDict = OrderedDict()  # project -> {function id: (hash of its code, its runs)}
 _LOCK = threading.Lock()
@@ -100,8 +104,23 @@ def region(theirs, ours):
     return first, last, pairs
 
 
-def arguments(donor, target, pairs, count):
-    """[the target's expressions for each of the donor's `count` parameters, what it holds first at the front]."""
+def regions(theirs, ours):
+    """Every run of the target that is the donor's code, in order."""
+    out, todo = [], [(0, len(ours))]
+    while todo and len(out) < REPEATS:
+        low, high = todo.pop(0)
+        found = region(theirs, ours[low:high]) if high - low >= SHORTEST else None
+        if found:
+            first, last = found[0] + low, found[1] + low
+            # (the sine beside the cosine: what they call is all that differs)
+            if not any(theirs[i] >> 26 == 3 and ours[j + low] >> 26 == 3 and theirs[i] != ours[j + low] for i, j in found[2].items()):
+                out.append((first, last, {i: j + low for i, j in found[2].items()}))
+            todo += [(low, first), (last + 1, high)]
+    return sorted(out, key=lambda r: r[0])
+
+
+def arguments(donor, target, pairs, named):
+    """[the target's expressions for each of the donor's parameters, what it holds first at the front]."""
     votes = defaultdict(list)
 
     def unify(theirs, ours, added=0):
@@ -125,7 +144,38 @@ def arguments(donor, target, pairs, count):
         if i in donor.calls and j in target.calls:
             for n, value in donor.calls[i].items():
                 unify(value, target.calls[j].get(n))
-    return [list(dict.fromkeys(votes['param', n])) for n in range(count)]
+    where = {name: key for key, name in places(named).items()}
+    return [list(dict.fromkeys(votes[where.get(name)])) for name, _ in named]
+
+
+def _address(load):
+    base, offset = load[1:3]
+    if base[0] == 'address' and isinstance(base[1], int):
+        return base[1] + base[2] + offset & 0xffffffff
+    return base[1] + offset & 0xffffffff if base[0] == 'int' else None
+
+
+def constants(source, donor, target, found, read, symbols, big):
+    """The donor's C with the numbers it reads from memory by a global's name written as numbers, where the target reads the same number from
+    another place: every copy the compiler inlines keeps its own, which no name says."""
+    def numbers(loads):
+        return {(kind[0], at): bytes(read(at, kind[0]) or b'') for kind, at in ((load[0], _address(load)) for load in loads) if kind[2] and at}
+    there = numbers(load for j, load in target.loads.items() if any(first <= j <= last for first, last, _ in found))
+    values = {at: data for (size, at), data in numbers(donor.loads.values()).items()
+              if len(data) == size and (size, at) not in there and data in there.values()}
+    code, edits = regional_adapt._code_only(source), []
+    for m in re.finditer(r'(?<![\w.>&])([A-Za-z_]\w*)\s*(?:\[\s*(\d+)\s*\])?(?!\w|\s*(?:[-+*/]?=(?!=)|\(|\[|\.|->|\+\+|--))', code):
+        symbol = symbols.resolve(m[1])
+        if symbol is None or re.search(r'\bextern\b[^;]*$', code[:m.start()].rsplit(';', 1)[-1]):
+            continue
+        sizes = [size for size in (8, 4) if len(values.get(symbol + int(m[2] or 0) * size) or b'') == size]
+        if not sizes:
+            continue
+        number = twin_evidence._number(values[symbol + int(m[2] or 0) * sizes[0]], big)
+        if number == number and abs(number) != float('inf'):
+            text = repr(number) if sizes[0] == 8 else literal_text._float_text(int.from_bytes(struct.pack('>f', number), 'big'), 'f')
+            edits.append((*m.span(), f'({text})' if number < 0 else text))
+    return twin_evidence.replace(source, edits)
 
 
 def helper(source, name, taken):
@@ -183,55 +233,79 @@ def sources(net, proj, fn, fit, source, inside=None):
     read = fit.described(source) if inside else None
     if read is None:
         return []
-    (body, writer), out, big = read, [], bool(proj['big_endian'])
-    held = _locals(writer)
+    (body, writer), big, taken = read, bool(proj['big_endian']), []
+    held, symbols, each = _locals(writer), net.symbols(proj['id']), []
     for donor in inside:
-        words = twin_evidence.words(donor['target'], big)
-        found = region(words, fit.target.words)
-        lines = _lines(writer, *found[:2]) if found else None
-        if not lines or re.search(rf'\b{re.escape(donor["name"])}_inline\b', body.source):
-            continue
-        taken = set(re.findall(r'[A-Za-z_]\w*', writer.code + fit.header))
-        made, signature = helper(donor['matched_source'], donor['name'], taken), None
-        if made:
-            signature = signed(donor['matched_source'], donor['name'])
-        if not signature:
-            continue
-        given = arguments(Flow(words, {}, donor['name']), fit.flow, found[2], len(signature[2]))
-        writer.members, writer.declared = {}, {}
-        try:
-            call = f'{made[1]}({", ".join(_first(writer, values, held) for values in given)});'
-        except (Unwritten, RecursionError):
-            continue
-        first, last = writer.starts[lines[0] - 1], writer.starts[lines[1]]
-        for result in _results(writer, first, last, signature[1]):
-            copied, source = once(made[0], unread(writer.made([(first, last, f'    {result}{call}\n')]), fn['name']), fn['name'], fit.header)
-            at = (signed(source, fn['name']) or (0,))[0]
-            source = source[:at] + copied + source[at:]
-            for one in (direct(taken_over(source, fn['name']), fn['name'], made[1]), direct(source, fn['name'], made[1]), source):
-                if one not in out:
-                    out.append(one)
-    return out
+        words, copy = twin_evidence.words(donor['target'], big), f'{donor["name"]}_inline'
+        signature, flow, edits = signed(donor['matched_source'], donor['name']), Flow(words, {}, donor['name']), []
+        found = regions(words, fit.target.words) if signature else []
+        for first, last, pairs in found:
+            lines = _lines(writer, first, last)
+            if not lines or any(lines[0] <= end and start <= lines[1] for start, end in taken):
+                continue
+            given = arguments(flow, fit.flow, pairs, signature[2])
+            writer.members, writer.declared = {}, {}
+            try:
+                call = f'{copy}({", ".join(_first(writer, values, held) for values in given)});'
+            except (Unwritten, RecursionError):
+                continue
+            start, end = writer.starts[lines[0] - 1], writer.starts[lines[1]]
+            taken.append(lines)
+            edits.append([(start, end, f'    {result}{call}\n') for result in _results(writer, start, end, signature[1])])
+        # (one the last round already called is there; its other places can still become calls)
+        there = re.search(rf'\b{re.escape(copy)}\b', body.source)
+        text = constants(donor['matched_source'], flow, fit.flow, found, fit.read, symbols, big) if edits else ''
+        made = None if there or not edits else helper(text, donor['name'], set(re.findall(r'[A-Za-z_]\w*', writer.code + fit.header)))
+        if edits and (there or made):
+            each.append((copy, made and made[0], edits))
+    # Every place at once, each function's places, then one place at a time and the other locals a result may go to.
+    ways = [[(k, places[0]) for k, (_, _, edits) in enumerate(each) for places in edits]] if len(each) > 1 else []
+    for k, (_, _, edits) in enumerate(each):
+        ways += [[(k, places[0]) for places in edits], *([(k, place)] for places in edits for place in places)]
+    out = []
+    for way in ways:
+        source = unread(writer.made([edit for _, edit in way]), fn['name'])
+        for k in dict.fromkeys(k for k, _ in way):
+            if each[k][1]:
+                copied, source = once(each[k][1], source, fn['name'], fit.header)
+                at = (signed(source, fn['name']) or (0,))[0]
+                source = source[:at] + copied + source[at:]
+        for over in (taken_over(source, fn['name']), source):
+            for k in dict.fromkeys(k for k, _ in way):
+                over = direct(over, fn['name'], each[k][0])
+            out.append(over)
+        out.append(source)
+    return list(dict.fromkeys(out))[:STARTS]
 
 
 def direct(source, function, called):
-    """The C with an argument of the call that a local was set to for it alone written in the call: the copy's parameter is that local."""
-    for _ in range(4):
+    """The C with an argument of a call that a local was set to for it alone written in the call: the copy's parameter is that local."""
+    for _ in range(4 * REPEATS):
         span, code = csource.find(source, function), regional_adapt._code_only(source)
-        body = code[span[0]:span[1]] if span else ''
-        call = re.search(rf'\b{re.escape(called)}\s*\(', body)
-        for lo, hi in (twin_evidence._arguments(body, call.end() - 1) or ()) if call else ():
-            name = body[lo:hi].strip()
-            sets = [m for m in re.finditer(rf'^[ \t]*{re.escape(name)}\s*=(?!=)\s*([^;]*);[ \t]*\n', body[:call.start()], re.M)] if name.isidentifier() else []
-            if len(sets) != 1 or len(re.findall(rf'(?<![\w.>]){name}\b', body)) != 3 or body[sets[0].end():call.start()].strip():
-                continue  # (declared, set just before, passed)
-            value = source[span[0] + sets[0].start(1):span[0] + sets[0].end(1)]
-            source = unread(twin_evidence.replace(source, [(span[0] + sets[0].start(), span[0] + sets[0].end(), ''),
-                                                           (span[0] + lo, span[0] + hi, (' ' if lo and body[lo] == ' ' else '') + value)]), function)
+        edit = _written_in(source, code, span, called) if span else None
+        if edit is None:
             break
-        else:
-            return source
+        source = unread(twin_evidence.replace(source, edit), function)
     return source
+
+
+def _written_in(source, code, span, called):
+    body = code[span[0]:span[1]]
+    for call in re.finditer(rf'\b{re.escape(called)}\s*\(', body):
+        for low, high in twin_evidence._arguments(body, call.end() - 1) or ():
+            name = body[low:high].strip()
+            if not name.isidentifier():
+                continue
+            use = rf'(?<![\w.>]){name}\b'
+            made = next((m for m in re.finditer(rf'^[ \t]*{name}\s*=(?!=)\s*([^;]*);[ \t]*\n\s*(?=\S)', body[:call.start() + 1], re.M)
+                         if m.end() == call.start()), None)
+            after = made and re.search(rf'{use}(\s*=(?!=))?', body[high:])
+            if made and len(re.findall(use, body[call.start():high])) == 1 and (not after or after[1]):
+                # (set just before, passed, and set again or not read afterwards; the space before the call stays)
+                end = made.start() + made[0].index('\n') + 1
+                return [(span[0] + made.start(), span[0] + end, ''),
+                        (span[0] + low, span[0] + high, (' ' if body[low] == ' ' else '') + source[span[0] + made.start(1):span[0] + made.end(1)])]
+    return None
 
 
 def taken_over(source, function):
@@ -252,7 +326,8 @@ def taken_over(source, function):
     return source
 
 
-DECLARED = re.compile(r'^(?!\s*(?:typedef|return|static|else|goto|struct\s+\w+\s*;))[ \t]*(?:extern[ \t]+)?[A-Za-z_][\w \t*]*?[ \t*]([A-Za-z_]\w*)[ \t]*(?:\([^;{}]*\)|(?:\[[^\]\n]*\])*)[ \t]*;[^\n]*\n', re.M)
+DECLARED = re.compile(r'(?:^|(?<=;))(?!\s*(?:typedef|return|static|else|goto|struct\s+\w+\s*;))[ \t]*(?:extern[ \t]+)?[A-Za-z_][\w \t*]*?[ \t*]([A-Za-z_]\w*)'
+                      r'[ \t]*(?:\([^;{}]*\)|(?:\[[^\]\n]*\])*)[ \t]*;(?:[ \t]*\n)?', re.M)
 
 
 def once(copied, caller, function, header):
@@ -316,9 +391,9 @@ def _first(writer, values, held):
 
 
 def _results(writer, first, last, returns):
-    """What the call's result may be assigned to: nothing, or a local the lines set and the rest of the function reads."""
+    """What the call's result may be assigned to: the local the lines set last that the rest of the function reads, another one, nothing."""
     if re.search(r'\bvoid\s*$', returns):
         return ['']
     made = re.findall(r'(?<![\w.>])([A-Za-z_]\w*)\s*(?:[+\-*/&|^]|<<|>>)?=(?!=)', writer.code[first:last])
     later = writer.code[last:writer.span[1]]
-    return ['', *(f'{name} = ' for name in dict.fromkeys(made) if re.search(rf'(?<![\w.>]){name}\b', later))][:3]
+    return [*(f'{name} = ' for name in dict.fromkeys(reversed(made)) if re.search(rf'(?<![\w.>]){name}\b', later)), ''][:3]
