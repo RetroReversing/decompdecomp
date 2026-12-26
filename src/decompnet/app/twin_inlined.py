@@ -246,7 +246,7 @@ def sources(net, proj, fn, fit, source, inside=None):
             given = arguments(flow, fit.flow, pairs, signature[2])
             writer.members, writer.declared = {}, {}
             try:
-                call = f'{copy}({", ".join(_first(writer, values, held) for values in given)});'
+                call = f'{copy}({", ".join(_first(writer, values, held, lines) for values in given)});'
             except (Unwritten, RecursionError):
                 continue
             start, end = writer.starts[lines[0] - 1], writer.starts[lines[1]]
@@ -366,7 +366,7 @@ def unread(source, function):
 
 
 def _locals(writer):
-    """{the target's value: the local the saved C sets to it}, by the last instruction of each `x = ...;`."""
+    """{the target's value: [(the local the saved C sets to it, the line)]}, by the last instruction of each `x = ...;`."""
     out, last = {}, {}
     for i, n in sorted(writer.lines.items()):
         if i in writer.ours.defined:
@@ -375,14 +375,16 @@ def _locals(writer):
         made = re.match(r'\s*([A-Za-z_]\w*)\s*=(?!=)[^;]*;\s*$', writer.text[n - 1]) if n <= len(writer.text) else None
         j = writer.body.pairs.get(i)
         if made and j in writer.theirs.defined:
-            out.setdefault(writer.theirs.defined[j][1], made[1])
+            out.setdefault(writer.theirs.defined[j][1], []).append((made[1], n))
     return out
 
 
-def _first(writer, values, held):
+def _first(writer, values, held, lines):
+    """The first of the values that can be written; a local only the replaced lines set is no name for one."""
     for value in values:
-        if value in held:
-            return held[value]
+        name = value[0] not in ('param', 'fparam') and next((name for name, n in held.get(value, ()) if not lines[0] <= n <= lines[1]), None)
+        if name:
+            return name
         try:
             return writer.write(value)
         except Unwritten:

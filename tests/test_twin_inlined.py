@@ -4,6 +4,7 @@ import json
 import struct
 from types import SimpleNamespace
 
+import pytest
 from elftools.elf.elffile import ELFFile
 
 from decompnet.app import twin_adapt, twin_evidence, twin_inlined
@@ -83,6 +84,20 @@ def test_an_inlined_function_is_found_and_called(fitted, tmp_path, monkeypatch):
     alone = twin_adapt.Fit(net, net.proj, net.fn, '').run([SAVED])
     body = fit.run(made)
     assert body.exact and not alone.exact, (alone.score, body.score, body.source)
+
+
+def test_a_local_that_only_the_replaced_lines_set_is_not_passed():
+    from decompnet.app.twin_statements import Unwritten
+    value = ('op', '+', ('param', 2), ('int', 8))
+
+    class Writer:
+        def write(self, value):
+            raise Unwritten
+    held = {value: [('e', 12), ('p', 30)]}
+    assert twin_inlined._first(Writer(), [value], held, (20, 25)) == 'e'
+    assert twin_inlined._first(Writer(), [value], held, (10, 25)) == 'p'
+    with pytest.raises(Unwritten):
+        twin_inlined._first(Writer(), [value], {value: [('e', 12)]}, (10, 25))
 
 
 def test_two_functions_that_differ_in_what_they_call_are_each_put_in_their_place(fitted, tmp_path, monkeypatch):  # noqa: F811
