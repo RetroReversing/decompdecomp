@@ -7,7 +7,7 @@ date: 2026-12-26
 ---
 
 Three neighbouring functions of one N64 game (63, 63 and 138 instructions: list walks that test a sphere against stored objects) stayed at 2480 to
-5377 after dozens of attempts, though the C was right. They are set aside as assembly. What shows it, strongest first:
+5377 over many attempts. They are set aside as assembly. What shows it, strongest first:
 
 - **A `bgez` whose target is the delay slot of a `b`.** GCC's reorg never leaves a label inside a filled slot, and the assembler fills or nops
   the slots GCC leaves to it. In the game's 927 functions only the 138-instruction one has it, twice.
