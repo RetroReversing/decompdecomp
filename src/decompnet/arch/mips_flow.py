@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 from collections import deque
+from copy import copy
 
 from .mips_values import BRANCHES, HI16, LO16, _signed
 
@@ -194,6 +195,31 @@ class Flow:
         if op == 0 and rs == 31:
             self.returns[at] = (after.get(2), after.get(FLOATS))
         return []
+
+    def way_out(self, at, taken):
+        """The stores between one side of the test at `at` and the return, in order, or None when a call or another test is on
+        the way. What the paths out share is one copy in the code: only following one of them says what it stores."""
+        path = copy(self)
+        path.stores, path.loads, path.calls, path.tests, path.defined, path.returns = {}, {}, {}, {}, {}, {}
+        path.before = {at: self.before[at]}
+        sides = path._run(at)
+        if len(sides) != 2:
+            return None
+        word = self.words[at]
+        if not taken or not (word >> 26 in LIKELY or word >> 26 == 1 and word >> 17 & 1 or word >> 26 == 17 and word >> 17 & 1):
+            path.stores.clear()  # (a slot both sides run is before the test)
+        at, state = sides[0 if taken else 1]
+        for _ in range(48):
+            if path.calls or len(path.tests) > 1 or not 0 <= at < len(self.words):
+                return None
+            path.before = {at: state}
+            sides = path._run(at)
+            if path.returns:
+                return list(path.stores.values())
+            if len(sides) != 1:
+                return None
+            at, state = sides[0]
+        return None
 
     def _inside(self, at, word):
         """Where in the body a `j` goes, or None for another function's."""

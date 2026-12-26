@@ -22,6 +22,17 @@ Compiler facts the writer relies on, each a test in `tests/test_twin_fit.py`:
   exact with it, so the best source is built once with `-g` before the fit gives up.
 - A new parameter of the right type in the wrong place builds the same instructions with other argument registers: try
   every place and keep the one with the fewest register rows.
+- KMC GCC shares the ends of two `case`s as far as they are the same code. Which constant an early `return` stores is then
+  in one copy of the store, and no pair of instructions says which `if` it belongs to: follow the target from each test to its `jr $ra`
+  (`Flow.way_out`). Fixing the constants of two cases can merge them further than the target does; then
+  `if (p == 0) { state = 0; return; } rest; break;` has to be `if (p != 0) { rest; break; } state = 0; return;` in both.
+  Four constructors of one game went from 305, 1215, 1900 and 4620 to 0, 0, 0 and 920 this way.
+- `&T[i][j * 0x5DC + 0x5A0] + 2` keeps `+ 2` as an instruction of its own and `0x5A0` in the symbol's `%lo`. `[... + 2]` folds both into the
+  address, `(char *) T + i * 0x2300 + j * 0x5DC` adds the products in another order.
+- Two twins share no instruction shape and sit beside the function in the ROM (`app/twin_shapes.py`): its mirror (one saves the
+  globals the other restores: every assignment's sides swapped, same order) and the same routine in the other float width (types
+  widened, `f` suffixes dropped, constants read from the target: 2^23 is 2^52 there). Both of the requested pairs were exact at the first
+  compile. Looking at 32 neighbours costs 12 to 15 ms a function.
 
 Failed experiments:
 
@@ -29,4 +40,5 @@ Failed experiments:
   pairs with its neighbour, and exact fits were lost. The fit now climbs twice, once per way of lining up, and keeps the closer.
 - Taking a number from a pair of instructions that compute different things (`p + 0x18` beside `n - 5`): the constant is not
   the one that changed. The second climb skips those pairs.
-- A larger budget (120 and 150 compiles for 60) made nothing more exact in the sample.
+- A larger budget for the first climb (120 and 150 compiles for 60) made nothing more exact in the sample.
+- Running the repair library's 1,450 children of a near fit (350): 25 s, best child 225. The writer's own edits closed it.
