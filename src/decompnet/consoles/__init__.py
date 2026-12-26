@@ -144,6 +144,7 @@ class Console:
     m2c = ""  # m2c's target for drafts of its code, without the language ("mipsee-gcc"); "" when m2c can't read it
     compiler_guide = ""  # the guide on matching what most of its games were built with ("mwcc"): see up_front_guide
     compiler_family = ""  # their family, when a project names no toolchain (a fork): the permuter's weights ("mwcc")
+    split_functions: tuple[str, ...] = ("func_",)  # ROM mode: what comes before the address in a function's name from the split
     ram = (0, 0)  # where its programs' code and data live: words in this range read as pointers
     demo = ""  # its homemade demo game: a folder in projects/ whose build.py makes it (tests/test_consoles.py)
     demo_tools: tuple[str, ...] = ()  # what building and importing the demo needs: toolchains, or programs on PATH
@@ -1103,6 +1104,16 @@ class Console:
     def m2c_target(self, compiler: str = "") -> str:
         """m2c's target for drafts of code `compiler` built, without the language; "" when m2c can't read it."""
         return self.m2c
+
+    def split_address(self, name: str) -> int | None:
+        """The address in a name the split gave a function (`func_80001234`); None for any other name."""
+        found = re.fullmatch(rf"(?:{'|'.join(self.split_functions)})([0-9A-F]{{8}})", name)
+        return int(found[1], 16) if found else None
+
+    def spells_calls_to(self, name: str) -> bool:
+        """Whether draft_call_names alone decides how a call to the function `name` reads, so a listing's calls to it
+        keep the split's name until then."""
+        return False
 
     def draft_call_names(self, asm: str, name_at) -> str:
         """The assembly drafts and briefs read, with calls spelled as the draft decompiler knows them. `name_at`:

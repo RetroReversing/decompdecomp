@@ -22,7 +22,7 @@ from ...rom.symbols import SymbolTable
 from ...store import in_transaction
 from .. import attempt_workers
 from ..function_names import canonical_source
-from .common import _AUTO_TOKEN, BATCH_INSNS
+from .common import _ADDRESS_TOKEN, _AUTO_TOKEN, BATCH_INSNS
 
 _search_evaluation = ContextVar("search_evaluation", default=False)
 
@@ -301,19 +301,24 @@ class JudgeMixin:
         return cached[2] if cached and len(cached)>2 and cached[2] is not None else fallback
 
     def rename_tokens(self, proj, text: str) -> str:
-        """Show automatic names under their current names (func_80001234 -> deflate)."""
-        syms = self.symbols(proj["id"])
+        """Show automatic names under their current names (func_80001234 -> deflate; GBA: sub_08001234)."""
+        syms, console = self.symbols(proj["id"]), self.console(proj)
         def renamed(match):
             original = match.group(0)
-            address = int(original[-8:], 16)
+            function = console.split_address(original)
+            if function is None and not _AUTO_TOKEN.fullmatch(original):
+                return original
+            address = int(original[-8:], 16) if function is None else function
             name, offset = syms.name_at(address)
-            if original.startswith('func_'):
+            if function is not None:
+                if console.spells_calls_to(name):
+                    return original
                 # A containing symbol is useful for data, but is not a callable C name.
                 # Overlay addresses can also alias data in another image.
                 symbol = syms.by_name.get(name)
                 return name if not offset and symbol and symbol.kind == 'func' else original
             return syms.label(address)
-        return _AUTO_TOKEN.sub(renamed, text)
+        return _ADDRESS_TOKEN.sub(renamed, text)
 
     def claim(self, agent: Agent, project: str | None = None, function: str | None = None, strategy: str = "easiest") -> str:
         function = self.focus_target(agent,project,function)

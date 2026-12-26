@@ -120,6 +120,7 @@ class GameBoyAdvance(Console):
     sdk_subjects = {
         "audio": r"m4a\w+|MPlay\w+|ply_\w+|Sound(?:Init|Main|Mode|Clear|VSync|DriverInit)\w*|GAX\w*",
         "graphics": r"(?:Bg|Obj)AffineSet|(?:LZ77|RL|Huff)UnCompVram"}
+    split_functions = ("sub_", "func_")  # luvdis's names
     m2c = "gba-gcc"  # m2c's GBA target, whose compiler defaults to gcc (seeds.m2c_target adds "-c")
     # ROM (0x08000000), EWRAM and IWRAM: words in this range are read as addresses
     ram = (0x02000000, 0x0A000000)
@@ -244,6 +245,15 @@ class GameBoyAdvance(Console):
         """The processor's reasons, and for ARM functions (told by their opening push: the callers pass no mode) the
         hand-written routines that save what they use."""
         return arm_processor.hand_written(code) or super().asm_reason(code)
+
+    def split_address(self, name: str) -> int | None:
+        address = super().split_address(name)
+        return None if address is None else address & ~1  # a pointer to Thumb code is odd, the function isn't
+
+    def spells_calls_to(self, name: str) -> bool:
+        from .split import is_thunk
+
+        return is_thunk(name)
 
     def draft_call_names(self, asm: str, name_at) -> str:
         from .jump_tables import switch_listing

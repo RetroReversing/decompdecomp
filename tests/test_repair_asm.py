@@ -3,7 +3,13 @@ from types import SimpleNamespace
 
 from decompnet import consoles
 from decompnet.app import draft_repairs, library_registry, repair_asm, similar_matches
-from decomprepair import registry
+from decompnet.app.engine.judging import JudgeMixin
+from decompnet.rom.symbols import Symbol, SymbolTable
+
+
+def declared(module):
+    """A repair as the app's lanes find it: the library's Rust registry too, which the package's own doesn't list."""
+    return next(repair for repair in library_registry.everything() if repair.module == module)
 
 
 class Net:
@@ -76,7 +82,7 @@ def test_call_families_find_the_calls_under_the_sources_names():
     def children(family, source):
         asm = repair_asm.current(GbaNet(), GBA, STORED, source)
         context = library_registry.draft_context(source, 'f', '', 'arm', asm, ())
-        repair = registry.get(family)
+        repair = declared(family)
         return repair.function()(**repair.arguments(context))
 
     new = 'void sub_0801FFA4(void);\n\nvoid f(void) {\n    *(s32 *) 0x03000000 = 0;\n    sub_0801FFA4();\n}\n'
@@ -84,7 +90,7 @@ def test_call_families_find_the_calls_under_the_sources_names():
     old = 'void f(void *arg0) {\n    if (M2C_FIELD(arg0, s32 *, 0) != 0) {\n        sub_08000148();\n    }\n}\n'
     assert children('arm_call_veneer_indirect', old)
     every_call = consoles.get('gba').draft_call_names(STORED, GbaNet().symbols(1).name_at)
-    repair = registry.get('arm_call_veneer_indirect')
+    repair = declared('arm_call_veneer_indirect')
     assert not repair.function()(**repair.arguments(library_registry.draft_context(old, 'f', '', 'arm', every_call, ())))
 
 
@@ -111,3 +117,73 @@ def test_data_filed_as_a_neighbour_plus_an_offset_is_named_as_the_source_names_i
     assert '%hi(D_80022D24)' in out and '%lo(D_80022D24)($v0)' in out
     assert '%lo(sBusy)($a0)' in out  # a renamed one, by its new name
     assert repair_asm.current(Net(), {}, asm, 'void f(void) {}') == asm
+
+
+class RenamedNet(GbaNet):
+    """The engine's own renaming over a project's symbols, whose functions were named since the split."""
+
+    def __init__(self, symbols):
+        self.table = SymbolTable([Symbol(name, address, 32, kind) for name, address, kind in symbols])
+
+    def symbols(self, project_id):
+        return self.table
+
+    def rename_tokens(self, proj, text):
+        return JudgeMixin.rename_tokens(self, proj, text)
+
+
+RENAMED = RenamedNet([('Task_Init', 0x0800ABCC, 'func'), ('Task_Run', 0x0801FFA4, 'func'), ('sPalette', 0x0800C000, 'data'),
+                      ('_call_via_r1', 0x08000148, 'func')])
+CALLS = ('f:\n\tpush {lr}\n\tbl sub_0800ABCC\n\tbl _0801FFA4\n\tbl sub_08000148\n\tbl sub_0800ABDC\n\tpop {r0}\n\tbx r0\n'
+         '_08000018: .4byte sub_0800ABCD\n_0800001C: .4byte sub_0800C000\n\tbl sub_0800ABCC_2\n\tbl nullsub_0800ABCC\n')
+
+
+def test_a_gba_functions_new_name_is_read_where_the_split_wrote_its_address():
+    out = repair_asm.current(RENAMED, GBA, CALLS, 'void f(void) { Task_Init(); Task_Run(); g(Task_Init); }')
+    assert out == (CALLS.replace('bl sub_0800ABCC\n', 'bl Task_Init\n').replace('sub_0800ABCD', 'Task_Init')  # (odd: Thumb)
+                   .replace('_0801FFA4', 'Task_Run')  # a bare label the console respells, then renamed
+                   .replace('sub_08000148', '_call_via_r1'))
+    # the inside of a function, data and names that only hold another's stay; so does what the source still calls
+    old = repair_asm.current(RENAMED, GBA, CALLS, 'void f(void) { sub_0800ABCC(); Task_Init(); sub_08000148(); }')
+    assert 'bl sub_0800ABCC\n' in old and 'bl sub_08000148\n' in old
+    assert 'bl sub_0800ABCC\n' in repair_asm.current(RENAMED, GBA, CALLS, 'void f(void) {}')
+    assert 'bl Task_Init\n' in repair_asm.canonical(RENAMED, GBA, CALLS)
+
+
+def test_the_new_name_gives_a_call_family_its_children():
+    source = 'void Task_Init(void);\n\nvoid f(void) {\n    *(s32 *) 0x03000000 = 0;\n    Task_Init();\n}\n'
+    stored = STORED.replace('_0801FFA4', 'sub_0800ABCC')
+    repair = declared('arm_untouched_param_argument')
+
+    def children(asm):
+        return repair.function()(**repair.arguments(library_registry.draft_context(source, 'f', '', 'arm', asm, ())))
+    assert not children(stored)
+    assert children(repair_asm.current(RENAMED, GBA, stored, source))
+
+
+def test_the_engine_renames_what_each_consoles_split_names():
+    assert RENAMED.rename_tokens(GBA, 'bl sub_0800ABCC\n.4byte sub_0800ABCD\nbl sub_0800ABDC sub_0800C000 xsub_0800ABCC') \
+        == 'bl Task_Init\n.4byte Task_Init\nbl sub_0800ABDC sub_0800C000 xsub_0800ABCC'
+    assert RENAMED.rename_tokens(GBA, 'bl sub_08000148') == 'bl sub_08000148'  # thunk_calls decides how that one reads
+    # an N64 game's are func_, as ever, and a `sub_` there is somebody's own name
+    n64 = {'id': 1, 'platform': 'n64'}
+    net = RenamedNet([('sprintf', 0x8005BB50, 'func'), ('sBusy', 0x8006DF60, 'data')])
+    text = 'jal func_8005BB50\njal sub_8005BB50\njal func_8005BB51\nlw $v0, %lo(D_8006DF60)($v0)\nlw $v0, %lo(D_8005BB54)($v0)'
+    assert net.rename_tokens(n64, text) == ('jal sprintf\njal sub_8005BB50\njal func_8005BB51\nlw $v0, %lo(sBusy)($v0)\n'
+                                            'lw $v0, %lo(sprintf+0x4)($v0)')
+    assert repair_asm.current(net, n64, text, 'sprintf(b); sBusy = 1;') \
+        == text.replace('func_8005BB50', 'sprintf').replace('D_8006DF60', 'sBusy')
+    assert consoles.get('gba').split_address('sub_0800ABCD') == 0x0800ABCC
+    for console in consoles.CONSOLES:
+        assert console.id == 'gba' or console.split_functions == ('func_',)
+
+
+def test_a_call_only_the_respelled_listing_has_does_not_shift_the_others():
+    """A switch's arms read as code add calls: paired by position, every later call took its neighbour's name."""
+    asm = 'bl sub_0800ABCC\nbl sub_0801FFA4\nbl sub_08000148\n'
+    more = 'bl sub_08004444\nbl sub_0800ABCC\nbl sub_0801FFA4\nbl _call_via_r1\n'
+    console = SimpleNamespace(draft_call_names=lambda text, name_at: more, split_address=consoles.get('gba').split_address)
+    net = SimpleNamespace(console=lambda proj: console, symbols=lambda project_id: None)
+    assert repair_asm.renames(net, GBA, asm) == {'call sub_08000148': '_call_via_r1'}
+    more = 'bl sub_0800ABCC\nbl sub_0801FFA4\nbl sub_08004444\nbl _call_via_r1\n'  # which of the two it is, nobody can tell
+    assert repair_asm.renames(net, GBA, asm) == {}

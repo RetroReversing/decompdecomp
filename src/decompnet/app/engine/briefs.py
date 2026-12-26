@@ -106,8 +106,9 @@ class BriefMixin:
     def _asm_text(self, fn, proj) -> str:
         if not self.is_rom(proj):
             return super()._asm_text(fn, proj)
-        asm = self.console(proj).draft_call_names(self.rename_tokens(proj, fn["asm"]),
-                                                  lambda address: self.symbols(proj["id"]).name_at(address))
+        # (the console reads the split's own names, and may write one for a call: renamed after)
+        asm = self.rename_tokens(proj, self.console(proj).draft_call_names(
+            fn["asm"], lambda address: self.symbols(proj["id"]).name_at(address)))
         return split.draft_asm(asm, fn["name"], fn["vram"])
 
     def _header_index(self, project_id: int, ctx, for_m2c: bool = True) -> seeds.HeaderIndex:
@@ -124,13 +125,13 @@ class BriefMixin:
 
     def _current_names(self, proj, names) -> set[str]:
         """Names from a function's stored assembly as its brief shows them: automatic ones under their names now."""
-        syms = self.symbols(proj["id"])
+        syms, console = self.symbols(proj["id"]), self.console(proj)
         current = set()
         for name in names:
-            if not _AUTO_TOKEN.fullmatch(name):
-                current.add(name)
-            elif name.startswith('func_'):
+            if console.split_address(name) is not None:
                 current.add(self.rename_tokens(proj,name))
+            elif not _AUTO_TOKEN.fullmatch(name):
+                current.add(name)
             else:
                 current.add(syms.name_at(int(name[-8:],16))[0])
         return current

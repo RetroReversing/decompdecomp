@@ -34,6 +34,8 @@ def parse_ranges(text: str) -> list[list[int]]:
 
 
 _AUTO_TOKEN = re.compile(r"\b(?:func|D|B|jtbl|RO|STR|FLT|DBL)_[0-9A-F]{8}\b")
+# any name that may hold its address: whether it names a function is the console's to say (Console.split_address)
+_ADDRESS_TOKEN = re.compile(r"\b[A-Za-z]+_[0-9A-F]{8}\b")
 # 0x80001234 or 80001234; with 0x, fewer digits too (0x8804454, 0x100000: PSP and PS2 addresses as hex() writes them)
 _ADDRESS = re.compile(r"^(?:0x(?=[0-9A-Fa-f]{1,8}$)|(?=[0-9A-Fa-f]{8}$))([0-9A-Fa-f]+)$")
 
