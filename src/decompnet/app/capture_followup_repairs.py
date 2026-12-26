@@ -70,13 +70,14 @@ def callee_evidence(net, proj, fn, source):
                           lambda hit, result=proof['return_type']: hit[1] + result, text, count=1)
         if text and sum(map(len,parts))+len(text) <= 32000:
             parts.append(callee_arity_evidence.without_markers(text))
-    if dict(proj).get('arch') == 'mips' and 0 < (dict(fn).get('n_insns') or 0) <= 64:
+    insns = dict(fn).get('n_insns') or 0
+    if dict(proj).get('arch') == 'mips' and 0 < insns <= 128:
         # Only short callers can currently use this evidence. A machine seed is
         # lower confidence than matched C, even when its arguments are observed.
         unmatched = sorted(set(_callee_names(fn, source)) - {row['name'] for row in rows})
         store = net.project_store(proj['id'])
-        records = _mips_callee_seed_evidence(store, proj['id'], unmatched)
-        if console and '-mabi=eabi' not in (console.as_flags or ()):
+        records = _mips_callee_seed_evidence(store, proj['id'], unmatched) if insns <= 64 else []
+        if console and '-mabi=eabi' not in (console.as_flags or ()) and unmatched:
             records += callee_arity_evidence.evidence(store, proj['id'], console.big_endian, fn, unmatched)
         for item in records:
             if sum(map(len, parts)) + len(item) <= 32000:
@@ -136,6 +137,11 @@ def variants(source, name, header='', callees='', _masked=False):
         return []
     if re.search(r'^\s*#',_blank(context),re.M):
         if _masked:return []
+        from ..seeds import M2C_MACROS
+        if callee_arity_evidence.markers(callees) and M2C_MACROS in source:
+            ordinary = header+'\n'+source.replace(M2C_MACROS, '', 1)+'\n'+callees
+            if not re.search(r'^\s*#', _blank(ordinary), re.M):
+                return callee_arity_evidence.variants(source, part, name, header, callees)
         from decomprepair import macro_repairs
         safe_header,_,_ = macro_repairs.prepare(header+'\n'+callees)
         if safe_header is None:return []

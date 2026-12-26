@@ -38,12 +38,17 @@ def _registers(words):
             return None
         if SP in writes:
             prologue = index == 0 and word >> 16 == 0x27BD
-            epilogue = index > 0 and words[index - 1] == JR_RA and word >> 16 == 0x27BD and offset == frame
+            in_return_slot = index > 0 and words[index - 1] == JR_RA
+            before_final_return = index == len(words) - 3 and words[index + 1] == JR_RA
+            epilogue = (in_return_slot or before_final_return) and word >> 16 == 0x27BD and offset == frame
             if not (prologue or epilogue):
                 return None
         elif SP in reads:
             width = _STACK_WIDTH.get(op)
-            if (rs != SP or width is None or not 0 <= offset <= frame - width
+            first_arg_home = op == 0x2B and rt == 4 and offset == frame
+            after_restore = index >= 2 and index == len(words) - 1 and words[index - 2] >> 16 == 0x27BD and words[index - 1] == JR_RA
+            if (after_restore or rs != SP or width is None
+                    or not (0 <= offset <= frame - width or first_arg_home)
                     or (rt == SP and op in _STACK_INTEGER_STORES)):
                 return None
         # Only count immediate ALU writes here. MIPS I loads and coprocessor
