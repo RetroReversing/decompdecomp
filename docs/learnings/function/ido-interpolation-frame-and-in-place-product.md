@@ -26,7 +26,7 @@ operand order and scored 8. Applying both changes scored 0, which the app
 recorded as byte-identical. A two-element double array for the endpoints
 scored 595. A two-member record scored 13.
 
-The JSON repair `double_compound_product_before_return` covers the last
-step from the 5-point typed checkpoint, using the integer conversion, in-place
-multiply, and return-slot move as its assembly evidence. Endpoint declaration
-order was verified separately as a manual change to the same function.
+The existing `self_assign_to_compound` rule emits the exact source for the
+last step from the typed 5-point checkpoint. The app verified that coverage.
+Endpoint declaration order was verified separately as a manual change to
+the same function.
