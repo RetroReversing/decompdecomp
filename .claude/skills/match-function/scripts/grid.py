@@ -28,8 +28,9 @@ comparison is only a SHORTLIST (a wrong symbol looks right to it, and a compiler
 because of what stands before it in the file): the nearest `--top` distinct outputs (at least 20) and every one at
 distance 0 are then judged alone, and only judged candidates and the judge's own scores are printed. A candidate
 outside the shortlist can score better than some listed one, but a match is at distance 0: on GBA (agbcc) none of
-the judge's matches was left out in a check of 720 variants of 12 functions. The choices must be inside the function's definition or before it, with nothing after it, and
-a function that calls itself is judged one at a time. To compare whole rewrites, mark the whole function:
+the judge's matches was left out in a check of 720 variants of 12 functions. The choices must be inside the function's
+definition or before it, with nothing after it, and a function that calls itself is judged one at a time. To compare
+whole rewrites, mark the whole function:
 `/*{*/int f(void){...}/*|*/int f(void){...}/*}*/`.
 
 The compiler profile is the function's own unless told otherwise; `--toolchain`, `--flags` and `--replace-flags` mean
