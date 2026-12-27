@@ -14,6 +14,7 @@ from . import (
     callee_arity_evidence,
     double_call_site,
     double_wrapper_chain,
+    fixed_format_paired_copy,
     four_double_wrapper,
     guarded_packet_emission,
     lookalike_donors,
@@ -25,7 +26,7 @@ from . import (
     split_double_wrapper,
 )
 
-FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY,sdk_nested_forward.FAMILY,project_nested_launcher.FAMILY,project_timer_scale.FAMILY,matched_callback_chain.FAMILY,split_double_wrapper.FAMILY,double_call_site.FAMILY,callback_symbol_evidence.FAMILY,guarded_packet_emission.FAMILY,overlay_widening_copy.FAMILY,four_double_wrapper.FAMILY,double_wrapper_chain.FAMILY)
+FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY,sdk_nested_forward.FAMILY,project_nested_launcher.FAMILY,project_timer_scale.FAMILY,matched_callback_chain.FAMILY,split_double_wrapper.FAMILY,double_call_site.FAMILY,callback_symbol_evidence.FAMILY,guarded_packet_emission.FAMILY,overlay_widening_copy.FAMILY,four_double_wrapper.FAMILY,double_wrapper_chain.FAMILY,fixed_format_paired_copy.FAMILY)
 TYPE = rf'(?:{INTEGER}|void|float|double|f32|f64|{IDENT})(?:\s*\*)*'
 PARAM = re.compile(rf'\s*(?P<type>{TYPE})\s*\b(?P<name>{IDENT})\s*')
 _FLOAT_PROTOTYPE = re.compile(
@@ -67,7 +68,7 @@ def _mips_callee_seed_evidence(store, project_id, names):
 
 
 def _strip_evidence_markers(text):
-    text = double_wrapper_chain.without_facts(text)
+    text = fixed_format_paired_copy.without_facts(double_wrapper_chain.without_facts(text))
     text = four_double_wrapper.without_facts(overlay_widening_copy.without_facts(text))
     text = guarded_packet_emission.without_facts(callee_arity_evidence.without_markers(text))
     text = matched_callback_chain.without_facts(project_nested_launcher.without_facts(sdk_nested_forward.without_facts(text)))
@@ -126,6 +127,7 @@ def callee_evidence(net, proj, fn, source):
             records += overlay_widening_copy.evidence(net, proj, console, fn, source)
             records += four_double_wrapper.evidence(net, store, proj, console, fn, source)
             records += double_wrapper_chain.evidence(net, store, proj, console, fn, source)
+            records += fixed_format_paired_copy.evidence(net, store, proj, cfg, console, fn, source)
             records += boolean_callee_evidence.evidence(store, proj['id'], fn, source, unmatched, console.big_endian)
         for item in records:
             if sum(map(len, parts)) + len(item) <= 32000:
@@ -228,6 +230,9 @@ def _stale_float_local_edits(part, callee, header, callees, args, start, opening
 
 
 def variants(source, name, header='', callees='', _masked=False, *, asm=''):
+    fixed_format = fixed_format_paired_copy.variants(source, name, header, callees, asm)
+    if fixed_format:
+        return fixed_format
     chain = double_wrapper_chain.variants(source, name, header, callees)
     if chain:
         return chain
