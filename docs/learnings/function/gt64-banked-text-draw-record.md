@@ -28,6 +28,11 @@ assigns y first. Staging the string length in a scalar local and caching
 the bank for the record address independently preserved the exact match.
 Adding debug flags to the successful source scored 1430.
 
-These scores describe controlled variants of one function under its
-verified compiler profile, apart from the explicitly identified debug
-control. The app verified the linked bytes of the banked record version.
+The adjacent 63-instruction renderer uses the same layout and writes
+a fixed alpha of 255. The banked source matched under the same profile
+(1520 to 0). Byte-address indexing again scored 95, and moving the alpha
+store above color in C scored 480. The cursor-reset routine identifies the
+following text buffer exactly two 256-entry banks after the record base,
+corroborating the dimensions.
+
+The app verified the linked bytes for both banked record versions.
