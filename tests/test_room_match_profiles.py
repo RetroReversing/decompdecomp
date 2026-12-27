@@ -502,3 +502,47 @@ def test_room_match_rechecks_after_host_profile_changes(pair,monkeypatch,value):
         assert not room_matches.pending(host,slug)
     else:
         assert host._function('func_80000808',slug)['status']=='open'
+
+
+def test_a_waiting_match_outlives_the_cleanup_of_its_permuter_worker(pair,monkeypatch):
+    """The host had a compiler switched off, so a member's exact matches waited there. The database cleanup then removed
+    the members' permuter workers (they hold no claim), and with the compiler on again the matches could not be checked."""
+    from decompnet import toolchains
+    from decompnet.app.database_cleanup import prune_permuter_agents
+    host,slug,guest,gslug=pair
+    origin='collab:'+slug
+    worker=host.authenticate(host.register_agent('laptop.permuter-17179869959',owner='laptop',origin=origin))
+    evidence=room_matches.packet(guest,gslug,'func_80000808',DAMAGE)
+    monkeypatch.setattr(toolchains,'is_disabled',lambda tid:tid==evidence['compiler']['toolchain'])
+    result=room_matches.verify(host,slug,worker,'func_80000808',DAMAGE,evidence)
+    assert not result['matched'] and 'switched off on the host' in result['reason']
+    host.register_agent('laptop.other',owner='laptop',origin=origin)  # (the newest row always stays)
+    assert prune_permuter_agents(host)==1
+    monkeypatch.setattr(toolchains,'is_disabled',lambda tid:False)
+    result=room_matches.retry(host,slug,room_matches.pending(host,slug)[0]['key'])
+    assert result['matched'],result.get('reason')
+    row=host.store.one('SELECT owner,origin FROM agents WHERE name=?',worker.name)
+    assert (row['owner'],row['origin'])==('laptop',origin)
+
+
+def test_a_member_resends_for_a_removed_worker_and_one_refusal_does_not_block_the_rest(pair):
+    from types import SimpleNamespace
+
+    from decompnet.app.collab import Refused
+    _,_,guest,slug=pair
+    agent,_=guest.local_agent('permuter-17179869959')
+    names=[r['name'] for r in guest.project_store(slug).all("SELECT name FROM functions WHERE status='open' LIMIT 3")]
+    for name in names:
+        room_matches.save(guest,slug,'client',agent,name,DAMAGE,None,'http://host/room')
+    with guest.store.tx() as db:db.execute('DELETE FROM agents WHERE id=?',(agent.id,))
+    sent=[]
+    def request(method,path,data):
+        sent.append((data['agent'],data['function']))
+        if data['function']==names[0]:raise Refused('no such function')
+        return {'matched':True}
+    link=SimpleNamespace(net=guest,slug=slug,url='http://host',room='room',_req=request)
+    for _ in range(2):  # the refused one goes to the back; accepted ones follow each other in one round
+        link._match_retry_at=0
+        room_matches.pump(link)
+    assert sent==[(agent.name,name) for name in (*names,names[0])]
+    assert [(r['function'],r['reason']) for r in room_matches.pending(guest,slug)]==[(names[0],'no such function')]

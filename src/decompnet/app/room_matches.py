@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import secrets
 import time
 
 from .. import candidate_scope, match_bundle, toolchains
@@ -10,6 +11,7 @@ from ..project import compiler_for
 from . import build_info, prepared_evidence, source_preparation
 
 PREFIX = 'room-match:'
+PUMP_SECONDS = 20  # how long one round of a member's sync goes on delivering waiting matches
 
 
 def failure_reason(item):
@@ -158,6 +160,8 @@ def settings(net,proj,profile):
     tid,flags=profile.get('toolchain'),profile.get('flags')
     if not isinstance(tid,str) or not isinstance(flags,list) or len(flags)>100 or not all(isinstance(f,str) and len(f)<160 for f in flags):
         raise NetworkError('Invalid room compiler ID or flags.')
+    if toolchains.is_disabled(tid):
+        raise NetworkError(tid+" is switched off on the host. Turn it on there in Compilers & tools, then check this match again.")
     if tid not in {c.id for c in net.console(proj).compilers_for(net.cfg(proj))}:
         raise NetworkError('This compiler is not supported by the host project console.')
     if not toolchains.installed(tid):
@@ -237,6 +241,22 @@ def entry_source(fn, source, header):
     return rewrite(source), rewrite(header)
 
 
+def submission_agent(net, slug, item):
+    """Who sent a saved submission. Cleaning the database removes permuter workers that hold no claim
+    (database_cleanup.prune_permuter_agents), so a match still waiting for the host outlives its worker: the same
+    worker is made again under its member's name, as Room.agent_for does, or the match could never be checked."""
+    row=net.store.one('SELECT id,name,owner,trusted FROM agents WHERE id=?',item['agent_id'])
+    if row is None and item.get('direction')=='host' and '.' in (name:=str(item.get('agent') or '')):
+        origin='collab:'+slug
+        with net.store.tx() as db:
+            db.execute('INSERT OR IGNORE INTO agents(name,owner,token_hash,created_at,trusted,origin) VALUES(?,?,?,?,1,?)',
+                       (name,name.split('.',1)[0],'remote:'+secrets.token_hex(16),time.time(),origin))
+            row=db.execute('SELECT id,name,owner,trusted FROM agents WHERE name=? AND origin=?',(name,origin)).fetchone()
+        if row:item['agent_id']=row['id']
+    if row is None:raise NetworkError('Room submission agent no longer exists.')
+    return Agent(row['id'],row['name'],row['owner'],bool(row['trusted']))
+
+
 def verify(net,slug,agent,function,source,evidence=None, *, preserve_exact=False):
     key,item=save(net,slug,'host',agent,function,source,evidence)
     result=retry(net,slug,key,recover_profiles=bool(evidence), **({'preserve_exact':True} if preserve_exact else {}))
@@ -261,9 +281,7 @@ def retry(net,slug,key, *, recover_profiles=True, progress=None, preserve_exact=
     item['failure_reason']=failure_reason(item)
     if not fn:raise NetworkError('Room submission function was removed.')
     fn=entry_function(net,proj,fn,item)
-    agent_row=net.store.one('SELECT id,name,owner,trusted FROM agents WHERE id=?',item['agent_id'])
-    if not agent_row:raise NetworkError('Room submission agent no longer exists.')
-    agent=Agent(agent_row['id'],agent_row['name'],agent_row['owner'],bool(agent_row['trusted']))
+    agent=submission_agent(net,slug,item)
     result={'matched':False,'score':None,'pending':True,'submission':key}
     verification_claim=False
     from ..permuter_claims import nonexclusive
@@ -415,10 +433,10 @@ def resend(link,key):
     item=json.loads(row['value'])
     if item['direction']!='client' or item['room']!=link.url+'/'+link.room:
         raise NetworkError('This match belongs to a different room.')
-    agent_row=link.net.store.one('SELECT id,name,owner,trusted FROM agents WHERE id=?',item['agent_id'])
-    if not agent_row:raise NetworkError('Submission agent is no longer available.')
+    # (its worker may be gone, see submission_agent: the name it was found under is all the host needs)
+    agent_row=link.net.store.one('SELECT name FROM agents WHERE id=?',item['agent_id'])
     # Preserve the originally successful evidence, even after host settings have synced locally.
-    result=link._req('POST','/collab/attempt',{'agent':agent_row['name'],'function':item['function'],
+    result=link._req('POST','/collab/attempt',{'agent':agent_row['name'] if agent_row else item['agent'],'function':item['function'],
                                            'source':item['source'],'evidence':item['evidence']})
     item.update(status='accepted' if result.get('matched') else 'rejected' if result.get('rejected') else 'pending',reason=result.get('reason') or 'Awaiting host verification')
     if result.get('matched'):item.update(source='',evidence=None)
@@ -429,9 +447,20 @@ def resend(link,key):
 def pump(link):
     if time.time()-getattr(link,'_match_retry_at',0)<60:return
     link._match_retry_at=time.time()
+    proj=link.net.project_row(link.slug)
     rows=[r for r in pending(link.net,link.slug,'client') if r['room']==link.url+'/'+link.room]
     rows.sort(key=lambda r:r.get('updated_at',r['created_at']))
-    if rows:resend(link,rows[0]['key'])
+    from .collab import Refused
+    began=time.time()
+    for row in rows:
+        try:accepted=resend(link,row['key']).get('matched')
+        except Refused as error:
+            # The host said no to this one: to the back of the queue, or it would be the only one ever tried.
+            item={k:v for k,v in row.items() if k!='key'}|{'reason':str(error)}
+            update(link.net,row['key'],item,project_id=proj['id'])
+            return
+        # One a minute took hours for a member with many matches; one that isn't accepted waits for the next round.
+        if not accepted or time.time()-began>PUMP_SECONDS:return
 
 
 def sync_inputs(net,slug,state):
