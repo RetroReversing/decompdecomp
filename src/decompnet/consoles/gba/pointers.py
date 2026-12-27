@@ -428,10 +428,15 @@ class _Analysis:
             state[base_name] = frozenset((root, off + step, stride) for root, off, stride in bases)
 
     def keep(self, function: _Function, at: int, value) -> None:
-        """A value written to a RAM variable: what is read through it later is read through this."""
+        """A value written to a RAM variable: what is read through it later is read through this. No deeper than
+        `_DEPTH`, an argument's too: a caller only adds to the depth, so a deeper one never proves anything, but
+        functions that call each other nested theirs once more every pass (one game's import more than doubled what it
+        held each time, past 3 GB, where this settles it at 0.4)."""
+        if _depth(value) > _DEPTH:
+            return
         if _root(value)[0] == "param":
             function.stores.add((at, value))
-        elif _root(value)[0] == "lit" and _depth(value) <= _DEPTH:
+        elif _root(value)[0] == "lit":
             self.stored.setdefault(at, set()).add(value)
 
     def call(self, function: _Function, target: int, state: dict) -> None:

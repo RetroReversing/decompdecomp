@@ -24,7 +24,7 @@ import re
 
 from ...arch import arm_flow
 from . import sdk_library
-from .discover import _end, _word, extent
+from .discover import MAX_BYTES, _end, _word, extent
 
 BASE = 0x08000000
 CODE = BASE + 0xC0  # the header is before it
@@ -414,7 +414,28 @@ class _Search:
                 flow = self.flow(address, size, True)
                 if start & ~3 in flow.pool and _framed(flow, size):
                     out.add(start)
+        out |= self.constants()
         return out - self.entered(out)
+
+    def constants(self) -> set[int]:
+        """Listed starts nothing names that are, whole, words loaded by an unlisted function right after a known one. A
+        function of four instructions that only a table named had its one constant listed as a "function" of two behind
+        it: it saves nothing, so the table word proved nothing, and with that start in the way it never read as whole."""
+        out = set()
+        for before in self.starts:
+            end, thumb = self.spans[before]
+            address = end + -end % 4
+            if not thumb or address >= self.top or self.rom[end - BASE:address - BASE] not in (b"", b"\0\0", b"\xc0\x46"):
+                continue
+            start = self.limit(address)
+            if self.owned(address) or start == self.top or start - address > MAX_BYTES or start in self.why \
+                    or address in self.pool or address in self.inner or self.is_called(start) \
+                    or any((start, mode) in self.evidence for mode in (True, False)):
+                continue
+            size, whole = extent(self.rom, address, True, self.limit(start)), self.spans[start][0]
+            if size and address + size >= whole and self.flow(address, size, True).pool.issuperset(range(start & ~3, whole, 4)):
+                out.add(start)
+        return out
 
     def is_called(self, address: int) -> bool:
         k = bisect.bisect_left(self.called, address)

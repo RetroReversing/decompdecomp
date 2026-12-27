@@ -41,6 +41,7 @@ def origins(net, fn, source):
 
 def recover(twins, proj, fn, source):
     """Backfill old misses only by regenerating the donor's actual adapted C and comparing it exactly."""
+    from . import twin_addresses
     from .similar_matches import literal_variants, relocations
     from .twins import _declared, apply, rom_renames
 
@@ -83,7 +84,7 @@ def recover(twins, proj, fn, source):
         words = set(re.findall(r'\b[A-Za-z_]\w*\b', a['matched_source'] or ''))
         names = {old:new for old,new in names.items() if old in words}
         prelude = _declared(net._context(other['id'])['header'], header, names, a['name'])
-        body = apply(a['matched_source'] or '', names)
+        body = apply(twin_addresses.between(a['matched_source'] or '', donor_print, target_print), names)
         if bare in [prelude + v for v in [body, *literal_variants(body, a, fn, bool(proj['big_endian']))]]:
             remember(net, a, fn, source, names)
 
