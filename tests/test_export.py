@@ -978,6 +978,110 @@ def test_export_preserves_large_mips_relocation_addends(tmp_path, platform, endi
     assert int.from_bytes(data[4:8], endian) == 0x26D67E84
 
 
+def test_export_removes_a_foreign_data_blocks_end_label(tmp_path):
+    from decompnet.rom.export import remove_foreign_bank_labels
+
+    folder = tmp_path/'asm'/'nonmatchings'
+    folder.mkdir(parents=True)
+    source = folder/'bank.s'
+    source.write_text('nonmatching func_80001000\n\ndlabel func_80001000\n/* 000200 80001000 01000000 */ .word 1\n'
+                      'enddlabel func_80001000\ndlabel D_80001004\n/* 000204 80001004 02000000 */ .word 2\n'
+                      'enddlabel D_80001004\n')
+    remove_foreign_bank_labels(tmp_path, [dict(name='func_80001000', rom_offset=0x100)])
+    assert 'func_80001000' not in source.read_text()  # (#7130: its .size named a symbol the file no longer had)
+    assert 'dlabel D_80001004' in source.read_text() and 'enddlabel D_80001004' in source.read_text()
+
+
+def _gnu(folder, files, script, console):
+    """The program GNU as and ld make of `files`, as the export runs them."""
+    if toolchains.installed('binutils-mips') is None:
+        pytest.skip('needs pinned MIPS binutils')
+    macros = ''.join(f'.macro {name} label, visibility=global\n.\\visibility \\label\n\\label:\n.endm\n'
+                     for name in ('glabel', 'dlabel', 'alabel'))
+    macros += ('.macro enddlabel label\n.size \\label, . - \\label\n.endm\n'
+               '.macro nonmatching label, size=1\n.global \\label\\().NON_MATCHING\n\\label\\().NON_MATCHING:\n.endm\n')
+    tools, flag = toolchains.binary('binutils-mips').parent, '-EB' if console.big_endian else '-EL'
+    for path in files:
+        (folder/f'{path.stem}.in.s').write_text(macros + '.text\n.set noreorder\n' + path.read_text())
+        subprocess.run([str(tools/'mips-ps2-decompals-as'), flag, '-mips1', '-no-pad-sections', '-o', f'{path.stem}.o',
+                        f'{path.stem}.in.s'], cwd=folder, check=True, capture_output=True)
+    (folder/'game.ld').write_text(script)
+    res = subprocess.run([str(tools/'mips-ps2-decompals-ld'), flag, '--no-check-sections', '-T', 'game.ld', '-o',
+                          'game.elf', *(f'{path.stem}.o' for path in files)], cwd=folder, capture_output=True, text=True)
+    if res.returncode:
+        return res.stderr
+    with (folder/'game.elf').open('rb') as stream:
+        elf = ELFFile(stream)
+        return {s.name: s.data() for s in elf.iter_sections() if s.name.startswith('.over')}
+
+
+def test_overlays_with_the_same_labels_link_and_keep_their_own_references(tmp_path):
+    from decompnet.consoles import get
+    from decompnet.rom.export import localize_repeated_labels
+
+    data = tmp_path/'asm'/'data'
+    data.mkdir(parents=True)
+    files = [data/'one.data.s', data/'two.data.s']
+    for n, path in enumerate(files):  # each overlay's table points at its own D_801908xx, further on in the second
+        path.write_text('nonmatching D_80190000\ndlabel D_80190000\n.word D_80190800\n' + '.word 9\n' * n +
+                        'enddlabel D_80190000\ndlabel D_80190800\n.word 7\nenddlabel D_80190800\n')
+    script = ('SECTIONS { .over1 0x80190000 : { one.data.o(.text) } .over2 0x80190000 : { two.data.o(.text) }\n'
+              '/DISCARD/ : { *(*) } }\n')
+    assert 'multiple definition' in _gnu(tmp_path, files, script, get('ps1'))
+    localize_repeated_labels(tmp_path, [])
+    linked = _gnu(tmp_path, files, script, get('ps1'))
+    assert linked['.over1'][:4] == bytes.fromhex('04001980') and linked['.over2'][:4] == bytes.fromhex('08001980')
+    before = [path.read_text() for path in files]
+    localize_repeated_labels(tmp_path, [])  # (one is global still)
+    assert before == [path.read_text() for path in files]
+
+
+def test_the_label_that_stays_global_is_one_the_link_has(tmp_path):
+    from decompnet.rom.export import localize_repeated_labels
+
+    folder = tmp_path/'asm'/'nonmatchings'/'bank'
+    folder.mkdir(parents=True)
+    for name in ('a', 'b', 'entry'):
+        (folder/f'{name}.s').write_text(f'glabel {name}\nalabel .L80001000\nalabel shared\nalabel entry_twin\nnop\n')
+    (folder/'b.s').write_text((folder/'b.s').read_text() + 'alabel entry\n')
+    functions = [dict(name=n, kind=k, asm=f'asm/nonmatchings/bank/{n}.s') for n, k in (('a', 'c'), ('b', 'asm'), ('entry', 'c'))]
+    localize_repeated_labels(tmp_path, functions)
+    a, b, entry = ((folder/f'{n}.s').read_text() for n in ('a', 'b', 'entry'))
+    assert 'alabel shared, local' in a and 'alabel shared\n' in b and 'alabel shared, local' in entry
+    assert 'glabel entry\n' in entry and 'alabel entry, local' in b  # (a function's own file, though its C is linked)
+    assert 'glabel a\n' in a
+
+
+@pytest.mark.parametrize('platform', ['ps1', 'n64'])
+def test_a_high_half_without_its_low_half_keeps_its_word(tmp_path, platform):
+    from decompnet.consoles import get
+
+    console = get(platform)
+    order = 'big' if console.big_endian else 'little'
+    # D_80107FF0's own high half is 0x8010; with the later low half's + 0x20 GNU ld makes it 0x8011
+    lines = [(0x3C048010, 'lui $4, %hi(D_80107FF0)'), (0x3C058011, 'lui $5, %hi(D_80107FF0 + 0x20)'),
+             (0x8CA58010, 'lw $5, %lo(D_80107FF0 + 0x20)($5)')]
+    text = ''.join(f'/* {i * 4:X} {0x80001000 + i * 4:08X} {word.to_bytes(4, order).hex().upper()} */ {said}\n'
+                   for i, (word, said) in enumerate(lines))
+    want = b''.join(word.to_bytes(4, order) for word, _ in lines)
+    script = 'D_80107FF0 = 0x80107FF0;\nSECTIONS { .over 0x80001000 : { entry.o(.text) } /DISCARD/ : { *(*) } }\n'
+    source = tmp_path/'entry.s'
+    source.write_text(text)
+    assert _gnu(tmp_path, [source], script, console)['.over'] != want
+    source.write_text(console.export_asm(text))
+    assert source.read_text().count('.word') == 1 and '%hi(D_80107FF0 + 0x20)' in source.read_text()
+    assert _gnu(tmp_path, [source], script, console)['.over'] == want
+
+
+def test_a_zero_named_as_a_label_is_a_zero():
+    from decompnet.consoles import get
+
+    text = '/* 10 80001010 00000000 */ .word .L0\n/* 14 80001014 10100080 */ .word .L80001010\n'
+    assert get('ps1').export_asm(text) == text.replace('.L0\n', '0x00000000\n')
+    other = text.replace('00000000 */', '04000000 */')  # (not a zero: left for the link to say)
+    assert get('ps1').export_asm(other) == other
+
+
 def test_generated_resplit_cleanup_waits_for_directory_changes(tmp_path, monkeypatch):
     import errno
 
