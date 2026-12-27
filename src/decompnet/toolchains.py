@@ -1201,8 +1201,16 @@ fex="$here/{into}"
 # FEX keeps its config, telemetry and server lock under HOME, which a sandboxed compile can't write: none is needed.
 export FEX_DISABLETELEMETRY=1
 export FEX_THUNKGUESTLIBS="$fex/share/fex-emu/GuestThunks" FEX_THUNKHOSTLIBS="$fex/lib/fex-emu/HostThunks"
+# FEX starts a FEXServer when none answers, and that server inherits FEX's stdout and stderr: a caller reading them
+# (compiler.py's pipes) waited about a second for it to quit after every compile. Start it here, detached from them;
+# it returns at once when one is already running, and stays a few seconds for the next step or compile.
+"$fex/bin/FEXServer" -p {persist} </dev/null >/dev/null 2>&1
 exec "$fex/bin/FEX" "$here/{program}" "$@"
 """
+# Seconds the launcher's FEXServer outlives its last client: enough for a compile's cpp, cc1 and assembler, and the
+# compiles after it, to share it (it also listens on an abstract socket, so compiles with TMPDIRs of their own find it);
+# short enough not to stay long after the last compile.
+FEX_SERVER_PERSIST = 5
 
 
 def _write_fex_launcher(dest: Path, part: dict) -> None:
@@ -1213,7 +1221,8 @@ def _write_fex_launcher(dest: Path, part: dict) -> None:
     if program is None:
         raise ToolchainError("wibo's Linux Arm parts are incomplete: its i686 build is missing.")
     launcher = dest / "wibo"
-    launcher.write_text(FEX_LAUNCHER.format(into=part.get("into", ""), program=program), encoding="utf-8")
+    launcher.write_text(FEX_LAUNCHER.format(into=part.get("into", ""), program=program, persist=FEX_SERVER_PERSIST),
+                        encoding="utf-8")
     os.chmod(launcher, 0o755)
 
 

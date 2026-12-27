@@ -32,9 +32,10 @@ fn native_timeout(deadline: Option<Instant>) -> Duration {
 
 const CPP272_0001_SHA256: &str = "fbf093aef34cb064efab32ab7c1e897f5dc025bac0b6f95456f949f1316a36b7";
 
-/// `cppn64.exe` SHA-256 digests whose output the reconstructed SN64 GCC's native `cpp`
-/// (`sn-n64-272-970404`) reproduces byte-for-byte once LF line endings become CRLF.
-const NATIVE_CPP_HASHES: &[&str] = &[CPP272_0001_SHA256];
+/// `cppn64.exe` SHA-256 digests the reconstructed SN64 GCC's native `cpp` (`sn-n64-272-970404`) stands in for, once
+/// LF line endings become CRLF: 0001's (byte-for-byte on a game's sources), and 2.8.1's (also 0004's) and 0006's, whose
+/// objects it left byte-identical on the whole ultralib corpus at -O0..-O3 -g (sn64.py's `NATIVE_CPP`).
+const NATIVE_CPP_HASHES: &[&str] = &[CPP272_0001_SHA256, CPP281_SHA256, CPP272_0006_SHA256];
 
 const ELF32_BE_MAGIC: &[u8; 6] = b"\x7fELF\x01\x02";
 
@@ -53,7 +54,7 @@ options:
   --runner PATH       Windows executable runner (wibo)
   --wrapper PATH      ASN compatibility wrapper script (modern-asn64.py)
   --native            Reconstructed native SN64 mode
-  --native-cpp PATH   Optional native cpp replacement (macOS, verified by SHA-256)
+  --native-cpp PATH   Optional native cpp replacement (macOS, Linux Arm; verified by SHA-256)
   --python PATH       Python interpreter for --native wrapper (default: python3)
   -h, --help          Show this help message and exit
 ";
@@ -213,10 +214,10 @@ fn sha256_file_hex(path: &Path) -> std::io::Result<String> {
 fn native_cpp_with(
     cpp: &Path,
     native: Option<&Path>,
-    is_macos: bool,
+    supported: bool,
     hashes: &[&str],
 ) -> Option<PathBuf> {
-    if !is_macos {
+    if !supported {
         return None;
     }
     let native = native?;
@@ -232,7 +233,9 @@ fn native_cpp_with(
 }
 
 fn native_cpp(cpp: &Path, native: Option<&Path>) -> Option<PathBuf> {
-    native_cpp_with(cpp, native, cfg!(target_os = "macos"), NATIVE_CPP_HASHES)
+    // Where the original runs emulated: Rosetta on a Mac, FEX-Emu on Linux Arm (wibo runs natively on Intel Linux).
+    let supported = cfg!(target_os = "macos") || cfg!(all(target_os = "linux", target_arch = "aarch64"));
+    native_cpp_with(cpp, native, supported, NATIVE_CPP_HASHES)
 }
 
 /// Hash normalized SN64 assembly output (ignoring `.file`, `.loc`, `.stab*`, standalone `#` comments, and blank lines)
@@ -1518,7 +1521,14 @@ mod tests {
     }
 
     #[test]
-    fn native_cpp_checks_macos_and_sha256() {
+    fn native_cpp_stands_in_for_every_original_cppn64() {
+        for hash in [CPP272_0001_SHA256, CPP281_SHA256, CPP272_0006_SHA256] {
+            assert!(NATIVE_CPP_HASHES.contains(&hash));
+        }
+    }
+
+    #[test]
+    fn native_cpp_checks_platform_and_sha256() {
         let dir = std::env::temp_dir().join(format!("sn64-test-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let compared = dir.join("cppn64.exe");

@@ -130,10 +130,16 @@ The application was not reinstalled and no live compiler ranges were applied.
 | `sn-n64-272-0004` | Original SN compiler/assembler, preserved-pack conversion | Real C compilation and linked byte checks on macOS |
 | `sn-n64-272-0006` | Original SN compiler/assembler, preserved-pack conversion | Real C compilation and linked byte checks on macOS |
 
-On a Mac with `sn-n64-272-970404` installed, the 0001 profiles (`sn-n64-272-0001`, `sn-n64-272-0001-as0004`)
-preprocess with its native `cpp` instead of `cppn64.exe` under wibo and Rosetta, saving about 0.07 s of processor per
-compile; the output is the same bytes (docs/learnings/finding/sn64-0001-cpp-native-equivalent.md). The other builds'
-preprocessors haven't been compared yet and still run under wibo.
+On a Mac or on Linux Arm with `sn-n64-272-970404` installed, every original SN64 profile preprocesses C with its
+native `cpp` instead of `cppn64.exe` under wibo (Rosetta on a Mac, FEX-Emu on Linux Arm), saving about 0.07 s of
+processor per compile on a Mac and about 0.25 s on Linux Arm. The objects are the same bytes: 0001's preprocessor was
+compared on a game's sources (docs/learnings/finding/sn64-0001-cpp-native-equivalent.md), 2.8.1's (also 0004's) and
+0006's on the whole ultralib corpus at -O0..-O3 -g (docs/learnings/finding/sn64-native-cpp-for-every-cppn64.md). C++
+sources keep cppn64.exe.
+
+On Linux Arm the `wibo` launcher starts FEX-Emu's server itself, detached from the compile's output, so a compile no
+longer waits about a second for the server FEX would start to let go of its pipes
+(docs/learnings/finding/sn64-fex-server-held-the-compile-pipes.md).
 
 Downloads and the reconstructed source commit are checksum pinned. The reconstruction's own source tree
 (`sn64-gcc-2.7.2-source`, from decompals/SN64-gcc, GPL by derivation from GCC) is installed with it for reading;

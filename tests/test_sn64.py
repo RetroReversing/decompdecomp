@@ -461,17 +461,31 @@ def test_sn_0001_with_0004_assembler_loads_doubles_with_one_ldc1(tmp_path):
     assert code[ids[1]] == code[ids[2]]  # same code here as 0004, whose compiler differs elsewhere
 
 
-def test_native_cpp_only_for_a_compared_cppn64_on_a_mac(tmp_path, monkeypatch):
+def test_native_cpp_only_for_a_compared_cppn64_where_the_original_is_emulated(tmp_path, monkeypatch):
     from decompnet.consoles.n64 import sn64
     compared, other, native = tmp_path / 'cppn64.exe', tmp_path / 'other.exe', tmp_path / 'cpp'
     compared.write_bytes(b'compared build');other.write_bytes(b'another build');native.touch()
     monkeypatch.setattr(sn64, 'NATIVE_CPP', {sn64.hashlib.sha256(b'compared build').hexdigest()})
     monkeypatch.setattr(sn64.sys, 'platform', 'darwin')
     assert sn64.native_cpp(compared, native) == native
-    assert sn64.native_cpp(other, native) is None  # (0004, 0006 and 2.8.1 ship their own preprocessors)
+    assert sn64.native_cpp(other, native) is None
     assert sn64.native_cpp(compared, None) is None and sn64.native_cpp(compared, tmp_path / 'missing') is None
-    monkeypatch.setattr(sn64.sys, 'platform', 'linux')  # (wibo is native there: starting it costs little)
+    monkeypatch.setattr(sn64.sys, 'platform', 'linux')
+    monkeypatch.setattr(sn64.platform, 'machine', lambda: 'aarch64')  # (wibo under FEX-Emu: each run is JIT-compiled)
+    assert sn64.native_cpp(compared, native) == native
+    monkeypatch.setattr(sn64.platform, 'machine', lambda: 'x86_64')  # (wibo is native there: starting it costs little)
     assert sn64.native_cpp(compared, native) is None
+
+
+def test_native_cpp_stands_in_for_every_original_cppn64():
+    """0001's preprocessor was compared on a game's sources; 2.8.1's (which 0004 shares) and 0006's on the ultralib
+    corpus, where the objects stayed byte-identical at -O0..-O3 -g
+    (docs/learnings/finding/sn64-native-cpp-for-every-cppn64.md). Every pack that has one passes the native cpp."""
+    from decompnet.consoles.n64 import sn64
+    assert sn64.NATIVE_CPP == {sn64.CPP272_0001_SHA256, sn64.CPP281_SHA256, sn64.CPP272_0006_SHA256}
+    for tid in ['sn-n64-281', 'sn-n64-272-0001', 'sn-n64-272-0001-as0004', 'sn-n64-272-0004', 'sn-n64-272-0006']:
+        tc = toolchains.get(tid)
+        assert 'sn-n64-272-970404' in tc.optional and '{tc?:sn-n64-272-970404}/cpp' in tc.cmd, tid
 
 
 def test_the_native_cpp_hands_cc1_the_same_crlf_text(tmp_path, monkeypatch):
