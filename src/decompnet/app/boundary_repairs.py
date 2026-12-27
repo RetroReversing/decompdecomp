@@ -186,6 +186,7 @@ def preview(net, slug, name, action, end=None, *, entry=None, investigation=Fals
     mapped=_image(net,proj);image,segments=mapped
     plan=_preview(net,proj,dict(net._function(name,slug)),action,end,entry=entry,investigation=investigation,mapped=mapped,retain=True)
     plan['function']=name
+    if plan.get('mapping'):segments=[split.Segment(**s) for s in plan['mapping']]
     owners=[s for s in segments if s.rom_start<=plan['rom']<s.rom_end and s.vram+plan['rom']-s.rom_start==plan['start']]
     if len(owners)!=1:raise NetworkError('This entry needs one unambiguous original image mapping.')
     from .. import arch
@@ -195,6 +196,17 @@ def preview(net, slug, name, action, end=None, *, entry=None, investigation=Fals
     plan['revision']=_revision(net,proj,[p['id'] for p in plan['pieces']])
     plan['image']=_digest(image)
     return plan
+
+
+def _mapping_over_gap(net, proj, start, finish, address):
+    """The project's segments with this extent inside one of them, or None when it can't be.
+
+    An import can give each recovered body a segment of its own, starting where a call or the search found it, and
+    leave the bytes before it to none. LEGO Racers' second overlay had three functions recovered at the second half
+    of their body: extend_start refused each, though the bytes before them are in no other segment."""
+    from ..rom.reviewed import covered
+    after=covered(net.cfg(proj).get('segments') or [],start,finish,address)
+    return after if any(s['rom_start']<=start and finish<=s['rom_end'] and s['vram']-s['rom_start']==address-start for s in after) else None
 
 
 def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False, rows=None, mapped=None, retain=False):
@@ -254,8 +266,11 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
         raise NetworkError('Choose a boundary repair action.')
     if newend%4 or not address<newend<=address+65536:raise NetworkError('Choose an aligned extent of at most 64 KiB.')
     finish=start+newend-address
-    if start<owner.rom_start or finish>owner.rom_end or finish>len(image):raise NetworkError('The proposed extent crosses the original segment mapping.')
     resizing=action in ('join_previous','delay_slot','adjust','trim_start','split_end','split_gap','extend_start')
+    mapping=None
+    if start<owner.rom_start or finish>owner.rom_end or finish>len(image):
+        mapping=_mapping_over_gap(net,proj,start,finish,address) if resizing and finish<=len(image) else None
+        if mapping is None:raise NetworkError('The proposed extent crosses the original segment mapping.')
     if resizing:
         # An entirely absorbed piece stays archived under its own ID, with all history.
         for row in rows:
@@ -305,7 +320,7 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
     return {'function':name,'owner':fn['name'],'action':action,'end':newend,'start':address,'entry':entry if action=='split_gap' else None,
             'old_size':fn['size'],'old_end':fn['vram']+fn['size'],'new_size':len(raw),'affected':[{'id':p['id'],'name':p['name'],'size':p['size'],'start':p['vram'],'end':p['vram']+p['size']} for p in pieces],
             'warning':'Safety checks reverify existing matches and guard mappings, overlaps and changed inputs. They do not prove the proposed boundary. Sources, attempts and notes are retained. Resized functions need a fresh match.',
-            **({'stale_matches':stale} if stale else {}),
+            **({'stale_matches':stale} if stale else {}),**({'mapping':mapping} if mapping is not None else {}),
             'pieces':pieces,'raw':raw,'unit':fn['unit'],'rom':start}
 
 
@@ -338,7 +353,7 @@ def stray_cut(proj, fn, addr):
 
 
 def public(plan):
-    return {k:v for k,v in plan.items() if k not in ('pieces','raw')}
+    return {k:v for k,v in plan.items() if k not in ('pieces','raw','mapping')}
 
 
 R_MIPS_26 = 4  # a jump: the raw rebuild reads these from the words again
@@ -570,6 +585,14 @@ def _changed(net, proj, results):
     return out
 
 
+def _set_segments(db, proj, segments):
+    """Save the project's segments inside a repair's transaction; the config as it is stored now."""
+    cfg=json.loads(db.execute('SELECT config FROM projects WHERE id=?',(proj['id'],)).fetchone()[0])
+    cfg['segments']=segments;text=json.dumps(cfg)
+    db.execute('UPDATE projects SET config=? WHERE id=?',(text,proj['id']))
+    return text
+
+
 def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic=False, preferred_entries=None):
     """Save one previewed decision with its undo record; matches were reverified by the caller. `automatic`: an
     entry fix the importer applied (entry_fixes), labelled so in Repair history and never applied again once undone."""
@@ -580,12 +603,14 @@ def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic
     # goes there too (read before the row is changed: a kept profile attempt is tied to the old target).
     handed=_body_sources(net,proj,head) if action=='trim_start' else []
     carried_to=None
+    segments=net.cfg(proj).get('segments')
     # A stale piece's C was written for another extent, usually the whole routine this decision puts together: judge it.
     stale=[p for p in rows if p['name'] in plan.get('stale_matches',())]
     with net.project_store(proj['id']).tx() as db:
         if _revision(net,proj,[p['id'] for p in rows])!=revision:raise NetworkError('Project inputs changed while checking matches. Preview again.')
         if _digest(_image(net,proj)[0])!=image_hash:raise NetworkError('The original image changed. Preview again.')
         if any(db.execute('SELECT 1 FROM claims WHERE function_id=?',(p['id'],)).fetchone() for p in rows):raise NetworkError('An affected function was claimed. Release it and preview again.')
+        if plan.get('mapping'):proj={**dict(proj),'config':_set_segments(db,proj,plan['mapping'])}
         meta=json.loads(head['meta'] or '{}');meta.pop('shared_entry', None);meta.pop('boundary_override_source', None)
         meta['boundary_decision']={'action':action,'evidence':note[:4000],'time':time.time()}
         if action in ('padding','data'):
@@ -659,6 +684,7 @@ def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic
         after={str(p['id']):_pack(dict(db.execute('SELECT * FROM functions WHERE id=?',(p['id'],)).fetchone())) for p in rows}
         for fid in created:after[str(fid)]=_pack(dict(db.execute('SELECT * FROM functions WHERE id=?',(fid,)).fetchone()))
         history={'evidence':note[:4000],'function':name,'action':action,'time':time.time(),'before':old,'after':after,'created':created,'symbols':symbols,
+                 **({'segments_before':segments} if plan.get('mapping') else {}),
                  'created_symbols':created_symbols,'automatic':bool(automatic),'start':head['vram'],'entry':plan['entry'] if action=='split_gap' else plan['end'] if action in ('trim_start','split_end') else None,
                  'image':image_hash,'symbol_after':[dict(r) for r in net.project_store(proj['id']).all('SELECT name,address,size FROM symbols WHERE project_id=? AND name=?',proj['id'],head['name'])],
                  'config':json.dumps(_config_inputs(proj['config']),sort_keys=True),'contexts':_digest([list(r) for r in net.project_store(proj['id']).all('SELECT unit,version,header FROM context_versions WHERE project_id=? ORDER BY version',proj['id'])]),
@@ -1088,6 +1114,7 @@ def undo(net,slug,key,log=print):
                 db.execute('UPDATE symbols SET address=?,size=? WHERE project_id=? AND name=?',(symbol['address'],symbol['size'],proj['id'],symbol['name']))
             else:
                 db.execute('UPDATE symbols SET size=? WHERE project_id=? AND name=?',(symbol['size'],proj['id'],symbol['name']))
+        if history.get('segments_before') is not None:_set_segments(db,proj,history['segments_before'])
         for symbol in history.get('created_symbols',()):db.execute('DELETE FROM symbols WHERE project_id=? AND name=?',(proj['id'],symbol))
         history['undone']=True;db.execute('UPDATE settings SET value=? WHERE key=?',(json.dumps(history),key))
         _invalidate_shared_entries(db, proj['id'])
