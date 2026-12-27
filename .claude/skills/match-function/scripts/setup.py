@@ -16,7 +16,17 @@ read a function's status.
                                                         (after `git pull` or a rebase there: the pins may have moved)
     setup.py try HOLDER CAND.c [FUNC]                   submit a candidate to the app as this session (compile_and_diff over
                                                         the session's own MCP connection, which holds the claim) and print
-                                                        the app's verdict; FUNC defaults to the claimed function
+                                                        the app's verdict; FUNC defaults to the claimed function.
+                                                        --score N and --profile TEXT are kept with the candidate. It
+                                                        gives up after 5 minutes (DD_TRY_WAIT_SECONDS) with exit 69:
+                                                        verdict unknown or not sent, candidate kept (see `pending`)
+    setup.py pending                                    candidates the app has not answered for, or not accepted
+    setup.py pending --add SLUG FILE... [--function F] [--score N] [--profile TEXT]
+                                                        keep existing files (sub_X.c, sub_X.score0.c, try-pending.json)
+    setup.py pending --submit HOLDER [--function F]     claim, submit and release each of the session's project's
+                                                        candidates; removes those the app accepted; stops for a repair
+                                                        report. A new session: `setup.py SLUG --no-claim --holder NAME`
+    setup.py pending --drop FILE                        remove one entry (the file name `pending` shows)
     setup.py check HOLDER                               ask the app now whether this session still holds its function (also
                                                         `status`); exit 1 and a loud warning when not (a function this
                                                         session matched is said quietly, exit 0). Run it every 20 minutes
@@ -39,7 +49,8 @@ read a function's status.
                                                         limit and queue: `warm_repair.sh list`
     setup.py stop HOLDER                                stop the renewal (SIGTERM, then SIGKILL, checked gone), revoke the connection (that frees its
                                                         claim, even with no compile yet), remove /tmp/dd-HOLDER/
-                                                        (a refused revoke keeps the folder and exits 1: run it again)
+                                                        (a refused revoke, or an app that doesn't answer, keeps the
+                                                        folder and exits 1: run it again)
 
 What it makes in /tmp/dd-HOLDER/:
     repo/              a git worktree (detached) at the latest origin/main; `git switch -c <type>/<name>` there
@@ -60,6 +71,7 @@ ever *adds* a worktree there (never pulls, checks out or syncs).
 """
 import argparse
 import difflib
+import http.client
 import json
 import os
 import re
@@ -77,6 +89,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claimlost  # noqa: E402
 import judge  # noqa: E402  (the app's connection file, and its window API for creating a connection)
+import outbox  # noqa: E402  (candidates the app has not answered for)
 import slots  # noqa: E402  (the machine's matcher slots)
 
 ORIENT_SECONDS = 180  # each orientation script after a claim; a slow app must not hold the session's start
@@ -104,6 +117,15 @@ TMP = Path(os.environ.get("DD_SESSIONS_DIR", "/tmp"))
 RAM_SCRATCH = Path(os.environ.get("DD_RAM_SCRATCH", "/Volumes/ddscratch"))
 STILL_RUNNING = "still running"  # the gateway's answer while the app works: repeat the identical call
 CALL_WAIT_SECONDS = int(os.environ.get("DD_CALL_WAIT_SECONDS", "1800"))  # how long one call may wait for the app (30 min)
+# `try` gives up much sooner: one waited about 1000 s on a stalled app and its agent couldn't tell what was recorded
+TRY_WAIT_SECONDS = int(os.environ.get("DD_TRY_WAIT_SECONDS", "300"))
+REVOKE_SECONDS = int(os.environ.get("DD_REVOKE_SECONDS", "60"))  # a revoke waits for the session's compile to finish
+NO_VERDICT = 69  # exit status: the app didn't answer, so the submission's verdict is unknown (or nothing was sent)
+REQUEST_SECONDS = 120  # one HTTP request to the gateway
+# The gateway's words for "the app didn't answer it", as opposed to the app refusing the call
+UNANSWERED = re.compile(r"decompdecomp failed while running|error sending request|error decoding response body|"
+                        r"the app answered HTTP|did not accept connections|connection closed before")
+NETWORK_ERRORS = (OSError, http.client.HTTPException, ValueError)  # refused, reset, timed out, or half a reply
 TRANSIENT_PAUSE = 5  # between repeats of a call the app or gateway dropped (overloaded, restarting)
 STOP_GRACE_SECONDS = 5  # `stop`: SIGTERM, this long, then SIGKILL
 CLAIMED = re.compile(r"^## CLAIMED: [^/\s]+/(\S+)", re.M)
@@ -112,7 +134,17 @@ CLAIMED_BY = re.compile(r"is claimed by (.+?)(?: for another|$)", re.M)
 # on a line of its own: the app puts a "Continuation state: ..." line above it
 MATCH_VERDICT = re.compile(r"^\s*\u2705 MATCH!", re.M)
 MATCHED_BY = re.compile(r"^MATCHED by (\S+)", re.M)  # the app's brief of a matched function (ROM mode)
-COMMANDS = ("check", "status", "sync", "try", "env", "release", "reclaim", "stop", "slots")
+COMMANDS = ("check", "status", "sync", "try", "env", "release", "reclaim", "stop", "slots", "pending")
+
+
+class _Self:
+    """This module as outbox.py sees it, however it was loaded (run as a script it is `__main__`, not `setup`)."""
+
+    def __getattr__(self, name):
+        return globals()[name]
+
+
+SELF = _Self()
 RENEW_CALL_SECONDS = 120  # one renewal attempt waits this long for the app; the loop tries again
 RENEW_RETRIES = 4  # a failed renewal is tried again at once this many times, RETRY_SECONDS apart
 RETRY_SECONDS = 10
@@ -129,13 +161,29 @@ class AppSlow(McpError):
     repeating the identical call collects it, so nothing built for the session is torn down because of this."""
 
 
+class NoVerdict(SystemExit):
+    """A submission the app never answered: exit status NO_VERDICT (the message is printed where it is raised)."""
+
+    def __init__(self, message):
+        super().__init__(NO_VERDICT)
+        self.message = message
+
+    def __str__(self):
+        return self.message
+
+
 class Gateway:
     """A minimal MCP client for the app's gateway: JSON-RPC over HTTP, one bearer token, a fresh request id each call."""
 
     def __init__(self, url, token):
         self.url, self.token, self.next_id = url, token, 1
+        self.deadline = None  # when set, no call or repeat of one goes on past this time
 
-    def rpc(self, method, params=None, notification=False, timeout=120):
+    def until(self, wait):
+        deadline = time.time() + (CALL_WAIT_SECONDS if wait is None else wait)
+        return deadline if self.deadline is None else min(deadline, self.deadline)
+
+    def rpc(self, method, params=None, notification=False, timeout=REQUEST_SECONDS):
         body = {"jsonrpc": "2.0", "method": method, "params": params or {}}
         if not notification:
             body["id"], self.next_id = self.next_id, self.next_id + 1
@@ -146,10 +194,14 @@ class Gateway:
             with urllib.request.urlopen(request, timeout=timeout) as reply:
                 raw, kind = reply.read().decode(), reply.headers.get("Content-Type", "")
         except urllib.error.HTTPError as error:
-            problem = McpError(f"{method}: HTTP {error.code} {error.read().decode()[:300]}")
+            try:
+                said = error.read().decode(errors="replace")[:300]
+            except NETWORK_ERRORS:
+                said = ""
+            problem = McpError(f"{method}: HTTP {error.code} {said}")
             problem.transient = error.code in (408, 425, 429) or error.code >= 500
             raise problem from None
-        except OSError as error:
+        except NETWORK_ERRORS as error:
             problem = McpError(f"{method}: the gateway isn't answering ({error})")
             problem.transient = True
             raise problem from None
@@ -164,10 +216,11 @@ class Gateway:
 
     def patient(self, method, params=None, notification=False, wait=None):
         """`rpc`, repeated while the app or gateway drops it (overloaded, restarting) until `wait` seconds are up."""
-        deadline = time.time() + (CALL_WAIT_SECONDS if wait is None else wait)
+        deadline = self.until(wait)
         while True:
             try:
-                return self.rpc(method, params, notification)
+                return self.rpc(method, params, notification,
+                                timeout=min(REQUEST_SECONDS, max(1.0, deadline - time.time())))
             except McpError as error:
                 if not error.transient:
                     raise
@@ -186,7 +239,7 @@ class Gateway:
         keeps its result 15 minutes), so it is repeated, printing progress to stderr, for up to `wait` seconds (default
         CALL_WAIT_SECONDS) before AppSlow; a dropped connection or 5xx is repeated the same way. A tool error raises."""
         began = time.time()
-        deadline = began + (CALL_WAIT_SECONDS if wait is None else wait)
+        deadline = self.until(wait)
         repeats = 0
         while True:
             result = self.patient("tools/call", {"name": tool, "arguments": arguments},
@@ -505,7 +558,7 @@ def create_connection(app, slug):
 
 
 def revoke_connection(app, connection_id):
-    return app.call("/api/manual-mcp", {"action": "revoke", "id": connection_id})
+    return app.call("/api/manual-mcp", {"action": "revoke", "id": connection_id}, timeout=REVOKE_SECONDS)
 
 
 def start_renewal(root, interval):
@@ -745,7 +798,7 @@ def read_session(root):
         sys.exit(f"no session in {root}: start one with `setup.py SLUG [FUNC]`")
 
 
-def try_candidate(holder, path, function=""):
+def try_candidate(holder, path, function="", score=None, profile=""):
     """Submit CAND.c as the session: `compile_and_diff` over the connection that holds the claim, and print the app's
     verdict text. The window API's /api/try judges as another identity and is refused while this connection holds the
     claim (HTTP 400), so a session never goes through it; nor does anyone need their own gateway client."""
@@ -753,12 +806,14 @@ def try_candidate(holder, path, function=""):
         source = Path(path).read_text()
     except OSError as error:
         sys.exit(f"can't read {path}: {error}")
-    print(submit(holder, source, function, again=f"setup.py try {holder} {path}"))
+    print(submit(holder, source, function, again=f"setup.py try {holder} {path}",
+                 score=outbox.file_score(path) if score is None else score, profile=profile))
     return 0
 
 
-def submit(holder, source, function="", again="the same command"):
-    """The app's verdict text for `source`, one submission in flight at a time (haiku.py submits through this too)."""
+def submit(holder, source, function="", again="the same command", score=None, profile=""):
+    """The app's verdict text for `source`, one submission in flight at a time (haiku.py submits through this too).
+    The candidate is in the outbox until the app answers, so neither a stalled app nor a killed command loses it."""
     root = session_dir(holder)
     if not (root / "connection.json").exists():
         sys.exit(f"no session {holder!r} ({root / 'connection.json'} is missing): start one with setup.py SLUG [FUNC]")
@@ -771,8 +826,12 @@ def submit(holder, source, function="", again="the same command"):
         if marker.get("ours"):
             sys.exit(f"not submitted: {name} is already matched by this session.")
         sys.exit(claimlost.warning(root) + "not submitted: someone else holds this function now.")
+    slug = info.get("slug") or ""
+    kept, created = outbox.put(SELF, slug, name, source, score, profile, holder, why="sent, no verdict yet")
     gateway = Gateway(info["gateway_url"], info["token"])
+    gateway.deadline = time.time() + TRY_WAIT_SECONDS
     pending_file = root / "try-pending.json"
+    sent = collecting = False
     try:
         gateway.start()
         # One submission in flight at a time: a slow app keeps compiling a source after its `try` gave up waiting, and a
@@ -782,22 +841,46 @@ def submit(holder, source, function="", again="the same command"):
         if earlier and (earlier["function"], earlier["source"]) != (name, source):
             print(f"an earlier submission for {earlier['function']} was still in flight; collecting its verdict first "
                   f"(a second source is never sent while one is running)", flush=True)
+            collecting = True
             verdict = gateway.call("compile_and_diff", {"function": earlier["function"], "source": earlier["source"]})
             note_verdict(root, earlier["function"], verdict)
             print(verdict)
+            outbox.answered(SELF, slug, earlier["function"], earlier["source"], verdict)
             pending_file.unlink(missing_ok=True)
+            collecting = False
             print("--- the earlier submission's verdict is above; now your new candidate ---", flush=True)
         pending_file.write_text(json.dumps({"function": name, "source": source}))
+        sent = True
         text = gateway.call("compile_and_diff", {"function": name, "source": source})
         pending_file.unlink(missing_ok=True)  # answered: nothing is in flight any more
         note_verdict(root, name, text)
+        outbox.answered(SELF, slug, name, source, text, created)
     except AppSlow as error:
-        sys.exit(f"{error}\nThe submission is still in flight and is kept: `{again}` again collects its "
-                 f"verdict (a different candidate is held back until then).")
+        # still in flight as far as anyone knows: try-pending.json stays, and the same command collects it
+        no_verdict(holder, name, kept, error, sent, f"The submission is still in flight: `{again}` again collects its "
+                   f"verdict (a different candidate is held back until then)." if sent or collecting else "")
     except McpError as error:
-        pending_file.unlink(missing_ok=True)  # the app answered (a refusal): nothing in flight
-        sys.exit(f"not submitted: {error}")
+        pending_file.unlink(missing_ok=True)  # the call is over: nothing is in flight
+        if UNANSWERED.search(str(error)):
+            no_verdict(holder, name, kept, error, sent)
+        left = outbox.refused(SELF, slug, name, source, str(error), created)
+        sys.exit(f"not submitted: {error}" + (f"\nThe candidate is kept in {left}" if left else ""))
     return text
+
+
+def no_verdict(holder, name, kept, error, sent, more=""):
+    """Say what is and isn't known after the app didn't answer, and exit with NO_VERDICT. Nothing is retried."""
+    if sent:
+        what = (f"VERDICT UNKNOWN for {name}: the app did not answer, and may or may not have recorded this "
+                f"submission.\nBefore submitting again, check the function's state: mcp.py {holder} get_function "
+                f"'{{\"function\": \"{name}\", \"section\": \"all\"}}'")
+    else:
+        what = f"NOT SENT: the app can't be reached, so this candidate for {name} was not submitted."
+    message = "\n".join(part for part in (
+        what, f"({error})", more, f"The candidate is kept in {kept}; once the app answers, `setup.py pending --submit "
+        f"{holder}` submits what is left.") if part)
+    print(message, file=sys.stderr, flush=True)
+    raise NoVerdict(message)
 
 
 def read_pending(path):
@@ -985,19 +1068,28 @@ def stop_session(holder, remote_ok=True):
               f"kill it by hand", flush=True)
     revoked = None
     if remote_ok and info.get("connection_id") is not None:
+        gone = False
         try:
             revoked = revoke_connection(judge.App(info["home"]), info["connection_id"])
         except SystemExit as error:  # the app is gone: nothing to revoke
-            revoked = {"error": str(error)}
-        else:
+            revoked, gone = {"error": str(error)}, True
+        except NETWORK_ERRORS as error:  # listening but refusing, resetting or timing out: the claim may still be held
+            revoked = {"error": f"the app can't be reached ({error})"}
+        if not gone:
             if not revoked.get("ok"):  # refused: the claim is still held, and only this folder knows the connection
                 print(f"STOP FAILED: the app didn't revoke {holder}'s connection, so its claim may still be held: "
                       f"{revoked.get('error') or revoked}\nThe renewal is stopped and {root} is kept: run `setup.py stop "
                       f"{holder}` again.", flush=True)
                 return 1
+    in_flight = read_pending(root / "try-pending.json")
+    if in_flight and info.get("slug"):  # a `try` that was killed or never answered: its candidate outlives the folder
+        kept, _ = outbox.put(SELF, info["slug"], in_flight["function"], in_flight["source"], holder=holder)
+        print(f"a submission for {in_flight['function']} was never answered; kept in {kept} (`setup.py pending`)")
     primary = info.get("primary")
-    if primary and (root / "repo").exists():
-        subprocess.run(["git", "-C", primary, "worktree", "remove", "--force", str(root / "repo")], capture_output=True)
+    if primary:
+        if (root / "repo").exists():
+            subprocess.run(["git", "-C", primary, "worktree", "remove", "--force", str(root / "repo")],
+                           capture_output=True)
         subprocess.run(["git", "-C", primary, "worktree", "prune"], capture_output=True)
     remove_session_dir(root)
     print(f"stopped {holder}: connection revoke {revoked}; removed {root}" if revoked is not None
@@ -1116,6 +1208,41 @@ def start(args):
     return 0
 
 
+def pending(argv):
+    """`setup.py pending`: list, add, submit or drop the outbox's candidates."""
+    parser = argparse.ArgumentParser(prog="setup.py pending")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--add", nargs="+", metavar=("SLUG", "FILE"), help="keep candidates from existing files")
+    action.add_argument("--submit", metavar="HOLDER", help="submit the session's project's candidates")
+    action.add_argument("--drop", nargs="+", metavar="FILE", help="remove entries, by the file name listed")
+    parser.add_argument("--function", action="append", default=[], help="with --submit: only this function (repeatable)")
+    parser.add_argument("--score", type=int, help="with --add: the local score (else read from a name like X.score0.c)")
+    parser.add_argument("--profile", default="", help="with --add: the compiler profile it scored under")
+    args = parser.parse_args(argv)
+    if args.submit:
+        holder = holder_name(args.submit)
+        claimlost.warn(session_dir(holder))
+        return outbox.submit_all(SELF, holder, args.function)
+    if args.drop:
+        return outbox.drop(SELF, args.drop)
+    if args.add:
+        slug, files = args.add[0], args.add[1:]
+        if not files or (len(files) > 1 and args.function) or len(args.function) > 1:
+            sys.exit("pending --add SLUG FILE...; --function names the function of a single file")
+        failed = 0
+        for path in files:
+            try:
+                kept = outbox.add_file(SELF, slug, path, *args.function, score=args.score, profile=args.profile)
+                print(f"kept {path} as {kept.name}")
+            except (OSError, ValueError, KeyError, TypeError) as error:
+                print(f"not added: {path}: {error}")
+                failed = 1
+        print(f"in {outbox.folder(SELF)}")
+        return failed
+    print(outbox.listing(SELF))
+    return 0
+
+
 def main(argv):
     if argv[:1] == ["_renew"]:
         renew_loop(argv[1], int(argv[2]))
@@ -1131,9 +1258,16 @@ def main(argv):
             sys.exit(__doc__)
         return sync_session(argv[1])
     if argv[:1] == ["try"]:
-        if len(argv) not in (3, 4):
-            sys.exit(__doc__)
-        return try_candidate(argv[1], argv[2], argv[3] if len(argv) == 4 else "")
+        parser = argparse.ArgumentParser(prog="setup.py try")
+        parser.add_argument("holder")
+        parser.add_argument("path")
+        parser.add_argument("function", nargs="?", default="")
+        parser.add_argument("--score", type=int, help="the local score, kept with the candidate if the app is away")
+        parser.add_argument("--profile", default="", help="the compiler profile it scored under, when it matters")
+        args = parser.parse_args(argv[1:])
+        return try_candidate(args.holder, args.path, args.function, args.score, args.profile)
+    if argv[:1] == ["pending"]:
+        return pending(argv[1:])
     if argv[:1] == ["env"]:
         if len(argv) != 2:
             sys.exit(__doc__)
