@@ -994,7 +994,9 @@ def _spelled_body(source: str, name: str, arch: str, asm: str, flags, labels, st
         # target's assembly) comes first, and the generic order families (statement_group_orders) found the same child
         # and relabelled it, so the vector-order family never showed (test_vector_component_order_integration).
         proposals.append(text);labels.setdefault(text,family)
-    for family,text in _generated(copy_shape_repairs.variants, source,name,header) + _generated(capture_followup_repairs.variants, source,name,header,callees):
+    for family,text in (_generated(copy_shape_repairs.variants, source,name,header)
+                        + _generated(capture_followup_repairs.variants, source,name,header,callees)
+                        + _generated(capture_followup_repairs.matched_callback_chain.variants, source,name,header,callees,asm)):
         proposals.append(text)
         labels[text] = family
     for family, text in _generated(helper_expansion.variants, source, name, header) + _generated(global_identity_repairs.variants, source, name, arch, asm, header) + _generated(raw_address_repairs.variants, source, name, arch, asm, header) + _generated(buffer_address_repairs.variants, source, name, arch, asm, header) + _generated(sdk_io_repairs.variants, source, name, arch, asm, header) + _generated(target_local_repairs.variants, source, name, arch, asm, header) + _generated(formatter_repairs.variants, source, name) + _generated(switch_tables.variants, source, name, tables):
