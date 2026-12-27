@@ -14,6 +14,7 @@ from .. import consoles
 from ..forks.project import ForkError
 from ..network import NetworkError
 from ..read_cache import ReadPending, patiently
+from . import twin_addresses
 from .twins import ACROSS_MIN_BYTES, _declared, apply, renames, rom_renames
 
 log = logging.getLogger('decompdecomp')
@@ -312,6 +313,7 @@ def adapt(twins, proj, other, a, b, pa, pb):
         names = rom_renames(net.symbols(other['id']), source, pa, pb, a['name'], b['name'], net.symbols(proj['id']))
     if names is None:
         return None, None
+    source = twin_addresses.between(source, pa, pb)  # (an imported project's fingerprints list no addresses)
     if not net.fork_slug(other['slug']) and not net.fork_slug(proj['slug']):
         source = _declared(net._context(other['id'], a['unit'])['header'],
                            net._context(proj['id'], b['unit'])['header'], names, a['name']) + source

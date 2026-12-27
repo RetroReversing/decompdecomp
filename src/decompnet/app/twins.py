@@ -35,6 +35,7 @@ from ..network import NetworkError
 from ..project import compiler_for
 from ..read_cache import ReadPending, patiently
 from ..repair_feedback import inherit_capture_policy, without_capture
+from . import twin_addresses
 from .donor_index import KINDS as DONOR_KINDS
 from .donor_index import DonorIndex
 from .purpose_work import Executor
@@ -1151,7 +1152,7 @@ class Twins:
         if names is None:
             return None
         header = self.net._context(proj["id"], b["unit"])["header"]
-        return donor_c(header, header, names, a["name"], source)
+        return donor_c(header, header, names, a["name"], twin_addresses.between(source, pa, pb))
 
     @staticmethod
     def _fork_names(pa: Print, pb: Print, a, b) -> dict[str, str] | None:
@@ -1320,6 +1321,8 @@ class Twins:
             self._refresh_overlay_metadata(proj, job)
         report(job, 'Reading the local verified-match library')
         others = list(shared_reuse.compatible(self.net, proj, donor_slug=getattr(job, 'donor_slug', '') or None))
+        from .library_twins import carry
+        carry(self, proj, others, job)  # first: nothing below spends a compile on code that is set aside
         archived = self.net.match_library.reuse(self, proj, job) if hasattr(self.net, "match_library") else 0
         if fork:
             matched = archived
@@ -1462,7 +1465,7 @@ class Twins:
         if names is None or not a["matched_source"]:
             return 0
         header_b = self.net._context(proj["id"], b["unit"])["header"]
-        source = donor_c(header, header_b, names, a["name"], a["matched_source"])
+        source = donor_c(header, header_b, names, a["name"], twin_addresses.between(a["matched_source"], pa, mine[b_id]))
         if self._missed(b_id, source, project_id=proj['id']):
             return 0
         count(job, cross_tried=1, **({'reuse_attempts': 1} if bounded else {}))

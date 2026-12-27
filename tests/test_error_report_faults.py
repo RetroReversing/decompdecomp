@@ -116,6 +116,7 @@ def test_a_donor_still_being_prepared_is_no_failure(caplog, monkeypatch):
     store = SimpleNamespace(all=lambda *a: [{'id': 5}])
     net = SimpleNamespace(project_row=lambda slug: {'id': 1, 'slug': slug}, _project=lambda slug: {'id': 1, 'slug': slug},
                           fork_slug=lambda slug: None, is_rom=lambda proj: True, links={}, cfg=lambda proj: {},
+                          peek_project=lambda *a, **k: None,
                           project_store=lambda pid: store, local_agent=lambda name: (None, None))
     twins = Twins.__new__(Twins)
     twins.net = net

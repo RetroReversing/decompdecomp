@@ -31,7 +31,7 @@ def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, bi
     """[source] for `target` from `donor`'s matched C (rows with name, target, relocs, matched_source), or [] when
     the names can't be mapped consistently. `pa`/`pb`: their prints (twins.rom_print), `ops_*` their mnemonics.
     `syms_b`: the target's names when it is in another game; `renamed`: a dictionary given what was renamed."""
-    from . import twin_fields
+    from . import twin_addresses, twin_fields
     from .similar_matches import _aligned_prints, literal_variants, relocations
     from .twins import _declared, apply, rom_renames
 
@@ -56,7 +56,7 @@ def transplant(donor, target, syms, pa, pb, ops_a, ops_b, header_a, header_b, bi
     if renamed is not None:
         renamed.update(names)
     prelude = _declared(header_a, header_b, names, donor['name'])
-    moved = apply(source, names)
+    moved = apply(twin_addresses.between(source, left, right), names)
     # another field of the same table, or a literal where the donor loads a global (app/twin_fields.py)
     out = [prelude + v for v in twin_fields.variants(source, names, list(zip(used_a, used_b)), donor, target, syms,
                                                      apply, big)] if syms_b is None else []

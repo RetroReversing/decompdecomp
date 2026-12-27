@@ -22,7 +22,7 @@ from ..arch import mips_immediates
 from ..metadata_rows import rows as metadata_rows
 from ..network import NetworkError
 from ..project import compiler_for
-from . import donor_shape
+from . import donor_shape, twin_addresses
 
 MIN_BYTES, MAX_BYTES = 32, 3200
 MIN_SIMILARITY = .9
@@ -1045,7 +1045,7 @@ def run(twins, slug: str, job, *, function_ids=None) -> int:
                 names = {old: new for old, new in names.items() if old in words}
                 header_b = net._context(proj['id'], b['unit'])['header']
                 prelude = _declared(header_a, header_b, names, a['name'])
-                source = apply(a['matched_source'], names)
+                source = apply(twin_addresses.between(a['matched_source'], left, right), names)
                 renamed.append(source)
                 parameter_sources = parameter_transfers.variants(source, a, b, bool(proj['big_endian']))
                 destination = b['best_source'] or b['seed'] or ''
