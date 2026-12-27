@@ -43,6 +43,9 @@ class FakeApp:
         self.stall = ""  # "reset" or "hang": the window API's revoke and the gateway's tool calls go unanswered
         self.tracking = False  # keep claims as the app does (claim, get_claims, release, a match releases)
         self.held, self.refusals, self.verdicts = {}, {}, {}
+        self.pushbacks = 0  # the next N release_function calls are answered "Not released yet"
+        self.accept_releases = 0  # a release is answered "accepted" and recorded after this many further get_claims
+        self.releasing = {}
         self.refuse_revoke = ""  # when set, the window API refuses a connection's revoke with this reason
         self.drops = 0  # the next N tools/call requests get HTTP 503 (an overloaded app)
         self.owner = ""  # when set, claim_function refuses: someone else holds the function
@@ -112,7 +115,8 @@ class FakeApp:
                     return self.reply({"jsonrpc": "2.0", "id": body["id"], "result": {"isError": True, "content": [
                         {"type": "text", "text": outer.refusals[args["function"]]}]}})
                 if outer.tracking:
-                    outer.held[args["function"]] = "tok-" + args["function"]
+                    claimed = args.get("function") or "func_8001"
+                    outer.held[claimed] = "tok-" + claimed
                 if outer.drops:
                     outer.drops -= 1
                     return self.reply({"error": "overloaded"}, 503)
@@ -148,10 +152,24 @@ class FakeApp:
         self.calls.append((tool, args))
         error = False
         if tool == "get_claims":
+            for function, left in list(self.releasing.items()):
+                if not left:
+                    self.held.pop(function, None)
+                    del self.releasing[function]
+                else:
+                    self.releasing[function] = left - 1
             text = json.dumps({"claims": [{"function": f, "claim_token": t} for f, t in self.held.items()]})
         elif tool == "release_function":
-            assert args["claim_token"] == self.held.pop(args["function"])
-            text = "released"
+            assert args["claim_token"] == self.held[args["function"]]
+            if self.pushbacks:
+                self.pushbacks -= 1
+                text = f"Not released yet: compile {args['function']} first."
+            elif self.accept_releases:
+                self.releasing.setdefault(args["function"], self.accept_releases)
+                text = "release_function accepted: decompdecomp is busy. Don't repeat this call."
+            else:
+                del self.held[args["function"]]
+                text = "released"
         else:
             text = self.verdicts.get(args.get("source"), "score 9 (90% match)")
             if isinstance(text, tuple):
@@ -538,6 +556,7 @@ def test_judge_claim_falls_back_to_closest_on_an_older_app():
 
 def test_a_released_function_is_never_renewed_again_and_a_reclaimed_one_is(world):
     setup, app, home, primary = world
+    app.tracking = True
     assert start(setup, home, primary, "--holder", "claude-r1", "func_9000") == 0
     root = setup.session_dir("claude-r1")
     try:
@@ -564,6 +583,7 @@ def test_a_released_function_is_never_renewed_again_and_a_reclaimed_one_is(world
 
 def test_reclaim_with_no_name_claims_the_nearest_and_refuses_the_released_one(world):
     setup, app, home, primary = world
+    app.tracking = True
     assert start(setup, home, primary, "--holder", "claude-r2") == 0  # the fake app answers func_8001 to a pick
     try:
         setup.main(["release", "claude-r2"])
@@ -979,6 +999,8 @@ def test_a_match_with_no_verdict_is_attributed_by_the_apps_brief(world, capsys, 
 
 def test_reclaim_removes_the_previous_functions_start_files(world):
     setup, app, home, primary = world
+    app.tracking = True
+    app.tracking = True
     assert start(setup, home, primary, "--holder", "claude-s1") == 0
     root = setup.session_dir("claude-s1")
     try:
@@ -1287,6 +1309,11 @@ def test_pending_takes_existing_files(world, tmp_path, capsys):
     assert setup.main(["pending", "--drop", first.name]) == 0 and len(pending(setup)) == 3
 
 
+def outbox_claims(app):
+    """The claims `pending --submit` left: the session's own func_8001 is renewed meanwhile and may be listed."""
+    return [name for name in app.held if name.startswith("sub_")]
+
+
 def keep(setup, tmp_path, function, score=0):
     path = tmp_path / f"{function}.score{score}.c"
     path.write_text(f"void {function}(void) {{}}")
@@ -1299,16 +1326,19 @@ def test_pending_submit_claims_each_skips_the_taken_and_removes_only_the_accepte
     app.tracking, app.held = True, {}
     matched = keep(setup, tmp_path, "sub_A")
     keep(setup, tmp_path, "sub_B")  # already matched
+    (tmp_path / "sub_B.score5.c").write_text("void sub_B(void) { ; }")  # another candidate of it
+    assert setup.main(["pending", "--add", "demo", str(tmp_path / "sub_B.score5.c")]) == 0
     keep(setup, tmp_path, "sub_C")  # held by another
     keep(setup, tmp_path, "sub_D")  # does not match after all
     app.verdicts[matched] = MATCH
     app.refusals = {"sub_B": "claim_function: sub_B is already matched; use get_function",
                     "sub_C": "claim_function: sub_C is claimed by codex for another 5 min"}
     assert setup.main(["pending", "--submit", "s1"]) == 0
-    assert [e["function"] for e in pending(setup)] == ["sub_B", "sub_C", "sub_D"]
+    assert [e["function"] for e in pending(setup)] == ["sub_C", "sub_D"]  # nothing left to do for sub_B
+    assert "sub_B is already matched" in capsys.readouterr().out
     assert pending(setup)[-1]["answer"].startswith("score 9")
     assert [a["function"] for t, a in app.calls if t == "compile_and_diff"] == ["sub_A", "sub_D"]
-    assert app.held == {}  # the one that did not match was released
+    assert not outbox_claims(app)  # the one that did not match was released
     app.calls.clear()
     assert setup.main(["pending", "--submit", "s1"]) == 0  # an answered candidate is not sent again unasked
     assert not [c for c in app.calls if c[0] == "compile_and_diff"]
@@ -1326,7 +1356,83 @@ def test_pending_submit_stops_for_a_repair_report_before_the_next_claim(session,
     assert setup.main(["pending", "--submit", "s1"]) == 1
     assert [e["function"] for e in pending(setup)] == ["sub_B"] and "report_repair" in capsys.readouterr().out
     assert [a["function"] for t, a in app.calls if t == "compile_and_diff"] == ["sub_A"]
-    assert app.held == {}
+    assert not outbox_claims(app)
+
+
+@pytest.mark.parametrize("how", ["pushed back", "accepted"])
+def test_pending_submit_releases_a_candidate_that_did_not_match(session, tmp_path, capsys, monkeypatch, how):
+    setup, app, _, _ = session
+    app.tracking, app.held = True, {}
+    if how == "accepted":
+        app.accept_releases = 2
+    else:
+        app.pushbacks = 1
+    keep(setup, tmp_path, "sub_A", 12)
+    keep(setup, tmp_path, "sub_B")
+    assert setup.main(["pending", "--submit", "s1"]) == 0
+    assert [a["function"] for t, a in app.calls if t == "compile_and_diff"] == ["sub_A", "sub_B"]
+    assert not outbox_claims(app) and "still claimed" not in capsys.readouterr().out
+    released = [a for t, a in app.calls if t == "release_function"]
+    assert released[0]["claim_token"] == "tok-sub_A" and "outbox" in released[0]["notes"]
+    assert "scored 9" in released[0]["notes"] and str(tmp_path) not in released[0]["notes"]
+
+
+def test_pending_submit_says_why_a_claim_could_not_be_released(session, tmp_path, capsys):
+    setup, app, _, _ = session
+    app.tracking, app.held, app.pushbacks = True, {}, 9
+    keep(setup, tmp_path, "sub_A"), keep(setup, tmp_path, "sub_B")
+    assert setup.main(["pending", "--submit", "s1"]) == 1
+    out = capsys.readouterr().out
+    assert "Not released yet" in out and "setup.py stop s1" in out and "sub_A" in app.held
+
+
+def test_pending_submit_drops_the_other_candidates_of_a_function_it_matches(session, tmp_path, capsys):
+    setup, app, _, _ = session
+    app.tracking, app.held = True, {}
+    app.verdicts[keep(setup, tmp_path, "sub_A")] = MATCH
+    other = tmp_path / "sub_A.score7.c"
+    other.write_text("void sub_A(void) { ; }")
+    assert setup.main(["pending", "--add", "demo", str(other)]) == 0 and len(pending(setup)) == 2
+    assert setup.main(["pending", "--submit", "s1"]) == 0 and pending(setup) == []
+    assert len([1 for t, _ in app.calls if t == "compile_and_diff"]) == 1
+
+
+@pytest.mark.parametrize("order", ["score first", "score after slug", "score between files"])
+def test_pending_add_takes_the_score_in_any_order(world, tmp_path, order):
+    setup = world[0]
+    first, second = tmp_path / "sub_A.c", tmp_path / "sub_B.c"
+    first.write_text("void sub_A(void) {}"), second.write_text("void sub_B(void) {}")
+    argv = {"score first": ["--score", "3", "--add", "demo", str(first), str(second)],
+            "score after slug": ["--add", "demo", "--score", "3", str(first), str(second)],
+            "score between files": ["--add", "demo", str(first), "--score", "3", str(second)]}[order]
+    assert setup.main(["pending", *argv]) == 0
+    assert [(e["function"], e["score"]) for e in pending(setup)] == [("sub_A", 3), ("sub_B", 3)]
+
+
+def test_release_frees_a_claim_the_app_still_lists(world, capsys):
+    setup, app, home, primary = world
+    app.tracking = True
+    assert start(setup, home, primary, "--holder", "claude-r3", "func_9000") == 0
+    try:
+        assert "func_9000" in app.held
+        assert setup.main(["release", "claude-r3"]) == 0
+        assert app.held == {} and "lists no claim" in capsys.readouterr().out
+    finally:
+        setup.main(["stop", "claude-r3"])
+
+
+def test_release_says_what_is_still_held_when_the_app_keeps_it(world, capsys):
+    setup, app, home, primary = world
+    app.tracking = True
+    assert start(setup, home, primary, "--holder", "claude-r4", "func_9000") == 0
+    try:
+        app.pushbacks, app.held["sub_Z"] = 9, "tok-sub_Z"
+        assert setup.main(["release", "claude-r4"]) == 1
+        out = capsys.readouterr().out
+        assert "STILL HELD" in out and "Not released yet" in out and "setup.py stop claude-r4" in out
+        assert "also still claimed: sub_Z" in out
+    finally:
+        setup.main(["stop", "claude-r4"])
 
 
 def test_pending_submit_on_a_stalled_app_keeps_everything(session, tmp_path, capsys):

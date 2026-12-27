@@ -792,7 +792,8 @@ in a session (its claim belongs to the connection, so it answers HTTP 400). `jud
 **The app doesn't answer:** `try` gives up after 5 minutes (give the command a longer tool timeout) with exit 69: the verdict
 is unknown or nothing was sent. Don't resubmit blindly (`get_function` first) or save the file in a folder of your own:
 the candidate is kept in the shared outbox. Once the app is back, `setup.py pending` lists it and `setup.py pending --submit
-<holder>` submits it (`pending --add SLUG FILE.c` keeps other files). A `stop` that says STOP FAILED: run it again then.
+<holder>` submits it, releases what does not match and removes the candidates of functions already matched (`pending
+--add SLUG FILE.c` keeps other files). A `stop` that says STOP FAILED: run it again then.
 
 **Check the claim: `setup.py check <holder>`** (also `status`) asks the app now whether this session still holds its function
 and exits 1 when it does not. Run it **every 20 minutes** and **before any long isolated work** (a `grid.py` or
@@ -865,7 +866,8 @@ The gateway deduplicates pending calls by connection, tool and arguments.
   again). A lapsed claim lets other agents take the function.
 - **An enormous function** (well over ~1000 instructions, or a best in the thousands with no near-miss rows) may be
   released once and another claimed: `release_function` it (with its claim token, `move_on=true`), then
-  `setup.py release <holder>` (the renewal must stop renewing it, or it claims the function back every 5 minutes), then
+  `setup.py release <holder>` (the renewal must stop renewing it, or it claims the function back every 5 minutes; it also
+  frees a claim the app still lists, and exits 1 saying what is held when it cannot), then
   `setup.py reclaim <holder>` for the next one (the nearest; or `reclaim <holder> FUNC`, `--random`, `--max-size N`;
   it removes the previous function's `start/` files).
   If you keep it, work it with the large-function method (step 2).
