@@ -29,6 +29,7 @@ MAX_FORMAT_CLUES = 8192
 MAX_ARCHIVE_EXPANSION = 256 * 1024 * 1024
 HEADERS = re.compile(b'\x1f\x8b\x08|\x78[\x01\x5e\x9c\xda]|Yaz0|Yay0|MIO0|RNC[\x01\x02]|\x89PNG\r\n\x1a\n|RIFF|OggS|VAGp|\xff\xd8\xff')
 STRINGS = re.compile(rb'[\x20-\x7e]{8,}\x00')
+MIN_TEXT_SHARE = 0.5  # of a region's sample that terminated strings must fill before the region is called strings
 FILL = re.compile(rb'\x00{256,}|\xff{256,}')
 MAX_FILL_CUTS = 200_000  # a bound on rows for a huge, mostly empty image
 MIN_TABLE_FILES = 8  # fewer rising offsets are too easily a coincidence
@@ -423,6 +424,12 @@ def _decoded_program_clues(assets, size):
     return clues
 
 
+def _mostly_text(sample):
+    """One string proves some text, not that the region is text: a 4 MB GBA game showed 1.1 MB of tiles, tile
+    maps and PCM as strings, each 64 KiB page holding a chance run of printable bytes before a zero."""
+    return sum(len(m.group()) for m in STRINGS.finditer(sample)) >= MIN_TEXT_SHARE * len(sample) > 0
+
+
 def _instructions(code, address, capstone):
     """Whether `code` is wholly instructions with a jump or branch in it: code that no function covers.
 
@@ -433,6 +440,10 @@ def _instructions(code, address, capstone):
     """
     import capstone as cs
     if not capstone or not MIN_LOOSE_CODE <= len(code) <= MAX_LOOSE_CODE:
+        return False
+    arch, mode = capstone
+    width = 1 if arch == cs.CS_ARCH_X86 else 2 if mode & cs.CS_MODE_THUMB else 4
+    if address % width:  # a GBA game's tiles, cut at an odd address after a stream, decoded as Thumb
         return False
     md = cs.Cs(*capstone)
     md.detail = True
@@ -626,7 +637,7 @@ def analyse(image, segments, functions, symbols, *, big_endian=True, progress=la
         elif sample and len(counts)==1:
             # This is a sample clue, never a claim that the whole range is padding.
             kind, confidence = 'repeated bytes', 'tentative'
-        elif STRINGS.search(sample):kind, confidence = 'strings', 'tentative'
+        elif _mostly_text(sample):kind, confidence = 'strings', 'tentative'
         continued = [segments[i]['continued'] for i in sorted(active['mapping']) if segments[i].get('continued')]
         if continued:
             evidence.append(dict(label='Loads with its segment', confidence='tentative', reason=continued[0]))
