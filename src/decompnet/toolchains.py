@@ -201,6 +201,14 @@ def _registry_data() -> dict:
                            "description": "IDO 7.1's C++ driver and front end (NCC, edgcpfe) with IDO 5.3's uopt, "
                                           "ugen and as1, put together from the two installed compilers: C++ code "
                                           "whose block copies go through $at. Per-function."}
+    # GCC 2.5.7 with the next ASPSX: from 2.10 on a division's overflow check is a `break 6`, not 2.08's `tge` (#10365:
+    # a game built with it had its own entry in this file, which an update of the app replaced)
+    early = specs["gcc-2.5.7-psx"]
+    specs["gcc-2.5.7-psx-aspsx221"] = {
+        **early, "name": "GCC 2.5.7-psx for PlayStation + maspsx (ASPSX 2.21)", "runtime_from": "gcc-2.5.7-psx",
+        "description": "GCC 2.5.7, installed once with its ASPSX 2.08 profile, with ASPSX 2.21 behaviour: a division "
+                       "checks for overflow with `break 6`.",
+        **{key: ["2.21" if a == "2.08" else a for a in early[key]] for key in ("cmd", "assembly_compile")}}
     # agbcc's older build (-DOLD_COMPILER), in the same install: early GBA games, and Nintendo's sound and flash code
     agbcc = specs["agbcc"]
     specs["old_agbcc"] = {**agbcc, "name": "old_agbcc", "runtime_from": "agbcc", "cc": ["{tc}/bin/old_agbcc"],

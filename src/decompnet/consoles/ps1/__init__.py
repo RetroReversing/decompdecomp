@@ -45,6 +45,7 @@ class PlayStation(Console):
         Compiler("gcc-2.6.3-psx", "GCC 2.6.3 (early PS1 variant)", "early PlayStation code"),
         Compiler("gcc-2.8.1-psx", "GCC 2.8.1 (PSY-Q 4.4)", "PSY-Q 4.4-era code"),
         Compiler("gcc-2.5.7-psx", "GCC 2.5.7 (early PS1)", "Early PS1 code"),
+        Compiler("gcc-2.5.7-psx-aspsx221", "GCC 2.5.7 + ASPSX 2.21 (early PS1)", "Early PS1 code whose divisions check overflow with break 6"),
         Compiler("gcc-2.6.0-psx", "GCC 2.6.0 (early PS1)", "Early PSY-Q-era GCC"),
         Compiler("gcc-2.7.2-cdk", "GCC 2.7.2 CDK (legacy ID)", "Existing fork projects", automatic=False),
         Compiler("gcc-2.7.2-cdk-psx", "GCC 2.7.2 CDK for PlayStation", "Cygnus/PSY-Q 4.1-era code; ASPSX 2.67"),

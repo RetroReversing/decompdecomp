@@ -17,7 +17,7 @@ from contextlib import closing, nullcontext
 from ... import arch, compiler, compilermap, consoles, toolchains
 from ...compile_sessions import batched
 from ...network import Agent, NetworkError
-from ...project import compiler_for
+from ...project import compiler_for, unknown_compiler_message
 from .. import cpp_adapt, profile_attempts, project_analysis_storage
 from ..survey_runs import SurveyStopped
 from .common import parse_ranges
@@ -1100,6 +1100,10 @@ class CompilerMixin:
         names = [c.id for c in consoles.of(cfg).compilers_for(cfg)]
         tc = next((t for t in names if compiler.strip().lower() in (t, consoles.compiler_name(t).lower())), None)
         if tc is None:
+            if compiler.strip() == cfg["compiler"].get("toolchain") and not toolchains.known(compiler.strip()):
+                # its own compiler, gone: an entry someone added to the app's files is replaced by an update (#10365)
+                raise NetworkError(unknown_compiler_message(compiler.strip()) + " (one added to decompdecomp's own files is "
+                                   "lost when it updates)")
             raise NetworkError(f"no compiler {compiler!r} for this game; its platform's: {', '.join(names)}")
         return tc
 
