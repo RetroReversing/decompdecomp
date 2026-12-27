@@ -167,11 +167,13 @@ def variants(source, name, header='', callees='', _masked=False):
                         + sdk_nested_forward.variants(source, part, name, header, callees)
                         + callback_symbol_evidence.variants(source, name, header, callees, part))
         from decomprepair import macro_repairs
+        pointer_tails = callee_arity_evidence.minimal_prelude_pointer_tails(source, part, name, header, callees)
         safe_header,_,_ = macro_repairs.prepare(header+'\n'+callees)
-        if safe_header is None:return []
+        if safe_header is None:return pointer_tails
         abi = '\n'.join((callee_arity_evidence.markers(callees), split_double_wrapper.markers(callees),
                          double_call_site.markers(callees), boolean_callee_evidence.markers(callees)))
-        return macro_repairs.variants(source,name,lambda masked:variants(masked,name,safe_header,abi,True),header+'\n'+callees)
+        masked = macro_repairs.variants(source,name,lambda text:variants(text,name,safe_header,abi,True),header+'\n'+callees)
+        return pointer_tails + [item for item in masked if item not in pointer_tails]
     out = (boolean_callee_evidence.variants(source, name, header, callees, part)
            + callee_arity_evidence.variants(source, part, name, header, callees)
            + sdk_nested_forward.variants(source, part, name, header, callees)

@@ -8,7 +8,7 @@ from decomprepair.integer_repair_support import IDENT, edit, locals_for, split_a
 from decomprepair.pattern_repairs import close
 from decomprepair.repair_preflight import _PROTO
 
-from ..arch.mips_arity_evidence import MAX_WORDS, THIRD_ARG, unused_argument, unused_second_argument
+from ..arch.mips_arity_evidence import MAX_WORDS, SECOND_ARG, THIRD_ARG, unused_argument, unused_second_argument
 from ..arch.mips_profile_evidence import words_of
 from ..forks.csource import _blank, find
 
@@ -27,6 +27,20 @@ _SIGNED_CALL_PAIR = re.compile(
 )
 _MARKER = re.compile(rf'^/\* decompdecomp MIPS unused second argument: ({IDENT}) \*/$', re.M)
 _THIRD_MARKER = re.compile(rf'^/\* decompdecomp MIPS unused third argument: ({IDENT}) \*/$', re.M)
+_POINTER_TAIL_MARKER = re.compile(rf'^/\* decompdecomp MIPS unused pointer call tail: ({IDENT}) \*/$', re.M)
+_POINTER_TAIL_CALL = re.compile(
+    rf'\b(?P<callee>{IDENT})\s*\(\s*(?P<pointer>{IDENT})\s*,\s*&\s*{IDENT}\s*,\s*(?P=pointer)\s*\)',
+)
+_POINTER_TAIL_PROTO = re.compile(
+    rf'^[ \t]*(?:extern[ \t]+)?f64[ \t]+(?P<name>{IDENT})\s*\('
+    r'void[ \t]*\*(?P<tail>[ \t]*,[ \t]*void[ \t]*\*\*[ \t]*,[ \t]*void[ \t]*\*)\);$', re.M,
+)
+_POINTER_TAIL_PRELUDE = (
+    '#ifndef M2C_DEFINES\n#define M2C_DEFINES\n'
+    'typedef s32 M2C_UNK;\n'
+    '#define M2C_FIELD(expr, type_ptr, offset) (*(type_ptr)((s8 *)(expr) + (offset)))\n'
+    '#endif\n'
+)
 _ADDRESS = re.compile(rf'(?:\(\s*void\s*\*\s*\*\s*\)\s*)?&\s*({IDENT})')
 _PUBLISH_MARKER = re.compile(
     rf'^/\* decompdecomp MIPS published halfword: ({IDENT}) ({IDENT}) ({IDENT}) ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+) \*/$',
@@ -57,12 +71,14 @@ _LITERAL = re.compile(r'-?(?:0[xX][0-9a-fA-F]+|[0-9]+)[uUlL]*')
 
 def without_markers(text):
     """Only the app's immutable-target reader can supply this evidence."""
-    return _PUBLISH_MARKER.sub('', _THIRD_MARKER.sub('', _SIGNED_FOLLOWUP.sub('', _MARKER.sub('', text))))
+    for pattern in (_MARKER, _THIRD_MARKER, _SIGNED_FOLLOWUP, _PUBLISH_MARKER, _POINTER_TAIL_MARKER):
+        text = pattern.sub('', text)
+    return text
 
 
 def markers(callees):
     """Retain the verified facts when masking C preprocessor directives."""
-    return '\n'.join(hit[0] for pattern in (_MARKER, _THIRD_MARKER, _SIGNED_FOLLOWUP, _PUBLISH_MARKER)
+    return '\n'.join(hit[0] for pattern in (_MARKER, _THIRD_MARKER, _SIGNED_FOLLOWUP, _PUBLISH_MARKER, _POINTER_TAIL_MARKER)
                      for hit in pattern.finditer(callees))
 
 
@@ -86,6 +102,38 @@ def _unused_third(store, project_id, callee, big_endian):
 
     return unused_argument(bytes(callee['target']), big_endian, THIRD_ARG,
                            vram=callee['vram'], callee_unused=leaf_unused)
+
+
+def _linked_pointer_tail(store, project_id, caller, callee, big_endian):
+    """Prove both trailing registers unused through at most two direct call edges."""
+    address, code = dict(caller).get('vram'), dict(caller).get('target')
+    if address is None or not code or callee['vram'] is None:
+        return False
+    linked = {
+        ((address + 4 * (i + 1)) & 0xF0000000) | ((word & 0x03FFFFFF) << 2)
+        for i, word in enumerate(words_of(code, big_endian)) if word >> 26 == 3
+    }
+    if callee['vram'] not in linked:
+        return False
+    targets = {callee['vram']: bytes(callee['target'])}
+
+    def prove(address, register, ancestors):
+        if address in ancestors or len(ancestors) > 2:
+            return False
+        if address not in targets:
+            if len(targets) == 8:
+                return False
+            rows = store.all(
+                'SELECT target FROM functions WHERE project_id=? AND vram=? AND gone_mark IS NULL LIMIT 2',
+                project_id, address,
+            )
+            targets[address] = bytes(rows[0]['target']) if len(rows) == 1 and rows[0]['target'] else b''
+        return unused_argument(
+            targets[address], big_endian, register, vram=address, allow_fp_homes=True,
+            callee_unused=lambda linked: prove(linked, register, (*ancestors, address)),
+        )
+
+    return all(prove(callee['vram'], register, ()) for register in (SECOND_ARG, THIRD_ARG))
 
 
 def evidence(store, project_id, big_endian, fn, names, source=''):
@@ -112,6 +160,12 @@ def evidence(store, project_id, big_endian, fn, names, source=''):
     ]
     assembly = '\n'.join(' '.join(line.rsplit('*/', 1)[-1].split()) for line in fn['asm'].splitlines())
     clean_source = _blank(source)
+    pointer_calls = {hit['callee'] for hit in _POINTER_TAIL_CALL.finditer(clean_source)}
+    for row in rows:
+        callee = row['name']
+        if (callee in pointer_calls and call_evidence.direct(fn['asm'], [callee], row['vram'])
+                and _linked_pointer_tail(store, project_id, fn, row, big_endian)):
+            facts.append(f'/* decompdecomp MIPS unused pointer call tail: {callee} */')
     for callee, row in verified.items():
         if (re.search(rf'\b{re.escape(callee)}\s*\([^;{{}}]+,\s*(?:\(\s*void\s*\*\s*\*\s*\)\s*)?&\s*{IDENT}\s*\)',
                       clean_source) and _unused_third(store, project_id, row, big_endian)):
@@ -274,11 +328,51 @@ def _published_children(source, part, callee, evidence, actuals, edits):
     return []
 
 
+def minimal_prelude_pointer_tails(source, part, name, header, callees):
+    """Accept the older generated field macro without allowing other directives."""
+    if _POINTER_TAIL_PRELUDE not in source:
+        return []
+    clean = _blank(header + '\n' + source.replace(_POINTER_TAIL_PRELUDE, '', 1))
+    if re.search(r'^\s*#', clean, re.M):
+        return []
+    return pointer_tail_variants(source, part, name, header, callees)
+
+
+def pointer_tail_variants(source, part, name, header, callees):
+    """Trim an unused address and a duplicate local pointer from a double-return call."""
+    names = set(_POINTER_TAIL_MARKER.findall(callees))
+    span = find(source, name)
+    if not names or not span:
+        return []
+    candidates = []
+    for proto in _POINTER_TAIL_PROTO.finditer(part.clean[:span[0]]):
+        callee = proto['name']
+        if callee not in names or callee == name:
+            continue
+        ref = re.compile(rf'\b{re.escape(callee)}\b')
+        if ref.search(_blank(header)) or len(ref.findall(part.clean)) != 2:
+            continue
+        for call in _POINTER_TAIL_CALL.finditer(part.clean, part.opening, part.end):
+            if call['callee'] != callee:
+                continue
+            pointer = re.escape(call['pointer'])
+            if not re.search(rf'^[ \t]*void[ \t]*\*[ \t]*{pointer};$', part.clean[part.opening:call.start()], re.M):
+                continue
+            comma = part.clean.index(',', call.start(), call.end())
+            if '/' in source[comma:call.end() - 1] or '/' in source[proto.start('tail'):proto.end('tail')]:
+                continue
+            candidates.append((FAMILY, edit(source, [
+                (*proto.span('tail'), ''), (comma, call.end() - 1, ''),
+            ])))
+    return candidates
+
+
 def variants(source, part, name, header, callees):
     """Trim proven unused operands in a candidate-owned declaration."""
+    candidates = pointer_tail_variants(source, part, name, header, callees)
     names = set(_MARKER.findall(callees))
     if not names:
-        return []
+        return candidates
     span = find(source, name)
     if not span:
         return []
@@ -292,7 +386,6 @@ def variants(source, part, name, header, callees):
     signed_followups = dict(_SIGNED_FOLLOWUP.findall(callees))
     unused_thirds = set(_THIRD_MARKER.findall(callees))
     publishes = set(_PUBLISH_MARKER.findall(callees))
-    candidates = []
     from ..seeds import M2C_MACROS
     declarations = part.clean[:span[0]]
     if M2C_MACROS in source:

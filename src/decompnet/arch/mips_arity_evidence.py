@@ -20,7 +20,7 @@ def _immediate(word):
     return (word & 0x7FFF) - (word & 0x8000)
 
 
-def _registers(words):
+def _registers(words, fp_homes=None):
     """Reject unknown instructions and access to the caller's frame or its argument homes."""
     # IDO can materialize an address or move an FP value before allocating the frame.
     prologue_at = next((i for i, word in enumerate(words[:4]) if word >> 16 == 0x27BD), None)
@@ -54,11 +54,16 @@ def _registers(words):
         elif SP in reads:
             width = _STACK_WIDTH.get(op)
             first_arg_home = width is not None and frame <= offset and offset + width <= frame + 4
+            fp_home = (fp_homes is not None and frame >= 16 and op in (0x31, 0x35, 0x39, 0x3D)
+                       and frame <= offset and offset + width <= frame + 16 and offset % width == 0)
+            if fp_home:
+                mask = ((1 << (width // 4)) - 1) << ((offset - frame) // 4)
+                fp_homes[index] = (mask, op in (0x39, 0x3D))
             after_restore = index >= 2 and words[index - 2] >> 16 == 0x27BD and words[index - 1] == JR_RA
             if prologue_at is not None and index < prologue_at:
                 return None
             if (after_restore or rs != SP or width is None
-                    or not (0 <= offset <= frame - width or first_arg_home)
+                    or not (0 <= offset <= frame - width or first_arg_home or fp_home)
                     or (rt == SP and op in _STACK_INTEGER_STORES)):
                 return None
         # Only count immediate ALU writes here. MIPS I loads and coprocessor
@@ -96,12 +101,52 @@ def _annuls_delay(word):
     return op in (0x14, 0x15, 0x16, 0x17) or (op == 1 and rt in (2, 3)) or (op == 0x11 and rs == 8 and rt & 2)
 
 
+def _initialized_fp_homes(words, destinations, fp_homes):
+    """Prove that floating loads from argument homes follow stores on every path."""
+    pending, seen = [(0, 0)], set()
+
+    def access(index, initialized):
+        if index not in fp_homes:
+            return initialized
+        mask, store = fp_homes[index]
+        if store:
+            return initialized | mask
+        return initialized if initialized & mask == mask else None
+
+    while pending:
+        index, initialized = pending.pop()
+        if (index, initialized) in seen:
+            continue
+        seen.add((index, initialized))
+        if not 0 <= index < len(words):
+            return False
+        initialized = access(index, initialized)
+        if initialized is None:
+            return False
+        word = words[index]
+        if index in destinations or word >> 26 == 3 or word == JR_RA:
+            after_slot = access(index + 1, initialized)
+            if after_slot is None:
+                return False
+            if index in destinations:
+                pending.append((destinations[index], after_slot))
+                if word >> 26 == 4 and (word >> 21) & 31 == (word >> 16) & 31:
+                    continue
+                if _annuls_delay(word):
+                    after_slot = initialized
+            if word != JR_RA:
+                pending.append((index + 2, after_slot))
+        else:
+            pending.append((index + 1, initialized))
+    return True
+
+
 def unused_second_argument(code: bytes, big_endian: bool) -> bool:
     """Whether every path reads a1 only after replacing its incoming value."""
     return unused_argument(code, big_endian, SECOND_ARG)
 
 
-def unused_argument(code: bytes, big_endian: bool, register: int, *, vram=0, callee_unused=None) -> bool:
+def unused_argument(code: bytes, big_endian: bool, register: int, *, vram=0, callee_unused=None, allow_fp_homes=False) -> bool:
     """Follow paths that still carry the incoming argument.
 
     A call may consume it after its delay slot. A caller can supply evidence
@@ -114,8 +159,9 @@ def unused_argument(code: bytes, big_endian: bool, register: int, *, vram=0, cal
     destinations = _branches(words)
     if JR_RA not in words or destinations is None:
         return False
-    registers = _registers(words)
-    if registers is None:
+    fp_homes = {} if allow_fp_homes else None
+    registers = _registers(words, fp_homes)
+    if registers is None or (fp_homes and not _initialized_fp_homes(words, destinations, fp_homes)):
         return False
 
     pending, seen = [0], set()
