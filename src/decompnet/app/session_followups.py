@@ -102,6 +102,37 @@ CONTINUATION = ('The previous session ended early while eligible work remained. 
                 'specific blocker and release the claim; do not invent changes or compile merely to meet a quota.')
 
 
+def set_stuck_aside(manager, session, agent) -> list[str]:
+    """Release what a matching helper holds after NO_PROGRESS_SESSIONS sessions without a build, and pause those
+    functions for its model (claim_stalls: until their C, header or the repairs change), so its next session gets
+    another. Their best C stays. Returns their names; empty when it held nothing or the release was refused: then
+    what stops it isn't the function, and the helper pauses as before."""
+    from .. import claim_stalls
+    from ..network import NetworkError
+    from ..read_cache import ReadPending
+    net = manager.net
+    held = net.project_store(session.slug).all(
+        'SELECT f.name FROM claims c JOIN functions f ON f.id=c.function_id JOIN projects p ON p.id=f.project_id '
+        'WHERE c.agent_id=? AND p.slug=? ORDER BY f.id', agent.id, session.slug)
+    released = []
+    for row in held:
+        try:
+            net.release(agent, row['name'], '', session.slug)
+            claim_stalls.released(net, net._function(row['name'], session.slug), exhausted=True, agent=agent)
+        except (NetworkError, ReadPending) as error:
+            session.push('error', f"{row['name']} could not be set aside: {error}")
+            break
+        released.append(row['name'])
+    if released:
+        # a new conversation, with the nudge to compile available again: both were about the function it left
+        for key in ('resume_conversation', 'focus_conversation', 'resume_functions'):
+            session.options.pop(key, None)
+        session.continuation_attempts = 0
+        session.continuation_note = ''
+        manager._save(session)
+    return released
+
+
 def diagnostic_completed(net, agent, function="", slug=None):
     """A completed diagnostic build is work even though it intentionally creates no scored attempt."""
     counts = getattr(net, '_session_diagnostic_compiles', None)
