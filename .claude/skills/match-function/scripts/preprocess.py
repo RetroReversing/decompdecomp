@@ -13,7 +13,8 @@ It prints (to stderr, so `-o` or a redirect keeps the C clean) the cc1 command l
 `.../cc1 CAND.i -mfp64 -mgp64 -G0 -quiet -dumpbase CAND.c -mips3 -mgp32 -mfp32 -O2 -version -o CAND.s`: add `-dl -dg`
 (allocation), `-dS -dR` (schedulers) and so on to it, and run it on the `.i`. For a prepared dump with the priorities and
 orders already read out, `passes.py` does the whole thing. Diagnostic only: nothing is judged or recorded. Needs the
-same `decomp` and DECOMP_HOME as fast_judge.py. GCC-style drivers only (not IDO, Metrowerks or Visual C++).
+same `decomp` and DECOMP_HOME as fast_judge.py. GCC-style drivers and GBA's agbcc-style packs (whose command runs the
+preprocessor and then the compiler proper) only, not IDO, Metrowerks or Visual C++.
 
 The older mode, for a compiler whose cpp can't read comments (the classic cpp has no `//` comments in C mode, so an
 apostrophe or quote in one reads as an unterminated constant, and the app blanks `//` comments before it preprocesses

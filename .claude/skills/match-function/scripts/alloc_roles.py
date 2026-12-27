@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Which register the target gives each of the candidate's pseudos, and which priority changes global.c would need.
 
-For a GCC 2.x (MIPS) near-match whose rows are register rows. It compiles the candidate the way the app does
+For a GCC 2.x (MIPS only) near-match whose rows are register rows. It compiles the candidate the way the app does
 (`preprocess.py`'s text and cc1 line, plus `-dp -dl -dg`), pairs each assembly line's insn uid with the pseudos the
 `.lreg` dump gives that insn and with the judge's rows, and counts, for every pseudo, the register the target has
 where ours has the pseudo's register (its *role*). Then it replays global.c's colouring from the `.greg` dump:
@@ -189,6 +189,9 @@ def main(argv=None):
     claimlost.warn()
     source = Path(args.source).read_text()
     judge = fast_judge.Judge(args.slug, args.function, extra_flags=args.flags.split() if args.flags is not None else None)
+    if getattr(judge, 'arch', 'mips') != 'mips':
+        judge.close()
+        raise SystemExit('alloc_roles.py replays MIPS GCC 2.x only; for this function use passes.py (GBA: fence_solver.py)')
     score, rows = judge.rows(source)
     with tempfile.TemporaryDirectory() as folder:
         asm, lreg, greg = compile_dumps(judge, source, folder)

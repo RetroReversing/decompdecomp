@@ -48,6 +48,9 @@ Requests:
   model's try, each with its saved C, stored draft and candidate profiles (match_brief; the skill's haiku.py).
 - {"op": "brief", "slug", "name"} -> that function's assembly, saved C, a fresh draft, candidate profiles, matched
   neighbours' signatures and header declarations (match_brief.brief).
+- {"op": "batch", "slug", "name", "vram" (optional), "compiler": {"toolchain", "flags"}, "sources": [...]} ->
+  {"shortlist": [[distance, digest], ...]}: many spellings of one function compiled in one file, each one's unlinked
+  bytes compared with the target's (batch_judge.py; the skill's grid.py --batch). A shortlist, never a verdict.
 - {"op": "preprocess", "slug", "name", "source"} -> {"text", "cc1", "log"}: the candidate preprocessed as the app's
   compile does it (the function's profile, the project's header; compiler.preprocess_candidate), and the cc1 command
   line to run dumps on the result (the skill's preprocess.py). The bundled bare `cpp` aborts, so never run it by hand.
@@ -318,7 +321,11 @@ def allocation_report(net, request: dict) -> dict:
     if lines and set(lines) == {v["pseudo"] for v in values}:
         values = [dict(v, source_lines=lines[v["pseudo"]]) for v in values]
     reply = {"lreg": lreg, "greg": greg, "allocation": values, "toolchain": result.get("toolchain")}
-    if request.get("rows") is not None:
+    if request.get("rows") is not None and proj["arch"] != "mips":
+        # register_explain reads `$` register names: on an ARM diff it found no swap and said no register rows differed
+        reply["text"] = ("The register explainer names MIPS registers only. Read this function's allocation with "
+                         "passes.py (GBA: fence_solver.py solves register rows).")
+    elif request.get("rows") is not None:
         rows = [tuple(row) for row in request["rows"]]
         reply["text"] = "\n".join(register_explain.explain(lreg, greg, rows, values, source))
     return reply
@@ -567,6 +574,9 @@ def serve(net, lines=sys.stdin, out=sys.stdout) -> None:
                     reply = packs.judge(request) if packs else judge(net, request)
             elif request.get("op") == "function" and not packs:
                 reply = function_info(net, request)
+            elif request.get("op") == "batch" and not packs:
+                from . import batch_judge
+                reply = batch_judge.report(net, request)
             elif request.get("op") == "passes" and not packs:
                 reply = passes_report(net, request)
             elif request.get("op") == "allocation" and not packs:

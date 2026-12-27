@@ -102,13 +102,19 @@ def conflicts(result):
     """The hard registers each global pseudo is live alongside (greg's `;; N conflicts:` lines minus the other
     pseudos): the registers the allocator cannot give it, so what a preference can and cannot win. A pseudo whose
     preferred register is absent here has that register free; one that still lands elsewhere lost it to an earlier
-    pseudo or to a stronger (copy) preference (global.c find_reg)."""
+    pseudo or to a stronger (copy) preference (global.c find_reg).
+
+    GCC 2.95 (agbcc) also writes a line for each pseudo local-alloc placed, with its own number in it: only the pseudos
+    greg allocated are reported, and no pseudo's number is read as a hard register's."""
     text = ((result.get('phases') or {}).get('greg') or {}).get('excerpt', '')
     order = re.search(r'^;; \d+ regs to allocate:\s*([\d ]*)$', text, re.M)
-    pseudos = set(order[1].split()) if order else set()
+    allocated = set(order[1].split()) if order else set()
+    pseudos = allocated | set(re.findall(r'^;; (\d+) conflicts:', text, re.M))
     values = {v['pseudo']: v for v in (result.get('allocation') or {}).get('values') or []}
     lines = []
     for pseudo, rest in re.findall(r'^;; (\d+) conflicts:([\d ]*)$', text, re.M):
+        if allocated and pseudo not in allocated:
+            continue
         hard = [n for n in rest.split() if n not in pseudos]
         names = ','.join(values.get(int(pseudo), {}).get('aliases') or []) or 'temp'
         lines.append(f"pseudo {pseudo} ({names}) is live with hard reg{'s' if len(hard) != 1 else ''} {' '.join(hard) or 'none'}")

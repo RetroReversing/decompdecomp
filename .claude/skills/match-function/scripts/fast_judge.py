@@ -153,6 +153,13 @@ class Judge:
         extra = {"diff": True, **({"rows": rows} if rows else {})} if diff else {}
         return self.ask(dict(self.request, source=source, **extra))
 
+    def batch(self, sources):
+        """[(distance, digest)] of many sources compiled together (the worker's `batch` op): how far each one's bytes
+        are from the target's, not a score. A shortlist, so judge() what matters (grid.py --batch does)."""
+        request = {"op": "batch", "slug": self.slug, "name": self.request["function"]["name"],
+                   "vram": self.request["function"]["vram"], "compiler": self.compiler, "sources": list(sources)}
+        return [tuple(pair) for pair in self.ask(request)["shortlist"]]
+
     def score(self, source):
         return self.judge(source).get("score")
 

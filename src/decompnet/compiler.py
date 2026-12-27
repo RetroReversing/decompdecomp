@@ -784,8 +784,9 @@ def _compile_as(cfg: CompilerConfig, work: Path, root: str, source: str, ext: st
     argv = [a.replace("{include}", subst["{include}"]) for a in argv]
     (work / "func.o").unlink(missing_ok=True)
     from . import direct_gcc
-    # An old GCC's own steps without its driver, when a probe proved the same object (direct_gcc.py)
-    steps = direct_gcc.plan(argv, root, _sandbox_mode(cfg))
+    # An old GCC's own steps without its driver, when a probe proved the same object (direct_gcc.py). Not for a compile
+    # whose files are read afterwards: the steps delete func.i and func.s, which the pass dumps' `--save` keeps.
+    steps = direct_gcc.plan(argv, root, _sandbox_mode(cfg)) if _ARTIFACT_SINK.get() is None else None
     try:
         with _slot():
             compile_timing.add("invocations", 1)
@@ -954,6 +955,25 @@ def shell_driver(cmd: list[str]) -> list[str] | None:
     return [part for w in words[start:] for part in (flags if w == '$@' else [values.get(w, w)])]
 
 
+def shell_cpp(cmd: list[str]) -> tuple[list[str], list[str]] | None:
+    """(the preprocessor step, the cc1 words) of a pack whose shell command runs `cpp ... -o "$obj.i"` and then the
+    compiler proper on it, or None for any other command.
+
+    agbcc and the packs made like it have no driver at all: `-c` there is the shell's, so preprocess.py ran
+    `/bin/sh -E` on every GBA function and failed. The first step is run as written (its `$obj` is what the caller puts
+    in `{obj}`'s place) and the second is the cc1 command, with `IN.i`, `OUT.s` and `"$@"` (the flags) to fill in."""
+    if cmd[:2] != ['/bin/sh', '-c'] or len(cmd) < 7:
+        return None
+    steps = cmd[2].split(' && ')
+    if len(steps) < 2 or not steps[0].endswith('-o "$obj.i"'):
+        return None
+    words = shlex.split(steps[1])
+    if '$obj.i' not in words or '$obj.s' not in words:
+        return None
+    fill = {'$obj.i': 'IN.i', '$obj.s': 'OUT.s'}
+    return [*cmd[:2], steps[0], *cmd[3:]], [fill.get(w, w) for w in words]
+
+
 def preprocess_candidate(cfg: CompilerConfig, context_header: str, source: str) -> dict:
     """A candidate preprocessed exactly as the app's compile does it, for an agent who wants the `.i` to run cc1's dumps on.
 
@@ -964,7 +984,8 @@ def preprocess_candidate(cfg: CompilerConfig, context_header: str, source: str) 
     `-Amachine(mips)-Dunix`) is malformed, and only the driver's `-undef` (with its own -D/-A list) skips it.
     Returns {"text": the preprocessed C, "cc1": the cc1 command line to run on it, with `IN.i` and `OUT.s` to fill in,
     "log"} or {"error": ...}. Nothing is judged or recorded."""
-    argv = shell_driver(cfg.cmd) or list(cfg.cmd)
+    split = shell_cpp(cfg.cmd)
+    argv = split[0] if split else shell_driver(cfg.cmd) or list(cfg.cmd)
     if '-c' not in argv or cfg.wsl or cfg.linux_vm or _sandbox_mode(cfg) != 'none':
         return {'error': "this compiler's command isn't a plain native GCC-style driver (-c), so there is no cpp/cc1 pair to show"}
     with _workspace('decompnet-pre-') as tmp:
@@ -978,7 +999,9 @@ def preprocess_candidate(cfg: CompilerConfig, context_header: str, source: str) 
         (work / name).write_text(cfg.prelude + intrinsics + f'#include "context.h"\n#line 1 "{name}"\n' + source + '\n',
                                  encoding='utf-8', newline='\n')
         root = str(work)
-        values = {'{src}': f'{root}/{name}', '{obj}': f'{root}/func.i', '{include}': f'{root}/include'}
+        # (a shell pack's own step writes "$obj.i", a driver is told -o)
+        values = {'{src}': f'{root}/{name}', '{obj}': f'{root}/func' if split else f'{root}/func.i',
+                  '{include}': f'{root}/include'}
         argv = [values.get(a, a.replace('{include}', values['{include}'])) for a in argv]
 
         def swapped(flag, *more, obj='func.i'):
@@ -986,9 +1009,9 @@ def preprocess_candidate(cfg: CompilerConfig, context_header: str, source: str) 
             return words[:1] + list(more) + words[1:]
         try:
             with _slot():
-                pre = _exec(cfg, work, swapped('-E'), cfg.timeout)
+                pre = _exec(cfg, work, argv if split else swapped('-E'), cfg.timeout)
                 # -v prints the driver's own cc1 line, with this compile's flags
-                verbose = _exec(cfg, work, swapped('-S', '-v', obj='func.s'), cfg.timeout)
+                verbose = None if split else _exec(cfg, work, swapped('-S', '-v', obj='func.s'), cfg.timeout)
         except subprocess.TimeoutExpired:
             return {'error': f'compiler timed out after {cfg.timeout}s'}
         log = (pre.stdout + pre.stderr).replace(root + '/', '')
@@ -996,6 +1019,10 @@ def preprocess_candidate(cfg: CompilerConfig, context_header: str, source: str) 
         if pre.returncode != 0 or not out.is_file():
             return {'error': 'the preprocessor failed:\n' + log[-3000:]}
         text = out.read_text(encoding='utf-8', errors='replace')
+        if split:
+            flags = argv[argv.index(values['{include}']) + 1:]
+            cc1 = [part for w in split[1] for part in (flags if w == '$@' else [w])]
+            return {'text': text, 'cc1': cc1, 'log': log[-2000:]}
         tool = next((a[2:].rstrip('/') for a in argv if a.startswith('-B') and len(a) > 2), None)
         cc1 = None
         for line in (verbose.stderr or '').splitlines():

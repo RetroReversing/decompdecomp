@@ -24,6 +24,9 @@ assembly), the pass dumps (`rtl jump cse loop cse2 flow combine sched lreg greg 
 this prints). That is the whole hand-rolled recipe (cppn64 and cc1n64.exe under wibo with -dl -dg -dS -dR -da) in one
 command, for sn-n64-281 and the other SN profiles as for the GCC ones.
 
+On GBA (agbcc, old_agbcc) there is no `sched` or `sched2` dump (the report says so): read the allocation table and, with
+`--save`, the `lreg` and `greg` dumps. Block-local values are placed by local-alloc and are in `lreg`/`greg`, not the table.
+
 Diagnostic only: nothing is recorded or judged, no claim is needed. GCC-family compilers only, SN's included (not IDO or Metrowerks);
 the candidate must define FUNC. Comments are blanked first (preprocess.py: the classic cpp reads an apostrophe in a `//`
 comment as an unterminated constant), line numbers kept. To run cc1 yourself on the preprocessed C, use

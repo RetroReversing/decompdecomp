@@ -19,7 +19,18 @@ choice and the lines as written, which is the file before the grid.
 
     grid.py FILE.c --slug S --function F [--max 5000] [--jobs 3] [--top 10] [--diff [--rows N|all]] [--out BEST.c]
             [--by-rows] [--count] [--base] [--stop-on-match] [--home DIR]
-            [--toolchain ID] [--flags='-mfp32' | --replace-flags='-O2 ...']
+            [--toolchain ID] [--flags='-mfp32' | --replace-flags='-O2 ...'] [--batch]
+
+`--batch` compiles up to 60 candidates in one file (the judge worker's `batch` op: each variant renamed, its unlinked
+bytes compared with the target's) instead of one compile and link each, which pays for a compiler that costs several
+processes a compile (agbcc: 60 candidates in about a second on a busy machine). That
+comparison is only a SHORTLIST (a wrong symbol looks right to it, and a compiler can write a function differently
+because of what stands before it in the file): the nearest `--top` distinct outputs (at least 20) and every one at
+distance 0 are then judged alone, and only judged candidates and the judge's own scores are printed. A candidate
+outside the shortlist can score better than some listed one, but a match is at distance 0: on GBA (agbcc) none of
+the judge's matches was left out in a check of 720 variants of 12 functions. The choices must be inside the function's definition or before it, with nothing after it, and
+a function that calls itself is judged one at a time. To compare whole rewrites, mark the whole function:
+`/*{*/int f(void){...}/*|*/int f(void){...}/*}*/`.
 
 The compiler profile is the function's own unless told otherwise; `--toolchain`, `--flags` and `--replace-flags` mean
 what they mean for fast_judge.py, and stderr says which compiler and flags the grid is judged with.
@@ -52,6 +63,7 @@ SEPARATOR = "/*|*/"
 BLOCK = re.compile(r"/\*permute\{\*/(.*?)/\*\}permute\*/", re.S)
 DEFAULT_MAX = 5000
 DEFAULT_JOBS = 3
+BATCH = 60  # candidates per `batch` request (batch_judge.VARIANTS_PER_UNIT)
 PLACEHOLDER = "\x00A{}\x00"
 PLACEHOLDERS = re.compile(r"\x00A(\d+)\x00")
 
@@ -230,6 +242,83 @@ def search(template, make_judge, jobs=DEFAULT_JOBS, stop_on_match=False, progres
     return results, state["error"]
 
 
+def batch_search(template, make_judge, jobs=DEFAULT_JOBS, stop_on_match=False, progress=None, by_rows=False, top=20):
+    """`search` through the judge worker's `batch` op: every candidate is compiled and compared in units of 60, then the
+    `top` nearest distinct outputs and every one at distance 0 are judged alone. Only judged candidates are returned, so
+    every score shown is the judge's. One judge call scores all the candidates that compiled to the same function.
+    `batch_search.judged` counts those calls and `.failed` the candidates that didn't compile."""
+    work = list(candidates(template))
+    local, judges, lock = threading.local(), [], threading.Lock()
+    state = {"done": 0, "error": None}
+    near = []  # (distance, digest or the description, description)
+
+    def judge():
+        if not hasattr(local, "judge"):
+            local.judge = make_judge()
+            with lock:
+                judges.append(local.judge)
+        return local.judge
+
+    def fail(error):
+        with lock:
+            state["error"] = state["error"] or str(error)
+
+    def chunk(items):
+        try:
+            found = judge().batch([source for _, source in items])
+        except (SystemExit, Exception) as error:
+            found = [(None, None)] * len(items)
+            fail(error)
+        with lock:
+            near.extend((far, digest or description, description)
+                        for (far, digest), (description, _) in zip(found, items) if far is not None)
+            for _ in items:
+                state["done"] += 1
+                if progress:
+                    progress(state["done"], len(work))
+
+    results, bad, codes, scored = [], {}, [], {}
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+            list(pool.map(chunk, [work[i:i + BATCH] for i in range(0, len(work), BATCH)]))
+            near.sort(key=lambda item: (item[0], item[2]))
+            chosen, sources = {}, dict(work)  # output -> the candidate that is judged for it
+            for far, output, description in near:
+                if output not in chosen and (far == 0 or len(chosen) < top):
+                    chosen[output] = description
+
+            def one(item):
+                output, description = item
+                if stop_on_match and any(score == 0 for score, _, _ in scored.values()):
+                    return
+                try:
+                    if by_rows:
+                        score, rows = judge().rows(sources[description])
+                        scored[output] = (score, None if score is None else differing(rows), None)
+                    else:
+                        reply = judge().judge(sources[description])
+                        scored[output] = (reply.get("score"), None, reply.get("code"))
+                except (SystemExit, Exception) as error:
+                    fail(error)
+
+            list(pool.map(one, chosen.items()))
+    finally:
+        for each in judges:
+            each.close()
+    for _, output, description in near:
+        if output in scored:
+            score, rows, code = scored[output]
+            results.append((score, description))
+            if rows is not None:
+                bad[description] = rows
+            if code:
+                codes.append((description, code))
+    results.sort(key=lambda r: (r[0] is None, bad.get(r[1], 0), r[0] or 0, r[1]))
+    batch_search.judged, batch_search.failed = len(scored), len(work) - len(near)
+    search.bad, search.codes = bad, codes
+    return results, state["error"]
+
+
 def source_for(template, description):
     """Rebuild the source a description names (so the sources of thousands of candidates are never kept)."""
     for text, source in candidates(template):
@@ -271,6 +360,8 @@ def main(argv=None, make_judge=None):
     ap.add_argument("--stop-on-match", action="store_true", help="stop scoring once a candidate scores 0")
     ap.add_argument("--by-rows", action="store_true", help="rank by the number of differing rows (the score breaks ties): "
                     "near the end a score weighs order and register rows unevenly")
+    ap.add_argument("--batch", action="store_true", help="compile up to 60 candidates in one file for a shortlist (not a "
+                    "verdict), then judge the nearest alone; only judged scores are printed")
     ap.add_argument("--home")
     fast_judge.add_profile_arguments(ap)
     a = ap.parse_args(argv)
@@ -295,9 +386,14 @@ def main(argv=None, make_judge=None):
         if make_judge is None:
             make_judge = profile_judges(a)
         every = max(1, total // 10)
-        results, error = search(template, make_judge, a.jobs, a.stop_on_match,
-                                lambda done, count: done % every == 0 and print(f"  {done}/{count}", file=sys.stderr),
-                                by_rows=a.by_rows)
+        said = lambda done, count: done % every == 0 and print(f"  {done}/{count}", file=sys.stderr)  # noqa: E731
+        if a.batch:
+            results, error = batch_search(template, make_judge, a.jobs, a.stop_on_match, said, by_rows=a.by_rows,
+                                          top=max(20, a.top))
+            print(f"--batch: a shortlist; {batch_search.judged} distinct outputs judged alone, covering {len(results)} of "
+                  f"{total} candidates ({batch_search.failed} did not compile)", file=sys.stderr)
+        else:
+            results, error = search(template, make_judge, a.jobs, a.stop_on_match, said, by_rows=a.by_rows)
         if error:
             print(f"a judge call failed ({error}); candidates it hit show as None", file=sys.stderr)
         for score, description in results[:max(1, a.top)]:
