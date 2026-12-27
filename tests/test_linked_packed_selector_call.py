@@ -72,3 +72,57 @@ def test_packed_selector_call_rejects_stale_or_escaping_operands():
     assert not emit(_SOURCE, 'scene', 's32 decode();', facts(_SOURCE))
     escaped = _SOURCE.replace('apply(saved, x, y, z);', 'apply(saved, x, y, raw);')
     assert not emit(escaped, 'scene', '', facts(escaped))
+
+
+_INDEXED_SOURCE = """M2C_UNK decode(void *, s32, f32 *, f32 *, f32 *);
+extern M2C_UNK table;
+extern u8 *owner;
+extern void *child_slot;
+void scene(void) {
+    u8 raw;
+    f32 x;
+    f32 y;
+    f32 z;
+    u8 matrix_a[0x44];
+    u8 matrix_b[0x40];
+    u8 matrix_c[0x40];
+    u8 selector;
+    void *saved;
+    void *dest;
+    u8 *child;
+    void *payload;
+
+    child = M2C_FIELD(owner, M2C_UNK **, 0xC);
+    child_slot = child;
+    payload = child + 0x120;
+    dest = owner + 0x120;
+    selector = *(s32 *)(M2C_FIELD(payload, s32 *, 0x40) + M2C_FIELD(payload, u8 *, 0x6B));
+    M2C_FIELD(dest, M2C_UNK **, 4) = &table;
+    M2C_FIELD(payload, u8 *, 0x6B) = (u8) (M2C_FIELD(payload, u8 *, 0x6B) + 1);
+    saved = dest;
+    child_slot = M2C_FIELD(M2C_FIELD(owner, M2C_UNK **, 0xC), M2C_UNK **, 0x4);
+    decode(dest, raw, &x, &y, &z);
+    apply(saved, x, y, z);
+}
+"""
+
+
+def test_indexed_packed_selector_preserves_byte_offset_and_order(monkeypatch):
+    monkeypatch.setattr(linked_packed_selector_call, '_selector_reader', lambda row: row['vram'] == 4)
+    monkeypatch.setattr(linked_packed_selector_call, '_native_indexed', lambda _, addr: (1, 2, 3) if addr == 4 else None)
+    addresses = {'owner': 1, 'child_slot': 2, 'table': 3}
+    net = SimpleNamespace(symbols=lambda _: SimpleNamespace(resolve=addresses.get))
+    store = SimpleNamespace(all=lambda *args: [{'name': 'decode', 'vram': 4}])
+    args = (net, store, {'id': 1}, {'compiler': {'toolchain': 'ido-5.3'}},
+            SimpleNamespace(big_endian=True), {'name': 'scene', 'vram': 5})
+
+    facts = linked_packed_selector_call.evidence(*args, _INDEXED_SOURCE)
+    family, child = capture_followup_repairs.variants(_INDEXED_SOURCE, 'scene', callees='\n'.join(facts))[0]
+    assert family == linked_packed_selector_call.FAMILY
+    assert 'selector = ((const RepairPackedSelector *)M2C_FIELD(payload, void **, 0x40))' in child
+    assert '[M2C_FIELD(payload, u8 *, 0x6B)];' in child
+    assert 'child_slot = M2C_FIELD(M2C_FIELD(owner, M2C_UNK **, 0xC), M2C_UNK **, 0xC);' in child
+    assert 'decode(dest, selector, &x, &y, &z);' in child
+    assert 'apply(saved, x, y, z);' in child
+    wrong_index = _INDEXED_SOURCE.replace('0x6B', '0x6A')
+    assert not linked_packed_selector_call.evidence(*args, wrong_index)
