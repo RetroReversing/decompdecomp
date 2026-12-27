@@ -74,9 +74,12 @@ def _without_records(code):
 
 
 # The addresses of memory-mapped hardware: N64 registers, cartridge and PIF (and the uncached base an SDK ORs in),
-# PS1 registers, PS2 timers, DMA and GS registers.
+# PS1 registers, PS2 timers, DMA and GS registers, and the I/O of the GBA and DS, which both start at 0x04000000. The
+# GBA's ends at 0x040003FF (IE, IME, DISPSTAT), but the DS's is wider (its second display engine at 0x04001000 to
+# 0x04001FFF), so one range covers both; the DS's IPC receive FIFO and card data port are apart, at 0x04100000.
 HARDWARE = ((0xA0000000, 0xA0000000), (0xA3F00000, 0xBFFFFFFF), (0x1F801000, 0x1F803FFF),
-            (0x10000000, 0x1001FFFF), (0x12000000, 0x12001FFF))
+            (0x10000000, 0x1001FFFF), (0x12000000, 0x12001FFF),
+            (0x04000000, 0x04001FFF), (0x04100000, 0x04100013))
 VOLATILE_CAST = re.compile(r"\bvolatile\b(?=[\w\s]*\*[\s*]*(?:const\s*)?\)([^;{}=,]*))")
 VOLATILE_SYMBOL = re.compile(r"\bvolatile\b(?=[\w\s*]*?\bD_([0-9A-Fa-f]{8})\b)")
 
