@@ -254,3 +254,70 @@ void run(void) {
     assert not repairs(source.replace('&published', '&published[mode++]'))
     assert not repairs(source.replace('start(1, mode', 'start(1, mode++'))
     assert not repairs(source.replace('published = local;', 'published = local; observe(local);'))
+
+
+def test_pointer_tail_requires_linked_unused_registers_and_initialized_fp_home():
+    caller_address, callee_address, helper_address, leaf_address = (
+        0x80001000, 0x80002000, 0x80003000, 0x80004000,
+    )
+
+    def jal(address):
+        return 0x0C000000 | ((address >> 2) & 0x03FFFFFF)
+
+    frame, restore = 0x27BDFFE0, 0x27BD0020
+    save_ra, load_ra = 0xAFBF001C, 0x8FBF001C
+    spill, reload = 0xE7AE0028, 0xC7AE0028  # swc1/lwc1 fa1, 40(sp)
+    callee = code(frame, save_ra, jal(helper_address), NOP, load_ra, RETURN, restore)
+    helper = code(frame, save_ra, spill, jal(leaf_address), NOP, reload, load_ra, RETURN, restore)
+    leaf = code(RETURN, NOP)
+
+    class Store:
+        targets = {helper_address: [helper], leaf_address: [leaf]}
+
+        def all(self, query, *args):
+            if 'vram=?' in query:
+                return [{'target': target} for target in self.targets.get(args[1], [])]
+            return [{'name': 'external', 'vram': callee_address, 'target': callee}]
+
+    caller = {'asm': 'jal external', 'vram': caller_address, 'target': code(jal(callee_address), NOP)}
+    source = '''f64 external(void *, void **, void *);
+extern void *global;
+f64 run(void *object) {
+    void *pointer;
+    pointer = object;
+    return external(pointer, &global, pointer);
+}
+'''
+    expected = source.replace('void *, void **, void *', 'void *').replace('pointer, &global, pointer', 'pointer')
+    store = Store()
+
+    def repair(text):
+        evidence = '\n'.join(callee_arity_evidence.evidence(store, 1, True, caller, ['external'], text))
+        return [child for family, child in capture_followup_repairs.variants(text, 'run', callees=evidence)
+                if family == callee_arity_evidence.FAMILY]
+
+    assert repair(source) == [expected]
+    prelude = callee_arity_evidence._POINTER_TAIL_PRELUDE
+    assert repair(prelude + source) == [prelude + expected]
+    assert repair(prelude.replace('s8 *', 'u32 *') + source) == []
+    assert repair(source.replace('pointer);', 'pointer++);')) == []
+    assert repair(source.replace('&global', '&global[find_slot()]')) == []
+    assert repair(source.replace('void *pointer;', 'void *volatile pointer;')) == []
+
+    store.targets[leaf_address] = []
+    assert repair(source) == []
+    store.targets[leaf_address] = [leaf, leaf]
+    assert repair(source) == []
+    store.targets[leaf_address] = [code(READ_A1, RETURN, NOP)]
+    assert repair(source) == []
+    store.targets[leaf_address] = [code(0x00C01025, RETURN, NOP)]  # reads a2
+    assert repair(source) == []
+    store.targets[leaf_address] = [leaf]
+    store.targets[helper_address] = [
+        # The branch can skip the store and reach the reload.
+        code(frame, save_ra, BRANCH, NOP, spill, reload, load_ra, RETURN, restore),
+    ]
+    assert repair(source) == []
+    store.targets[helper_address] = [helper]
+    caller['target'] = code(jal(callee_address + 4), NOP)
+    assert repair(source) == []
