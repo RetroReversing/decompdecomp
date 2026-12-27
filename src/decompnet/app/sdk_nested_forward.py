@@ -10,7 +10,7 @@ from decomprepair.repair_preflight import _PROTO
 
 from ..arch.mips_profile_evidence import words_of
 from ..forks.csource import _blank, find
-from . import sdk_functions
+from . import sdk_functions, sdk_nested_formatter
 from .polish_scaffolding import PRELUDE
 
 FAMILY = 'sdk_nested_global_forward'
@@ -35,12 +35,15 @@ def ordinary_source(source):
 
 
 def without_facts(text):
-    return _FACT.sub('', text)
+    return sdk_nested_formatter.without_facts(_FACT.sub('', text))
 
 
-def evidence(store, proj, cfg, console, fn, source):
+def evidence(store, proj, cfg, console, fn, source, net=None):
     """Pair a detected no-argument SDK call with a matched callback from this image."""
-    from .source_assembly import verified
+    if net is not None:
+        facts = sdk_nested_formatter.evidence(net, store, proj, cfg, console, fn, source)
+        if facts:
+            return facts
 
     span = find(source, fn['name'])
     if not span or not fn['asm']:
@@ -66,10 +69,7 @@ def evidence(store, proj, cfg, console, fn, source):
     callback_row = targets.get(callback['callback'])
     if not sdk or not callback_row or callback_row['status'] != 'matched':
         return []
-    proof = json.loads(sdk['meta'] or '{}').get('verified_assembly') or {}
-    if (not isinstance(proof, dict) or proof.get('kind') != 'sdk' or proof.get('name') != contract.name
-            or proof.get('verification_method') == 'user-confirmed'
-            or not _current_sdk(proj, cfg, sdk, proof, verified)
+    if (not _verified_sdk(proj, cfg, sdk, contract.name)
             or not _calls_address(fn, sdk['vram'], console.big_endian)):
         return []
     target = re.escape(callback['callback'])
@@ -91,6 +91,14 @@ def _calls_address(fn, destination, big_endian):
         if word >> 26 == 3 and address == destination:
             return True
     return False
+
+
+def _verified_sdk(proj, cfg, row, name):
+    from .source_assembly import verified
+
+    proof = json.loads(row['meta'] or '{}').get('verified_assembly') or {}
+    return (isinstance(proof, dict) and proof.get('kind') == 'sdk' and proof.get('name') == name
+            and proof.get('verification_method') != 'user-confirmed' and _current_sdk(proj, cfg, row, proof, verified))
 
 
 def _current_sdk(proj, cfg, sdk, proof, verified):
@@ -132,7 +140,7 @@ def _tagged_records(layouts, owner, temp, callback_at, link_at, tags):
 def variants(source, part, name, header, callees):
     facts = set(_FACT.findall(callees))
     if not facts:
-        return []
+        return sdk_nested_formatter.variants(source, part, name, header, callees, FAMILY)
     start, _ = find(source, name)
     clean = part.clean[part.opening:part.end]
     calls = [hit for hit in _PAIR.finditer(clean) if any(hit['callee'] == callee for callee, _ in facts)]
