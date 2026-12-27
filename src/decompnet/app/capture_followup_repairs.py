@@ -10,6 +10,7 @@ from ..forks.csource import _blank, find
 from ..project import settings
 from . import (
     boolean_callee_evidence,
+    callback_symbol_evidence,
     callee_arity_evidence,
     double_call_site,
     lookalike_donors,
@@ -17,7 +18,7 @@ from . import (
     split_double_wrapper,
 )
 
-FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY,sdk_nested_forward.FAMILY,split_double_wrapper.FAMILY,double_call_site.FAMILY)
+FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY,sdk_nested_forward.FAMILY,split_double_wrapper.FAMILY,double_call_site.FAMILY,callback_symbol_evidence.FAMILY)
 TYPE = rf'(?:{INTEGER}|void|float|double|f32|f64|{IDENT})(?:\s*\*)*'
 PARAM = re.compile(rf'\s*(?P<type>{TYPE})\s*\b(?P<name>{IDENT})\s*')
 
@@ -53,7 +54,7 @@ def _strip_evidence_markers(text):
     text = sdk_nested_forward.without_facts(text)
     text = split_double_wrapper.without_markers(text)
     text = double_call_site.without_markers(text)
-    return boolean_callee_evidence.without_markers(text)
+    return callback_symbol_evidence.without_markers(boolean_callee_evidence.without_markers(text))
 
 
 def callee_evidence(net, proj, fn, source):
@@ -98,6 +99,7 @@ def callee_evidence(net, proj, fn, source):
         if console and '-mabi=eabi' not in (console.as_flags or ()):
             records += split_double_wrapper.evidence(net, proj, fn, source, rows)
             records += double_call_site.evidence(net, proj, fn, source, rows)
+            records += callback_symbol_evidence.evidence(net, proj, fn, source)
             records += boolean_callee_evidence.evidence(store, proj['id'], fn, source, unmatched, console.big_endian)
         for item in records:
             if sum(map(len, parts)) + len(item) <= 32000:
@@ -162,7 +164,8 @@ def variants(source, name, header='', callees='', _masked=False):
             ordinary = header+'\n'+plain_source+'\n'+callees
             if not re.search(r'^\s*#', _blank(ordinary), re.M):
                 return (callee_arity_evidence.variants(source, part, name, header, callees)
-                        + sdk_nested_forward.variants(source, part, name, header, callees))
+                        + sdk_nested_forward.variants(source, part, name, header, callees)
+                        + callback_symbol_evidence.variants(source, name, header, callees, part))
         from decomprepair import macro_repairs
         safe_header,_,_ = macro_repairs.prepare(header+'\n'+callees)
         if safe_header is None:return []
@@ -173,7 +176,8 @@ def variants(source, name, header='', callees='', _masked=False):
            + callee_arity_evidence.variants(source, part, name, header, callees)
            + sdk_nested_forward.variants(source, part, name, header, callees)
            + split_double_wrapper.variants(source, name, header, callees)
-           + double_call_site.variants(source, name, header, callees))
+           + double_call_site.variants(source, name, header, callees)
+           + callback_symbol_evidence.variants(source, name, header, callees, part))
     def add(family, edits):
         proposal = edit(source,edits)
         if proposal != source and (family,proposal) not in out:
