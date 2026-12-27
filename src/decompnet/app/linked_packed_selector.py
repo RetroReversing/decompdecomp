@@ -160,23 +160,29 @@ def evidence(store, proj, cfg, console, fn, source):
     return [f'/* decompdecomp packed selector: {hashlib.sha256(source.encode()).hexdigest()} */']
 
 
-def variants(source, name, header, callees):
-    if hashlib.sha256(source.encode()).hexdigest() not in _FACT.findall(callees):
-        return []
-    site = _site(source, name)
-    if not site or name in _TYPES or set(_TYPES).intersection(re.findall(IDENT, _blank(header))):
-        return []
-    vector, table, packed, size = _TYPES
-    child = f"""typedef struct {{ f32 x, y, z; }} {vector};
-typedef struct {{ u8 pad[4]; const {vector} *vectors; }} {table};
-typedef struct {{
+def selector_declaration():
+    """The IDO packed byte type shared by the decoder and its callers."""
+    _, _, packed, size = _TYPES
+    return f"""typedef struct {{
     unsigned char unused : 1;
     unsigned char negate_x : 1;
     unsigned char negate_y : 1;
     unsigned char negate_z : 1;
     unsigned char index : 4;
 }} {packed};
-typedef char {size}[(sizeof({packed}) == 1) ? 1 : -1];
+typedef char {size}[(sizeof({packed}) == 1) ? 1 : -1];"""
+
+
+def variants(source, name, header, callees):
+    if hashlib.sha256(source.encode()).hexdigest() not in _FACT.findall(callees):
+        return []
+    site = _site(source, name)
+    if not site or name in _TYPES or set(_TYPES).intersection(re.findall(IDENT, _blank(header))):
+        return []
+    vector, table, packed, _ = _TYPES
+    child = f"""typedef struct {{ f32 x, y, z; }} {vector};
+typedef struct {{ u8 pad[4]; const {vector} *vectors; }} {table};
+{selector_declaration()}
 
 void {name}({table} *{site['table']}, {packed} {site['selector']}, f32 *{site['x']}, f32 *{site['y']}, f32 *{site['z']}) {{
 """
