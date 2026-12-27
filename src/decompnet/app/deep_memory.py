@@ -1,4 +1,4 @@
-"""One memory ceiling for the whole Deep Permuter: half the computer's RAM, all its processes together.
+"""One memory ceiling for the app and everything it started: half the computer's RAM, all the processes together.
 
 Three repair families built every candidate before keeping 40, and one search process reached 22 GB, with the
 computer swapping and nothing to stop it: the per-compiler limits don't cover the search processes, and the Rust
@@ -7,6 +7,13 @@ process is registered here as it starts (`watch`). While the processes under the
 together, the biggest one is killed, but not one that mostly coordinates others (`_victim`); the search records that
 function as an error and its own recovery starts a fresh process. DECOMP_DEEP_MAX_RAM_PERCENT changes the share, `0`
 or `off` turns it off.
+
+It began as the Deep Permuter's own. Ten Autopilot workers of 3-5 GB, which nothing counted, then took a 128 GB Mac to
+76 GB and macOS's "Your system has run out of application memory". So Autopilot's workers are registered too, and the
+total is that of the whole app: its own process and all it started, agents included. Only registered processes are ever
+stopped (their work is saved as it goes and starts again); when the rest is what's big, the app empties its caches and
+says so in its log. The same happens below the ceiling when the whole computer is nearly out of memory (`_starved`), and
+`fits` lets another Autopilot start only while there is room for it.
 
 Memory is what the system charges the process: on macOS its footprint, which counts compressed and swapped pages
 (resident size alone shrinks just when a runaway process starts to swap), on Linux resident plus swap. Windows has
@@ -29,10 +36,19 @@ from .. import limits
 log = logging.getLogger("decompdecomp")
 DEFAULT_PERCENT = 50
 CHECK_SECONDS = 0.5
+IDLE_CHECK_SECONDS = 5  # with no registered process running: only the app itself can grow
+RELIEF_SHARE = 0.8  # of the ceiling: past it the app empties its caches, before anything has to be stopped
+RELIEF_SECONDS = 60
+START_SHARE = 0.75  # of the ceiling: new Autopilots start only below it, so those running have room to grow
+STARVED_PERCENT = 4  # of the computer's memory still available: less, and the ceiling is a quarter of it instead of half
+AVAILABLE_SECONDS = 5  # how long one reading of the available memory is used (on macOS it starts a process)
 
 _LOCK = threading.Lock()
 _ROOTS: list = []  # the Popen-like handles (`pid`, `poll()`) of the search processes running
 _THREAD: threading.Thread | None = None
+_STOPPED: dict[int, str] = {}  # pid -> why the ceiling stopped it, for whoever started it to show
+_RELIEVED = [float("-inf")]
+_AVAILABLE = [float("-inf"), None]
 
 
 def ceiling_bytes() -> int:
@@ -49,16 +65,32 @@ def ceiling_bytes() -> int:
     return int(limits._total_memory() * percent / 100)
 
 
+def _start_locked() -> None:
+    global _THREAD
+    if os.name != "nt" and (_THREAD is None or not _THREAD.is_alive()):
+        _THREAD = threading.Thread(target=_run, daemon=True, name="memory-ceiling")
+        _THREAD.start()
+
+
+def start() -> None:
+    """Watch the app itself from its start, whether or not it ever starts a registered process."""
+    with _LOCK:
+        _start_locked()
+
+
 def watch(process):
     """Count `process` and everything it starts against the ceiling until it ends. Returns it."""
-    global _THREAD
     with _LOCK:
         _ROOTS[:] = [root for root in _ROOTS if root.poll() is None]
         _ROOTS.append(process)
-        if os.name != "nt" and (_THREAD is None or not _THREAD.is_alive()):
-            _THREAD = threading.Thread(target=_run, daemon=True, name="deep-memory-ceiling")
-            _THREAD.start()
+        _STOPPED.pop(getattr(process, "pid", None), None)  # (a pid used again)
+        _start_locked()
     return process
+
+
+def stopped(pid: int) -> str | None:
+    """Why the ceiling stopped this process, or None when it didn't."""
+    return _STOPPED.get(pid)
 
 
 def _memory_of(pid: int, resident: int) -> int:
@@ -94,14 +126,7 @@ def _victim(used: dict[int, int], children) -> int:
     return max((pid for pid in used if used[pid] >= below(pid)), key=used.get, default=max(used, key=used.get))
 
 
-def check() -> int | None:
-    """One look: kill the biggest search process (`_victim`) when they are over the ceiling together. Returns its pid."""
-    ceiling = ceiling_bytes()
-    with _LOCK:
-        roots = [root.pid for root in _ROOTS if root.poll() is None]
-    if not ceiling or not roots:
-        return None
-    children, resident = limits._process_memory_snapshot()
+def _tree(roots, children) -> set[int]:
     seen: set[int] = set()
     pending = list(roots)
     while pending:
@@ -109,27 +134,99 @@ def check() -> int | None:
         if pid not in seen:
             seen.add(pid)
             pending.extend(children.get(pid, ()))
-    seen.discard(os.getpid())
-    used = {pid: _memory_of(pid, resident[pid]) for pid in seen if pid in resident}
-    total = sum(used.values())
-    if total <= ceiling:
+    return seen
+
+
+def app_bytes() -> int:
+    """What this process and everything it started use together."""
+    children, resident = limits._process_memory_snapshot()
+    return sum(_memory_of(pid, resident[pid]) for pid in _tree([os.getpid()], children) if pid in resident)
+
+
+def _available() -> int | None:
+    from . import lane_memory
+    now = time.monotonic()
+    if now - _AVAILABLE[0] >= AVAILABLE_SECONDS:
+        _AVAILABLE[:] = [now, lane_memory.available_bytes()]
+    return _AVAILABLE[1]
+
+
+def _starved(total: int) -> bool:
+    """The computer is nearly out of memory and the app holds a good part of it, whatever else is running."""
+    memory = limits._total_memory()
+    if total <= memory // 4:
+        return False
+    available = _available()
+    return available is not None and available < memory * STARVED_PERCENT // 100
+
+
+def fits(extra: int, others: int = 0) -> bool:
+    """Whether one more process of about `extra` bytes has room beside `others` like it, which may still be growing."""
+    ceiling = ceiling_bytes()
+    if not ceiling or os.name == "nt":
+        return True
+    limit = ceiling * START_SHARE
+    if (others + 1) * extra > limit or app_bytes() + extra > limit:
+        return False
+    available = _available()
+    return available is None or available >= extra
+
+
+def _relieve(total: int, ceiling: int) -> None:
+    """Drop what the app can read again, at most once every RELIEF_SECONDS."""
+    now = time.monotonic()
+    if now - _RELIEVED[0] < RELIEF_SECONDS:
+        return
+    _RELIEVED[0] = now
+    from .. import memory_release, read_cache
+    dropped = read_cache.trim_all(0)
+    memory_release.release(force=True)
+    own = _memory_of(os.getpid(), limits._process_memory_snapshot()[1].get(os.getpid(), 0))
+    log.warning("decompdecomp and what it started use %d MB (the app itself %d MB), near or over the ceiling of %d MB: "
+                "dropped %d MB of cached reads.", total >> 20, own >> 20, ceiling >> 20, dropped >> 20)
+
+
+def check() -> int | None:
+    """One look: over the ceiling together, kill the biggest registered process (`_victim`). Returns its pid."""
+    ceiling = ceiling_bytes()
+    if not ceiling:
+        return None
+    with _LOCK:
+        roots = [root.pid for root in _ROOTS if root.poll() is None]
+    children, resident = limits._process_memory_snapshot()
+    ours = _tree([os.getpid(), *roots], children)
+    memory = {pid: _memory_of(pid, resident[pid]) for pid in ours if pid in resident}
+    total = sum(memory.values())
+    starved = _starved(total)
+    if starved:
+        ceiling = min(ceiling, limits._total_memory() // 4)
+    if total > ceiling * RELIEF_SHARE:
+        _relieve(total, ceiling)
+    stoppable = _tree(roots, children) - {os.getpid()}
+    used = {pid: size for pid, size in memory.items() if pid in stoppable}
+    if total <= ceiling or not used:
         return None
     biggest = _victim(used, children)
+    why = (f"decompdecomp was using {total / (1 << 30):.0f} GB of memory, over its limit of {ceiling / (1 << 30):.0f} GB"
+           + (" while the computer was nearly out of it" if starved else ""))
+    _STOPPED[biggest] = why
     try:
         os.kill(biggest, signal.SIGKILL)
     except OSError:
+        _STOPPED.pop(biggest, None)
         return None
-    log.warning("The Deep Permuter used %d MB, over its ceiling of %d MB (half this computer's memory by default): "
-                "stopped its biggest process (pid %d, %d MB).", total >> 20, ceiling >> 20, biggest, used[biggest] >> 20)
+    log.warning("%s: stopped its biggest worker process (pid %d, %d MB).", why, biggest, used[biggest] >> 20)
     return biggest
 
 
 def _run() -> None:
     while True:
-        time.sleep(CHECK_SECONDS)
+        time.sleep(CHECK_SECONDS if _ROOTS else IDLE_CHECK_SECONDS)
         try:
             # a killed process stays in a snapshot for a moment: look again only once that one is stale
             if check() is not None:
                 time.sleep(2)
+            with _LOCK:
+                _ROOTS[:] = [root for root in _ROOTS if root.poll() is None]
         except Exception:  # noqa: BLE001 - one bad look must not end the ceiling
-            log.exception("Deep Permuter memory check failed")
+            log.exception("Memory ceiling check failed")

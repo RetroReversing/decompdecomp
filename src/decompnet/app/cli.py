@@ -190,6 +190,8 @@ def run(args) -> int:
     log.info("%s %s starting (%s)", edition.NAME, build_info.label(), sys.executable)
     from . import gc_tuning
     gc_tuning.install(log)
+    from . import deep_memory
+    deep_memory.start()
     from . import comparison_pool
     comparison_pool.enable(home)  # compiler comparisons judge their profiles in worker processes
     from . import diagnostics

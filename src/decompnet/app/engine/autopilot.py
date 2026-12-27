@@ -60,6 +60,7 @@ class _Slots:
 
 
 _slots = _Slots(MAX_RUNNING)
+_admission = threading.Lock()
 
 
 def running_limit(value) -> int:
@@ -72,6 +73,10 @@ def running_limit(value) -> int:
 
 def configure(settings: dict) -> None:
     _slots.resize(running_limit(settings.get("autopilot_projects", MAX_RUNNING)))
+# About what one Autopilot's worker process uses (1.6-1.9 GB measured on two N64 games in a home of 297 projects). Ten
+# started at once whatever the computer had left, and took it to its last byte.
+WORKER_BYTES = 2 << 30
+MEMORY_POLL_SECONDS = 3  # how often a queued one looks again whether its worker fits in memory
 QUEUE_POLL_SECONDS = 0.5  # how often a queued one looks for a slot (and whether it was stopped meanwhile)
 
 
@@ -193,13 +198,21 @@ class AutopilotMixin:
     def _autopilot_run(self, slug: str, ids: list[int], state: dict, workers: int, try_one=None) -> None:
         """One project's autopilot, once a slot is free (MAX_RUNNING): until then its phase is "queued". A run the
         user asked for in the foreground (or promoted to it while queued) doesn't wait behind background ones."""
-        from .. import maintenance
+        from .. import deep_memory, maintenance
         foreground = state.setdefault('_foreground', threading.Event())
         acquired = False
         while not state["stop"].is_set() and not foreground.is_set():
-            if _slots.acquire(timeout=QUEUE_POLL_SECONDS):
-                acquired = True
+            # one at a time: two that tried together would each count the other as running, and both step back for ever
+            with _admission:
+                acquired = _slots.acquire(timeout=0)
+                if acquired and _slots.running > 1 and not deep_memory.fits(WORKER_BYTES, _slots.running - 1):
+                    _slots.release()  # (one always runs, however full the computer is)
+                    acquired = False
+                    state["waiting_for"] = "memory"
+            if acquired:
                 break
+            state["stop"].wait(MEMORY_POLL_SECONDS if state.get("waiting_for") else QUEUE_POLL_SECONDS)
+        state.pop("waiting_for", None)
         stopped_queued = state["stop"].is_set()
         try:
             # while it runs in the foreground, background work in the app yields to it (maintenance.priority)

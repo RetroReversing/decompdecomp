@@ -148,6 +148,33 @@ def test_a_child_that_dies_leaves_a_stopped_run_that_says_why():
     assert state["state"] == "stopped" and "autopilot-worker.log" in state["no_drafts"]
 
 
+def test_a_child_stopped_for_its_memory_says_so(monkeypatch):
+    import subprocess
+
+    from decompnet.app import deep_memory
+
+    children = []
+
+    def spawn(net, slug):
+        children.append(subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.readline(); sys.exit(3)"],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+        monkeypatch.setitem(deep_memory._STOPPED, children[0].pid, "decompdecomp was using 70 GB of memory")
+        return children[0]
+
+    state = _state(_fork=None, no_drafts="")
+    autopilot_worker.run(SimpleNamespace(permuter=None), "game", state, 2, spawn=spawn)
+    assert state["state"] == "stopped" and "using 70 GB of memory" in state["no_drafts"]
+
+
+def test_a_child_whose_app_is_gone_ends(tmp_path):
+    """Force-quitting the app left its workers running beside those of the app started next."""
+    import subprocess
+    code = ("import sys, time; from decompnet.app import autopilot_worker as w; w.STOP_SECONDS = 0.2\n"
+            "print(list(w._until_the_app_ends(sys.stdin)), flush=True); time.sleep(60)")
+    ended = subprocess.run([sys.executable, "-c", code], input="stop\n", capture_output=True, text=True, timeout=30)
+    assert ended.returncode == 1 and "stop" in ended.stdout
+
+
 def test_the_workers_log_is_kept_to_a_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(autopilot_worker, "LOG_BYTES", 100)
     path, older = tmp_path / "autopilot-worker.log", tmp_path / "autopilot-worker.log.1"

@@ -2,6 +2,7 @@
 
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -478,11 +479,13 @@ def test_only_a_few_autopilots_compile_at_once_across_projects(tmp_path, monkeyp
     import threading
     import time
 
+    from decompnet.app import deep_memory
     from decompnet.app.engine import autopilot
 
     from .test_loading import tiny_game
 
-    monkeypatch.setattr(autopilot, "_slots", threading.Semaphore(2))
+    monkeypatch.setattr(autopilot, "_slots", autopilot._Slots(2))
+    monkeypatch.setattr(deep_memory, "fits", lambda *_: True)
     monkeypatch.setattr(autopilot, "QUEUE_POLL_SECONDS", 0.01)
     net = RomNetwork(tmp_path / "app.db", tmp_path)
     monkeypatch.setattr(net.twins, "full_pass", lambda slug, **_: type("Job", (), {"matched": 0})())
@@ -516,6 +519,43 @@ def test_only_a_few_autopilots_compile_at_once_across_projects(tmp_path, monkeyp
     while states["c"]["state"] == "running" and time.time() < deadline:
         time.sleep(0.01)
     assert states["c"]["state"] == "done" and "c" in tried and "d" not in tried
+
+
+def test_another_autopilot_waits_until_it_fits_in_memory(tmp_path, monkeypatch):
+    """Ten workers started at once, whatever memory was left, and took a 128 GB Mac to its last byte. One always runs;
+    the others wait for room, and two that wait together don't hold each other up."""
+    import threading
+    import time
+
+    from decompnet.app import deep_memory
+    from decompnet.app.engine import autopilot
+
+    slots, room = autopilot._Slots(4), []
+    monkeypatch.setattr(autopilot, "_slots", slots)
+    monkeypatch.setattr(autopilot, "QUEUE_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(autopilot, "MEMORY_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(deep_memory, "fits", lambda extra, others: bool(room))
+    ran, release = [], threading.Event()
+
+    def work(slug, *_):
+        ran.append(slug)
+        release.wait(10)
+    net = SimpleNamespace(_autopilot_in_worker=lambda *_: False, _autopilot_work=work)
+    states = {slug: {"state": "running", "stop": threading.Event()} for slug in "abc"}
+    for slug, state in states.items():
+        threading.Thread(target=autopilot.AutopilotMixin._autopilot_run, args=(net, slug, [1], state, 1), daemon=True).start()
+
+    def until(done):
+        deadline = time.time() + 5
+        while not done() and time.time() < deadline:
+            time.sleep(0.01)
+        return done()
+    assert until(lambda: ran and [s.get("waiting_for") for s in states.values()].count("memory") == 2)
+    assert len(ran) == 1 and slots.running <= 2
+    room.append(True)
+    assert until(lambda: len(ran) == 3) and not any(s.get("waiting_for") for s in states.values())
+    release.set()
+    assert until(lambda: slots.running == 0)
 
 
 def test_compiles_that_built_nothing_are_not_not_started_to_agents(net):

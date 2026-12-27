@@ -55,3 +55,54 @@ def test_a_lane_is_stopped_before_the_worker_that_coordinates_them():
     assert deep_memory._victim(used, children) == 3
     # a worker that ran away itself is still the one to stop
     assert deep_memory._victim({**used, 1: 22000}, children) == 1
+
+
+def test_the_whole_app_counts_and_only_a_registered_process_is_stopped(parent, monkeypatch):
+    """Ten Autopilot workers took 76 GB beside a ceiling that counted only the Deep Permuter's processes."""
+    unregistered = subprocess.Popen([sys.executable, "-c", HOLD], stdout=subprocess.PIPE, text=True)  # an agent's CLI, say
+    try:
+        assert unregistered.stdout.readline().strip() == "ready"
+        assert deep_memory.app_bytes() > 600 << 20
+        # each of the two trees is under it, only the app's total is over
+        monkeypatch.setattr(deep_memory, "ceiling_bytes", lambda: 500 << 20)
+        monkeypatch.setattr(deep_memory, "_relieve", lambda total, ceiling: None)
+        assert deep_memory.check() is None and unregistered.poll() is None  # nothing registered: nothing stopped
+        deep_memory._ROOTS.append(parent)
+        killed = deep_memory.check()
+        assert killed not in (None, unregistered.pid) and "over its limit" in deep_memory.stopped(killed)
+        assert parent.stdout.readline().strip() == "-9" and unregistered.poll() is None
+    finally:
+        unregistered.kill()
+        unregistered.wait()
+
+
+def test_the_app_empties_its_caches_before_anything_is_stopped(monkeypatch):
+    from decompnet.read_cache import ReadCache
+    cache = ReadCache()
+    cache.get("rows", 1, lambda: "x" * 100_000)
+    monkeypatch.setattr(deep_memory, "_ROOTS", [])
+    monkeypatch.setattr(deep_memory, "_RELIEVED", [float("-inf")])
+    monkeypatch.setattr(deep_memory, "ceiling_bytes", lambda: deep_memory.app_bytes() * 10 // 9)  # 90% used
+    assert deep_memory.check() is None and not cache.entries
+
+
+def test_a_nearly_full_computer_halves_the_ceiling(monkeypatch):
+    memory = 100 << 30
+    monkeypatch.setattr(deep_memory.limits, "_total_memory", lambda: memory)
+    monkeypatch.setattr(deep_memory, "_available", lambda: 3 << 30)
+    assert deep_memory._starved(30 << 30) and not deep_memory._starved(20 << 30)  # (others fill it: not the app's to fix)
+    monkeypatch.setattr(deep_memory, "_available", lambda: 30 << 30)
+    assert not deep_memory._starved(30 << 30)
+
+
+def test_another_worker_starts_only_with_room_for_it(monkeypatch):
+    monkeypatch.setattr(deep_memory, "ceiling_bytes", lambda: 8 << 30)
+    monkeypatch.setattr(deep_memory, "app_bytes", lambda: 1 << 30)
+    monkeypatch.setattr(deep_memory, "_available", lambda: 5 << 30)
+    assert deep_memory.fits(2 << 30, others=2)
+    assert not deep_memory.fits(2 << 30, others=3)  # those running may still grow
+    monkeypatch.setattr(deep_memory, "app_bytes", lambda: 5 << 30)
+    assert not deep_memory.fits(2 << 30)
+    monkeypatch.setattr(deep_memory, "app_bytes", lambda: 1 << 30)
+    monkeypatch.setattr(deep_memory, "_available", lambda: 1 << 30)
+    assert not deep_memory.fits(2 << 30)
