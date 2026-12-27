@@ -16,10 +16,13 @@ from . import regional_adapt
 
 NAME = r'[A-Za-z_]\w*'
 NOT_TYPES = r'(?!(?:return|goto|else|case|default|extern|static|typedef|sizeof|do|break|continue)\b)'
+# (Between the type and the name each blank or `*` has one way to be read. As `(?:\**\s*...)*` a run of n blanks, which is what
+# a comment becomes here, had 2^n: 20 took 0.2 s, 40 would take days, with the interpreter lock held.)
 DECLARED = re.compile(rf'\s*{NOT_TYPES}((?:(?:unsigned|signed|const|volatile|register|auto|struct|union|enum|long|short|int|char)\s+)*{NAME})'
-                      rf'(?=[\s*])\s*((?:\**\s*(?:const\s+|volatile\s+)*)*{NAME}\s*(?:\[[^\]]*\]\s*)*(?:=.*|,.*)?)$', re.S)
+                      rf'(?=[\s*])((?:[\s*]|(?:const|volatile)\s)*{NAME}\s*(?:\[[^\]]*\]\s*)*(?:=.*|,.*)?)$', re.S)
 DECLARATOR = re.compile(rf'[\s*]*(?:(?:const|volatile)\s+)*({NAME})\s*((?:\[[^\]]*\]\s*)*)')
 STEP = re.compile(rf'\s*(?:\.\s*({NAME})|\[\s*(\w+)\s*\]|(\[))')
+ASSIGNED = re.compile(r'\s*=(?!=)')
 NUMBER = re.compile(r'(?:0[xX][0-9a-fA-F]+|\d+)[uUlL]*')
 
 
@@ -96,14 +99,14 @@ def unset(source, function) -> set[tuple]:
         if name not in found:
             continue
         if m.start() in places:
-            if re.compile(r'\s*=(?!=)').match(body, m.start() + places[m.start()]):
+            if ASSIGNED.match(body, m.start() + places[m.start()]):
                 sets.add((name,))
             continue
         path, end = _path(body, m.end())
-        whole, before, after = (name, *path), body[max(0, m.start() - 400):m.start()], body[end:end + 80].lstrip()
+        whole, before = (name, *path), body[max(0, m.start() - 400):m.start()]
         if _address(before) or re.search(r'\b(?:asm|__asm__)\b[^;]*$', before) or found[name] and end == m.end():
             sets.add(whole)  # (or read there: nobody can tell)
-        elif re.match(r'=(?!=)', after):
+        elif ASSIGNED.match(body, end):
             sets.add(whole)
         else:
             reads.add(whole)

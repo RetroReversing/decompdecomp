@@ -92,21 +92,27 @@ def finished(status):
 def run_project(app, slug, interval=5, *, label='', stop=None):
     """Run (or follow) Autopilot on one project until it finishes. With `stop` (another thread's Ctrl-C) set, the
     Autopilot this started is stopped, as Ctrl-C does in the main thread. `label` begins each line it prints."""
-    owned = False
+    # Whether the run going on is one this started: `asked` while a start's answer is outstanding, then told by its
+    # started_at. It outlives a lost connection (the app may never have restarted): forgetting it there left a project
+    # running after Ctrl-C had stopped all the others.
+    owned, asked, mine = False, False, None
     try:
         while True:
             try:
                 status, twins = read_status(app, slug)
-                owned = False
-                if status.get('state') != 'running' and not status.get('paused_for_search'):
+                if status.get('state') == 'running' or status.get('paused_for_search'):
+                    owned = asked or owned and status.get('started_at') == mine
+                    asked = False
+                else:
                     previous = status.get('started_at')
+                    owned, asked = False, True
                     status = app.request('/api/autopilot', {'slug': slug, 'action': 'start'}).get('autopilot') or {}
                     if status.get('state') != 'running' and (not status.get('started_at') or status.get('started_at') == previous):
                         raise RuntimeError('Autopilot did not start; check for an active cross-game search.')
-                    owned = True
+                    owned, asked = True, False
                 last, printed = None, 0
                 while True:
-                    state = status.get('state')
+                    state, mine = status.get('state'), status.get('started_at')
                     if state != 'running' and not status.get('paused_for_search'):
                         if state != 'done':
                             raise RuntimeError(f'Autopilot ended with state {state or "unknown"}.')
@@ -128,13 +134,23 @@ def run_project(app, slug, interval=5, *, label='', stop=None):
                 # A restarted app retains the last finished status, but not its in-flight Autopilot.
                 continue
     except KeyboardInterrupt:
-        if owned:
-            try:
-                app.request('/api/autopilot', {'slug': slug, 'action': 'stop'})
-                print(f'\n{label or slug + ":"} stopping Autopilot; completed work is saved.', file=sys.stderr)
-            except (OSError, RuntimeError, Reconnected):
-                print(f'\n{label or slug + ":"} could not confirm cancellation; stop Autopilot in the app.', file=sys.stderr)
+        if owned or asked:
+            stop_project(app, slug, label or f'{slug}:')
         raise
+
+
+def stop_project(app, slug, label, tries=3):
+    """Ask the app to stop the project's Autopilot, again when the connection was lost under the request."""
+    for _ in range(tries):
+        try:
+            app.request('/api/autopilot', {'slug': slug, 'action': 'stop'})
+        except Reconnected:
+            continue
+        except (OSError, RuntimeError):
+            break
+        print(f'\n{label} stopping Autopilot; completed work is saved.', file=sys.stderr)
+        return
+    print(f'\n{label} could not confirm cancellation; stop Autopilot in the app.', file=sys.stderr)
 
 
 def failed(path, state, slug, error):

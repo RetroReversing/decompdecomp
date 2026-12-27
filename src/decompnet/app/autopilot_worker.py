@@ -33,6 +33,9 @@ log = logging.getLogger("decompdecomp")
 
 STATUS_SECONDS = 0.5  # how often the child sends its counters
 STOP_SECONDS = 30  # how long a stopped child may take to finish its current functions before it is ended
+# How long a child may send nothing before it is ended. Its counters come every STATUS_SECONDS from a thread of their own, so
+# silence means that no Python in it runs: a regular expression that never finished held its interpreter lock, and a core.
+SILENT_SECONDS = 600
 # the state the child mirrors: what autopilot_status shows (no "_" fields, no "stop" event, not "state" until done)
 PRIVATE = ("stop", "state")
 
@@ -98,10 +101,12 @@ def run(net, slug: str, state: dict, workers, *, ids=(), spawn=None) -> None:
 
     if not send("start", slug=slug, workers=[automatic, width], foreground=state["_foreground"].is_set(),
                 ids=list(ids), fork=state.get("_fork"), no_drafts=state.get("no_drafts") or "",
-                settings=_settings(net)):
+                started_at=state.get("started_at"), settings=_settings(net)):
         _end(process)
         raise Unavailable("the Autopilot worker closed before it started")
     done = threading.Event()
+    state["_heard"] = None  # (nothing to expect before its first counters: opening a large project takes a while)
+    silent = False
     reader = threading.Thread(target=_read, args=(net, process, state, done), daemon=True,
                               name=f"autopilot-worker-{slug}")
     reader.start()
@@ -118,6 +123,11 @@ def run(net, slug: str, state: dict, workers, *, ids=(), spawn=None) -> None:
             if stopped_at is not None and time.monotonic() - stopped_at > STOP_SECONDS:
                 log.warning("autopilot worker for %s did not stop in %ss; ending it", slug, STOP_SECONDS)
                 break
+            heard = state["_heard"]
+            if heard is not None and time.monotonic() - heard > SILENT_SECONDS:
+                silent = True
+                log.warning("autopilot worker for %s has sent nothing for %ss; ending it", slug, SILENT_SECONDS)
+                break
             if process.poll() is not None and not reader.is_alive():
                 break
     finally:
@@ -127,6 +137,8 @@ def run(net, slug: str, state: dict, workers, *, ids=(), spawn=None) -> None:
             state["state"] = "stopped"
             if not state["stop"].is_set():
                 state["no_drafts"] = state.get("no_drafts") or (
+                    "Autopilot's worker process stopped responding and was ended. Start Autopilot again to go on."
+                    if silent else
                     "Autopilot's worker process stopped unexpectedly: see .decomp/logs/autopilot-worker.log")
             state.setdefault("finished_at", time.time())
         state["_pending"] = set()
@@ -149,15 +161,19 @@ def _end(process) -> None:
 def _read(net, process, state: dict, done: threading.Event) -> None:
     try:
         for line in process.stdout:
+            state["_heard"] = time.monotonic()
             try:
                 message = json.loads(line)
             except ValueError:
                 continue
+            state["_heard"] = None  # (a match's follow-ups run here and may take long: the child isn't the silent one)
             try:
                 if handle(net, state, message):
                     return
             except Exception:  # noqa: BLE001 - one message must not end the run's mirror
                 log.exception("autopilot worker message %s could not be handled", message.get("kind"))
+            finally:
+                state["_heard"] = time.monotonic()
     finally:
         done.set()
 
@@ -257,7 +273,8 @@ def serve(net, start: dict, lines, emit) -> dict:
     configure(net, start.get("settings") or {})
     forward_effects(net, emit)
     state = {"state": "running", "total": 0, "tried": 0, "matched": 0, "near": 0, "twins": 0, "phase": "queued",
-             "no_drafts": start.get("no_drafts") or "", "started_at": time.time(), "stop": threading.Event(), "_foreground": threading.Event(),
+             "no_drafts": start.get("no_drafts") or "", "started_at": start.get("started_at") or time.time(),
+             "stop": threading.Event(), "_foreground": threading.Event(),
              "_finished": threading.Event(), "_workers": None, "_fork": None, "_pending": set()}
     if start.get("foreground"):
         state["_foreground"].set()
