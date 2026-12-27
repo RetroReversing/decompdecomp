@@ -356,6 +356,9 @@ def _export_segments(config: dict, functions) -> dict:
     would put it in both the compiled function and a data object.
     """
     from .reviewed import extend_config, restore_cut_banks, restore_matched_entries
+    # An archived row is out of the build: the bytes it covered can be data now (a graphics microcode image set
+    # aside as data still blocked every split that declared it).
+    functions = [f for f in functions if dict(f).get('gone_mark') is None]
     restored = []
     config = extend_config(restore_cut_banks(config, restored=restored), functions)
     # Rejoining a bank can hide open and set-aside entries as well as matches.
@@ -577,7 +580,8 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
     proj = net._project(slug)
     cfg = net.cfg(proj)
     store = net.project_store(proj['id'])
-    population = store.all('SELECT name,vram,size,rom_offset,meta,target,status FROM functions WHERE project_id=?', proj['id'])
+    population = store.all('SELECT name,vram,size,rom_offset,meta,target,status,gone_mark FROM functions WHERE project_id=?',
+                           proj['id'])
     analysis_only = _analysis_only_names(cfg, population)
     excluded = analysis_only | {r['name'] for r in population if r['meta'] and console.overlay_cartridge_placement(r, cfg)}
     # Raw overlay entries still occupy space in the cartridge split; build their C
