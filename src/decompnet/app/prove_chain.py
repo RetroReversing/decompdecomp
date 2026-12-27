@@ -14,6 +14,10 @@ size of a batch. A call the cap stopped says how many children it left unjudged.
 through the ordinary compile path (judged again, recorded, saved), so a chain that finds nothing records nothing and
 spends no move-on count, and one that improves resets it like any better compile.
 
+A source far from the match is first taken through the repairs that write one exact shape (structure_climb.py), before the
+first step and after each; a step takes every improving child that still helps on top of its best one, and a child that adds
+`volatile` to ordinary memory only when no other improves.
+
 A step that found nothing better tries the repairs known to help only together before it stops (repair_companions.py).
 
 `in_order` applies the named families in the order given instead, worse steps kept (repair_follow.py).
@@ -26,7 +30,7 @@ from collections import Counter
 
 from ..network import NetworkError
 from ..project import compiler_for
-from . import agent_tokens, repair_companions
+from . import agent_tokens, repair_companions, structure_climb
 
 STEPS = 4
 MAX_STEPS = 8
@@ -46,6 +50,10 @@ FEW = 3
 WEAK = .15
 SMALL = 24
 LOOK = 400
+# A call with at least this many climbs by the repairs of the C's shape before its first step, with fewer after it: a step that
+# judges one child of every family finds the odd one that is nearly the whole match, and a small cap pays for few steps.
+ROOMY = 1000
+AGAIN = 600  # variants a capped call must have left to go on from its second source (`undone`): about two rounds of the families
 
 
 def survey(options, left):
@@ -150,12 +158,13 @@ def _settled_chain(source, generate, score, families=None, steps=STEPS, children
 
 
 def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN, check=lambda: None,
-          max_judged=None, look=LOOK, companions=True):
+          max_judged=None, look=LOOK, companions=True, shapes=True):
     """The greedy chain. `generate(source) -> [(family, child)]`, `score([sources]) -> [int | None]` (None: didn't
     compile). At most `max_judged` children are judged in all (not the start; None: the caller's `check` or `score`
     bounds it); at the cap an improving child already found is still taken. `look`: how many
     more one weak step may judge (`weak`; a near-miss of 720 lost two later steps when the cap paid for it).
     `companions`: whether to follow the repairs that only help together (repair_companions.py).
+    `shapes`: whether to climb by the repairs of the C's shape around the steps (structure_climb.py), above a score of `NEAR`.
     Returns (final source, final score or None,
     [(family, score, scored, offered)], notes)."""
     left = float('inf') if max_judged is None else max_judged
@@ -165,6 +174,27 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
     if best is None:
         return current, None, taken, ["the revision doesn't compile with the judge"]
     followed = False
+    undone = []  # a second source to go on from: its score is worse (structure_climb.Climb.undone)
+
+    def second():
+        """Two steps from the second source, with half of what the cap has left: whether they end below `best`."""
+        nonlocal left, current, best
+        start, value, path = undone.pop()
+        spent = 0
+
+        def counted(sources):
+            nonlocal spent
+            spent += len(sources)
+            return score(sources)
+        end, reached, more, _ = chain(start, generate, counted, families, 2, children, check,
+                                      None if left == float('inf') else int(left // 2), 0, companions, False)
+        left -= spent
+        if reached is None or reached >= best:
+            notes.append(f"from {value}, with m2c's spelling undone: {reached}, no better")
+            return False
+        current, best = end, reached
+        taken[:] = [*path, *more]
+        return True
 
     def together(options):
         """(repairs that only help together, their scores): repair_companions.closures, within the cap and the time."""
@@ -182,6 +212,32 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
             notes.append(f"step {step}: out of time before the repairs that only help together")
             return [], []
 
+    def climb(detours):
+        """The shape repairs from here, by at most a share of what the cap has left. A small call's first climb that finds nothing
+        is not counted against its cap (at most that share, once): it would cost the steps that did find something."""
+        nonlocal left, current, best, spare
+        if not shapes or best <= repair_companions.NEAR or left <= 0:
+            return
+        from .repair_follow import generator
+        search = structure_climb.Climb(generator(generate, 'shapes').pairs, score, check, left * structure_climb.SHARE, families)
+        if search.families:
+            current, best, path = search.run(current, best, detours)
+            taken.extend((family, value, search.judged, search.judged) for family, value in path)
+            if detours and best and left - search.judged >= AGAIN:
+                try:
+                    if found := search.undone(current, best):
+                        end, value, more = found
+                        undone.append((end, value, [*taken, *((name, s, search.judged, search.judged) for name, s in more)]))
+                except TimeoutError:
+                    pass
+            if path or not spare:
+                left -= search.judged
+            spare = False
+
+    shaped = left >= ROOMY
+    spare = not shaped
+    if shaped:
+        climb(True)
     for step in range(1, steps + 1):
         if best == 0:
             break
@@ -209,10 +265,12 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
                 continue
         options, first = survey(options, left)
         round_one = first_round(options)
+        options, first = structure_climb.plain_first(current, options, first)
+        round_one = min(round_one, first) if first else round_one
         look_end, looked = second_look(options, first), 0
         scores = []
         offset = 0
-        out_of_time = False
+        out_of_time = moved = False
         try:
             # The cap is the size of a batch, not the end of the search: a batch with no improving child is not a stall
             # while children are left out (a 528-child step whose only improving child was number 131 stalled at 215 under
@@ -225,6 +283,9 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
                 if offset >= first and found < best:
                     looking = min(look - looked, look_end - offset) if weak(found, best) else 0
                     if looking <= 0:
+                        break
+                if undone and offset >= first and found >= best and left >= AGAIN:
+                    if moved := second():
                         break
                 allowed = looking or room(left, offset, round_one)
                 if allowed <= 0:
@@ -242,6 +303,8 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
             notes.append(f"stopped at step {step}: out of time (judged {offset} of {len(options)} children)")
             if not any(s is not None and s < best for s in scores):
                 break
+        if moved:
+            continue
         improved = any(s is not None and s < best for s in scores)
         look = 0 if looked else look
         if offset < len(options) and left <= 0 and not out_of_time:
@@ -256,18 +319,44 @@ def chain(source, generate, score, families=None, steps=STEPS, children=CHILDREN
             notes.append(f"step {step}: judged {offset} children in batches of {children}: none improved among the "
                          "first few of every family")
         options = options[:len(scores)]
-        if not improved and not out_of_time and not near:
-            ends, end_scores = together(options)
+        if not improved and not out_of_time:
+            ends, end_scores = ([], []) if near else together(options)
+            if not any(s is not None and s < best for s in end_scores):
+                pairs = structure_climb.literal_pairs(current, options)[:int(max(0, min(left, structure_climb.PAIRS)))]
+                try:
+                    if pairs:
+                        check()
+                        end_scores = [*end_scores, *score([child for _, child in pairs])]
+                        ends = [*ends, *pairs]
+                        left -= len(pairs)
+                except TimeoutError:
+                    notes.append(f"step {step}: out of time before the pairs of a literal")
             options += ends
             scores += end_scores
         scored = [(s, i) for i, s in enumerate(scores) if s is not None]
         if not scored or min(scored)[0] >= best:
+            before = best
+            if step == 1 and not shaped:
+                climb(True)
+            if best < before or undone and left >= AGAIN and not out_of_time and second():
+                continue
             notes.append(f"step {step}: no child of {len(options)} improves on {best} (judged {len(scored)})")
             break
-        result, index = min(scored)
-        family, current = options[index]
-        best = result
-        taken.append((family, result, len(scored), len(options)))
+        improving = [(s, *options[i]) for s, i in scored if s < best]
+        plain = [row for row in improving if not structure_climb.added_volatile(current, row[2])]
+        found, judged = min(improving, key=lambda row: row[0]), 0
+        if plain and found[0]:  # (a match is a match)
+            try:
+                *found, judged = structure_climb.stack(current, plain, score, min(structure_climb.STACKED, max(0, left)))
+            except TimeoutError:
+                out_of_time = True
+                found = min(plain, key=lambda row: row[0])
+        best, family, current = found
+        left -= judged
+        taken.append((family, best, len(scored) + judged, len(options) + judged))
+        if out_of_time:
+            break
+        climb(False)
     return current, best, taken, notes
 
 

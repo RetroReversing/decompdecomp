@@ -16,6 +16,11 @@ round went past it. A run stopped by the cap says so and how many it left unjudg
 remove it with --max-judged 0. The families are the app's: the pinned library's JSON rules and the home's own
 (add_repair_rule, `<home>/.decomp/repair-rules`) included, with the target's assembly for their `asm_matches` guards.
 
+A source above 200 is taken through the repairs that write one exact shape, several in a step and a few ways
+through a worse score (decompnet.app.structure_climb), first with 1000 variants or more to judge, else after the first
+step, and again after each step; a step takes every improving child
+that still helps on top of its best one, and one that adds `volatile` to ordinary memory only when no other improves.
+
 With --combine K (default 0: off), a step where no single child improves tries combinations before stopping: children
 of that step merged two at a time, then three at a time, each merge only when the children's edits touch different
 parts of the source (`merge`). Several learnings needed edits that are each worse alone and exact together
@@ -50,9 +55,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import claimlost  # noqa: E402
 import fast_judge  # noqa: E402
 
-from decompnet.app import row_coverage  # noqa: E402
+from decompnet.app import row_coverage, structure_climb  # noqa: E402
 from decompnet.app.prove_chain import current_name as _current_name  # noqa: E402
-from decompnet.app.prove_chain import LOOK, first_round, room, second_look, survey, weak  # noqa: E402
+from decompnet.app.prove_chain import LOOK, ROOMY, first_round, room, second_look, survey, weak  # noqa: E402
 from decompnet.app.repair_companions import NEAR, closures  # noqa: E402
 from decomprepair import compose  # noqa: E402
 
@@ -164,6 +169,29 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
     budget, look = Budget(max_judged), LOOK  # (one weak step's second look, which the cap does not count)
     log(f"start  score {best}" + (f", {best_bad} differing rows" if best_bad is not None else ""))
     followed = False
+
+    def climb(detours):
+        """The repairs of the C's shape from here (structure_climb), by a share of what the budget has left."""
+        nonlocal current, best, best_bad
+        if best <= NEAR or budget.left() <= 0:
+            return
+        from decompnet.app.repair_follow import generator as named
+        search = structure_climb.Climb(named(generate, "shapes").pairs, lambda sources: [score(one) for one in sources],
+                                       left=budget.left() * structure_climb.SHARE, allowed=families)
+        if not search.families:
+            return
+        current, best, path = search.run(current, best, detours)
+        budget.judged += search.judged
+        for family, value in path:
+            chain.append((family, value))
+            log(f"shape   {family}  {value}")
+        if path:
+            visited.add(current)
+            log(f"shape   ends at {best}  ({search.judged} judged)")
+            best_bad = _bad_count(rows(current)[1]) if rows and combine else None
+
+    if (shaped := budget.left() >= ROOMY):  # (a small budget: after the first step, as the app's chain does)
+        climb(True)
     for step in range(1, steps + 1):
         if best == 0:
             break
@@ -191,6 +219,8 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
         options, first = survey(options, budget.left())
         look_end, looked = second_look(options, first), 0  # a weak improvement waits for the rest of the small families
         round_one = first_round(options)  # one child of every family: judged whatever the cap has left
+        options, first = structure_climb.plain_first(current, options, first)
+        round_one = min(round_one, first) if first else round_one
         offset = 0
         # --children is the size of a batch: a batch with no improving child is not a stall while children are left
         # out (func_8005502C: 528 children, the improving one number 131, stalled at 215 under --children 40 because the
@@ -241,6 +271,10 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
         taken = None
         if not improved and not near:
             taken = _together(current, best, options, generate, families, score, budget)
+        if not improved and not taken and (pairs := structure_climb.literal_pairs(current, options)[:budget.left()]):
+            budget.judged += len(pairs)
+            ends = [(result, family, child, None) for family, child in pairs if (result := score(child)) is not None]
+            taken = min((end for end in ends if end[0] < best), key=lambda end: end[0], default=None)
         if not improved and not taken and combine and scored:
             taken = _combined_step(step, current, best, best_bad, scored, cover, bad, parent_bad, generate, families,
                                    score, rows, combine, combine_limit, lookahead, lookahead_children, rank_signal,
@@ -252,14 +286,27 @@ def prove(source, generate, score, families, steps=DEFAULT_STEPS, children=DEFAU
             chain.append((family, result))
             log(f"step {step}  {family}  {result}  (combined step)")
             continue
+        if not improved and step == 1 and not shaped:
+            before = best
+            climb(True)
+            if best < before:
+                continue
         if not improved:
             log(f"step {step}  no child of {len(options)} improves on {best} (scored {len(scored)}): stopped")
             break
         result, family, child = min(scored, key=lambda row: row[0])
+        plain = [row for row in scored if row[0] < best and not structure_climb.added_volatile(current, row[2])]
+        if plain and result:
+            result, family, child, judged = structure_climb.stack(current, plain, lambda sources: [score(one) for one in sources],
+                                                                  min(structure_climb.STACKED, budget.left()))
+            budget.judged += judged
+            if rows and combine and child not in bad:
+                bad[child] = _bad_count(rows(child)[1])
         current, best, best_bad = child, result, bad.get(child, best_bad)
         visited.add(child)
         chain.append((family, result))
         log(f"step {step}  {family}  {result}  ({len(scored)} of {len(options)} children scored)")
+        climb(False)
     log("matched: score 0" if best == 0 else f"final score {best}")
     return current, best, chain
 

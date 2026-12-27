@@ -1,5 +1,6 @@
 """Cooperative proposal-generation budgets and bounded raw-stage caches (never verdict caches)."""
 import contextvars
+import functools
 import hashlib
 import json
 import logging
@@ -159,6 +160,7 @@ class State:
     accept: object = None
     goal: int = 0
     known: object = None
+    scope_key: str | None = None
     started: float = field(default_factory=lambda:time.monotonic())
     generation_depth: int = 0
     metrics: dict = field(default_factory=lambda:dict(calls=0,generated_stages=0,cache_hits=0,generation_ms=0.,first_eligible_ms=None))
@@ -260,6 +262,24 @@ def _call(function,*args,**kwargs):
         _mark(stages)
 
 
+@functools.lru_cache(maxsize=64)
+def _digest(text):
+    return hashlib.sha256(text.encode('utf-8', 'surrogatepass')).hexdigest()
+
+
+def _brief(value):
+    return ('text', _digest(value)) if isinstance(value, str) and len(value) > 200 else value
+
+
+def _key(state, function, args, kwargs):
+    """The cache key of one stage's call. Thousands of stages of a pass get the same source, listing and header: each long text is
+    digested once, not written out again for every stage (that was more than half the time of a pass that names its families)."""
+    if state.scope_key is None:  # (a scope may name thousands of families)
+        state.scope_key = hashlib.sha256(repr(state.scope).encode()).hexdigest()
+    brief = (state.scope_key, stage(function), tuple(map(_brief, args)), {name: _brief(value) for name, value in kwargs.items()})
+    return hashlib.sha256(repr(brief).encode('utf-8', 'surrogatepass')).hexdigest()
+
+
 def would_run(function, args=(), kwargs=None):
     """Whether `call(function, *args, **kwargs)` would run the stage now rather than answer [] or from the cache, so a caller that
     computes several stages at once (repair_batch) does no work this session would throw away. Mirrors `call` and `_call_stage`."""
@@ -278,7 +298,7 @@ def would_run(function, args=(), kwargs=None):
     if (state.goal and len(state.known) >= state.goal) or (state.deadline is not None and time.monotonic() >= state.deadline):
         return False
     if not any(hasattr(arg,'store') for arg in args):
-        key = hashlib.sha256(repr((state.scope, stage(function), tuple(args), kwargs or {})).encode()).hexdigest()
+        key = _key(state, function, tuple(args), kwargs or {})
         with CACHE_LOCK:
             if key in state.cache:
                 return False
@@ -294,7 +314,7 @@ def _call_stage(function,*args,**kwargs):
     families = getattr(module, 'FAMILIES', ())
     if families and not state.families.intersection(families):
         return []
-    key = hashlib.sha256(repr((state.scope, stage(function), args, kwargs)).encode()).hexdigest()
+    key = _key(state, function, args, kwargs)
     if state.goal and len(state.known) >= state.goal:
         state.incomplete = True
         return []
