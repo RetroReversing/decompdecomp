@@ -24,7 +24,10 @@ def run(net, agent, proj, fn):
 
     class Log:
         def __call__(self, text):
-            logging.getLogger('decompdecomp').info('autopilot profile probe: %s', text)
+            # A miss per profile and function ("Profile X: score N") was nine tenths of a log that reached 4 GB; the
+            # project's database keeps each one's score, and the probe's own summary line follows.
+            miss = text.startswith('Profile ') and not text.startswith('Profile probe') and ': exact' not in text
+            logging.getLogger('decompdecomp').log(logging.DEBUG if miss else logging.INFO, 'autopilot profile probe: %s', text)
 
         def progress(self, value):
             pass
