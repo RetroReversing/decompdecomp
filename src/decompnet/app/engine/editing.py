@@ -72,13 +72,18 @@ class EditMixin:
         inside = fn["vram"] <= addr < fn["vram"] + fn["size"]
         if not inside and addr % console.instruction_size(fn) == 0:
             rom, _ = self._rom(proj)
+            # Another overlay loaded at the same addresses is not in the way, nor is an archived row: LEGO Racers'
+            # second overlay hid behind the first one's functions, so a body between two of its own read as cut short.
+            mapping = fn["vram"] - fn["rom_offset"] if fn["rom_offset"] is not None else None
+            here = f"{IN_BUILD} AND (rom_offset IS NULL OR ? IS NULL OR vram-rom_offset=?)"
             following = [r["vram"] for r in self.project_store(fn['project_id']).all(
-                "SELECT vram FROM functions WHERE project_id=? AND vram>?", proj["id"], addr)]
+                f"SELECT vram FROM functions WHERE project_id=? AND vram>? AND {here}", proj["id"], addr, mapping, mapping)]
             limit = min(following) if following else fn["vram"] - (fn["rom_offset"] or 0) + len(rom)
             # Its ROM offset follows from `fn`'s only when `fn` is the function just before it, close by (one segment).
             end = fn["vram"] + fn["size"]
             nearby = fn["rom_offset"] is not None and addr - end <= MAX_MISSED_GAP and not self.project_store(
-                fn['project_id']).one("SELECT 1 FROM functions WHERE project_id=? AND vram>=? AND vram<?", proj["id"], end, addr)
+                fn['project_id']).one(f"SELECT 1 FROM functions WHERE project_id=? AND vram>=? AND vram<? AND {here}",
+                                      proj["id"], end, addr, mapping, mapping)
             new = console.function_at(rom, addr, limit, new_name, segment=fn["unit"],
                                       rom_offset=fn["rom_offset"] + addr - fn["vram"] if nearby else None)
             if new is not None:
@@ -186,6 +191,17 @@ class EditMixin:
                     "report_boundary so a person can decide.")
         return None
 
+    def _map_gap(self, proj, new) -> None:
+        """Map the bytes of a function found between two code segments (rom/reviewed.py `covered`): the import gave
+        them to none, and the boundary tools refuse a function no segment has."""
+        from ...rom.reviewed import covered
+
+        if new.rom is None or not (segments := self.cfg(proj).get("segments")):
+            return
+        after = covered(segments, new.rom, new.rom + new.size, new.vram)
+        if after != segments:
+            self._update_cfg(proj["slug"], lambda cfg: cfg.__setitem__("segments", after))
+
     def _add_function(self, proj, prev, new, syms: SymbolTable, agent_id: int | None, new_name: str) -> str:
         """Add a function the splitter missed after `prev`; it starts at its own address and mode."""
         console = self.console(proj)
@@ -197,6 +213,7 @@ class EditMixin:
         unit = source_scope.unit_at(self.project_store(proj["id"]), proj["id"], self._rom(proj)[1], new.vram, new.rom)
         if not unit and not source_scope.private(prev["unit"]):
             unit = prev["unit"]  # (nothing maps the address)
+        self._map_gap(proj, new)
         meta = console.function_meta(new)
         if ranges := console.initial_compiler_ranges([new], compiler_for(self.cfg(proj), new.vram)):
             self._update_cfg(proj["slug"], lambda cfg: cfg.__setitem__("compiler_ranges", sorted(

@@ -148,6 +148,76 @@ def declare_entries_in_data(config, functions):
     return result
 
 
+def covered(segments, lo, hi, vram):
+    """The catalog's segments (rom_start, rom_end, vram, ...) with [lo, hi) at `vram` inside one of them.
+
+    An import can give each recovered body a segment of its own and leave the bytes between two of them to none. A
+    function found there grows the segment that ends where it starts, taking over the later ones it runs through, or
+    becomes a segment with the scope of the one before it. Unchanged when a segment has it, or when it would cross
+    another mapping."""
+    delta = vram - lo
+    if any(s['rom_start'] < hi and lo < s['rom_end'] and s['vram'] - s['rom_start'] != delta for s in segments):
+        return segments
+    if any(s['rom_start'] <= lo and hi <= s['rom_end'] for s in segments):
+        return segments
+    inside = [s for s in segments if lo <= s['rom_start'] < s['rom_end'] <= hi]
+    if any(s['rom_start'] < hi and lo < s['rom_end'] and s not in inside for s in segments):
+        return segments
+    rest = [dict(s) for s in segments if s not in inside]
+    before = max((s for s in rest if s['rom_end'] <= lo and s['vram'] - s['rom_start'] == delta),
+                 key=lambda s: s['rom_end'], default=None)
+    if before is None:
+        return segments
+    if before['rom_end'] == lo:
+        before['rom_end'] = hi
+    else:
+        rest.append({**before, 'name': f'code_{vram:08X}', 'rom_start': lo, 'rom_end': hi, 'vram': vram})
+    return sorted(rest, key=lambda s: s['rom_start'])
+
+
+def _raw_gap_segments(config, functions):
+    """Give functions recorded in a raw gap between two code parents a parent (in place), as `covered` does.
+
+    split_function adds a function an import left between two recovered bodies. Its bytes are `bin` in the split file,
+    and one such function refused every export of the project and every search for more."""
+    from .export import _segments
+    recorded = [r for r in map(dict, functions) if type(r.get('rom_offset')) is int and type(r.get('vram')) is int
+                and r.get('size')]
+    parents = _segments(config)
+    for row in sorted(recorded, key=lambda r: r['rom_offset']):
+        lo, vram = row['rom_offset'], row['vram']
+        hi = lo + row['size']
+        index = next((i for i, s in enumerate(parents) if s['end'] is not None and s['start'] <= lo < s['end']), None)
+        if index is None or parents[index].get('type') != 'bin':
+            continue
+        def mapped(s, delta=vram - lo):
+            return s.get('type') == 'code' and type(s.get('vram')) is int and s['vram'] - s['start'] == delta
+        before = next((s for s in reversed(parents[:index]) if mapped(s)), None)
+        last = next((i for i, s in enumerate(parents) if s['end'] is not None and s['start'] < hi <= s['end']), None)
+        if before is None or last is None or any(not mapped(s) or s['end'] > hi for s in parents[index + 1:last + 1]
+                                                 if s.get('type') != 'bin'):
+            continue
+        raw = config['segments']
+        def at(s):
+            return s.get('start') if isinstance(s, dict) else s[0] if isinstance(s, list) and s else None
+        own = next(s for s in raw if at(s) == before['start'])
+        end = parents[last]['end']
+        raw[:] = [s for s in raw if not (type(at(s)) is int and lo <= at(s) < hi)]
+        if before['end'] != lo:
+            name = f'code_{vram:08X}'
+            if any(isinstance(s, dict) and s.get('name') == name for s in raw):
+                name += f'_{lo:X}'
+            segment = {'name': name, 'type': 'code', 'start': lo, 'vram': vram, 'subsegments': [[lo, 'c', name]]}
+            if scope := own.get('exclusive_ram_id'):
+                segment.update(exclusive_ram_id=scope, symbol_name_format=f'$VRAM_{name}',
+                               symbol_name_format_no_rom=f'$VRAM_{name}')
+            raw.append(segment)
+        if hi < end:
+            raw.append({'type': 'bin', 'start': hi})
+        raw.sort(key=lambda s: at(s) if type(at(s)) is int else -1)
+        parents = _segments(config)
+
+
 def extend_config(config, functions):
     """Extend only a code parent's immediate raw tail, stopping before the next parent.
 
@@ -156,6 +226,7 @@ def extend_config(config, functions):
     """
     from .export import ExportError, _segments
     result=copy.deepcopy(config)
+    _raw_gap_segments(result, functions)
     for fn in functions:
         parents=_segments(result)
         rom = dict(fn).get('rom_offset')
