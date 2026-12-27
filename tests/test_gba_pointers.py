@@ -86,6 +86,30 @@ def test_a_fact_found_two_calls_down_reaches_the_first_caller_in_a_later_pass():
     assert BASE + 0x10C in pointers.analyze(bytes(rom), functions).words
 
 
+def test_what_a_recursive_function_stores_stops_growing():
+    """A tree walk that keeps its argument in a RAM variable and calls itself on both children: each pass said its
+    stores again one pointer deeper, twice as many every time, so an import held gigabytes and didn't end."""
+    rom = bytearray(0x400)
+
+    def bl(address: int, target: int) -> tuple[int, int]:
+        off = target - address - 4
+        return 0xF000 | (off >> 12) & 0x7FF, 0xF800 | (off >> 1) & 0x7FF
+
+    # push {r4,lr}; adds r4,r0,#0; ldr r1,=variable; str r0,[r1]; ldr r0,[r0]; bl self; ldr r0,[r4,#4]; bl self; pop
+    code = (0xB510, 0x1C04, 0x4904, 0x6008, 0x6800, *bl(0x10A, 0x100), 0x6860, *bl(0x110, 0x100), 0xBD10)
+    struct.pack_into(f"<{len(code)}H", rom, 0x100, *code)
+    struct.pack_into("<I", rom, 0x118, 0x02000010)
+    analysis = pointers._Analysis(bytes(rom), [(BASE + 0x100, 0x1C, True)])
+    walk = analysis.functions[BASE + 0x100]
+    sizes = []
+    for _ in range(8):
+        analysis.run(walk)
+        sizes.append(len(walk.stores))
+    assert (0x02000010, (("param", 0), 0, 0)) in walk.stores  # the argument itself
+    assert max(pointers._depth(value) for _, value in walk.stores) == pointers._DEPTH  # and its children's children
+    assert sizes[-1] == sizes[-2] == sizes[-3]
+
+
 def test_a_copy_found_after_a_lookup_is_used_by_the_next_one():
     rom = bytearray(0x400)
     for address, value in ((0x100, BASE + 0x200), (0x104, 0x02000000), (0x108, 0x02000010)):
