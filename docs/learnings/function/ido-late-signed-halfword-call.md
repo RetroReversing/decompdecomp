@@ -75,3 +75,17 @@ The direct nested byte update alone tied at **351**. The signed-index
 shape alone scored **304**. Combining it with the nested byte update
 without the predicate corrections gave **300**. These controls separate
 the predicate correction from the repeated stack and field effects.
+
+An 88-instruction caller matched on the same profile. The no-argument
+predicate declarations scored **336** from **636**. The single-word index
+and late signed-halfword cast alone scored **300**. Together they scored
+**0** while preserving the original address-plus-offset construction for
+a callback.
+
+The callback actually enters a return-only stub at the end of a
+neighboring function's current extent. The target stores that entry's
+address even though it is unreachable by fallthrough from the preceding
+body. Adding the offset to a function-typed base made IDO emit a separate
+`addiu` and scored **540**. Naming the verified callback entry directly
+restored **0** with the typed callback pointers and allocator declaration.
+App verification checked the linked bytes with this direct reference.
