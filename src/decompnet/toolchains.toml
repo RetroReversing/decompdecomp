@@ -1587,6 +1587,7 @@ cc = ["{tc}/bin/agbcc"]
 flags = ["-mthumb-interwork", "-O2"]
 requires = ["arm-gnu"]
 # agbcc only compiles preprocessed C to assembly: preprocess, compile, assemble, like pret's builds
+pass_dumps = true  # its cc1 takes -da from the command and writes the pass dumps (compiler_diagnostics)
 cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-gnu}/bin/arm-none-eabi-cpp\" -nostdinc -undef -I \"{tc}/include\" -I \"$inc\" \"$src\" -o \"$obj.i\" && \"{tc}/bin/agbcc\" \"$@\" \"$obj.i\" -o \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -o \"$obj\" \"$obj.s\"", "agbcc", "{src}", "{obj}", "{include}", "{flags}"]
 [[agbcc.parts]]
 url = "https://github.com/pret/agbcc/releases/download/release/agbcc.tar.gz"
@@ -1701,6 +1702,7 @@ prelude = '''
 #include <vector>
 #endif
 '''
+pass_dumps = true
 cmd = ["/bin/sh", "-c", '''src="$1"; obj="$2"; inc="$3"; shift 3; case "$src" in *.cpp) ;; *) exit 1 ;; esac; "{tc:arm-gnu}/bin/arm-none-eabi-cpp" -x c++ -nostdinc -undef -D__GNUC__=2 -D__GNUC_MINOR__=9 -D__STL_NO_IOSTREAMS=1 -D__STL_NO_EXCEPTIONS=1 -D__STL_NO_NAMESPACES=1 -I "{tc}/stlport" -I "{tc}/cpp-include" -I "{tc}/include" -I "$inc" "$src" -o "$obj.i" && "{tc}/bin/agbcp" "$@" "$obj.i" -o "$obj.s" && "{tc:arm-gnu}/bin/arm-none-eabi-as" -mcpu=arm7tdmi -o "$obj" "$obj.s"''', "agbcp", "{src}", "{obj}", "{include}", "{flags}"]
 [[agbcp.parts]]
 url = "https://github.com/notyourav/agbcc/releases/download/cp/agbcc.tar.gz"
@@ -1743,6 +1745,7 @@ cc = ["{tc}/bin/cc1"]
 flags = ["-mthumb-interwork", "-O2"]
 requires = ["arm-gnu", "agbcc"]
 native_only = true
+pass_dumps = true
 cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-gnu}/bin/arm-none-eabi-cpp\" -nostdinc -undef -I \"{tc:agbcc}/include\" -I \"$inc\" \"$src\" -o \"$obj.i\" && \"{tc}/bin/cc1\" -quiet \"$@\" \"$obj.i\" -o \"$obj.s\" && sed 's/\\(\\.align[[:space:]]*2\\)$/\\1, 0/' \"$obj.s\" > \"$obj.a.s\" && mv \"$obj.a.s\" \"$obj.s\" && printf '.text\\n\\t.align\\t2, 0\\n' >> \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -o \"$obj\" \"$obj.s\"", "gcc-arm-000512", "{src}", "{obj}", "{include}", "{flags}"]
 [[gcc-arm-000512.parts]]
 url = "https://mid-kid.root.sx/stash/arm-000512.tar.xz"
@@ -1791,6 +1794,7 @@ flags = ["-mthumb-interwork", "-O2", "-f2003-patch"]
 requires = ["arm-gnu"]
 native_only = true
 own_copy = false
+pass_dumps = true
 cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-gnu}/bin/arm-none-eabi-cpp\" -nostdinc -undef -I \"{tc}/include\" -I \"$inc\" \"$src\" -o \"$obj.i\" && \"{tc}/bin/agbcc\" \"$@\" \"$obj.i\" -o \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -o \"$obj\" \"$obj.s\"", "agbcc", "{src}", "{obj}", "{include}", "{flags}"]
 [[agbcc-2003.parts]]
 url = "https://codeload.github.com/jiangzhengwenjz/agbcc/tar.gz/59b966ed1b8f371856dcf99f1546c2fe89c678ca"
@@ -1815,6 +1819,7 @@ flags = ["-O2", "-mthumb-interwork"]
 requires = ["arm-gnu"]
 native_only = true
 own_copy = false
+pass_dumps = true
 cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-gnu}/bin/arm-none-eabi-cpp\" -nostdinc -undef -I \"{tc}/include\" -I \"$inc\" \"$src\" -o \"$obj.i\" && \"{tc}/bin/agbcc_arm_patched\" -quiet \"$@\" \"$obj.i\" -o \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -o \"$obj\" \"$obj.s\"", "agbcc", "{src}", "{obj}", "{include}", "{flags}"]
 [[agbcc_arm_patched.parts]]
 url = "https://codeload.github.com/pret/agbcc/tar.gz/da598c1d918402c42c0c0d7128ba14567f3175e9"
@@ -1840,6 +1845,7 @@ native_only = true
 own_copy = false
 cplusplus = true
 source_extension = "cpp"
+pass_dumps = true
 cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-gnu}/bin/arm-none-eabi-cpp\" -x c++ -nostdinc -undef -I \"{tc}/include\" -I \"$inc\" \"$src\" -o \"$obj.i\" && \"{tc}/bin/cc1plus\" -quiet \"$@\" \"$obj.i\" -o \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -o \"$obj\" \"$obj.s\"", "agbcc", "{src}", "{obj}", "{include}", "{flags}"]
 [[egcs-gba-cpp.parts]]
 url = "https://codeload.github.com/pret/agbcc/tar.gz/da598c1d918402c42c0c0d7128ba14567f3175e9"
@@ -1864,6 +1870,7 @@ binary_name = "bin/agbcc"
 cc = ["{tc}/bin/agbcc"]
 flags = ["-mthumb-interwork", "-O2", "-mjp-promote"]
 requires = ["arm-gnu"]
+pass_dumps = true
 cmd = ["/bin/sh", "-c", "src=\"$1\"; obj=\"$2\"; inc=\"$3\"; shift 3; \"{tc:arm-gnu}/bin/arm-none-eabi-cpp\" -nostdinc -undef -I \"{tc}/include\" -I \"$inc\" \"$src\" -o \"$obj.i\" && \"{tc}/bin/agbcc\" \"$@\" \"$obj.i\" -o \"$obj.s\" && \"{tc:arm-gnu}/bin/arm-none-eabi-as\" -mcpu=arm7tdmi -o \"$obj\" \"$obj.s\"", "agbcc", "{src}", "{obj}", "{include}", "{flags}"]
 [[agbcc-fe8j.parts]]
 url = "https://github.com/laqieer/agbcc/releases/download/fe8j-v1/agbcc.tar.gz"

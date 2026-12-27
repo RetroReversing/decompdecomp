@@ -83,7 +83,7 @@ class Toolchain:
     source_extension: str = "c"
     cplusplus: bool = False  # it compiles C++ too (by the file's extension: .cpp)
     driver: str = ""  # packaged, console-owned compiler adapter, staged read-only with the tools
-    pass_dumps: bool = False  # its driver passes -da on to cc1, which writes the pass dumps (compiler_diagnostics)
+    pass_dumps: bool = False  # its command passes -da on to cc1, which writes the pass dumps (compiler_diagnostics)
     build: str = ""  # native source-built tools, after checksum-verified parts are extracted
     build_revision: str = ""  # change when the local build recipe changes what the installed tool can do
     family: str = ""  # backend family when the registry id doesn't carry its compiler's name

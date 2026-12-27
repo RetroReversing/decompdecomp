@@ -1478,6 +1478,11 @@ says the fix and the library families it names; try those families with `prove_c
   for each register, so a readable match is still better. A new repair that only makes the C ready for a resolve form (far worse
   alone) goes in its `PREPARE`; use this script for other `--repairs`, `--levels 2` and `--search`.
   `alloc_roles.py` does the MIPS side.
+- **GBA dumps and fast spelling searches.** `passes.py CAND.c --slug S --function F [--save DIR]` prints agbcc's and
+  old_agbcc's allocation table and keeps every pass dump (there is no scheduler dump; `preprocess.py` gives the `.i` and the
+  cc1 line). To try many spellings, mark them and run `grid.py FILE.c --slug S --function F --batch`: up to 60 variants
+  compile in one file (60 in about a second on a busy machine; a 576-candidate grid took 30 s instead of 78). Its
+  comparison is only a shortlist; the scores it prints are the judge's. For whole rewrites, mark the whole function as alternatives.
 
 ## 3b. Out of hand-written shapes? Trace the compiler instead of guessing
 
