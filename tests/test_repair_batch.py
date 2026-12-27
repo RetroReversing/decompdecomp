@@ -65,8 +65,11 @@ def test_served_repairs_carry_the_stage_identity_of_their_own_function(fake_libr
     assert fake_library[0][0] == {'module': 'a', 'context': {'source': 'int f(){}', 'name': 'f'}}
 
 
-def test_a_batch_is_not_made_for_a_handful_or_without_the_library(fake_library, monkeypatch):
-    assert repair_batch.serve([Fake('a'), Fake('b')], CONTEXT) == {} and fake_library == []
+def test_one_repair_is_asked_of_the_library_too_and_none_without_it(fake_library, monkeypatch):
+    # a search that named one family ran the installed Python, older than the library: float_literal_global had no child
+    # there and two in a search of every family
+    assert set(repair_batch.serve([Fake('a')], CONTEXT)) == {'a'} and len(fake_library) == 1
+    assert repair_batch.serve([], CONTEXT) == {}
     monkeypatch.setattr(repair_batch, 'available', lambda: False)
     assert repair_batch.serve([Fake(name) for name in 'abcdef'], CONTEXT) == {}
 

@@ -1223,6 +1223,44 @@ class Search(Permuter):
             self.log(f'Trying repairs that only help together: {len(candidates)}.')
         return self._first_better(agent, proj, fn, source, candidates, best, fork)
 
+    STRUCTURE_JUDGED = 300  # children the climb may judge
+    STRUCTURE_SECONDS = 240  # and its time: a quarter of the run's, at most this
+
+    def structure_pass(self, agent, proj, fn, best, fork):
+        """The repairs of the C's shape first, several in a step and a few ways through a worse score (structure_climb.py), for
+        a source far from the match. Judged by a pool, as `paired_move_pass` does; what it reaches is judged again here. Once
+        for a source and the inputs it was judged with. The score reached, or `best`."""
+        from . import judge_pool, prove_chain, repair_companions, store_order_climb, structure_climb
+        from .repair_follow import generator
+        source = _candidate_source(fn, best)
+        seconds = min(self.STRUCTURE_SECONDS, (self.deadline - time.monotonic()) / 4)
+        if (not best or best <= repair_companions.NEAR or not source or fork or self.limit - self.tested < 8
+                or seconds < 30):
+            return best
+        key = structure_climb.SIGNATURE + store_order_climb._scope(self.net, fn, source)
+        if store_order_climb._read(self.net, proj, fn, key) is not None:
+            return best
+        own = compiler_for(self.net.cfg(proj), fn['vram'], fn)
+        flags = own['flags'].split() if isinstance(own.get('flags'), str) else own.get('flags') or []
+        until = time.monotonic() + seconds
+
+        def check():
+            self.check()
+            if time.monotonic() > until:
+                raise TimeoutError
+        self.log("Trying the repairs of the C's shape first.")
+        with judge_pool.JudgePool(proj['slug'], fn, own['toolchain'], flags, net=self.net) as pool:
+            pairs = generator(prove_chain.generator(self.net, proj, fn, flags), fn['name']).pairs
+            search = structure_climb.Climb(pairs, lambda sources: pool.judge_many(sources, check), check, self.STRUCTURE_JUDGED)
+            child, score, path = search.run(source, best)
+        self.tested += -(-search.judged // 50)
+        store_order_climb._write(self.net, proj, fn, key, 'ran', {'score': score, 'from': best, 'judged': search.judged},
+                                 'structure climb')
+        if not path or score >= best:
+            return best
+        self.log(f"Repairs of the C's shape: {best} to {score} ({search.judged} candidates judged).")
+        return self._first_better(agent, proj, fn, source, [('+'.join(family for family, _ in path), child)], best, fork)
+
     def spill_slots_pass(self, agent, proj, fn, best, fork):
         """The spilled locals declared in the order of the target's stack slots (spill_slots.py), when the diff exchanges
         slots: at most one candidate. The score reached, or `best`."""
@@ -3221,6 +3259,8 @@ def _run(net, slug, name, minutes, max_variants, log, compiler_profiles=1, *, la
                         fn = net._function(name, slug)
                     if baseline and not fork and (lane is None or lane.index == 0):
                         baseline = search.symbol_neighbours_pass(agent, proj, fn, baseline, fork)
+                        fn = net._function(name, slug)
+                        baseline = search.structure_pass(agent, proj, fn, baseline, fork)
                         fn = net._function(name, slug)
                         baseline = search.companions_pass(agent, proj, fn, baseline, fork)
                         fn = net._function(name, slug)

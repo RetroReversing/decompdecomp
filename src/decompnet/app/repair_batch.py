@@ -21,7 +21,9 @@ from . import repair_generation
 
 log = logging.getLogger(__name__)
 THREADS = max(1, int(os.environ.get('DECOMP_REPAIR_BATCH_THREADS') or min(4, os.cpu_count() or 1)))  # one pass shares the machine
-MINIMUM = 4  # fewer repairs than this are not worth the JSON round trip
+# Even one repair is worth the JSON round trip: without it the caller runs the installed package's Python, which stands still
+# while the library goes on, so a search that named one family (float_literal_global) got no child where all families gave two.
+MINIMUM = 1
 
 _LOCK = threading.Lock()
 _STATE = {}
