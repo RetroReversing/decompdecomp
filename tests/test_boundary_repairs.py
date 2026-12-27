@@ -932,6 +932,41 @@ def test_extend_start_preview_apply_and_undo(tmp_path, monkeypatch):
         repair.preview(net, 'game', 'fn', 'extend_start', entry=0x80001010)
 
 
+def test_extend_start_reaches_bytes_an_import_left_between_two_segments(tmp_path, monkeypatch):
+    """LEGO Racers' second overlay: each recovered body has its own segment, some from the middle of the function."""
+    net = RomNetwork(tmp_path / 'db', tmp_path)
+    image = raw(0x03E00008, 0, 0x3C0141CC, 0x44810000, 0x03E00008, 0, 0x03E00008, 0)
+    (tmp_path / 'rom.z64').write_bytes(image)
+    base = 0x80001000
+    seg = lambda name, lo, hi, at=base: {'name': name, 'rom_start': lo, 'rom_end': hi, 'vram': at + lo}
+    segments = [seg('before', 0, 8), seg('fn', 16, 24), seg('other', 24, 32, 0x80200000)]
+    cfg = {'kind': 'rom', 'platform': 'n64', 'big_endian': True, 'gp': 0, 'rom': {'file': 'rom.z64'},
+           'compiler': {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-O2']}, 'segments': segments}
+    with net.store.tx() as db:
+        db.execute("INSERT INTO projects(id,slug,name,root,arch,big_endian,config) VALUES(1,'game','Game',?,'mips',1,?)",
+                   (str(tmp_path), json.dumps(cfg)))
+        db.execute("INSERT INTO context_versions(project_id,version,header,created_at) VALUES(1,1,'',0)")
+        db.execute("INSERT INTO functions(project_id,name,vram,rom_offset,size,n_insns,target,relocs,asm,unit,status) "
+                   "VALUES(1,'fn',?,16,8,2,?,'[]','','fn','open')", (base + 16, image[16:24]))
+        db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(1,'fn',?,8,'func')", (base + 16,))
+    monkeypatch.setattr(net, 'regression_test', lambda *a, **k: [])
+    mapped = lambda: net.cfg(net._project('game'))['segments']
+    before = dict(net._function('fn', 'game'))
+
+    with pytest.raises(NetworkError, match='crosses the original segment'):  # into another mapping
+        repair.preview(net, 'game', 'fn', 'adjust', base + 28)
+    plan = repair.preview(net, 'game', 'fn', 'extend_start', entry=base + 8)
+    assert 'segments' not in repair.public(plan) and mapped() == segments
+    result = repair.apply(net, 'game', 'fn', 'extend_start', plan['revision'], plan['image'],
+                          note='callers jump to the first word', entry=base + 8)
+    row = net._function('fn', 'game')
+    assert (row['vram'], row['rom_offset'], row['target']) == (base + 8, 8, image[8:24])
+    assert [(s['rom_start'], s['rom_end']) for s in mapped()] == [(0, 24), (24, 32)]
+
+    repair.undo(net, 'game', result['key'])
+    assert dict(net._function('fn', 'game')) == before
+
+
 def test_extend_start_reaches_words_the_import_mapped_to_no_segment(tmp_path, monkeypatch):
     """LEGO Racers' second overlay: three functions began after their loop's last jump, each in a segment of its own
     that starts there, and every extent that took their first instructions crossed the mapping."""
