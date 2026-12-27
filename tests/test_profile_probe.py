@@ -487,6 +487,23 @@ def test_the_autopilot_pass_skips_a_function_without_saved_c_and_lets_its_stop_t
     assert lane.run(net, None, PROJ, {'best_source': 'C'}) is False  # (a limit that is not a Stop just ends this function's pass)
 
 
+def test_the_autopilots_log_leaves_out_each_profiles_miss(monkeypatch, caplog):
+    """They filled a 4 GB log; what the probe found and its summary stay."""
+    from decompnet.app import profile_probe_autopilot as lane
+    monkeypatch.setattr(profile_probe, 'supported', lambda n, p: True)
+    monkeypatch.setattr(deep_permuter, 'Search', lambda net, minutes, variants, log, fn: log)
+
+    def judged(log, *a, **kw):
+        for line in ('Profile gcc -O1: score 12', 'Profile gcc -Os: does not compile',
+                     'Profile gcc -O2: exact; rechecking source/profile bundle', 'Profile probe: 3 per-function profile(s)'):
+            log(line)
+        return True
+    monkeypatch.setattr(profile_probe, 'run', judged)
+    with caplog.at_level('INFO', logger='decompdecomp'):
+        lane.run(SimpleNamespace(autopilots={}), None, PROJ, {'best_source': 'C'})
+    assert [r.getMessage().split(': ', 1)[1][:16] for r in caplog.records] == ['Profile gcc -O2:', 'Profile probe: 3']
+
+
 def test_passes_recorded_before_scores_were_kept_are_redone(monkeypatch):
     # v1 records from the Deep Permuter's batch have probes without scores (the sweep's queued misses lost them):
     # a pass is looked up by the current signature only, so each is redone once

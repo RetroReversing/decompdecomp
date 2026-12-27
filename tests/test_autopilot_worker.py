@@ -148,6 +148,22 @@ def test_a_child_that_dies_leaves_a_stopped_run_that_says_why():
     assert state["state"] == "stopped" and "autopilot-worker.log" in state["no_drafts"]
 
 
+def test_the_workers_log_is_kept_to_a_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(autopilot_worker, "LOG_BYTES", 100)
+    path, older = tmp_path / "autopilot-worker.log", tmp_path / "autopilot-worker.log.1"
+    autopilot_worker._trim_log(path)  # none yet
+    path.write_text("short\n")
+    autopilot_worker._trim_log(path)
+    assert path.read_text() == "short\n" and not older.exists()
+    path.write_text("a line of the log\n" * 10)
+    autopilot_worker._trim_log(path)
+    assert not path.exists() and older.read_text() == "a line of the log\n" * 10
+    path.write_text("".join(f"line {i}\n" for i in range(1000)))  # one from before the limit: only its end, in whole lines
+    autopilot_worker._trim_log(path)
+    assert not path.exists() and older.stat().st_size <= 100
+    assert older.read_text().startswith("line 9") and older.read_text().endswith("line 999\n")
+
+
 def test_a_child_that_goes_silent_is_ended(monkeypatch):
     """A regular expression that never finished held a worker's interpreter lock: no counters, and a core for 90 minutes."""
     import subprocess

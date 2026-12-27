@@ -36,6 +36,8 @@ STOP_SECONDS = 30  # how long a stopped child may take to finish its current fun
 # How long a child may send nothing before it is ended. Its counters come every STATUS_SECONDS from a thread of their own, so
 # silence means that no Python in it runs: a regular expression that never finished held its interpreter lock, and a core.
 SILENT_SECONDS = 600
+LOG_BYTES = 50 << 20  # autopilot-worker.log past this moves to autopilot-worker.log.1 when a worker starts
+_log_lock = threading.Lock()
 # the state the child mirrors: what autopilot_status shows (no "_" fields, no "stop" event, not "state" until done)
 PRIVATE = ("stop", "state")
 
@@ -60,11 +62,35 @@ def _settings(net) -> dict:
     return dict(getattr(getattr(net, "permuter", None), "_settings", None) or {})
 
 
+def _trim_log(path: Path) -> None:
+    """Keep the workers' shared log to about LOG_BYTES and one older file (it reached 4 GB in eight days). The workers write
+    to it through a handle they inherit, so it is only moved between starts: those still running go on in the moved file.
+    One far past the limit keeps just its end."""
+    older = path.with_name(path.name + ".1")
+    with _log_lock:
+        try:
+            size = path.stat().st_size
+            if size <= LOG_BYTES:
+                return
+            if size <= 4 * LOG_BYTES:
+                path.replace(older)
+                return
+            with path.open("rb") as log_file:
+                log_file.seek(size - LOG_BYTES)
+                log_file.readline()  # (the line the cut falls in)
+                end = log_file.read(LOG_BYTES)
+            older.write_bytes(end)
+            path.unlink()
+        except OSError:  # none yet, or Windows holds it open for a running worker: the next start tries again
+            log.debug("could not trim %s", path, exc_info=True)
+
+
 def _spawn(net, slug: str):
     db = str(net.store.path)
     home = str(net.workspace)
     log_path = Path(home) / ".decomp" / "logs" / "autopilot-worker.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
+    _trim_log(log_path)
     env = dict(os.environ)
     command = [process_names.python("autopilot", slug), "-m", "decompnet.app.autopilot_worker", "--child", db, home]
     from .. import compiler
