@@ -23,7 +23,7 @@ from ...forks.project import SCOPES
 from ...network import NetworkError
 from ...read_cache import ReadPending
 from ...rom.export import ExportError
-from .. import build_info, cleanup, edition, picker, repository_setup, saves, updates, window
+from .. import build_info, cleanup, edition, parallel_imports, picker, repository_setup, saves, updates, window
 from ..app_repair import KIND as APP_REPAIR_KIND
 from ..app_repair import available as repair_available
 from ..app_repair import desktop, recent_repairs
@@ -523,8 +523,9 @@ def register(app: App) -> None:
 
     @mcp.custom_route("/api/rom-library/import", methods=["GET", "POST"])
     async def api_rom_library_import(request: Request) -> Response:
-        """GET: the batch import running now, if any. POST {paths, confirmed}: import each chosen game in turn,
-        as the home screen's single import does with its defaults; one that fails is reported and the rest go on."""
+        """GET: the batch import running now, if any. POST {paths, confirmed}: import the chosen games, a few
+        at a time (the imports_at_once setting), as the home screen's single import does with its defaults; one that
+        fails is reported and the rest go on."""
         if request.method == "GET":
             if (bad := guard(request)):
                 return bad
@@ -547,27 +548,32 @@ def register(app: App) -> None:
         if (running := batch_running()):  # a second click joins the import that is running
             return JSONResponse({"job": running, "already": True})
 
+        games = [hostenv.local_path(raw) for raw in paths]
+
+        def import_one(i: int, log) -> tuple[bool, dict]:
+            path, new_roms = games[i], []
+            game = {"path": paths[i], "name": path.name}
+            log(f"started ({i + 1} of {len(paths)})")
+            try:
+                if not path.exists():
+                    raise ValueError(f"no file at {path}: it was moved or renamed since the list was made")
+                with names_from(published_names):
+                    slug = net.import_rom(path, confirmed=True, name=path.name, log=log,
+                                          on_new_rom=new_roms.append)
+            except Exception as e:  # noqa: BLE001 - one game that won't import doesn't stop the others
+                log.check_cancel()  # (a Stop is the one exception that ends the batch)
+                log(f"wasn't imported: {job_error(e)}")
+                return False, game | {"error": job_error(e)}
+            result = after_import(slug, bool(new_roms), log)
+            log("imported")
+            return True, game | {"slug": slug, "new": bool(new_roms), "warning": result.get("repository_warning", "")}
+
         def work(log):
-            imported, failed = [], []
-            for i, raw in enumerate(paths):
-                path = hostenv.local_path(raw)
-                log.progress({"phase": f"Importing {path.name}", "done": i, "total": len(paths)})
-                log(f"[{i + 1}/{len(paths)}] {path.name}")
-                new_roms = []
-                try:
-                    if not path.exists():
-                        raise ValueError(f"no file at {path}: it was moved or renamed since the list was made")
-                    with names_from(published_names):
-                        slug = net.import_rom(path, confirmed=True, name=path.name, log=log,
-                                              on_new_rom=new_roms.append)
-                except Exception as e:  # noqa: BLE001 - one game that won't import doesn't stop the others
-                    log.check_cancel()  # (a Stop is the one exception that ends the batch)
-                    failed.append({"path": raw, "name": path.name, "error": job_error(e)})
-                    log(f"{path.name} wasn't imported: {job_error(e)}")
-                    continue
-                result = after_import(slug, bool(new_roms), log)
-                imported.append({"path": raw, "name": path.name, "slug": slug,
-                                 "new": bool(new_roms), "warning": result.get("repository_warning", "")})
+            results = parallel_imports.run_batch(
+                [path.name for path in games], import_one,
+                lambda: parallel_imports.at_once(settings.data.get("imports_at_once")), log)
+            imported = [game for ok, game in results if ok]
+            failed = [game for ok, game in results if not ok]
             log.progress({"phase": "Imported", "done": len(paths), "total": len(paths)})
             log(f"Imported {len(imported)} of {len(paths)} games" + (f"; {len(failed)} failed." if failed else "."))
             return {"imported": imported, "failed": failed}

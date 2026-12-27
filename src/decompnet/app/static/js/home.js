@@ -743,7 +743,8 @@ function openRomLibrary() {
     <pre class="joblog" id="rlLog" hidden></pre>
     <div class="rl-batch" id="rlBatch" hidden>
       <label class="check"><input type="checkbox" id="rlOwn"><span>These are my own copies of these games, obtained legally. The results stay with me for my own use.</span></label>
-      <div class="row"><button class="primary" type="button" id="rlImport" disabled>Import selected</button><span class="muted small" id="rlPicked"></span></div>
+      <div class="row"><button class="primary" type="button" id="rlImport" disabled>Import selected</button><label class="rl-once small"><span>Games at once</span><input id="rlAtOnce" type="number" min="1" max="${S.st?.settings?.imports_at_once_limit ?? 8}" value="${S.st?.settings?.imports_at_once ?? 2}" title="More finish a batch sooner, use more memory and leave the app slower to respond. Applies at once, also while importing."></label><span class="muted small" id="rlPicked"></span></div>
+      <ul class="small rl-running" id="rlRunning" aria-label="Games importing now" hidden></ul>
       <pre class="joblog" id="rlBatchLog" hidden></pre>
       <div id="rlBatchResult"></div>
     </div>
@@ -752,6 +753,7 @@ function openRomLibrary() {
   body.querySelector("#rlFilter").oninput = (ev) => { romLib.filter = ev.target.value; renderRomLibrary(); };
   body.querySelector("#rlRun").onclick = () => romLib.job ? stopRomLibrary() : listRomLibrary();
   body.querySelector("#rlOwn").onchange = () => renderRomBatch();
+  body.querySelector("#rlAtOnce").onchange = saveImportsAtOnce;
   body.querySelector("#rlImport").onclick = () => romLib.batch.job ? stopRomBatch() : importRomLibrary();
   // A batch import started earlier (in this window or another) is found again and followed here.
   if (romLib.batch.job) followRomBatch(romLib.batch.job);
@@ -934,8 +936,29 @@ function renderRomLibrary() {
     };
   });
 }
-/* Import every ticked game, one after another, in one job (POST /api/rom-library/import): the bar shows which game
-   it is on, Stop ends it after the current game's step, and the drawer finds it again when reopened. */
+/* How many games a batch imports at once: a setting, which a batch under way follows too. */
+async function saveImportsAtOnce() {
+  const input = $("rlAtOnce");
+  input.disabled = true;
+  try {
+    S.st.settings = await api("/api/settings", { method: "POST", body: { imports_at_once: Number(input.value) } });
+    toast(`Importing up to ${S.st.settings.imports_at_once} at once.`);
+  } catch (e) { toast(esc(e.message), "err"); }
+  finally { input.value = S.st?.settings?.imports_at_once ?? 2; input.disabled = false; }
+}
+/* Each game importing now, with the step it is on and how long it has run: a big game takes half an hour, and one line
+   for the whole batch looked stuck. */
+function renderRomRunning(games) {
+  const list = $("rlRunning");
+  if (!list) return;
+  list.hidden = !games?.length;
+  list.innerHTML = (games || []).map((g) => {
+    const minutes = Math.max(0, Math.floor((Date.now() / 1000 - g.started) / 60));
+    return `<li><b>${esc(g.name)}</b> <span class="muted">· ${minutes ? `${minutes} min` : "just started"}${g.step ? ` · ${esc(g.step)}` : ""}</span></li>`;
+  }).join("");
+}
+/* Import every ticked game, a few at a time, in one job (POST /api/rom-library/import): the bar counts the games done,
+   Stop ends it after the running games' steps, and the drawer finds it again when reopened. */
 function renderRomBatch() {
   const bar = $("rlBatch");
   if (!bar || S.dialogKind !== "rom-library") return;
@@ -989,7 +1012,9 @@ async function followRomBatch(job) {
       if (romLib.batch.job !== job) return;
       const log = romBatchRunning();
       if (!log) return;
-      updateWorkProgress(log, j.progress);
+      const games = j.progress?.games;
+      updateWorkProgress(log, games ? { ...j.progress, phase: `Importing ${games.length} game${games.length === 1 ? "" : "s"}` } : j.progress);
+      renderRomRunning(games);
       log.textContent = (lines || []).slice(-200).join("\n");
       log.scrollTop = log.scrollHeight;
     });
@@ -1006,6 +1031,7 @@ async function followRomBatch(job) {
         const log = $("rlBatchLog");
         log._batchFinish?.();
         log._batchFinish = null;
+        renderRomRunning([]);
         if (failed) showJobError(log, failed);
         else if (log._workStatus) { log._workStatus.textContent = "Batch import finished."; log._workStatus.dataset.state = "done"; }
         renderRomBatch();

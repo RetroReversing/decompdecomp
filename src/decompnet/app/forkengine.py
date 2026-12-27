@@ -95,7 +95,7 @@ from ..rom import RomError
 from ..scoring import percent_text
 from ..textedit import replace_once
 from ..writer_gate import WriterGate
-from . import maintenance, profile_attempts, trial_journal
+from . import maintenance, parallel_imports, profile_attempts, trial_journal
 
 _REPO = re.compile(r"^(https://(github\.com|gitlab\.com|codeberg\.org|git\.[\w.-]+)/[\w.-]+/[\w.-]+?)(\.git)?/?$")
 # A match has to come from C/C++: no inline assembly, asm functions, asm includes or embedded binaries.
@@ -1260,10 +1260,7 @@ class ForkEngine:
         return {"imported": imported, "errors": errors}
 
     def _free_slug(self, base: str) -> str:
-        slug, n = base, 2
-        while self.net.store.one("SELECT 1 FROM projects WHERE slug=?", slug) or (self.net.workspace / slug).exists():
-            slug, n = f"{base}-{n}", n + 1
-        return slug
+        return parallel_imports.free_slug(self.net, base)
 
     def _register(self, slug: str, title: str, description: str, root: Path, cfg: dict, event: str) -> None:
         with self.net.project_registration(slug=slug,name=title,description=description,
@@ -1283,6 +1280,11 @@ class ForkEngine:
             raise NetworkError(f"a project covers the game's own code ({GAME!r}) or the whole program, not {scope!r}")
         scoped = {"scope": scope or GAME} if console.sets_aside else {}
         info = console.game_info(game)
+        with parallel_imports.claim(self.net, info["sha1"], log):
+            return self._create_scratch(game, console, info, scoped, compiler=compiler, log=log, options=options)
+
+    def _create_scratch(self, game: Path, console: consoles.Console, info: dict, scoped: dict, *, compiler, log,
+                        options) -> str:
         sha1 = info["sha1"]
         for p in self.net.project_rows():
             if json.loads(p["config"]).get("program_sha1") == sha1:

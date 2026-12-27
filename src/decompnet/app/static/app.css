@@ -233,6 +233,9 @@ a.ghost, a.primary { text-decoration: none; }
 .drop-idle .library-pick { margin-top: 12px; }
 .rl-batch { display: grid; gap: 8px; margin: 10px 0 12px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .rl-batch ul { margin: 0; padding-left: 18px; }
+.rl-batch .rl-running { padding: 0; list-style: none; display: grid; gap: 4px; }
+.rl-once { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
+.rl-once input { width: 56px; height: 36px; border-radius: var(--r); border: 1px solid var(--line); background: var(--raise); padding: 0 10px; color: var(--ink); }
 .plat-row { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; margin-top: 12px; }
 .plat-row > span { font: 600 10.5px/1 var(--mono); letter-spacing: .04em; color: var(--muted); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 5px 7px; background: var(--raise); }
 .plat-row > span.rec { color: var(--ink); border-color: var(--match); }

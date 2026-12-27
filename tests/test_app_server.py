@@ -806,7 +806,7 @@ def test_import_demo_and_follow_it_live(app):
 
 
 
-def test_the_rom_library_imports_ticked_games_one_after_another(app, tmp_path, monkeypatch):
+def test_the_rom_library_imports_ticked_games_together(app, tmp_path, monkeypatch):
     """The ROM library's batch import: only for games confirmed as the user's own; each game is imported with
     decompile.wtf's names on hand, one that fails is reported and the rest go on, and the drawer can find it again."""
     from decompnet.app.engine import importing
@@ -835,11 +835,21 @@ def test_the_rom_library_imports_ticked_games_one_after_another(app, tmp_path, m
             break
         time.sleep(0.05)
     assert j["state"] == "done", j
-    assert seen == [("a.z64", True, True), ("b.z64", True, True)]
+    assert sorted(seen) == [("a.z64", True, True), ("b.z64", True, True)]
     assert [g["slug"] for g in j["result"]["imported"]] == ["batch-a"]
     assert [(f["name"], "can read" in f["error"] or "moved" in f["error"]) for f in j["result"]["failed"]] == [
         ("b.z64", True), ("gone.z64", True)]
     assert client.get("/api/rom-library/import").json() == {"job": None}
+
+
+def test_how_many_games_import_at_once_is_a_setting(app):
+    client, _, _ = app
+    h = {"X-Decomp": "1"}
+    assert client.get("/api/state", headers=h).json()["settings"]["imports_at_once"] == 2
+    for given, kept in ((4, 4), (999, 8), (0, 1), ("x", 2)):
+        saved = client.post("/api/settings", json={"imports_at_once": given}, headers=h).json()
+        assert saved["imports_at_once"] == kept
+
 
 def test_the_home_page_waits_for_no_agent_and_no_projects_files(tmp_path, monkeypatch):
     """The first /api/state ran every agent's --version and `agy models` (3.7 s before the home page showed), and the
