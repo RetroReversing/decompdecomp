@@ -62,6 +62,20 @@ def test_switching_to_a_compiler_decompdecomp_has_works(unknown):
     assert unknown.summary(SLUG)["compiler"]["name"] != UNKNOWN
 
 
+def test_naming_the_projects_own_lost_compiler_says_what_to_do():
+    from types import SimpleNamespace
+
+    from decompnet.app.engine.compilers import CompilerMixin
+    from decompnet.network import NetworkError
+
+    cfg = {"platform": "ps", "compiler": {"toolchain": "gcc-2.5.7-psx-mine", "flags": []}}
+    with pytest.raises(NetworkError, match="pick a compiler in this project's Settings.*lost when it updates"):
+        CompilerMixin._toolchain_named(SimpleNamespace(), cfg, "gcc-2.5.7-psx-mine")
+    with pytest.raises(NetworkError, match="its platform's: .*gcc-2.5.7-psx-aspsx221"):
+        CompilerMixin._toolchain_named(SimpleNamespace(), cfg, "another")
+    assert CompilerMixin._toolchain_named(SimpleNamespace(), cfg, "gcc-2.5.7-psx-aspsx221") == "gcc-2.5.7-psx-aspsx221"
+
+
 @HAS_COMPILER
 def test_compiling_says_which_compiler_to_pick_and_where(unknown):
     agent, _ = unknown.local_agent("issue-118")

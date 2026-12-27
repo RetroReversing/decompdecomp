@@ -12,7 +12,7 @@ CPU: the R3000A, MIPS I, little-endian. Things that look odd at first:
   (`s32 D_8001B278;`): the compiler then treats them as small data. With `extern` it builds the full address and
   the function won't match. Arrays and structs bigger than the limit are never `$gp`-relative.
 
-Compilers: PSY-Q-era GCC 2.5.7, 2.6.0, 2.6.3, 2.7.2 (PSX and Cygnus CDK variants), 2.8.0, 2.8.1,
+Compilers: PSY-Q-era GCC 2.5.7 (with ASPSX 2.08, whose division check is `tge`, or 2.21, `break 6`), 2.6.0, 2.6.3, 2.7.2 (PSX and Cygnus CDK variants), 2.8.0, 2.8.1,
 EGCS 2.91.66 and GCC 2.95.2, with Sony's assembler ASPSX. The supported versions depend on the host; check
 Compilers & tools. PSY-Q 4.3, 4.4, 4.5 and 4.6 correspond to different GCC/EGCS versions, not one late compiler. The project builds each function the way the community's PS1 decomps do: GCC, then maspsx (which does what
 ASPSX did: the `nop`s it put after loads, its division checks, how it expanded `li`), then GNU as. Versions differ in

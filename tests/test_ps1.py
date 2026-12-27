@@ -225,6 +225,20 @@ def test_the_earliest_ps1_compiler_assembles_its_division_check(tmp_path):
     assert result.ok, result.log
 
 
+def test_gcc_257_with_aspsx_221_is_one_install_and_breaks_on_overflow():
+    """#10365: a game whose divisions check overflow with `break 6`, which ASPSX 2.08's `tge` can't match."""
+    old, new = toolchains.get("gcc-2.5.7-psx"), toolchains.get("gcc-2.5.7-psx-aspsx221")
+    assert toolchains.path(new.id) == toolchains.path(old.id) and new.flags == old.flags
+    assert "2.21" in new.assembly_compile and "2.08" not in (*new.cmd, *new.assembly_compile)
+    if toolchains.installed("maspsx") is None:
+        pytest.skip("needs maspsx")
+    maspsx = toolchains.path("maspsx") / "maspsx.py"
+    said = [subprocess.run([sys.executable, str(maspsx), "--force-stdin", "--expand-div", f"--aspsx-version={tc.cmd[7]}"],
+                           input="\t.text\n\tdiv\t$2,$4,$5\n", capture_output=True, text=True, check=True).stdout
+            for tc in (old, new)]
+    assert "tge" in said[0] and "tge" not in said[1] and re.search(r"break\s+(0x)?6", said[1]), said
+
+
 @needs_demo
 def test_the_demo_imports_with_gp_and_its_compiler(demo):
     net, slug, _ = demo
@@ -262,7 +276,7 @@ def _match_game_functions(net, slug, syms):
     assert all(score == 0 for score in scores.values()), scores
 
 
-OTHER_COMPILERS = ["gcc-2.5.7-psx", "gcc-2.6.0-psx", "gcc-2.7.2-cdk", "gcc-2.8.0-psx",
+OTHER_COMPILERS = ["gcc-2.5.7-psx", "gcc-2.5.7-psx-aspsx221", "gcc-2.6.0-psx", "gcc-2.7.2-cdk", "gcc-2.8.0-psx",
                    "gcc-2.91.66-psx", "gcc-2.95.2-psx"]
 
 
@@ -287,7 +301,7 @@ def test_other_ps1_compilers_rebuild_and_match_the_game(toolchain, tmp_path):
 
 
 def test_ps1_gcc_variants_keep_their_assembler_profiles():
-    profiles = {"gcc-2.5.7-psx": "2.08", "gcc-2.6.0-psx": "2.34", "gcc-2.7.2-cdk": "2.67",
+    profiles = {"gcc-2.5.7-psx": "2.08", "gcc-2.5.7-psx-aspsx221": "2.21", "gcc-2.6.0-psx": "2.34", "gcc-2.7.2-cdk": "2.67",
                 "gcc-2.8.0-psx": "2.77", "gcc-2.91.66-psx": "2.81", "gcc-2.95.2-psx": "2.86"}
     choices = {c.id for c in PS1.compilers}
     for tid, version in profiles.items():
