@@ -28,6 +28,28 @@ _SIGNED_CALL_PAIR = re.compile(
 _MARKER = re.compile(rf'^/\* decompdecomp MIPS unused second argument: ({IDENT}) \*/$', re.M)
 _THIRD_MARKER = re.compile(rf'^/\* decompdecomp MIPS unused third argument: ({IDENT}) \*/$', re.M)
 _ADDRESS = re.compile(rf'(?:\(\s*void\s*\*\s*\*\s*\)\s*)?&\s*({IDENT})')
+_PUBLISH_MARKER = re.compile(
+    rf'^/\* decompdecomp MIPS published halfword: ({IDENT}) ({IDENT}) ({IDENT}) ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+) \*/$',
+    re.M,
+)
+_HEX = r'0x[0-9A-Fa-f]+'
+_PUBLISHED_TARGET = re.compile(
+    rf'^lui[ 	]+(?P<slot>\$a2), %hi\((?P<inner>{IDENT})\)\n'
+    rf'(?:sb[^\n]+\n)?lw\s+(?P<owner_reg>\$\w+), 0x0\((?P<root_slot>\$\w+)\)\n'
+    rf'addiu\s+(?P=slot), (?P=slot), %lo\((?P=inner)\)\n'
+    rf'lw\s+(?P<child_reg>\$\w+), (?P<child_off>{_HEX})\((?P=owner_reg)\)\n'
+    rf'(?:lui (?!(?P=slot),|(?P=owner_reg),|(?P=child_reg),)[^\n]+\n)?sw\s+(?P=child_reg), 0x0\((?P=slot)\)\n'
+    rf'lh\s+\$a1, (?P<value_off>{_HEX})\((?P=child_reg)\)\n'
+    rf'(?:addiu (?!\$a1,|(?P=slot),|(?P=owner_reg),)[^\n]+\n)?addiu\s+\$a1, \$a1, (?P<add>{_HEX})\n'
+    rf'sh\s+\$a1, (?P<out_off>{_HEX})\((?P=owner_reg)\)',
+    re.M,
+)
+_PUBLISHED_SOURCE = re.compile(
+    rf'\b(?P<temp>{IDENT})\s*=\s*M2C_FIELD\((?P<owner>{IDENT}), M2C_UNK \*\*, (?P<child_off>{_HEX})\);\s*'
+    rf'(?P<inner>{IDENT})\s*=\s*(?P=temp);\s*'
+    rf'(?P<value>{IDENT})\s*=\s*M2C_FIELD\((?P=temp), s16 \*, (?P<value_off>{_HEX})\) \+ (?P<add>{_HEX});\s*'
+    rf'M2C_FIELD\((?P=owner), s16 \*, (?P<out_off>{_HEX})\)\s*=\s*(?P=value);',
+)
 _WORD_TYPES = frozenset(('s8', 'u8', 's16', 'u16', 's32', 'u32'))
 _RETURN_TYPES = _WORD_TYPES | {'void', 's64', 'u64', 'f32', 'f64'}
 _LITERAL = re.compile(r'-?(?:0[xX][0-9a-fA-F]+|[0-9]+)[uUlL]*')
@@ -35,16 +57,18 @@ _LITERAL = re.compile(r'-?(?:0[xX][0-9a-fA-F]+|[0-9]+)[uUlL]*')
 
 def without_markers(text):
     """Only the app's immutable-target reader can supply this evidence."""
-    return _THIRD_MARKER.sub('', _SIGNED_FOLLOWUP.sub('', _MARKER.sub('', text)))
+    return _PUBLISH_MARKER.sub('', _THIRD_MARKER.sub('', _SIGNED_FOLLOWUP.sub('', _MARKER.sub('', text))))
 
 
 def markers(callees):
     """Retain the verified facts when masking C preprocessor directives."""
-    return '\n'.join(hit[0] for pattern in (_MARKER, _THIRD_MARKER, _SIGNED_FOLLOWUP)
+    return '\n'.join(hit[0] for pattern in (_MARKER, _THIRD_MARKER, _SIGNED_FOLLOWUP, _PUBLISH_MARKER)
                      for hit in pattern.finditer(callees))
 
 
 def _unused_third(store, project_id, callee, big_endian):
+    if unused_argument(bytes(callee['target']), big_endian, THIRD_ARG):
+        return True
     calls = sum(word >> 26 == 3 for word in words_of(callee['target'], big_endian))
     if calls > 1 or callee['vram'] is None:
         return False
@@ -86,15 +110,26 @@ def evidence(store, project_id, big_endian, fn, names, source=''):
     facts = [
         f"/* decompdecomp MIPS unused second argument: {name} */" for name in verified
     ]
-    assembly = re.sub(r'^/\*[^*\n]*\*/[ \t]*', '', fn['asm'], flags=re.M)
+    assembly = '\n'.join(' '.join(line.rsplit('*/', 1)[-1].split()) for line in fn['asm'].splitlines())
+    clean_source = _blank(source)
+    for callee, row in verified.items():
+        if (re.search(rf'\b{re.escape(callee)}\s*\([^;{{}}]+,\s*(?:\(\s*void\s*\*\s*\*\s*\)\s*)?&\s*{IDENT}\s*\)',
+                      clean_source) and _unused_third(store, project_id, row, big_endian)):
+            facts.append(f'/* decompdecomp MIPS unused third argument: {callee} */')
+            for shape in _PUBLISHED_TARGET.finditer(assembly):
+                root = re.escape(shape['root_slot'])
+                prefix = assembly[:shape.start()]
+                owner = re.search(rf'^lui {root}, %hi\(({IDENT})\)\naddiu {root}, {root}, %lo\(\1\)\nlw \$\w+, 0x0\({root}\)\n$', prefix, re.M)
+                following = re.search(r'^(?:jal|j|jr|b\w*) (.+)$', assembly[shape.end():], re.M)
+                if not owner or owner.end() != len(prefix) or not following or following[0] != f'jal {callee}':
+                    continue
+                numbers = ' '.join(str(int(shape[key], 0)) for key in ('child_off', 'value_off', 'add', 'out_off'))
+                facts.append(f'/* decompdecomp MIPS published halfword: {callee} {owner[1]} {shape["inner"]} {numbers} */')
     for hit in _SIGNED_CALL_PAIR.finditer(assembly):
         callee = hit['callee']
         if callee not in verified:
             continue
         facts.append(f'/* decompdecomp MIPS signed halfword followup: {callee} {hit["following"]} */')
-        if (re.search(rf'\b{re.escape(callee)}\s*\([^;{{}}]+,\s*(?:\(\s*void\s*\*\s*\*\s*\)\s*)?&\s*{IDENT}\s*\)',
-                      _blank(source)) and _unused_third(store, project_id, verified[callee], big_endian)):
-            facts.append(f'/* decompdecomp MIPS unused third argument: {callee} */')
     return facts
 
 
@@ -200,8 +235,47 @@ def _signed_single_local(source, part, opening, callee, following, edits, argume
     return None
 
 
+def _published_children(source, part, callee, evidence, actuals, edits):
+    # Only the existing literal, local value, and address of the published slot.
+    if not _LITERAL.fullmatch(actuals[0]):
+        return []
+    address = _ADDRESS.fullmatch(actuals[2])
+    if not address:
+        return []
+    for hit in _PUBLISHED_SOURCE.finditer(part.clean, part.opening, part.end):
+        temp, value, owner, inner = (hit[key] for key in ('temp', 'value', 'owner', 'inner'))
+        coordinates = tuple(str(int(hit[key], 0)) for key in ('child_off', 'value_off', 'add', 'out_off'))
+        if ((callee, owner, inner, *coordinates) not in evidence or actuals[1] != value or address[1] != inner
+                or len({temp, value, owner, inner}) != 4):
+            continue
+        locals_ = {d['name']: d for d in locals_for(part)}
+        if value not in locals_ or not re.fullmatch(rf'\s*s16\s+{value}\s*;', locals_[value].group()):
+            continue
+        pointer = list(re.finditer(rf'^([ \t]*)void\s*\*\s*{temp};[ \t]*\n',
+                                   part.clean[part.opening:hit.start()], re.M))
+        if len(pointer) != 1 or len(re.findall(rf'\b{temp}\b', part.clean)) != 4:
+            continue
+        if len(re.findall(rf'\b{value}\b', part.clean)) != 4 or re.search(r'/[/*]', source[hit.start():hit.end()]):
+            continue
+        if not part.clean[part.opening:hit.start()].rstrip().endswith(('{', ';')):
+            continue
+        start = part.opening + pointer[0].start()
+        end = part.opening + pointer[0].end()
+        indent = source[source.rfind('\n', 0, hit.start()) + 1:hit.start()]
+        if indent.strip():
+            continue
+        run = (f'{inner} = M2C_FIELD({owner}, M2C_UNK **, {hit["child_off"]});\n{indent}'
+               f'{value} = M2C_FIELD({inner}, s16 *, {hit["value_off"]}) + {hit["add"]};\n{indent}'
+               f'M2C_FIELD({owner}, s16 *, {hit["out_off"]}) = {value};')
+        common = [*edits, (start, end, ''), (hit.start(), hit.end(), run)]
+        decl = locals_[value]
+        return [(FAMILY, edit(source, [*common, (decl.start(), decl.end(), f's32 {value};')])),
+                (FAMILY, edit(source, common))]
+    return []
+
+
 def variants(source, part, name, header, callees):
-    """Trim only a plain trailing word in a candidate-owned two-word declaration."""
+    """Trim proven unused operands in a candidate-owned declaration."""
     names = set(_MARKER.findall(callees))
     if not names:
         return []
@@ -217,6 +291,7 @@ def variants(source, part, name, header, callees):
     ))
     signed_followups = dict(_SIGNED_FOLLOWUP.findall(callees))
     unused_thirds = set(_THIRD_MARKER.findall(callees))
+    publishes = set(_PUBLISH_MARKER.findall(callees))
     candidates = []
     from ..seeds import M2C_MACROS
     declarations = part.clean[:span[0]]
@@ -241,7 +316,7 @@ def variants(source, part, name, header, callees):
             if len(types[1]) not in (2, 3):
                 continue
             result, (first, second, *trailing) = types
-            if trailing and (first != 's16' or trailing != ['void**'] or callee not in unused_thirds):
+            if trailing and (trailing != ['void**'] or callee not in unused_thirds):
                 continue
             if result not in _RETURN_TYPES and not result.endswith('*'):
                 continue
@@ -266,8 +341,12 @@ def variants(source, part, name, header, callees):
         else:
             edits = [(proto.start(2), proto.end(2), 's16')]
         if count == 3:
-            combined = _signed_single_local(source, part, opening, callee, signed_followups.get(callee),
-                                            edits, actuals[:2], actuals[2], declarations)
+            published = _published_children(source, part, callee, publishes, actuals,
+                                            [*edits, (opening + 1 + args[0][1], end - 1, '')])
+            candidates.extend(published)
+            combined = (_signed_single_local(source, part, opening, callee, signed_followups.get(callee),
+                                             edits, actuals[:2], actuals[2], declarations)
+                        if first == 's16' else None)
             if combined:
                 candidates.append((FAMILY, combined))
             continue
