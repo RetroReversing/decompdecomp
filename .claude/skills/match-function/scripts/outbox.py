@@ -159,10 +159,31 @@ REFUSAL_STOPS = ("report_repair", "you already hold", "no longer assigned to a p
 REFUSAL_SKIPS = ("already matched", "is claimed by", "is set aside", "already been checked by this model")
 
 
+def forget_matched(setup, slug, function):
+    """Remove every candidate kept for a function that is matched: there is nothing left to submit them for."""
+    for path, entry in entries(setup):
+        if (entry["slug"], entry["function"]) == (slug, function):
+            path.unlink(missing_ok=True)
+            print(f"removed {path.name} from the outbox: {function} is already matched")
+
+
+def says_matched(function, text):
+    """Is `text` (a verdict or a refusal) the app saying `function` is matched? By name: a verdict may mention others."""
+    return bool(re.search(rf"(?<![\w:]){re.escape(function)} (?:is|was) already matched", text))
+
+
+def release_note(entry, verdict):
+    """What the next agent reads about a function claimed only to judge a kept candidate. No file path: notes travel."""
+    origin = "added from a file" if entry.get("why", "").startswith("added from") else "kept while the app was not answering"
+    judged = VERDICT_SCORE.search(verdict)
+    result = f"it scored {judged[1]} and did not match" if judged else "the app did not judge it"
+    return f"Claimed only to submit a candidate from the outbox ({origin}); {result}."
+
+
 def submit_all(setup, holder, functions=()):
     """Submit this project's pending candidates as the session `holder`: claim each function, judge it the way `try`
-    does, release what did not match. Stops where the app asks for a repair report (before the next claim) or does not
-    answer. Returns the exit status."""
+    does, release what did not match, and remove the candidates of functions that are matched. Stops where the app asks
+    for a repair report (before the next claim) or does not answer. Returns the exit status."""
     root = setup.session_dir(holder)
     info = setup.read_session(root)
     slug = info.get("slug") or ""
@@ -199,6 +220,9 @@ def submit_all(setup, holder, functions=()):
                     raise
                 except setup.McpError as error:
                     message = str(error)
+                    if says_matched(name, message):
+                        forget_matched(setup, slug, name)
+                        continue
                     if any(key in message for key in REFUSAL_SKIPS):
                         print(f"skipped {name} (kept; `setup.py pending --drop {path.name}` removes it): {message}")
                         continue
@@ -219,17 +243,16 @@ def submit_all(setup, holder, functions=()):
             except SystemExit as refusal:
                 verdict = str(refusal)
             print(f"--- {name}\n{verdict}")
+            if VERDICT_DONE.search(verdict) or says_matched(name, verdict):
+                forget_matched(setup, slug, name)
             if name not in mine:
-                token = held().get(name)
-                if token is not None:
-                    patience()
-                    gateway.call("release_function", {"function": name, "claim_token": token, "move_on": True,
-                                                      "notes": "Submitted a candidate kept while the app was not "
-                                                               "answering; it did not match."})
-                    if name in held():
-                        print(f"stopped: {name} is still claimed by this session; release it (`handoff.py` or "
-                              f"release_function), then run this command again.")
-                        return 1
+                patience()
+                said = setup.let_go(gateway, name, release_note(entry, verdict))
+                if said:
+                    print(f"stopped: {name} is still claimed by this session; the app said: {said}\nRelease it "
+                          f"(`mcp.py {holder} release_function ...`, or `setup.py stop {holder}` frees every claim), "
+                          f"then run this command again.")
+                    return 1
             if "call report_repair" in verdict:
                 print(f"stopped: the app asks for a repair report before the next claim. File it "
                       f"(`mcp.py {holder} report_repair ...`, as above), then run this command again.")

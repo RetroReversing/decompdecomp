@@ -24,8 +24,9 @@ read a function's status.
     setup.py pending --add SLUG FILE... [--function F] [--score N] [--profile TEXT]
                                                         keep existing files (sub_X.c, sub_X.score0.c, try-pending.json)
     setup.py pending --submit HOLDER [--function F]     claim, submit and release each of the session's project's
-                                                        candidates; removes those the app accepted; stops for a repair
-                                                        report. A new session: `setup.py SLUG --no-claim --holder NAME`
+                                                        candidates; removes those the app accepted and those of functions
+                                                        already matched; stops for a repair report. A new session:
+                                                        `setup.py SLUG --no-claim --holder NAME`
     setup.py pending --drop FILE                        remove one entry (the file name `pending` shows)
     setup.py check HOLDER                               ask the app now whether this session still holds its function (also
                                                         `status`); exit 1 and a loud warning when not (a function this
@@ -38,7 +39,8 @@ read a function's status.
     handoff.py HOLDER --tried "idea: score" ...         (its own script) the hand-off note via add_note, then release_function
                                                         with the claim token and `setup.py release`
     setup.py release HOLDER                             after `release_function`: the renewal stops renewing the released
-                                                        function and never claims it again
+                                                        function and never claims it again; a claim the app still lists
+                                                        for it is released too (exit 1, saying what is held, if not)
     setup.py reclaim HOLDER [FUNC] [--random] [--max-size N]
                                                         claim another function (FUNC, or the nearest/random one, as at
                                                         start) and renew that one from now on; a released function is
@@ -127,6 +129,7 @@ UNANSWERED = re.compile(r"decompdecomp failed while running|error sending reques
                         r"the app answered HTTP|did not accept connections|connection closed before")
 NETWORK_ERRORS = (OSError, http.client.HTTPException, ValueError)  # refused, reset, timed out, or half a reply
 TRANSIENT_PAUSE = 5  # between repeats of a call the app or gateway dropped (overloaded, restarting)
+RELEASE_CHECKS = 6  # get_claims this many times, TRANSIENT_PAUSE apart, for a release the app left to the background
 STOP_GRACE_SECONDS = 5  # `stop`: SIGTERM, this long, then SIGKILL
 CLAIMED = re.compile(r"^## CLAIMED: [^/\s]+/(\S+)", re.M)
 UNCHANGED = re.compile(r"You still hold the unchanged claim: [^/\s]+/(\S+?)\.?(?:\s|$)")
@@ -385,6 +388,41 @@ def claims(gateway, tries=CLAIMS_TRIES, heard=None):
                     heard.append(text[:found.start()].strip())
                 return value["claims"]
     raise McpError(f"get_claims gave no list of claims in {tries} tries: {text[:200]}")
+
+
+def let_go(gateway, function, notes):
+    """`release_function` with the claim's current token until `get_claims` no longer lists `function`. Returns "" once
+    it is gone, else what the app last said. A release may be pushed back once ("Not released yet: ..."), and a busy
+    app only answers "accepted" and records it in the background, listing the claim until it has: the gateway then puts
+    its answer at the top of a later reply."""
+    said = ""
+    for _ask in range(2):
+        heard = []
+        token = next((c.get("claim_token") or "" for c in claims(gateway, heard=heard) if c.get("function") == function),
+                     None)
+        if token is None:
+            return ""
+        try:
+            said = gateway.call("release_function", {"function": function, "claim_token": token, "move_on": True,
+                                                     "notes": notes})
+        except AppSlow:
+            raise
+        except McpError as error:
+            said = str(error)  # an earlier release may have just ended the claim: get_claims says
+        if "accepted" not in said.lower():
+            continue
+        for check in range(RELEASE_CHECKS):
+            if check:
+                time.sleep(TRANSIENT_PAUSE)
+            heard = []
+            if not any(c.get("function") == function for c in claims(gateway, heard=heard)):
+                return ""
+            if heard:  # the app has answered and still lists the claim
+                said = heard[-1]
+                break
+    if not any(c.get("function") == function for c in claims(gateway)):
+        return ""
+    return said or "nothing, and it still lists the claim"
 
 
 def older_orders(strategy, max_insns):
@@ -750,8 +788,36 @@ def release_session(holder):
     info["function"] = ""
     write_connection(root, info)
     claimlost.clear(root)  # nothing is claimed any more, so nothing is lost
-    print(f"{holder}: {function or 'no function'} released; the renewal no longer renews it", flush=True)
+    print(f"{holder}: the renewal no longer renews {function or 'any function'}", flush=True)
     return 0
+
+
+def release_command(holder):
+    """`setup.py release`: stop the renewal renewing the function, and free its claim when the app still lists it (an
+    agent's `release_function` had been refused, and this command left the claim live until `stop`). `handoff.py` and
+    haiku.py release the claim themselves, so they call `release_session` alone."""
+    root = session_dir(holder)
+    info = read_session(root)
+    function = info.get("function") or ""
+    release_session(holder)  # first: the renewal must not claim it back
+    free = f"`setup.py stop {holder}` frees every claim of this session"
+    gateway = Gateway(info["gateway_url"], info["token"])
+    gateway.deadline = time.time() + TRY_WAIT_SECONDS
+    try:
+        gateway.start()
+        said = let_go(gateway, function, "Released with `setup.py release`, without a hand-off note.") if function else ""
+        held = [c.get("function") for c in claims(gateway)]
+    except McpError as error:
+        print(f"{holder}: could not ask the app whether {function or 'a function'} is still claimed ({error}); {free}.")
+        return 1
+    if said:
+        print(f"STILL HELD: the app did not release {function}. It said:\n{said}\n{free}.")
+    others = [name for name in held if name != function]
+    if others:
+        print(f"{holder}: also still claimed: {', '.join(others)}. release_function each (mcp.py), or {free}.")
+    elif not said:
+        print(f"{holder}: the app lists no claim of this session")
+    return 1 if said else 0
 
 
 def reclaim_session(holder, function="", strategy="nearest", max_insns=NEAREST_MAX_INSNS):
@@ -1218,7 +1284,10 @@ def pending(argv):
     parser.add_argument("--function", action="append", default=[], help="with --submit: only this function (repeatable)")
     parser.add_argument("--score", type=int, help="with --add: the local score (else read from a name like X.score0.c)")
     parser.add_argument("--profile", default="", help="with --add: the compiler profile it scored under")
-    args = parser.parse_args(argv)
+    parser.add_argument("files", nargs="*", help="with --add: more files (they may follow --score and the like)")
+    args = parser.parse_intermixed_args(argv)
+    if args.files and not args.add:
+        parser.error(f"unrecognized arguments: {' '.join(args.files)}")
     if args.submit:
         holder = holder_name(args.submit)
         claimlost.warn(session_dir(holder))
@@ -1226,7 +1295,7 @@ def pending(argv):
     if args.drop:
         return outbox.drop(SELF, args.drop)
     if args.add:
-        slug, files = args.add[0], args.add[1:]
+        slug, files = args.add[0], args.add[1:] + args.files
         if not files or (len(files) > 1 and args.function) or len(args.function) > 1:
             sys.exit("pending --add SLUG FILE...; --function names the function of a single file")
         failed = 0
@@ -1276,7 +1345,7 @@ def main(argv):
     if argv[:1] == ["release"]:
         if len(argv) != 2:
             sys.exit(__doc__)
-        return release_session(holder_name(argv[1]))
+        return release_command(holder_name(argv[1]))
     if argv[:1] == ["reclaim"]:
         parser = argparse.ArgumentParser(prog="setup.py reclaim")
         parser.add_argument("holder")
