@@ -89,3 +89,18 @@ body. Adding the offset to a function-typed base made IDO emit a separate
 `addiu` and scored **540**. Naming the verified callback entry directly
 restored **0** with the typed callback pointers and allocator declaration.
 App verification checked the linked bytes with this direct reference.
+
+A 68-instruction state transition matched **1267 → 0** on the same
+profile. Its draft guessed four arguments for the first helper and
+three for the second. The confirmed one-argument first helper and
+two-argument second helper, together with a nested byte update rooted
+in the shared state slot, scored **177** when the outer pointer still
+used an integer carrier. Using the typed pointer and direct global
+assignment scored **0**. Both typed-state forms with the one-word
+index and late signed-halfword cast matched byte for byte.
+
+Two word locals scored **4** with the same typed pointer changes.
+Narrowing the single local at its initialization scored **70**. This
+caller independently reproduces the interaction between the signed
+index's source lifetime and the stack spill, even with additional
+apparent argument registers live before the calls.
