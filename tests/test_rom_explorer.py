@@ -15,7 +15,7 @@ from decompnet.app.agents import Manager, Session
 from decompnet.app.engine import RomNetwork
 from decompnet.app.support import Jobs
 from decompnet.network import NetworkError
-from decompnet.rom.explorer import DECODE_BYTES, PAGE_BYTES, analyse
+from decompnet.rom.explorer import DECODE_BYTES, PAGE_BYTES, _instructions, analyse
 from tests.test_source_runtime import make_app, worker_checkouts
 
 
@@ -760,6 +760,23 @@ def test_a_forked_decomp_explores_the_users_own_game(fork):
     with net.progress.view():
         assert not rom_explorer.listing(net,'game')['stale']
         assert 'hello wo' in rom_explorer.detail(net,'game',text['id'],report['image_hash'])['preview']
+
+
+def test_one_string_in_binary_data_does_not_make_it_strings():
+    text = b''.join(b'memory allocate failed %d\0' % i for i in range(20))
+    tiles = bytes(range(128, 256)) * 8 + b'ABCDEFGHIJ\0'
+    for blob, expected in ((text, 'strings'), (tiles, 'unknown')):
+        report = analyse(blob, [], [], [], big_endian=False)
+        assert [r['kind'] for r in report['regions']] == [expected]
+        assert any(e['label'] == 'Text' for e in report['regions'][0]['evidence'])
+
+
+def test_loose_code_starts_where_an_instruction_can():
+    cs = pytest.importorskip('capstone')
+    returns = b'\x70\x47' * 40  # Thumb `bx lr`
+    thumb = (cs.CS_ARCH_ARM, cs.CS_MODE_THUMB)
+    assert _instructions(returns, 0x08000000, thumb)
+    assert not _instructions(returns, 0x08000001, thumb)
 
 
 def test_asset_investigators_read_a_forks_own_game(fork):
