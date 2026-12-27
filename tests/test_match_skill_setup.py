@@ -7,6 +7,9 @@ import importlib.util
 import json
 import os
 import shlex
+import shutil
+import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -37,6 +40,9 @@ class FakeApp:
     def __init__(self, home):
         self.claims, self.revokes, self.status, self.creates, self.busy = [], [], "open", [], 0
         self.busy_is_error = False
+        self.stall = ""  # "reset" or "hang": the window API's revoke and the gateway's tool calls go unanswered
+        self.tracking = False  # keep claims as the app does (claim, get_claims, release, a match releases)
+        self.held, self.refusals, self.verdicts = {}, {}, {}
         self.refuse_revoke = ""  # when set, the window API refuses a connection's revoke with this reason
         self.drops = 0  # the next N tools/call requests get HTTP 503 (an overloaded app)
         self.owner = ""  # when set, claim_function refuses: someone else holds the function
@@ -61,6 +67,15 @@ class FakeApp:
                 self.end_headers()
                 self.wfile.write(data)
 
+            def stalled(self):
+                """A port that listens and doesn't answer: reset at once, or nothing until the client gives up."""
+                if outer.stall == "hang":
+                    time.sleep(2.5)
+                else:
+                    self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                self.close_connection = True
+                self.connection.close()
+
             def do_GET(self):
                 self.reply({"status": outer.status, "name": "func_8001"})
 
@@ -71,6 +86,8 @@ class FakeApp:
                     outer.creates.append(body)
                     self.reply({"id": 7, "name": "manual-abc", "slug": body["slug"], "token": "bearer-s3cret"})
                 else:
+                    if outer.stall:
+                        return self.stalled()
                     outer.revokes.append(body)
                     if outer.refuse_revoke:
                         return self.reply({"error": outer.refuse_revoke}, 400)
@@ -87,6 +104,15 @@ class FakeApp:
                 if body["method"] == "tools/list":
                     return self.reply({"jsonrpc": "2.0", "id": body["id"], "result": {"tools": outer.tools}})
                 args = body["params"]["arguments"]
+                if outer.stall:
+                    return self.stalled()
+                if outer.tracking and body["params"]["name"] != "claim_function":
+                    return self.reply({"jsonrpc": "2.0", "id": body["id"], "result": outer.tracked(body["params"]["name"], args)})
+                if outer.tracking and args.get("function") in outer.refusals:
+                    return self.reply({"jsonrpc": "2.0", "id": body["id"], "result": {"isError": True, "content": [
+                        {"type": "text", "text": outer.refusals[args["function"]]}]}})
+                if outer.tracking:
+                    outer.held[args["function"]] = "tok-" + args["function"]
                 if outer.drops:
                     outer.drops -= 1
                     return self.reply({"error": "overloaded"}, 503)
@@ -109,12 +135,30 @@ class FakeApp:
                     text = f"## CLAIMED: demo/{args.get('function') or 'func_8001'}\nclaim_token: abc123\n"
                 self.reply({"jsonrpc": "2.0", "id": body["id"], "result": {"content": [{"type": "text", "text": text}]}})
 
+        for server_class in (Window, Mcp):
+            server_class.handle_error = lambda *args: None
         self.servers = [HTTPServer(("127.0.0.1", 0), Window), HTTPServer(("127.0.0.1", 0), Mcp)]
         for server in self.servers:
             threading.Thread(target=server.serve_forever, daemon=True).start()
         (home / ".decomp").mkdir(parents=True)
         (home / ".decomp" / "server.json").write_text(json.dumps({"port": self.servers[0].server_port, "secret": "s3cret"}))
         (home / ".decomp" / "mcp-gateway.port").write_text(str(self.servers[1].server_port))
+
+    def tracked(self, tool, args):
+        self.calls.append((tool, args))
+        error = False
+        if tool == "get_claims":
+            text = json.dumps({"claims": [{"function": f, "claim_token": t} for f, t in self.held.items()]})
+        elif tool == "release_function":
+            assert args["claim_token"] == self.held.pop(args["function"])
+            text = "released"
+        else:
+            text = self.verdicts.get(args.get("source"), "score 9 (90% match)")
+            if isinstance(text, tuple):
+                text, error = text[0], True
+            if text.startswith("\u2705"):
+                self.held.pop(args["function"], None)
+        return {"isError": error, "content": [{"type": "text", "text": text}]}
 
     def close(self):
         for server in self.servers:
@@ -134,6 +178,7 @@ def world(tmp_path, monkeypatch):
     git("push", "-q", "origin", "HEAD:main", cwd=tmp_path / "primary")
     setup = load("setup")
     monkeypatch.setattr(setup, "TMP", tmp_path / "sessions")
+    monkeypatch.setenv("DD_OUTBOX_DIR", str(tmp_path / "outbox"))  # never the machine's own
     (tmp_path / "sessions").mkdir()
     yield setup, app, home, tmp_path / "primary"
     app.close()
@@ -1123,3 +1168,170 @@ def test_the_slot_limit_comes_from_the_environment_the_saved_file_or_the_default
     assert slots.limit() == 0
     taken = []
     assert slots.try_take("anyone", Path(os.environ["DD_MATCHER_SLOTS_DIR"]), lambda: taken.append(1))[0] and taken
+
+
+# A stalled app (the port listens, every request is refused, reset or left hanging) and the candidates kept meanwhile.
+
+MATCH = "\u2705 MATCH! func is byte-identical to the target (3 instructions)."
+
+
+@pytest.fixture
+def session(world, monkeypatch, tmp_path):
+    """A session with short deadlines, and `stall(how)` to make the app stop and start answering."""
+    setup, app, home, primary = world
+    assert start(setup, home, primary, "--holder", "s1") == 0
+    monkeypatch.setattr(setup, "TRY_WAIT_SECONDS", 1)
+    monkeypatch.setattr(setup, "REVOKE_SECONDS", 1)
+    monkeypatch.setattr(setup, "TRANSIENT_PAUSE", 0.1)
+    ports = {name: (home / ".decomp" / name).read_text() for name in ("server.json", "mcp-gateway.port")}
+    connection = setup.session_dir("s1") / "connection.json"
+    url = json.loads(connection.read_text())["gateway_url"]
+
+    def stall(how):
+        app.stall = how if how != "refuse" else ""
+        with socket.socket() as unused:
+            unused.bind(("127.0.0.1", 0))
+            closed = unused.getsockname()[1]
+        info = json.loads(connection.read_text())
+        info["gateway_url"] = f"http://127.0.0.1:{closed}/mcp" if how == "refuse" else url
+        setup.write_connection(connection.parent, info)
+        server = json.loads(ports["server.json"])
+        if how == "refuse":
+            server["port"] = closed
+        (home / ".decomp" / "server.json").write_text(json.dumps(server))
+
+    cand = tmp_path / "func_8001.score0.c"
+    cand.write_text("int func_8001(void) { return 1; }")
+    yield setup, app, stall, cand
+    app.stall = ""
+    if connection.exists():
+        stall("")
+        setup.main(["stop", "s1"])
+
+
+def pending(setup):
+    return [entry for _, entry in setup.outbox.entries(setup)]
+
+
+@pytest.mark.parametrize("how", ["refuse", "reset", "hang"])
+def test_stop_on_a_stalled_app_keeps_the_session_and_succeeds_once_it_answers(session, capsys, how):
+    setup, app, stall, _ = session
+    root = setup.session_dir("s1")
+    primary = json.loads((root / "connection.json").read_text())["primary"]
+    stall(how)
+    assert setup.main(["stop", "s1"]) == 1
+    assert "STOP FAILED" in capsys.readouterr().out and (root / "connection.json").exists()
+    assert setup.main(["stop", "s1"]) == 1  # still away: the same message again, nothing lost
+    shutil.rmtree(root / "repo")  # removed by hand meanwhile
+    stall("")
+    assert setup.main(["stop", "s1"]) == 0 and not root.exists()
+    assert app.revokes[-1] == {"action": "revoke", "id": 7}
+    listing = subprocess.run(["git", "-C", primary, "worktree", "list"], capture_output=True, text=True).stdout
+    assert "dd-s1" not in listing
+
+
+@pytest.mark.parametrize("how,said", [("refuse", "NOT SENT"), ("reset", "VERDICT UNKNOWN"), ("hang", "VERDICT UNKNOWN")])
+def test_try_on_a_stalled_app_gives_up_soon_and_keeps_the_candidate(session, capsys, how, said):
+    setup, app, stall, cand = session
+    stall(how)
+    began = time.time()
+    with pytest.raises(SystemExit) as stopped:
+        setup.main(["try", "s1", str(cand), "--profile", "old_agbcc -O2"])
+    assert time.time() - began < 15
+    assert stopped.value.code == setup.NO_VERDICT and said in capsys.readouterr().err
+    [entry] = pending(setup)
+    assert (entry["slug"], entry["function"], entry["score"], entry["profile"]) == ("demo", "func_8001", 0, "old_agbcc -O2")
+    assert entry["source"] == cand.read_text()
+    [path] = setup.outbox.folder(setup).glob("*.json")
+    assert "bearer-s3cret" not in path.read_text() and "s3cret" not in path.read_text()
+
+
+def test_the_gateways_failed_to_run_answer_is_an_unknown_verdict_not_a_refusal(session, capsys):
+    setup, app, _, cand = session
+    app.tracking = True
+    app.verdicts[cand.read_text()] = ("decompdecomp failed while running compile_and_diff: error sending request for "
+                                      "url (http://127.0.0.1:1/mcp). Check the function's state.", "error")
+    with pytest.raises(SystemExit) as stopped:
+        setup.main(["try", "s1", str(cand)])
+    assert stopped.value.code == setup.NO_VERDICT and "VERDICT UNKNOWN" in capsys.readouterr().err
+    assert len(pending(setup)) == 1 and len([c for c in app.calls if c[0] == "compile_and_diff"]) == 1
+
+
+def test_an_answered_try_leaves_nothing_pending_and_stop_keeps_an_unanswered_one(session, capsys):
+    setup, app, stall, cand = session
+    app.tracking = True
+    assert setup.main(["try", "s1", str(cand)]) == 0 and pending(setup) == []
+    app.tracking, app.answers = False, [SLOW.format("compile_and_diff")]
+    with pytest.raises(SystemExit, match="still in flight"):
+        setup.main(["try", "s1", str(cand)])
+    for path in setup.outbox.folder(setup).glob("*.json"):
+        path.unlink()  # as if the `try` had been killed by an older script, which kept only try-pending.json
+    assert setup.main(["stop", "s1"]) == 0
+    assert [e["function"] for e in pending(setup)] == ["func_8001"]
+
+
+def test_pending_takes_existing_files(world, tmp_path, capsys):
+    setup = world[0]
+    files = {"sub_A.score0.c": "void sub_A(void) {}", "sub_B-score60.c": "void sub_B(void) {}",
+             "sub_C.c": "void sub_C(void) {}", "sub_D.c": "void other(void) {}"}
+    for name, source in files.items():
+        (tmp_path / name).write_text(source)
+    (tmp_path / "try-pending.json").write_text(json.dumps({"function": "sub_E", "source": "void sub_E(void) {}"}))
+    paths = [str(tmp_path / name) for name in (*files, "try-pending.json")]
+    assert setup.main(["pending", "--add", "demo", *paths]) == 1  # sub_D.c doesn't define sub_D
+    assert [(e["function"], e["score"]) for e in pending(setup)] == [
+        ("sub_A", 0), ("sub_B", 60), ("sub_C", None), ("sub_E", None)]
+    assert "doesn't mention" in capsys.readouterr().out
+    assert setup.main(["pending"]) == 0 and "sub_B  local score 60" in capsys.readouterr().out
+    [first, *_] = setup.outbox.folder(setup).glob("*sub_A*")
+    assert setup.main(["pending", "--drop", first.name]) == 0 and len(pending(setup)) == 3
+
+
+def keep(setup, tmp_path, function, score=0):
+    path = tmp_path / f"{function}.score{score}.c"
+    path.write_text(f"void {function}(void) {{}}")
+    assert setup.main(["pending", "--add", "demo", str(path)]) == 0
+    return path.read_text()
+
+
+def test_pending_submit_claims_each_skips_the_taken_and_removes_only_the_accepted(session, tmp_path, capsys):
+    setup, app, _, _ = session
+    app.tracking, app.held = True, {}
+    matched = keep(setup, tmp_path, "sub_A")
+    keep(setup, tmp_path, "sub_B")  # already matched
+    keep(setup, tmp_path, "sub_C")  # held by another
+    keep(setup, tmp_path, "sub_D")  # does not match after all
+    app.verdicts[matched] = MATCH
+    app.refusals = {"sub_B": "claim_function: sub_B is already matched; use get_function",
+                    "sub_C": "claim_function: sub_C is claimed by codex for another 5 min"}
+    assert setup.main(["pending", "--submit", "s1"]) == 0
+    assert [e["function"] for e in pending(setup)] == ["sub_B", "sub_C", "sub_D"]
+    assert pending(setup)[-1]["answer"].startswith("score 9")
+    assert [a["function"] for t, a in app.calls if t == "compile_and_diff"] == ["sub_A", "sub_D"]
+    assert app.held == {}  # the one that did not match was released
+    app.calls.clear()
+    assert setup.main(["pending", "--submit", "s1"]) == 0  # an answered candidate is not sent again unasked
+    assert not [c for c in app.calls if c[0] == "compile_and_diff"]
+
+
+@pytest.mark.parametrize("where", ["verdict", "claim"])
+def test_pending_submit_stops_for_a_repair_report_before_the_next_claim(session, tmp_path, capsys, where):
+    setup, app, _, _ = session
+    app.tracking, app.held = True, {}
+    first, _ = keep(setup, tmp_path, "sub_A"), keep(setup, tmp_path, "sub_B")
+    request = "call report_repair with function, case_id and category for sub_A (case_id=3)."
+    app.verdicts[first] = MATCH + (f"\nBefore claiming more work, {request}" if where == "verdict" else "")
+    if where == "claim":
+        app.refusals["sub_B"] = f"claim_function: Before claiming more work, {request}"
+    assert setup.main(["pending", "--submit", "s1"]) == 1
+    assert [e["function"] for e in pending(setup)] == ["sub_B"] and "report_repair" in capsys.readouterr().out
+    assert [a["function"] for t, a in app.calls if t == "compile_and_diff"] == ["sub_A"]
+    assert app.held == {}
+
+
+def test_pending_submit_on_a_stalled_app_keeps_everything(session, tmp_path, capsys):
+    setup, app, stall, _ = session
+    keep(setup, tmp_path, "sub_A")
+    stall("reset")
+    assert setup.main(["pending", "--submit", "s1"]) == setup.NO_VERDICT
+    assert [e["function"] for e in pending(setup)] == ["sub_A"]

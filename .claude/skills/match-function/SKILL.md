@@ -789,6 +789,11 @@ app's verdict. Use it for every submit and confirmation; do not write your own g
 in a session (its claim belongs to the connection, so it answers HTTP 400). `judge.py try` is for a claim made with
 `judge.py claim` only.
 
+**The app doesn't answer:** `try` gives up after 5 minutes (give the command a longer tool timeout) with exit 69: the verdict
+is unknown or nothing was sent. Don't resubmit blindly (`get_function` first) or save the file in a folder of your own:
+the candidate is kept in the shared outbox. Once the app is back, `setup.py pending` lists it and `setup.py pending --submit
+<holder>` submits it (`pending --add SLUG FILE.c` keeps other files). A `stop` that says STOP FAILED: run it again then.
+
 **Check the claim: `setup.py check <holder>`** (also `status`) asks the app now whether this session still holds its function
 and exits 1 when it does not. Run it **every 20 minutes** and **before any long isolated work** (a `grid.py` or
 `prove_chain.py` run, a long `fast_judge` search): a claim lapses when the app is slow, another session then claims and
