@@ -225,6 +225,36 @@ def test_cancelling_parallel_search_does_not_retry_stopped_partitions(pair, monk
     assert job.stop.is_set() and closed == [0]
 
 
+@pytest.mark.parametrize('deaths', [1, 99])
+def test_a_partition_whose_lane_ended_gets_a_fresh_lane_before_this_process(pair, monkeypatch, deaths):
+    from decompnet import compiler
+    from decompnet.app import deep_lanes, workers
+
+    with pair.store.tx() as db:
+        db.execute("INSERT INTO functions(id,project_id,name,size,status) VALUES(3,2,'another',32,'open')")
+    job = Job()
+    job.cross_exhaustive = job._parallel_donors = True
+    asked, here = {}, []
+    found = {'tried': 1, 'candidates': 0, 'matched': 0, 'bytes': 0}
+
+    def donors(lanes, slug, ids, log, **options):
+        asked[tuple(ids)] = asked.get(tuple(ids), 0) + 1
+        if asked[tuple(ids)] <= deaths:
+            raise deep_lanes.Unavailable()
+        return found
+
+    monkeypatch.setattr(workers, 'WORKERS', 2)
+    monkeypatch.setattr(compiler, 'concurrency_limit', lambda: 2)
+    monkeypatch.setattr(deep_lanes.Lanes, 'donors', donors)
+    monkeypatch.setattr(similar_phase, 'search_partition', lambda *a, **k: here.append(1) or found)
+    similar_phase.run(pair.twins, 'destination', job)
+    assert len(asked) == 2 and job.cross_tried == 2
+    if deaths == 1:
+        assert set(asked.values()) == {2} and not here
+    else:
+        assert set(asked.values()) == {similar_phase.LANE_RETRIES + 1} and len(here) == 2
+
+
 def test_similarity_partition_checks_imported_and_rom_donors(pair, monkeypatch):
     from decompnet.app import imported_similarity
 

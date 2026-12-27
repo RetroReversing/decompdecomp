@@ -4,7 +4,7 @@ Three repair families built every candidate before keeping 40, and one search pr
 computer swapping and nothing to stop it: the per-compiler limits don't cover the search processes, and the Rust
 lane's own recycle (rust_permuter.lanes_max_rss_bytes) only stops giving an over-cap process new work. Every search
 process is registered here as it starts (`watch`). While the processes under them use more than the ceiling
-together, the biggest one is killed; the search records that function as an error and its own recovery starts a
+together, the biggest one is killed, but not one that mostly coordinates others (`_victim`); the search records that function as an error and its own recovery starts a
 fresh process. DECOMP_DEEP_MAX_RAM_PERCENT changes the share, `0` or `off` turns it off.
 
 Memory is what the system charges the process: on macOS its footprint, which counts compressed and swapped pages
@@ -78,8 +78,23 @@ def _memory_of(pid: int, resident: int) -> int:
     return resident
 
 
+def _victim(used: dict[int, int], children) -> int:
+    """The biggest process that uses at least as much as everything it started. A cross-game search's worker was a
+    little bigger than each of its 18 lanes: killing it ended the whole search and orphaned the lanes, which held
+    nearly all the memory. A process with nothing under it always qualifies, and so does a parent that ran away."""
+    def below(pid):
+        seen, pending = {pid}, list(children.get(pid, ()))
+        while pending:
+            child = pending.pop()
+            if child not in seen:
+                seen.add(child)
+                pending.extend(children.get(child, ()))
+        return sum(used.get(child, 0) for child in seen if child != pid)
+    return max((pid for pid in used if used[pid] >= below(pid)), key=used.get, default=max(used, key=used.get))
+
+
 def check() -> int | None:
-    """One look: kill the biggest search process when they are over the ceiling together. Returns its pid."""
+    """One look: kill the biggest search process (`_victim`) when they are over the ceiling together. Returns its pid."""
     ceiling = ceiling_bytes()
     with _LOCK:
         roots = [root.pid for root in _ROOTS if root.poll() is None]
@@ -98,7 +113,7 @@ def check() -> int | None:
     total = sum(used.values())
     if total <= ceiling:
         return None
-    biggest = max(used, key=used.get)
+    biggest = _victim(used, children)
     try:
         os.kill(biggest, signal.SIGKILL)
     except OSError:

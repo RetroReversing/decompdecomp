@@ -40,6 +40,7 @@ from . import deep_memory, deep_throughput, process_names
 log = logging.getLogger('decompdecomp')
 METRIC_SECONDS = .5  # how often a child reports its compile counters (the pass's live rates)
 PROGRESS_SECONDS = .25
+ABANDONED_SECONDS = 5  # how long a child whose parent has gone may take to end its turns (Lane.close waits 10)
 IDLE_SECONDS = 60  # a lane with no turn for this long is closed (Lanes.trim); one starts again on demand  # the most often a turn's progress crosses to the app
 COUNTERS = ('considered', 'generated', 'invocations', 'requests', 'execute', 'queue', 'setup', 'generation',
             'proposal_generation', 'cleanup_generation', 'local_generation', 'link', 'history_write',
@@ -784,6 +785,10 @@ def child(db_path, workspace, background, shared_compiles=False, coordinator=Fal
         for stop in list(cancels.values()):
             stop.set()
         requests.put(None)
+        # The parent closed the pipe or died. A turn only notices its stop between candidates, so 18 lanes of a killed
+        # worker kept their memory and processor for up to 45 s, beside those of the search restarted meanwhile.
+        time.sleep(ABANDONED_SECONDS)
+        os._exit(1)
     threading.Thread(target=read, daemon=True, name='deep-lane-input').start()
     running = []
 
