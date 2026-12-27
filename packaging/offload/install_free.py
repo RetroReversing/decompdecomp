@@ -13,7 +13,9 @@ import os
 import sys
 from pathlib import Path
 
-SKIP = {"mupenre", "n64recomp", "torch"}
+# gba-core is built with Rust, which the image hasn't got: like mupenre and mgba it only checks a game against its
+# hardware, which a search never does (it broke the Arm image's build once it was added).
+SKIP = {"mupenre", "mgba", "gba-core", "n64recomp", "torch"}
 # Bump when this installer or toolchains.install changes how a pack is installed: the image's compiler layer is keyed
 # on the manifest below, not on toolchains.py, so an unrelated edit there no longer reinstalls and re-uploads gigabytes.
 INSTALLER_VERSION = 2  # also names the compilers image (cloudbuild.yaml): bump it to rebuild that

@@ -658,8 +658,10 @@ def test_an_arm_image_gets_only_the_compilers_with_linux_arm_builds(monkeypatch,
     manifest = json.loads(out.read_text())
     assert manifest["platform"] == "linux-aarch64"
     assert {"gcc-2.7.2-kmc", "ido-7.1", "ido-5.3", "binutils-mips", "m2c"} <= set(manifest["packs"])
-    # Of SN's N64 compilers only the reconstructed one builds on Arm (#8585): the originals are x86 Windows programs.
-    assert {tid for tid in manifest["packs"] if tid.startswith("sn-n64")} == {"sn-n64-272-970404"}
+    # SN's N64 compilers: the reconstructed one built natively (#8585), the originals through wibo under FEX (#10147).
+    assert {"sn-n64-272-970404", "sn-n64-281", "sn-n64-272-0006"} <= set(manifest["packs"])
+    # Hardware checkers a search never runs; gba-core needs Rust, which the image hasn't got.
+    assert not {"mupenre", "mgba", "gba-core"} & set(manifest["packs"])
     assert not any(tid.endswith("-psx") for tid in manifest["packs"])
 
 
