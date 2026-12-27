@@ -33,5 +33,3 @@ Moving the fallback test into an assignment expression had no effect
 on either result-local shape. A saved divisor improved **1009 → 1002**
 with separate locals, but the remaining differences included argument
 setup and spills. These are controlled variants from one function.
-The higher initial score after restoring the call does not invalidate
-the target's explicit call and use of the saved result.
