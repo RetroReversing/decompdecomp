@@ -19,6 +19,7 @@ from pathlib import Path
 
 from ..network import NetworkError
 from ..read_cache import patiently
+from . import twin_addresses
 from .maintenance import Cancelled
 
 log = logging.getLogger(__name__)
@@ -812,7 +813,8 @@ class _ReuseContext:
             if names is None:continue
             if header is None:
                 header=(net._context(proj['id'],b['unit']) or {'header':''})['header']
-            source=donor_c(item['header'],header,names,pa.name,item['source'])
+            donor_text=item['source'] if item['mode']!='rom' or self.fork else twin_addresses.between(item['source'],pa,pb)
+            source=donor_c(item['header'],header,names,pa.name,donor_text)
             profile=donor_settings(item,own)
             # A miss is remembered with the donor's profile when that is tried too: a miss cached by the own-profile
             # try alone (or by a donor with another profile) is no reason to skip the donor's profile.
