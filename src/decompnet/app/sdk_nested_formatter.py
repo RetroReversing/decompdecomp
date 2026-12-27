@@ -116,7 +116,21 @@ def _target_layout(fn, site, big_endian):
     return addresses if len(set(addresses)) == len(addresses) else None
 
 
-def _callback_contract(net, store, proj, row, owner, owner_address, big_endian):
+def _typed_callback_store(source, owner):
+    owner = re.escape(owner)
+    raw = rf'\*\s*\(\s*void\s*\(\*\*\)\(void\)\s*\)\s*{owner}\s*=\s*{IDENT}\s*;'
+    if re.search(raw, source):
+        return True
+    first_members = re.finditer(
+        rf'\btypedef struct(?:\s+{IDENT})?\s*{{\s*void\s*\(\*(?P<field>{IDENT})\)\(void\);[^{{}}]*}}\s*(?P<tag>{IDENT})\s*;',
+        source,
+    )
+    return any(re.search(rf'\bextern\s+{record["tag"]}\s*\*\s*{owner}\s*;', source)
+               and re.search(rf'\b{owner}\s*->\s*{record["field"]}\s*=\s*&?{IDENT}\s*;', source)
+               for record in first_members)
+
+
+def _callback_contract(net, store, proj, row, owner, owner_address, big_endian, scratch_returns=None, exclude=""):
     name = row['name']
     source = row['matched_source'] if row['status'] == 'matched' else row['best_source']
     source = _blank(source or '')
@@ -125,7 +139,8 @@ def _callback_contract(net, store, proj, row, owner, owner_address, big_endian):
         return False
     if row['status'] == 'matched':
         return True
-    if (row['status'] != 'open' or not row['target'] or len(row['target']) > 512 or not row['asm']):
+    limit = 1024 if scratch_returns else 512
+    if row['status'] != 'open' or not row['target'] or len(row['target']) > limit or not row['asm']:
         return False
     # The provisional declaration needs independent field and return evidence.
     # Each exit leaves the same relocated owner-slot address in v0.
@@ -137,20 +152,23 @@ def _callback_contract(net, store, proj, row, owner, owner_address, big_endian):
     if not result or result['truncated'] or not result['exits']:
         return False
     words, relocs = words_of(row['target'], big_endian), _relocations(row)
-    for exit_ in result['exits']:
-        definitions = exit_['definitions']
-        if not definitions or any(not 0 < index < len(words)
-                                  or _link_pair(words, relocs, index - 1, index) != (2, owner_address)
-                                  for index in definitions):
+    if scratch_returns:
+        if not scratch_returns(words, relocs, result['exits'], owner_address):
             return False
+    else:
+        for exit_ in result['exits']:
+            definitions = exit_['definitions']
+            if not definitions or any(not 0 < index < len(words)
+                                      or _link_pair(words, relocs, index - 1, index) != (2, owner_address)
+                                      for index in definitions):
+                return False
     siblings = store.all(
         "SELECT matched_source,relocs FROM functions WHERE project_id=? AND status='matched' "
-        "AND gone_mark IS NULL AND relocs LIKE ? ORDER BY abs(vram - ?) LIMIT 24",
-        proj['id'], f'%{owner_address}]%', row['vram'],
+        "AND gone_mark IS NULL AND name != ? AND relocs LIKE ? ORDER BY abs(vram - ?) LIMIT 24",
+        proj['id'], exclude, f'%{owner_address}]%', row['vram'],
     )
-    typed_store = re.compile(rf'\*\s*\(\s*void\s*\(\*\*\)\(void\)\s*\)\s*{re.escape(owner)}\s*=\s*{IDENT}\s*;')
     return any(owner_address in _relocations(sibling).values()
-               and typed_store.search(_blank(sibling['matched_source'] or '')) for sibling in siblings)
+               and _typed_callback_store(_blank(sibling['matched_source'] or ''), owner) for sibling in siblings)
 
 
 def without_facts(source):
