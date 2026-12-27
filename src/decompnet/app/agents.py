@@ -35,6 +35,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -133,6 +134,9 @@ COPIED_WHY = ("it was working in the decompdecomp home this one was copied from,
 # BACKOFF_FIRST up to BACKOFF_LONGEST. FAST_FAILURES_TO_PAUSE failures in a row, each within FAST_FAILURE of its start,
 # pause the helper: it can't work, and trying on only spends.
 SESSION_GAP = 3
+HANDSHAKE_TRIES = 2  # sessions in a row that never reached the app's tools, before the helper pauses
+HANDSHAKE_TRIES_WORKED = 6  # ... when the tools did work earlier in this run
+STUCK_IN_A_ROW = 3  # functions in a row set aside without one build between them: the helper pauses, not only skips
 BACKOFF_FIRST = 10
 BACKOFF_LONGEST = 10 * 60
 FAST_FAILURE = 2 * 60
@@ -424,6 +428,21 @@ def _stdin_payload(prompt: str | None) -> str | None:
     return gate + prompt
 
 
+def _prompt_file(prompt: str | None):
+    """The prompt as an unnamed file to start the CLI with as its stdin (macOS, Linux): all of it is there from the
+    CLI's first read. Written to a pipe after the start, it waited for the helper's record to be saved and for a turn
+    of the interpreter; Claude Code gives up on an empty stdin after 3 s ("no stdin data received in 3s"), and on a
+    busy app that paused 44 Haiku helpers with hundreds of functions left. (Windows: winhelper.py waits for it.)"""
+    file = tempfile.TemporaryFile()
+    try:
+        file.write((_stdin_payload(prompt) or "").encode("utf-8", "replace"))
+        file.seek(0)
+    except BaseException:
+        file.close()
+        raise
+    return file
+
+
 def _feed_stdin(proc: subprocess.Popen, prompt: str | None) -> None:
     """Write `_stdin_payload(prompt)` and close the pipe, so the agent sees end of input."""
     payload = _stdin_payload(prompt)
@@ -466,6 +485,7 @@ class Session:
     startup_stage_at: float | None = None
     tool_handshake_failures: int = 0
     tool_handshake_required: bool = False
+    tool_handshake_worked: bool = False  # a session of this run reached the app's tools
     context_budget: object | None = field(default=None, repr=False)
     rotated: bool = False
     stop: threading.Event = field(default_factory=threading.Event)
@@ -1807,9 +1827,9 @@ class Manager:
             while not twins.ordered.is_set() and (remaining := deadline - time.monotonic()) > 0:
                 if s.stop.wait(min(ORDER_POLL, remaining)):
                     break
-        s.tool_handshake_failures = 0
+        s.tool_handshake_failures, s.tool_handshake_worked = 0, False
         failures = fast = throttles = limits = auths = connection_failures = transport_failures = 0
-        no_progress_sessions = 0
+        no_progress_sessions = stuck_functions = 0
         while not s.stop.is_set():
             if not focused_agents.ready(self,s,agent):continue
             if getattr(self, 'source_update_pending', False):
@@ -1980,6 +2000,8 @@ class Manager:
             if task=="assets" and asset_agents.progress(self.net,s.slug,agent.id)>asset_before:
                 investigation="Asset findings or unsuccessful approaches saved for review"
             followup = not s.options.get("focus_id") and task not in {"boundary","assets"} and ok and not s.rotated and not investigation and session_followups.premature(self, s, agent, compiled)
+            if compiled or investigation:
+                stuck_functions = 0
             if compiled >= 2:
                 s.continuation_attempts = 0
             if followup:
@@ -2009,6 +2031,19 @@ class Manager:
                 s.push("info", investigation+"; no compilation was needed for this report.")
             self._session_end(s, row, agent, began, "investigated" if task == "boundary" and investigation else "stopped" if s.stop.is_set() else "rotated" if s.rotated else "early_finish" if followup else "investigated" if ok and investigation else "ok" if ok else
                               "limit" if s.limited else "signin" if s.auth_failed else "failed")
+            if (no_progress_sessions >= session_followups.NO_PROGRESS_SESSIONS and stuck_functions < STUCK_IN_A_ROW - 1
+                    and not task and not s.options.get('focus_id')
+                    and (stuck := session_followups.set_stuck_aside(self, s, agent))):
+                # It is this function it has nothing more to try on, not the project: Terra helpers reported "still
+                # unmatched, claim held" three times and paused with hundreds of functions they never tried.
+                stuck_functions += 1
+                no_progress_sessions = failures = fast = 0
+                s.push('info', f"{', '.join(stuck)}: {session_followups.NO_PROGRESS_SESSIONS} sessions without a "
+                               'build, so it is set aside for this model; going on to the next function.')
+                self._set(s, 'waiting', f"{', '.join(stuck)} set aside after {session_followups.NO_PROGRESS_SESSIONS} "
+                                        'sessions without a build; going on to the next function.')
+                s.stop.wait(SESSION_GAP)
+                continue
             if no_progress_sessions >= session_followups.NO_PROGRESS_SESSIONS:
                 self._pause(s, f'{no_progress_sessions} consecutive sessions ended without a build or investigation. Automatic retries paused.',
                             'Review recent tool errors or choose another model, then press Start. Saved sources and handoffs are retained.')
@@ -2676,14 +2711,18 @@ class Manager:
             cmd = [sys.executable, "-I", str(Path(__file__).with_name("winhelper.py")), *cmd]
         # its own session and process group: stopping it ends everything it started
         if self._down or s.stop.is_set():return False
+        prompt_file = None if os.name == "nt" else _prompt_file(prompt)
         try:
-            proc = subprocess.Popen(cmd, cwd=workdir, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            proc = subprocess.Popen(cmd, cwd=workdir, env=env, stdin=prompt_file or subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1,
                                 start_new_session=True, creationflags=NO_WINDOW)
         except OSError as error:
             from ..spawn_diagnostics import record
             record(error, 'agent')
             raise
+        finally:
+            if prompt_file is not None:
+                prompt_file.close()  # (the CLI has its own handle on it)
         if os.name == "nt":
             from ..winprocess import Job
 
@@ -2736,7 +2775,8 @@ class Manager:
                 text=k.clean_stderr(line).replace(token,'[redacted]')
                 if text and (not errors or errors[-1] != text):
                     errors.append(text)
-        threading.Thread(target=feed_prompt, daemon=True).start()
+        if prompt_file is None:
+            threading.Thread(target=feed_prompt, daemon=True).start()
         stderr_thread = threading.Thread(target=drain_err, daemon=True)
         stderr_thread.start()
         saw_tool = False
@@ -2788,6 +2828,10 @@ class Manager:
         # Bound the wait in case a descendant inherited the pipe.
         stderr_thread.join(timeout=1)
         s.proc = None
+        if s.tool_handshake_required and (agent.id, s.slug) not in pending:
+            # Before the early return below: nearly every session ends by rotation, so a failure was never forgotten
+            # and two of them hundreds of good sessions apart paused the helper as "two attempts".
+            s.tool_handshake_failures, s.tool_handshake_worked = 0, True
         if s.stop.is_set() or s.rotated:
             return True
         said.extend(stream_errors)
@@ -2882,9 +2926,13 @@ class Manager:
             message = 'CLI tool handshake was not completed: the server preflight passed, but this agent never successfully called project_info. No new function was handed over.'
             if connection_diagnostics:message += ' '+' '.join(connection_diagnostics)
             if errors:message += ' CLI startup diagnostics: '+ ' · '.join(list(errors)[-3:])[-600:]
-            if s.tool_handshake_failures <= 1:
-                raise ToolConnectionUnavailable(message+' Reconnecting once; this requires another model request.')
-            raise Fatal(message+' Automatic retries paused after two attempts. Review the CLI MCP startup diagnostics.')
+            # Tools that worked earlier in this run are set up right: the app or the CLI is slow for now (project_info
+            # answered "still running" for minutes on a loaded computer), so it gets more tries, further apart.
+            allowed = HANDSHAKE_TRIES_WORKED if s.tool_handshake_worked else HANDSHAKE_TRIES
+            if s.tool_handshake_failures < allowed:
+                raise ToolConnectionUnavailable(message+(' Reconnecting; ' if s.tool_handshake_worked else ' Reconnecting once; ')
+                                                +'this requires another model request.')
+            raise Fatal(message+f" Automatic retries paused after {'two' if allowed == 2 else allowed} attempts. Review the CLI MCP startup diagnostics.")
         s.tool_handshake_failures = 0
         if s.tool_handshake_required and (agent.id, s.slug) not in pending:
             saw_tool = True  # the authenticated server observed the actual CLI, even if its stdout omitted tool events
