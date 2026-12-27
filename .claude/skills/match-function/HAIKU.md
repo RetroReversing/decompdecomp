@@ -59,7 +59,8 @@ Do not search the data home or project folders with `grep`/`find`: `next` alread
   while you improve it and in an exact match; say in your report that the match keeps it. Never add dead
   code or wrong stores to lower a score.
 - `volatile` is allowed, and expected, on a hardware register's read or write, as the SDK declares it:
-  `*(volatile u32 *) 0xA4600010`, or `extern volatile u32 D_A4600010;`. Never on RAM or on a local.
+  `*(volatile u32 *) 0xA4600010`, or `extern volatile u32 D_A4600010;`; on the GBA and DS, I/O at 0x04000000 and
+  up: `*(volatile u16 *) 0x04000208 = 1;` (IME). Never on RAM or on a local.
 - A lower score is closer; 0 is a match. Only the app saying MATCHED counts.
 - Never print `connection.json`. Do not run other judges in parallel, the Deep Permuter or `scratch_run.py`.
 - Do not tidy after a match.

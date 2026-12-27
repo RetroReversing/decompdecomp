@@ -36,6 +36,11 @@ def test_scaffolding_is_refused(source, reason):
     "u32 f(u32 a) { return *(volatile u32 *)(a | 0xA0000000); }",
     "extern volatile u32 D_A4040010; u32 f(void) { return D_A4040010; }",
     "void f(void) { *(volatile unsigned short *)0x1F801070 = 0; }",
+    # GBA: IME, IE and DISPSTAT; DS: the second engine's DISPCNT and the IPC FIFO.
+    "void f(u16 v) { *(volatile u16 *)0x04000208 = 1; *(volatile u16 *)0x04000200 = 0; *(volatile u16 *)0x04000004 = v; }",
+    "extern volatile u16 D_040003FE; u16 f(void) { return D_040003FE; }",
+    "void f(void) { *(volatile u32 *)0x04001000 = 0; }",
+    "u32 f(void) { return *(volatile u32 *)0x04100000; }",
 ])
 def test_volatile_on_a_hardware_register_is_ordinary_c(source):
     assert haiku.faults(source) == []
@@ -46,6 +51,8 @@ def test_volatile_on_a_hardware_register_is_ordinary_c(source):
     "extern volatile u32 D_800A0000; u32 f(void) { return D_800A0000; }",
     "void f(void) { volatile u32 x = *(u32 *)0xA4600010; g = x; }",
     "u32 f(u32 *p) { return *(volatile u32 *)p; }",
+    "u32 f(void) { return *(volatile u32 *)0x03007FF8; }",  # GBA work RAM, just below the I/O
+    "u32 f(void) { return *(volatile u32 *)0x04002000; }",
 ])
 def test_volatile_elsewhere_is_still_refused(source):
     assert any("volatile" in f for f in haiku.faults(source))
