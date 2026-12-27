@@ -1837,6 +1837,33 @@ class Twins:
         with self.net.store.tx() as db:index_reference(db,path,corpus)
         return len(signatures)
 
+    def _name_donors(self, pid: int, console, wanted: set[str]) -> list[dict]:
+        """The named, matched functions of project `pid` with one of the `wanted` fingerprints (reuse_names)."""
+        from .. import consoles
+        from .function_names import generated
+
+        store = self.net.project_store(pid)
+        other = store.one('SELECT * FROM projects WHERE id=?', pid)
+        if other is None:raise NetworkError('A donor project is missing from its database. Restore it before searching.')
+        found = []
+        try:
+            con = consoles.of(self.net.cfg(other))
+            if (con.arch, con.big_endian) != (console.arch, console.big_endian):
+                return found
+            rows = store.all("SELECT id,name,meta FROM functions WHERE project_id=? AND status='matched'", pid)
+            if not rows:
+                return found
+            prints = self.prints(other)
+            for row in rows:
+                p = prints.get(row["id"])
+                name = (json.loads(row["meta"] or "{}").get("real") or p.name or row["name"].split("@")[0]) if p else ""
+                if p and p.key in wanted and not p.asm and IDENT.fullmatch(name) and not generated(name) and not name.startswith('func_'):
+                    found.append({"key": p.key, "name": name, "provenance": {
+                        "source_project": other["slug"], "source_function_id": row["id"], "source_name": name}})
+        except (NetworkError, OSError, ValueError):
+            pass  # moved or incompletely prepared donor
+        return found
+
     def reuse_names(self, slug: str, job: Job | None = None, *, donor_slug: str | None = None) -> int:
         """Infer names from exact verified donors, preserving existing names and rejecting ambiguity.
 
@@ -1844,7 +1871,7 @@ class Twins:
         are excluded. The normal rename operation checks all existing matches before saving changes.
         """
         from .. import consoles
-        from .function_names import generated, record
+        from .function_names import record
         from .function_names import state as name_state
 
         proj = self.net.project_row(slug)
@@ -1855,34 +1882,20 @@ class Twins:
         mine = self.prints(proj)
         wanted = {p.key for p in mine.values() if p.size >= ACROSS_MIN_BYTES and not p.asm}
         donors = []  # in catalog order: the first donor of a name gives its provenance
+        from contextlib import nullcontext
+        borrowed = getattr(self.net, 'borrowed_project', lambda pid: nullcontext())
+        from .maintenance import checkpoint
         for catalog in self.net.store.all("SELECT id,slug FROM projects WHERE id != ?", proj['id']):
-            other = self.net.project_store(catalog['id']).one('SELECT * FROM projects WHERE id=?', catalog['id'])
-            if other is None:raise NetworkError('A donor project is missing from its database. Restore it before searching.')
-            from .maintenance import checkpoint
             checkpoint()
             if job is not None and job.stop.is_set():
                 return 0
-            if donor_slug is not None and other["slug"] != donor_slug:
+            if donor_slug is not None and catalog["slug"] != donor_slug:
                 continue
-            if other["slug"] in self.net.links:
+            if catalog["slug"] in self.net.links:
                 continue
-            try:
-                con = consoles.of(self.net.cfg(other))
-                if (con.arch, con.big_endian) != (console.arch, console.big_endian):
-                    continue
-                rows = self.net.project_store(other['id']).all("SELECT id,name,meta FROM functions WHERE project_id=? AND status='matched'",
-                                          other["id"])
-                if not rows:
-                    continue
-                prints = self.prints(other)
-                for row in rows:
-                    p = prints.get(row["id"])
-                    name = (json.loads(row["meta"] or "{}").get("real") or p.name or row["name"].split("@")[0]) if p else ""
-                    if p and p.key in wanted and not p.asm and IDENT.fullmatch(name) and not generated(name) and not name.startswith('func_'):
-                        donors.append({"key": p.key, "name": name, "provenance": {
-                            "source_project": other["slug"], "source_function_id": row["id"], "source_name": name}})
-            except (NetworkError, OSError, ValueError):
-                continue  # moved or incompletely prepared donor
+            # Borrowed: this pass reads every game, and left each one's database and fingerprints in memory.
+            with borrowed(catalog['id']):
+                donors += self._name_donors(catalog['id'], console, wanted)
         # Naming needs no C or disassembly; resolving packed payloads here can stall reuse.
         rows = self.net.project_store(proj['id']).all("SELECT id,name,meta FROM functions WHERE project_id=?", proj["id"])
         # Which functions take which name: decomp-mcp-gateway name-candidates (app/name_candidates.py).

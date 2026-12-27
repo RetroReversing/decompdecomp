@@ -720,3 +720,38 @@ def test_a_store_held_since_a_sampled_opening_is_not_closed(tmp_path, monkeypatc
         assert files.close_cold(keep=1, now=1e9) == 1  # nobody holds it now: closed, as before
     finally:
         close(net)
+
+
+def test_a_donor_search_leaves_every_other_game_closed(tmp_path):
+    """Asking each game's kind, and listing its donors, left all 297 projects of a home open in each Autopilot worker:
+    ten workers of 3-5 GB."""
+    from decompnet.app.engine.core import Core
+    from decompnet.app.reuse_donors import Donors
+
+    path = upgraded(tmp_path)
+    net = Network(path, project_databases=True)
+    try:
+        assert Core.fork_slug(net, 'second') is None and Core.fork_slug(net, 'nowhere') is None
+        assert not net._project_files.opened
+        proj = net._project('first')
+        assert Donors(net, proj).rows == []
+        assert set(net._project_files.opened) == {1}
+    finally:
+        close(net)
+
+
+def test_a_forks_kind_is_read_from_its_closed_project(tmp_path):
+    from decompnet.app.engine.core import Core
+
+    path = upgraded(tmp_path)
+    net = Network(path, project_databases=True)
+    try:
+        with net.project_store('second').tx() as db:
+            db.execute("""UPDATE projects SET config='{"kind":"fork"}' WHERE id=2""")
+    finally:
+        close(net)
+    net = Network(path, project_databases=True)
+    try:
+        assert Core.fork_slug(net, 'second') == 'second' and not net._project_files.opened
+    finally:
+        close(net)

@@ -365,11 +365,19 @@ class Core(Network):
         now = time.monotonic()
         if kept is not None and now - kept[0] < FORK_SLUG_SECONDS:
             return kept[1]
-        try:
-            proj = Network._project(self, project)
-        except NetworkError:
-            return None
-        answer = proj["slug"] if self.cfg(proj).get("kind") == "fork" else None
+        # A peek: searches ask this about every game of a home, and reading the row through its store left each one's
+        # database open (290 of 297 in an Autopilot worker).
+        known = self.store.one("SELECT id FROM projects WHERE slug=?", project) if project else None
+        if known is not None:
+            kind = self.peek_project(known["id"], "SELECT json_extract(config,'$.kind') AS kind FROM projects WHERE id=?",
+                                     known["id"])
+            answer = project if kind and kind["kind"] == "fork" else None
+        else:
+            try:
+                proj = Network._project(self, project)
+            except NetworkError:
+                return None
+            answer = proj["slug"] if self.cfg(proj).get("kind") == "fork" else None
         if len(cache) > 256:
             cache.clear()
         cache[project] = (now, answer)

@@ -1,53 +1,49 @@
 """Bounded, single-flight caches for derived read-only results; callers supply input revisions."""
 import logging
+import sqlite3
 import sys
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from contextlib import contextmanager
+from itertools import islice
 
 from . import db_diagnostics
 
 READ_WAIT_SECONDS = 10
 DEFAULT_MAX_ENTRIES = 128
-DEFAULT_MAX_BYTES = 32 * 1024 * 1024  # 32 MiB soft budget per ReadCache
+DEFAULT_MAX_BYTES = 96 * 1024 * 1024  # soft budget per ReadCache (one project's): a big game's fingerprints are 45 MB
+# What every ReadCache of the process may hold together. Each project has a cache of its own, and work that reads all of a
+# home's 300 games filled one after another: ten Autopilot workers held 3-5 GB each.
+TOTAL_MAX_BYTES = 512 * 1024 * 1024
+_ESTIMATE_SAMPLES = (16, 16, 8, 4)  # items looked at in a container, by how deep it is
 
 
 def _estimate_bytes(value, *, _depth: int = 0) -> int:
-    """Fast O(1)-bounded shallow size estimate for cache accounting (never walks large graphs)."""
+    """Fast size estimate for cache accounting: a few items of each container, a few levels down, never a whole graph.
+
+    An object counts with its attributes. By its own size alone a function's fingerprint (twins.Print) was 48 bytes
+    instead of 2,300, so 281 MB of them counted as 14 and no budget here ever filled."""
     if value is None or isinstance(value, (bool, int, float)):
         return 32
     if isinstance(value, (bytes, bytearray, memoryview)):
         return len(value) + 33
-    if isinstance(value, str):
-        return sys.getsizeof(value)
-    if _depth >= 2:
-        return sys.getsizeof(value)
+    size = sys.getsizeof(value)
+    if isinstance(value, (str, type)) or _depth >= len(_ESTIMATE_SAMPLES):
+        return size
     if isinstance(value, dict):
-        n = len(value)
-        if not n:
-            return 64
-        sample = 0
-        count = 0
-        for k, v in value.items():
-            sample += _estimate_bytes(k, _depth=_depth + 1) + _estimate_bytes(v, _depth=_depth + 1)
-            count += 1
-            if count >= 16:
-                break
-        return sys.getsizeof(value) + (sample * n) // count
-    if isinstance(value, (list, tuple, set, frozenset)):
-        n = len(value)
-        if not n:
-            return 64
-        sample = 0
-        count = 0
-        for item in value:
-            sample += _estimate_bytes(item, _depth=_depth + 1)
-            count += 1
-            if count >= 16:
-                break
-        return sys.getsizeof(value) + (sample * n) // count
-    return sys.getsizeof(value)
+        items = value.items()
+    elif isinstance(value, (list, tuple, set, frozenset, sqlite3.Row)):
+        items = value
+    else:
+        held = getattr(value, '__dict__', None)
+        return size if not held else size + sum(_estimate_bytes(v, _depth=_depth + 1) for v in list(held.values())[:32])
+    count = len(value)
+    sample = [_estimate_bytes(item[0], _depth=_depth + 1) + _estimate_bytes(item[1], _depth=_depth + 1)
+              if isinstance(value, dict) else _estimate_bytes(item, _depth=_depth + 1)
+              for item in islice(items, _ESTIMATE_SAMPLES[_depth])]
+    return size + (sum(sample) * count // len(sample) if sample else 0)
 
 
 class ReadPending(TimeoutError):
@@ -106,6 +102,31 @@ def patiently(read, *, attempts: int | None = None, check_cancel=None, what: str
             _patience.scope = scope
 
 
+_CACHES: weakref.WeakSet = weakref.WeakSet()  # every ReadCache of the process
+_CACHES_LOCK = threading.Lock()
+
+
+def trim_all(keep_bytes: int, *, but=None) -> int:
+    """Empty the least recently used caches of the process until all of them hold at most `keep_bytes` together (`but`
+    is left alone: the one just used). Returns the bytes dropped. Call it with no cache's lock held."""
+    with _CACHES_LOCK:
+        caches = list(_CACHES)
+    total = sum(cache.total_bytes for cache in caches)
+    dropped = 0
+    for cache in sorted(caches, key=lambda cache: cache.used):
+        if total - dropped <= keep_bytes:
+            break
+        if cache is but or not cache.total_bytes or not cache.lock.acquire(blocking=False):
+            continue  # (a cache in use right now is not the one to empty)
+        try:
+            before = cache.total_bytes
+            cache.clear_idle()
+            dropped += before - cache.total_bytes
+        finally:
+            cache.lock.release()
+    return dropped
+
+
 class ReadCache:
     def __init__(self, bypass=lambda: False, *, max_entries: int = DEFAULT_MAX_ENTRIES,
                  max_bytes: int = DEFAULT_MAX_BYTES):
@@ -115,6 +136,9 @@ class ReadCache:
         self.lock = threading.RLock()
         self.entries = OrderedDict()
         self.total_bytes = 0
+        self.used = time.monotonic()  # when it was last read (trim_all)
+        with _CACHES_LOCK:
+            _CACHES.add(self)
 
     def _evict(self, key):
         entry = self.entries.pop(key, None)
@@ -179,6 +203,8 @@ class ReadCache:
         return self._get(key, version, build, ttl)
 
     def _get(self, key, version, build, ttl):
+        self.used = time.monotonic()
+        built = False
         with self.lock:
             entry = self.entries.setdefault(key, {'lock': threading.RLock(), 'users': 0, 'bytes': 0, 'has_ttl': False})
             if ('value' in entry and entry['version'] == version and
@@ -200,6 +226,7 @@ class ReadCache:
                     entry['builder'] = threading.get_ident()
                     try:
                         value = build()  # failures never replace the last successful result
+                        built = True
                         size = _estimate_bytes(value)
                         with self.lock:
                             old_size = entry.get('bytes', 0)
@@ -216,3 +243,5 @@ class ReadCache:
             with self.lock:
                 entry['users'] -= 1
                 self._trim()
+            if built:
+                trim_all(TOTAL_MAX_BYTES, but=self)

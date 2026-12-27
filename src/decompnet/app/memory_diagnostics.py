@@ -233,7 +233,10 @@ def memory_diagnostics(net, *, jobs=None, manager=None) -> dict:
         live = sum(1 for s in sessions if getattr(s, 'state', None) in LIVE)
         caches['agents'] = {'sessions': len(sessions), 'live': live}
 
+    from . import deep_memory
     return {
+        'app_and_children_mb': deep_memory.app_bytes() >> 20,
+        'ceiling_mb': deep_memory.ceiling_bytes() >> 20,
         'rss_bytes': rss,
         'rss_mb': round(rss / (1024 * 1024), 2),
         'peak_rss_bytes': peak,

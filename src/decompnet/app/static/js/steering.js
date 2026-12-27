@@ -960,7 +960,9 @@ function renderAutopilot(ov) {
     $("apBtn").textContent = "Stop";
   } else if (queued && !twinsRunning) {
     $("apTitle").textContent = "Autopilot: waiting for its turn";
-    $("apSub").textContent = `Other games' autopilots are running; this one starts when one of them ends. Agents can work meanwhile.${perm}`;
+    $("apSub").textContent = (ap.waiting_for === "memory"
+      ? "Waiting for free memory: the autopilots already running need what is left. This one starts when there is room."
+      : "Other games' autopilots are running; this one starts when one of them ends.") + ` Agents can work meanwhile.${perm}`;
     $("apBtn").textContent = "Stop";
   } else if (running && ap.phase === "preparing") {
     $("apBar").className = "workbar";

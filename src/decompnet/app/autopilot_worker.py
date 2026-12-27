@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 
 from ..hostenv import NO_WINDOW, stop_process_tree
-from . import process_names
+from . import deep_memory, process_names
 
 log = logging.getLogger("decompdecomp")
 
@@ -100,8 +100,9 @@ def _spawn(net, slug: str):
         command += ["--slots", f"{host}:{port}"]
         env["DECOMP_SLOTS_BROKER_TOKEN"] = token
     with log_path.open("ab") as errors:
-        return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, bufsize=0,
-                                env=env, creationflags=NO_WINDOW, start_new_session=os.name != "nt")
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, bufsize=0,
+                                   env=env, creationflags=NO_WINDOW, start_new_session=os.name != "nt")
+    return deep_memory.watch(process)  # (it counts against the app's memory ceiling)
 
 
 def run(net, slug: str, state: dict, workers, *, ids=(), spawn=None) -> None:
@@ -161,7 +162,9 @@ def run(net, slug: str, state: dict, workers, *, ids=(), spawn=None) -> None:
         reader.join(5)
         if state.get("state") == "running":
             state["state"] = "stopped"
-            if not state["stop"].is_set():
+            if over := deep_memory.stopped(getattr(process, "pid", None)):
+                state["no_drafts"] = f"Autopilot was stopped because {over}. Its finished work is saved: start it again to go on."
+            elif not state["stop"].is_set():
                 state["no_drafts"] = state.get("no_drafts") or (
                     "Autopilot's worker process stopped responding and was ended. Start Autopilot again to go on."
                     if silent else
@@ -358,6 +361,18 @@ def serve(net, start: dict, lines, emit) -> dict:
     return state
 
 
+def _until_the_app_ends(lines):
+    """The app's messages. Once they end (it quit, or was killed) this process has as long to finish as after a Stop:
+    workers whose app was force-quit ran on beside those of the app started next."""
+    yield from lines
+    def give_up():
+        log.warning("the app has been gone for %ss: ending", STOP_SECONDS)
+        os._exit(1)
+    timer = threading.Timer(STOP_SECONDS, give_up)
+    timer.daemon = True
+    timer.start()
+
+
 def _child_logging():
     from . import build_info
     logging.basicConfig(level=logging.INFO,
@@ -397,7 +412,7 @@ def child(db_path: str, home: str, slots: str | None = None) -> None:
             sys.stdout.write(json.dumps(message, default=str) + "\n")
             sys.stdout.flush()
 
-    serve(net, start, stdin, emit)
+    serve(net, start, _until_the_app_ends(stdin), emit)
 
 
 if __name__ == "__main__":

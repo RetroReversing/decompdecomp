@@ -5,6 +5,7 @@ all their trials were cached misses. This cache lasts one reuse pass, so the nex
 """
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict
+from contextlib import nullcontext
 
 from ..metadata_rows import rows as metadata_rows
 
@@ -34,17 +35,11 @@ class Donors:
         self.net = net
         self.project_id = proj['id']
         self.rows = []
+        borrowed = getattr(net, 'borrowed_project', lambda pid: nullcontext())
         for project in net.store.all('SELECT id FROM projects' + ('' if include_self else ' WHERE id!=?'),
                                      *(() if include_self else (proj['id'],))):
-            store = net.project_store(project['id'])
-            other = store.one('SELECT id,arch,big_endian FROM projects WHERE id=?', project['id'])
-            if other is None:raise ValueError('Donor project metadata is missing from its database.')
-            if (other['arch'], other['big_endian']) != (proj['arch'], proj['big_endian']):continue
-            self.rows.extend(metadata_rows(store,
-                ('function_id','project_id','size','compiler','fingerprint','vram'),
-                'SELECT i.function_id,i.project_id,i.size,i.compiler,i.fingerprint,f.vram FROM cross_game_index i '
-                "JOIN functions f ON f.id=i.function_id AND f.status='matched' WHERE i.project_id=?",
-                other['id']))
+            with borrowed(project['id']):  # every game is listed here: one that was closed is closed again
+                self.rows.extend(self._listed(project['id'], proj))
         self.rows.sort(key=lambda row:(row['size'], row['function_id']))
         self.sizes = [row['size'] for row in self.rows]
         self.bodies = OrderedDict()
@@ -52,6 +47,17 @@ class Donors:
         self.big = bool(proj['big_endian'])
         self._index = None
         self.by_id = {row['function_id']: row for row in self.rows}
+
+    def _listed(self, pid, proj):
+        """The matched donors of project `pid`, when it is for the same processor as `proj`."""
+        store = self.net.project_store(pid)
+        other = store.one('SELECT id,arch,big_endian FROM projects WHERE id=?', pid)
+        if other is None:raise ValueError('Donor project metadata is missing from its database.')
+        if (other['arch'], other['big_endian']) != (proj['arch'], proj['big_endian']):return []
+        return metadata_rows(store,
+            ('function_id','project_id','size','compiler','fingerprint','vram'),
+            'SELECT i.function_id,i.project_id,i.size,i.compiler,i.fingerprint,f.vram FROM cross_game_index i '
+            "JOIN functions f ON f.id=i.function_id AND f.status='matched' WHERE i.project_id=?", pid)
 
     def row(self, fid):
         """One donor as `candidates` gives it (None when it is no longer a matched donor of this pass)."""

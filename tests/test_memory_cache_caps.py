@@ -434,3 +434,59 @@ def test_memory_diagnostics_helper_and_endpoint(tmp_path):
     finally:
         net.store.close_readers()
         net.store.conn.close()
+
+
+def test_a_cached_fingerprint_counts_with_what_it_holds():
+    """281 MB of fingerprints were counted as 14, so no byte budget ever filled."""
+    import tracemalloc
+
+    from decompnet.app.twins import Print
+    from decompnet.read_cache import _estimate_bytes
+
+    def build():
+        return {i: Print(key=f'{i:040x}', refs=[f'sym_{i}_{j}' for j in range(8)], size=400 + i,
+                         addrs=[0x80000000 + i * 64 + j for j in range(8)], layout=[[j * 4 + 1000, 5000 + j] for j in range(8)])
+                for i in range(500)}
+    tracemalloc.start()
+    try:
+        prints = build()
+        real = tracemalloc.get_traced_memory()[0]
+    finally:
+        tracemalloc.stop()
+    assert real / 2 < _estimate_bytes(prints) < real * 2
+
+
+def test_all_read_caches_share_one_budget(monkeypatch):
+    """A donor search fills one cache per game: 297 of them, each within its own budget."""
+    import weakref
+
+    from decompnet import read_cache
+
+    monkeypatch.setattr(read_cache, '_CACHES', weakref.WeakSet())
+    monkeypatch.setattr(read_cache, 'TOTAL_MAX_BYTES', 10_000)
+    caches = [read_cache.ReadCache() for _ in range(20)]
+    for n, cache in enumerate(caches):
+        cache.used = n
+        cache.get('prints', 1, lambda: 'x' * 1000)
+        cache.used = n  # (a clock too coarse to order them would make this flaky)
+    assert sum(cache.total_bytes for cache in caches) <= 10_000
+    assert not caches[0].entries and caches[-1].entries  # the least recently used went first
+
+
+def test_read_caches_sharing_a_budget_do_not_wait_for_each_other(monkeypatch):
+    import threading
+
+    from decompnet import read_cache
+
+    monkeypatch.setattr(read_cache, 'TOTAL_MAX_BYTES', 1)
+    caches = [read_cache.ReadCache() for _ in range(4)]
+
+    def work(cache):
+        for n in range(200):
+            assert cache.get(n % 5, n, lambda n=n: str(n) * 50) == str(n) * 50
+    threads = [threading.Thread(target=work, args=(cache,), daemon=True) for cache in caches]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+        assert not thread.is_alive()
