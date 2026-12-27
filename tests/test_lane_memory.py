@@ -38,6 +38,13 @@ def test_a_lower_number_is_explained(machine):
     assert lane_memory.fit(4, lines.append) == 4 and not lines
 
 
+def test_cross_game_lanes_are_sized_by_what_they_really_use(machine):
+    """18 lanes counted as 900 MB each passed on a 128 GB Mac, then took 66 GB."""
+    machine(128, 100)
+    assert lane_memory.fit(18) == 18
+    assert lane_memory.fit(18, lane_mb=lane_memory.DONOR_LANE_MB) == 12
+
+
 def test_the_limit_can_be_changed_or_turned_off(machine, monkeypatch):
     machine(16, 12)
     monkeypatch.setenv('DECOMP_DEEP_LANE_MEMORY_MB', '0')

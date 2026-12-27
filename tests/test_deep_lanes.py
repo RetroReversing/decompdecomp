@@ -610,3 +610,29 @@ def test_a_lane_sends_its_errors_frames():
     except KeyError as error:
         frames = deep_lanes.failure_frames(error)
     assert frames and 'test_deep_lanes.py' in frames[-1] and '/' not in frames[-1].split(':')[0]
+
+
+def test_a_lane_ends_soon_after_its_parent_even_in_a_turn_that_does_not_stop(net):
+    """A killed worker's lanes went on for up to 45 s: a turn only notices its stop between candidates."""
+    import subprocess
+    code = """if True:
+        import sys, time
+        from decompnet.app import deep_lanes, similar_phase
+        deep_lanes.ABANDONED_SECONDS = .5
+        def stuck(*args, **kwargs):
+            print('busy', file=sys.stderr, flush=True)
+            time.sleep(120)
+        similar_phase.search_partition = stuck
+        deep_lanes.child(sys.argv[1], sys.argv[2], False)
+        """
+    lane = subprocess.Popen([sys.executable, '-c', code, net.store.path, str(net.workspace)],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        lane.stdin.write(json.dumps({'action': 'donors', 'ident': 1, 'slug': 'game', 'function_ids': []}).encode() + b'\n')
+        lane.stdin.flush()
+        assert any(b'busy' in line for line in lane.stderr)
+        lane.stdin.close()
+        assert lane.wait(timeout=20) == 1
+    finally:
+        lane.kill()
+        lane.wait()

@@ -46,3 +46,12 @@ def test_the_ceiling_is_half_the_memory_unless_set(monkeypatch):
     for value, expected in (("25", 16 << 30), ("0", 0), ("off", 0), ("junk", 32 << 30), ("500", 32 << 30)):
         monkeypatch.setenv("DECOMP_DEEP_MAX_RAM_PERCENT", value)
         assert deep_memory.ceiling_bytes() == expected, value
+
+
+def test_a_lane_is_stopped_before_the_worker_that_coordinates_them():
+    children = {1: (2, 3, 4), 2: (5,)}
+    # the reported case: the worker was a little bigger than each lane, so the whole search was stopped
+    used = {1: 3650, 2: 3400, 3: 3500, 4: 3300, 5: 50}
+    assert deep_memory._victim(used, children) == 3
+    # a worker that ran away itself is still the one to stop
+    assert deep_memory._victim({**used, 1: 22000}, children) == 1

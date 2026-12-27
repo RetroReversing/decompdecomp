@@ -118,6 +118,9 @@ def lane_slots(job, width):
     return 0 if getattr(job, 'donor_maximum', False) else width
 
 
+LANE_RETRIES = 2  # fresh lanes for a partition whose lane ended (the memory ceiling stops the biggest)
+
+
 def parallel(twins, slug, job):
     from .. import compiler
     from . import deep_lanes, workers
@@ -136,7 +139,7 @@ def parallel(twins, slug, job):
     width = donor_width(job, len(targets), workers.WORKERS, compiler.concurrency_limit())
     if width >= 2:  # (each is a child process of its own)
         from . import lane_memory
-        width = lane_memory.fit(width)
+        width = lane_memory.fit(width, lane_mb=lane_memory.DONOR_LANE_MB)
     since = getattr(job, 'cross_attempt_start', None)
     if width < 2:
         before = job.cross_matched
@@ -195,10 +198,15 @@ def parallel(twins, slug, job):
                     publish()
         lane_log = Log()
         try:
-            try:
-                result = lanes.donors(slug, ids, lane_log, **options)
-            except deep_lanes.Unavailable:
-                lane_log.check_cancel()
+            # Saved results and rejections make a fresh lane carry on where the last one ended. Running it here at once
+            # would add a lane's memory to this process, just when there is too little.
+            for _ in range(LANE_RETRIES + 1):
+                try:
+                    result = lanes.donors(slug, ids, lane_log, **options)
+                    break
+                except deep_lanes.Unavailable:
+                    lane_log.check_cancel()
+            else:
                 result = search_partition(net, slug, ids, job.stop, lane_log.progress, **options)
         except SearchStopped:
             return
