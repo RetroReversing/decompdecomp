@@ -19,6 +19,7 @@ from . import (
     forwarded_message_pointer,
     four_double_wrapper,
     guarded_packet_emission,
+    linked_halfword_views,
     linked_narrow_selector,
     linked_two_double_outputs,
     lookalike_donors,
@@ -30,7 +31,7 @@ from . import (
     split_double_wrapper,
 )
 
-FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY,sdk_nested_forward.FAMILY,project_nested_launcher.FAMILY,project_timer_scale.FAMILY,matched_callback_chain.FAMILY,split_double_wrapper.FAMILY,double_call_site.FAMILY,callback_symbol_evidence.FAMILY,guarded_packet_emission.FAMILY,overlay_widening_copy.FAMILY,four_double_wrapper.FAMILY,double_wrapper_chain.FAMILY,fixed_format_paired_copy.FAMILY,five_double_owner_call.FAMILY,forwarded_message_pointer.FAMILY,linked_narrow_selector.FAMILY,linked_two_double_outputs.FAMILY)
+FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY,sdk_nested_forward.FAMILY,project_nested_launcher.FAMILY,project_timer_scale.FAMILY,matched_callback_chain.FAMILY,split_double_wrapper.FAMILY,double_call_site.FAMILY,callback_symbol_evidence.FAMILY,guarded_packet_emission.FAMILY,overlay_widening_copy.FAMILY,four_double_wrapper.FAMILY,double_wrapper_chain.FAMILY,fixed_format_paired_copy.FAMILY,five_double_owner_call.FAMILY,forwarded_message_pointer.FAMILY,linked_narrow_selector.FAMILY,linked_two_double_outputs.FAMILY,linked_halfword_views.FAMILY)
 TYPE = rf'(?:{INTEGER}|void|float|double|f32|f64|{IDENT})(?:\s*\*)*'
 PARAM = re.compile(rf'\s*(?P<type>{TYPE})\s*\b(?P<name>{IDENT})\s*')
 _FLOAT_PROTOTYPE = re.compile(
@@ -72,6 +73,7 @@ def _mips_callee_seed_evidence(store, project_id, names):
 
 
 def _strip_evidence_markers(text):
+    text = linked_halfword_views.without_facts(text)
     text = linked_two_double_outputs.without_facts(text)
     text = linked_narrow_selector.without_facts(text)
     text = forwarded_message_pointer.without_facts(text)
@@ -139,6 +141,7 @@ def callee_evidence(net, proj, fn, source):
             records += forwarded_message_pointer.evidence(net, store, proj, cfg, console, fn, source)
             records += linked_narrow_selector.evidence(net, store, proj, console, fn, source)
             records += linked_two_double_outputs.evidence(store, proj, console, fn, source)
+            records += linked_halfword_views.evidence(net, store, proj, console, fn, source)
             records += boolean_callee_evidence.evidence(store, proj['id'], fn, source, unmatched, console.big_endian)
         for item in records:
             if sum(map(len, parts)) + len(item) <= 32000:
@@ -244,6 +247,9 @@ def _stale_float_local_edits(part, callee, header, callees, args, start, opening
 
 
 def variants(source, name, header='', callees='', _masked=False, *, asm=''):
+    halfword_views = linked_halfword_views.variants(source, name, callees)
+    if halfword_views:
+        return halfword_views
     double_outputs = linked_two_double_outputs.variants(source, name, callees)
     if double_outputs:
         return double_outputs
