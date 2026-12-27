@@ -61,3 +61,17 @@ assignment into the word local scored **68**. The app verified the
 exact version with typed callback pointers and the following helper's
 verified word result declaration. This adds an independent caller with
 separately measured companion edits.
+
+A 127-instruction N64 player-state function gave the same result on the
+same profile. Two predicates take no arguments, as confirmed by tracing
+their incoming registers. Correcting those calls moved the score from
+**351** to **51**. The single word index, sole signed-halfword argument
+and late cast moved it to **4**. Updating the nested byte directly with
+a compound OR scored **0**. The app verified the result with a typed
+callback pointer, pointer-returning allocator and the two index helpers'
+actual result types.
+
+The direct nested byte update alone tied at **351**. The signed-index
+shape alone scored **304**. Combining it with the nested byte update
+without the predicate corrections gave **300**. These controls separate
+the predicate correction from the repeated stack and field effects.
