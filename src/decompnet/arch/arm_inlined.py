@@ -179,6 +179,12 @@ def _plain(op: str) -> str:
     return op[:-1] if op.endswith("s") and op[:-1] in {*_TWO, "mov", "mvn", "neg", "rsb"} else op
 
 
+def _summed(address: str) -> bool:
+    """Whether an address is a plain sum of registers and numbers, all `_evaluate` reads. ARM code also has a shifted or
+    a subtracted index (`[r1, r2, lsl #2]`, `[r1, -r2]`): a crash report's IndexError stopped every machine draft."""
+    return all(re.fullmatch(r"r\d+|sb|sl|fp|ip|lr|#-?\w+", part.strip()) for part in address.strip("[] ").split(","))
+
+
 def _describe(ins: _Ins, operands: str) -> None:
     op, registers = _plain(ins.op), _registers(operands)
     if ins.op in ("bl", "blx"):
@@ -198,11 +204,12 @@ def _describe(ins: _Ins, operands: str) -> None:
         ins.reads, ins.writes = set(registers), {"flags"}
     elif ins.op in _LOADS and len(ins.args) == 2:
         ins.kind = "load" if "[" in ins.args[1] else "pure"
-        if "!" in operands:
-            ins.kind, ins.reads = "unknown", set(_ALL)
+        if "!" in operands or ins.kind == "load" and not _summed(ins.args[1]):
+            ins.kind, ins.reads, ins.writes = "unknown", set(_ALL), {registers[0]}  # (`_always` asks what it sets)
         else:
             ins.reads, ins.writes = set(_registers(ins.args[1])) if "[" in ins.args[1] else set(), {registers[0]}
-    elif ins.op in _STORES and len(ins.args) == 2 and "[" in ins.args[1] and "!" not in operands:
+    elif ins.op in _STORES and len(ins.args) == 2 and "[" in ins.args[1] and "!" not in operands \
+            and _summed(ins.args[1]):
         ins.kind, ins.reads = "store", set(registers)
     elif (op in ("mov", "mvn", "neg") and len(ins.args) == 2 or op in _TWO and len(ins.args) in (2, 3)) \
             and all(re.fullmatch(r"r\d+|sb|sl|fp|ip|lr|#-?\w+", a) for a in ins.args) and not ins.args[0].startswith("#"):

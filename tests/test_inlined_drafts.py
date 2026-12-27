@@ -160,6 +160,27 @@ def test_anything_unsure_leaves_the_assembly_as_it_is(change):
     assert asm != DEAL and called(asm) == (asm, {})
 
 
+@pytest.mark.parametrize("line", ["ldr r2, [r0, r1, lsl #2]", "ldr r5, [r0, r1, lsl #2]", "str r2, [r0, r1, lsl #2]",
+                                  "ldr r2, [r0, -r1]"])
+def test_an_address_that_is_no_plain_sum_is_not_read(line):
+    # (a crash report: the shifted index of ARM code had no register to name, and the machine drafts stopped)
+    asm = f"""\tarm_func_start pick
+pick:
+\tpush {{r4, r5, lr}}
+\tldr r5, _08000330 @ =0x01000193
+\t{line}
+\tadd r0, r2, r5
+\tpop {{r4, r5, lr}}
+\tbx lr
+_08000330: .4byte 0x01000193
+"""
+    assert called(asm) == (asm, {})
+    items, pool = arm_inlined._read(asm)
+    assert next(ins for ins in items if ins.op == line[:3] and "[" in ins.args[1]).kind == "unknown"
+    held = arm_inlined._always(items, pool, arm_inlined._Values())
+    assert ("r5" in held) is ("r5" not in line)
+
+
 def test_only_a_straight_function_can_be_called():
     assert arm_inlined.straight(STIR)
     looped = STIR.replace("\tmuls r1, r2\n", "\tbeq _08000130\n\tmuls r1, r2\n", 1)

@@ -1,6 +1,7 @@
 """Faults that crash reports from users' apps showed, each one's smallest case."""
 import errno
 import logging
+import os
 import sqlite3
 import subprocess
 import urllib.error
@@ -177,3 +178,55 @@ def test_a_failed_vm_restart_names_its_step_in_the_reported_words(monkeypatch, c
     with caplog.at_level(logging.ERROR, logger='decompdecomp'):
         linuxvm._restart()
     assert [step in str(r.msg) for r in caplog.records if r.levelno == logging.ERROR] == [True]
+
+
+def test_a_compiler_map_windows_holds_open_for_a_moment_is_still_replaced(tmp_path, monkeypatch):
+    # An error report: a DS project's file_compilers.json could not be replaced while a build read it (WinError 5).
+    from decompnet import atomic_files
+    from decompnet.consoles.nds import scratch
+    path = scratch.compilers_file(tmp_path, "usa")
+    path.parent.mkdir(parents=True)
+    refused, real, waits = [], os.replace, []
+
+    def replace(temporary, target):
+        if len(refused) < 2:
+            refused.append(target)
+            raise PermissionError(13, "Access is denied")
+        real(temporary, target)
+    monkeypatch.setattr(atomic_files, "os", SimpleNamespace(name="nt", replace=replace))
+    monkeypatch.setattr(atomic_files.time, "sleep", waits.append)
+    scratch.set_file_compiler(tmp_path, "usa", "src/a.c", "DS/1.2/sp4", "DS/2.0/sp1")
+    assert scratch.file_compilers(tmp_path, "usa") == {"src/a.c": "1.2/sp4"}
+    assert len(waits) == 2
+
+    def never(temporary, target):
+        raise PermissionError(13, "Access is denied")
+    monkeypatch.setattr(atomic_files, "os", SimpleNamespace(name="nt", replace=never))
+    with pytest.raises(PermissionError):  # (really not allowed: said, not retried for ever)
+        scratch.set_file_compiler(tmp_path, "usa", "src/a.c", "DS/2.0/sp1", "DS/2.0/sp1")
+
+
+def test_a_page_closed_while_it_sends_a_request_is_no_application_error():
+    import asyncio
+
+    from starlette.applications import Starlette
+    from starlette.responses import JSONResponse
+    from starlette.routing import Route
+
+    from decompnet.app.server import answer_disconnects
+
+    async def route(request):
+        return JSONResponse(await request.json())
+    app = Starlette(routes=[Route("/api/manual-mcp", route, methods=["POST"])])
+    answer_disconnects(app)
+    sent = []
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message)
+    scope = {"type": "http", "method": "POST", "path": "/api/manual-mcp", "raw_path": b"/api/manual-mcp", "headers": [],
+             "query_string": b"", "root_path": "", "scheme": "http", "server": ("127.0.0.1", 1), "http_version": "1.1"}
+    asyncio.run(app(scope, receive, send))
+    assert sent[0]["status"] == 499
