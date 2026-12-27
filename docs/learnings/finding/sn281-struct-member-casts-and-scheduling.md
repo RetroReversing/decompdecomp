@@ -22,8 +22,9 @@ GCC treats a varying-address struct member and a fixed-address scalar as not ali
 a plain cast has no such mark and is ordered against the scalar.
 
 Failed experiments that would otherwise be repeated:
-- About 60 spellings of the counter's helper (index in a local, `u32`/`s32`/`u16`, store after read, an array pointer,
+- About 30 spellings of the counter's helper (index in a local, `u32`/`s32`/`u16`, store after read, an array pointer,
   `++` then mask) with cast fields: none better than 435 and 1090. With struct members the plainest helper matched.
 
 What is controlled evidence and what is one function:
-Four functions with the macros as the only change. The alias rule is GCC's documented one, not traced in this build.
+Four functions with the macros as the only change. The alias rule is GCC 2.7/2.8's known
+in-struct/scalar one; it was not traced in this build.

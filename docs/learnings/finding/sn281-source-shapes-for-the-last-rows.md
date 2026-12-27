@@ -28,4 +28,4 @@ Failed experiments that would otherwise be repeated:
 - For the shifted virtual call: 160 orders of the six statements before it and 300 field spellings, best 415.
 
 What is controlled evidence and what is one function:
-Each line is one or two functions; the loop, chain and one-variable shapes held in five or more.
+Each line is one or two functions, except the loop shape, which several needed.
