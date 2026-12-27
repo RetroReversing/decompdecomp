@@ -177,6 +177,51 @@ def test_a_stop_from_another_thread_stops_the_autopilot_this_started():
     assert calls[-1] == {'slug': 'game', 'action': 'stop'}
 
 
+def _stopped_after_a_lost_connection(started_again, stop_replies=()):
+    """The requests of a run whose connection drops while Autopilot runs, then Ctrl-C."""
+    import threading
+    stop, calls, stops = threading.Event(), [], iter(stop_replies)
+    reads = iter([None, {'state': 'running', 'started_at': 7}, batch.Reconnected(),
+                  {'state': 'running', 'started_at': started_again}])
+
+    class App:
+        def request(self, path, body=None):
+            calls.append(body)
+            if body and body['action'] == 'start':
+                return {'autopilot': {'state': 'running', 'started_at': 7}}
+            if body:
+                if error := next(stops, None):
+                    raise error
+                return {}
+            reply = next(reads, None) or {'state': 'running', 'started_at': started_again}
+            if len(calls) == 1:
+                return {'autopilot': None}
+            if isinstance(reply, Exception):
+                raise reply
+            if len(calls) > 4:
+                stop.set()
+            return {'autopilot': reply}
+
+    try:
+        batch.run_project(App(), 'game', 0, label='game:', stop=stop)
+        raise AssertionError('the stop was not heard')
+    except KeyboardInterrupt:
+        return [body['action'] for body in calls if body]
+
+
+def test_a_lost_connection_does_not_forget_whose_autopilot_it_is():
+    """Ctrl-C stopped nine projects and left the one whose connection had dropped running."""
+    assert _stopped_after_a_lost_connection(7) == ['start', 'stop']
+    assert _stopped_after_a_lost_connection(8) == ['start']  # another run, started by someone else since
+
+
+def test_a_stop_whose_connection_drops_is_asked_again(capsys):
+    assert _stopped_after_a_lost_connection(7, [batch.Reconnected()]) == ['start', 'stop', 'stop']
+    assert 'game: stopping Autopilot' in capsys.readouterr().err
+    assert _stopped_after_a_lost_connection(7, [batch.Reconnected()] * 3) == ['start', 'stop', 'stop', 'stop']
+    assert 'could not confirm' in capsys.readouterr().err
+
+
 def test_a_pass_adds_up_every_projects_matches_and_keeps_them_across_runs(tmp_path, monkeypatch, capsys):
     import json
     path = tmp_path / 'batch.json'

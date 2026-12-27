@@ -148,6 +148,25 @@ def test_a_child_that_dies_leaves_a_stopped_run_that_says_why():
     assert state["state"] == "stopped" and "autopilot-worker.log" in state["no_drafts"]
 
 
+def test_a_child_that_goes_silent_is_ended(monkeypatch):
+    """A regular expression that never finished held a worker's interpreter lock: no counters, and a core for 90 minutes."""
+    import subprocess
+    monkeypatch.setattr(autopilot_worker, "SILENT_SECONDS", 0.5)
+    frozen = ("import re, sys; sys.stdin.readline(); print('{\"kind\": \"status\", \"fields\": {\"phase\": \"repairs\"}}', flush=True); "
+              "re.match(r'(?:a*)*(?:a*)*b', 'a' * 40) or re.match(r'(a|aa)+$', 'a' * 90 + 'b')")
+    children = []
+
+    def spawn(net, slug):
+        children.append(subprocess.Popen([sys.executable, "-c", frozen], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         start_new_session=True))
+        return children[0]
+
+    state = _state(_fork=None, no_drafts="")
+    autopilot_worker.run(SimpleNamespace(permuter=None), "game", state, 2, spawn=spawn)
+    assert state["phase"] == "repairs" and state["state"] == "stopped" and "stopped responding" in state["no_drafts"]
+    assert children[0].wait(5) != 0
+
+
 def test_a_child_that_cannot_start_leaves_the_run_to_the_app():
     def spawn(net, slug):
         raise OSError("no interpreter")

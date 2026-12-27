@@ -172,6 +172,25 @@ def test_the_locals_nothing_sets(body, found):
     assert twin_unset.unset(HEAD + RECORD + 'void f(Car *p) {\n    ' + body + '\n}\n', 'f') == found
 
 
+def test_a_long_comment_in_a_statement_is_read_at_once():
+    """Comments are read as blanks, and a run of n blanks before what is no name took 2^n steps: a process of its own,
+    since a regular expression that never ends can't be interrupted."""
+    import subprocess
+    import sys
+    source = 'void f(s32 *p) {\n    s32 t;\n    t /* ' + 'what the original did here, as far as anyone knows ' * 40 + '*/ = p[0];\n    p[1] = t;\n}\n'
+    run = subprocess.run([sys.executable, '-c', 'import sys; from decompnet.app import twin_unset; '
+                          'print(sorted(twin_unset.declared(sys.argv[1], "f")), twin_unset.unset(sys.argv[1], "f"))', source],
+                         capture_output=True, text=True, timeout=60)
+    assert run.stdout.strip() == "['t'] set()", run.stderr
+
+
+@pytest.mark.parametrize('text, names', [('s32 a', 'a'), ('u8 *p', 'p'), ('Car * const  *q', '* const  *q'), ('char const * volatile r[2]', 'r[2]'),
+                                         ('unsigned int *a, b = 2', 'a, b = 2'), ('a = b', None), ('return x', None)])
+def test_declarations_are_still_told_from_statements(text, names):
+    m = twin_unset.DECLARED.match(text)
+    assert (m and m[2].strip().endswith(names)) if names else m is None
+
+
 CAR = 'typedef struct { s32 id; float x, y, w, h; s32 mode; s32 hits; char rest[0x20]; } Car;\n'
 
 
