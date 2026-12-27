@@ -28,8 +28,8 @@ description: Match one or a batch of open functions by hand against the running 
   way to change a function's profile. The brief's "Closer attempt under another compiler profile" is where to start
   when it is there; before giving up on C that is closer under another profile (`fast_judge.py` records nothing), run it
   through one `compiler_experiments` trial so the app keeps it for the next worker.
-- At most 2 parallel judge runs, and one agent runs ONE judge or compile process at a time (parallel grids overloaded the
-  machine twice).
+- One agent runs ONE judge or compile process at a time (parallel grids overloaded the machine twice). That is your
+  judge slot: you don't ask a coordinator before a judge run or wait for one to grant it.
 - zsh does not split a flag string held in a variable: pass flags literally.
 
 **Small models (Claude Haiku): do not follow this file.** Read [HAIKU.md](HAIKU.md) instead (`next`, `try`, `done`
