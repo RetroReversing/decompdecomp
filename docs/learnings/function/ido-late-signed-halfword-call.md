@@ -45,3 +45,19 @@ staging the later operand and accessing the global pointer slot.
 Passing the sole predecessor argument and moving the explicit narrowing
 to the later call again matched. An explicit local alias for the global
 slot changed only the frame and spill offsets and scored 4.
+
+A 111-instruction N64 state update repeated the same predecessor pattern
+on the same compiler profile. The saved draft scored **340**. Using the
+verified one-argument first helper and one word index with an explicit
+signed-halfword conversion at the second call scored **14**. Correcting
+two independent entry helper calls, whose callee bodies confirmed the
+actual argument counts, brought that to **4**. Writing the nested byte OR
+as a compound assignment at its original field address brought it to
+**0**. With both surplus entry arguments present, the compound assignment
+variant scored **10**.
+
+Making the index local a halfword scored **745**. Narrowing at the
+assignment into the word local scored **68**. The app verified the
+exact version with typed callback pointers and the following helper's
+verified word result declaration. This adds an independent caller with
+separately measured companion edits.
