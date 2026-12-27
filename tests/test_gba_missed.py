@@ -454,6 +454,28 @@ def test_a_listed_start_in_the_pool_of_a_function_only_a_table_names_is_none():
     assert BASE + 0x218 not in missed.complete(image, [(BASE + 0x200, 8, True), (BASE + 0x218, 12, True)])[0]
 
 
+def test_a_constant_listed_as_a_function_gives_way_to_the_short_function_that_loads_it():
+    # ldr r1, [pc, #4]; movs r0, #1; strh r0, [r1]; bx lr; its constant, which was listed as a function of two
+    # instructions. Only a table names the code, and it saves nothing, so its table word is no proof
+    known = half(0x2001, BX_LR)
+    leaf = half(0x4901, 0x2001, 0x8008, BX_LR) + word(0x03001234)
+    parts = {0x200: known, 0x204: leaf, 0x210: half(PUSH, 0x2000, POP), 0x3000: word(BASE + 0x205)}
+    listed = [(BASE + 0x200, 4, True), (BASE + 0x20C, 4, True), (BASE + 0x210, 6, True)]
+    false, grown, found = missed.complete(rom(parts), listed)
+    assert false == {BASE + 0x20C} and not grown and [f[:3] for f in found] == [(BASE + 0x204, 12, True)]
+    # a project that has the constant as a function is told of both, and an import settles on the one function
+    seen = missed.unlisted(rom(parts), [(at, at + size, thumb) for at, size, thumb in listed])
+    assert [f["vram"] for f in seen["found"]] == [BASE + 0x204] and seen["inside"] == {BASE + 0x20C}
+    # a start that code calls stays
+    called = {**parts, 0x210: caller(0x210, 0x20C)}
+    assert not missed.complete(rom(called), [*listed[:2], (BASE + 0x210, 8, True)])[0]
+    # so does one with more in it than the constant, and one behind code that loads no word of it
+    longer = {**parts, 0x210: half(0x2001, BX_LR)}
+    assert not missed.complete(rom(longer), [listed[0], (BASE + 0x20C, 8, True)])[0]
+    apart = {**parts, 0x204: half(0x2002, NOP, NOP, BX_LR) + half(0x2003, BX_LR)}
+    assert not missed.complete(rom(apart), listed)[0]
+
+
 def in_three_pieces():
     """One function listed as three, its return and a case behind that among them. Read up to the case, it is whole
     with its return; only then does its branch to the case show that this is part of it too."""
