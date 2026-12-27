@@ -66,6 +66,16 @@ from .support import Jobs, Settings, session_options
 QUIT_DEADLINE_SECONDS = SHUTDOWN_SECONDS + RUNTIME_STOP_SECONDS + 5
 
 
+def answer_disconnects(app) -> None:
+    """A page closed or reloaded while it was still sending a request: nobody is left to answer and nothing was read, so
+    nothing is done. Unhandled, uvicorn logged it as an application error (a crash report of ClientDisconnect)."""
+    from starlette.requests import ClientDisconnect
+
+    async def gone(request: Request, error: Exception) -> Response:
+        return Response(status_code=499)  # (nginx's "client closed request"; it reaches no one)
+    app.add_exception_handler(ClientDisconnect, gone)
+
+
 def build(net: RomNetwork, home: Path, port: int, secret: str, *, headless: bool = False, mcp_url: str | None = None,
           reader=None, gateway=None, on_exit=None, on_stay=None):
     """`on_exit`: run first when the process is about to end or restart (`decomp serve` gives its terminal back from

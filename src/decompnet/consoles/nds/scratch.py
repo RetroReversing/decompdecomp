@@ -26,7 +26,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ... import toolchains
+from ... import atomic_files, toolchains
 from ...forks.project import ForkError, ForkProject
 from ...hostenv import NO_WINDOW
 from ...readme_links import DECOMPDECOMP, START_YOUR_OWN
@@ -152,7 +152,7 @@ def set_file_compiler(root: Path, version: str, source: str, compiler: str, defa
     path = compilers_file(root, version)
     tmp = path.with_suffix(".tmp")  # a build reading it meanwhile sees the old map or the new one, never half
     tmp.write_text(json.dumps(dict(sorted(found.items())), indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    atomic_files.replace(tmp, path)
 
 
 _DELINK_FILE = re.compile(r"^(\S+):[ \t]*$", re.M)
@@ -180,7 +180,7 @@ def set_own_compiler(root: Path, manifest: dict, compiler: str, sources: list[st
     path = compilers_file(root, version)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps({s: v for s, v in sorted(has.items()) if v != new}, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    atomic_files.replace(tmp, path)
     cfg = root / "tools" / "configure.py"
     cfg.write_text(re.sub(r'^MWCC_VERSION = "[^"]*"', f'MWCC_VERSION = "{new}"', cfg.read_text(encoding="utf-8"),
                           count=1, flags=re.M), encoding="utf-8")

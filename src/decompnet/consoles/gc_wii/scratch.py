@@ -36,7 +36,7 @@ from pathlib import Path
 
 from decompnet.hostenv import NO_WINDOW
 
-from ... import toolchains
+from ... import atomic_files, toolchains
 from ...forks import dtksplits
 from ...forks.project import ForkError, ForkProject
 from ...limits import capped
@@ -384,7 +384,7 @@ def _write(path: Path, text: str) -> None:
     tmp = path.with_suffix(".tmp")
     with open(tmp, "w", encoding="utf-8", newline="") as f:
         f.write(text)
-    tmp.replace(path)
+    atomic_files.replace(tmp, path)
 
 
 def configured_compiler(root: Path) -> str | None:
