@@ -27,18 +27,29 @@ NATIVE_SHARE = 0.6
 
 CPP272_0001_SHA256 = 'fbf093aef34cb064efab32ab7c1e897f5dc025bac0b6f95456f949f1316a36b7'
 
-# The cppn64.exe builds whose output the reconstructed SN64 GCC's native cpp (sn-n64-272-970404) reproduces byte for
-# byte once its LF line ends are made CRLF: build 0001's, compared on 3,290 C sources of an N64 game (matched,
-# saved, seeds and the latest attempts) with -P and the game's include folder. Under wibo on a Mac (Rosetta), each
-# Windows program costs about 0.07 s of processor just to start, which was all of cppn64's time and a fifth of a
-# compile's. Builds 0004 and 0006 ship other cppn64.exe files: they keep theirs until compared the same way.
-NATIVE_CPP = {CPP272_0001_SHA256}
+# The cppn64.exe builds the reconstructed SN64 GCC's native cpp (sn-n64-272-970404) stands in for, once its LF line
+# ends are made CRLF. Build 0001's: byte for byte on 3,290 C sources of an N64 game (matched, saved, seeds and the latest
+# attempts) with -P and the game's include folder. 2.8.1's (which build 0004 ships too) and 0006's: on all 445 C files of
+# ultralib, 0006's output was byte for byte and 2.8.1's differed only in how many blank lines stand in for a run of
+# them, which moves -g's line numbers in cc1's listing but not the objects (asn64 keeps no line numbers): every object
+# was byte-identical at -O0..-O3 -g (docs/learnings/finding/sn64-native-cpp-for-every-cppn64.md; 0001's differs in
+# blank lines on that corpus too). Under wibo on a Mac (Rosetta) each Windows program costs about 0.07 s of processor
+# just to start; under FEX-Emu on Linux Arm cppn64 took about 0.25 s a compile, JIT-compiled again every run.
+CPP281_SHA256 = '277f1db571ab963df68a07af8b128995493208776dd68a69979809e45d912595'  # 2.8.1's, and build 0004's
+CPP272_0006_SHA256 = 'c319b3e5e31496df543d4b9f2e698e1a772cb576640afbff233df18167098904'
+NATIVE_CPP = {CPP272_0001_SHA256, CPP281_SHA256, CPP272_0006_SHA256}
+
+
+def native_cpp_platform() -> bool:
+    """Where the original runs emulated: Rosetta on a Mac, FEX-Emu on Linux Arm. wibo runs natively on Intel Linux,
+    where starting it costs little."""
+    return sys.platform == 'darwin' or (sys.platform.startswith('linux') and platform.machine() in ('aarch64', 'arm64'))
 
 
 def native_cpp(cpp: Path, native: Path | None) -> Path | None:
-    """The native preprocessor to run instead of `cpp`, or None. Only on a Mac (wibo runs natively on Linux, where
-    starting it costs little), only for a cppn64.exe it was compared with, and only when it is installed."""
-    if sys.platform != 'darwin' or native is None or not native.is_file():
+    """The native preprocessor to run instead of `cpp`, or None. Only where the original is emulated
+    (native_cpp_platform), only for a cppn64.exe it was compared with, and only when it is installed."""
+    if not native_cpp_platform() or native is None or not native.is_file():
         return None
     try:
         verified = hashlib.sha256(cpp.read_bytes()).hexdigest() in NATIVE_CPP
@@ -156,9 +167,6 @@ def assemble(assembler: Path, runner: Path, assembly: Path, obj: Path, include: 
                       PSYQ_OBJECT_MAGIC)
 
 
-CPP281_SHA256 = '277f1db571ab963df68a07af8b128995493208776dd68a69979809e45d912595'
-
-CPP272_0006_SHA256 = 'c319b3e5e31496df543d4b9f2e698e1a772cb576640afbff233df18167098904'
 
 
 def preprocess(cpp: Path, runner: Path, output: Path, arguments: list, run,

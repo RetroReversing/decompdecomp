@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import tomllib
 from pathlib import Path
 
@@ -952,6 +953,37 @@ def test_the_fex_launcher_runs_wibo_i686_with_its_thunk_folders(tmp_path):
     (tmp_path / "empty").mkdir()
     with pytest.raises(toolchains.ToolchainError, match="i686"):
         toolchains._write_fex_launcher(tmp_path / "empty", {})
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the launcher is a POSIX shell script")
+def test_the_fex_launcher_keeps_fexserver_off_the_callers_pipes(tmp_path):
+    """FEX starts a FEXServer when none answers, and that server kept the compile's stdout and stderr open for about a
+    second after each compile: compiler.py, reading them to the end, made a 0.57 s compile take 1.6 s on Linux Arm
+    (docs/learnings/finding/sn64-fex-server-held-the-compile-pipes.md). The launcher starts the server itself, its
+    output sent nowhere, so the caller's pipes close when the compiler does."""
+    (tmp_path / "wibo-i686").write_bytes(b"\x7fELF")
+    bin_ = tmp_path / "fex" / "bin"
+    bin_.mkdir(parents=True)
+    # A server that lingers holding whatever it inherited, as FEXServer does; FEX itself just answers.
+    (bin_ / "FEXServer").write_text('#!/bin/sh\necho "$@" > "$(dirname "$0")/server-args"\n(sleep 5; echo late) &\n')
+    (bin_ / "FEX").write_text('#!/bin/sh\necho ran "$@"\n')
+    for stub in bin_.iterdir():
+        stub.chmod(0o755)
+    toolchains._write_fex_launcher(tmp_path, {"into": "fex", "emulator": "fex"})
+    started = time.monotonic()
+    result = subprocess.run([str(tmp_path / "wibo"), "cc1n64.exe"], capture_output=True, text=True, timeout=30)
+    assert time.monotonic() - started < 3
+    assert result.stdout.strip() == f"ran {tmp_path / 'wibo-i686'} cc1n64.exe" and "late" not in result.stdout
+    assert (bin_ / "server-args").read_text().split() == ["-p", str(toolchains.FEX_SERVER_PERSIST)]
+
+
+def test_a_new_fex_launcher_reinstalls_only_linux_arm_wibo():
+    """The FEX part's `launcher` revision is in the Arm install's fingerprint, so an Arm wibo written with the old
+    launcher is installed again; the Mac and Intel Linux wibo, which have no such part, keep theirs."""
+    wibo = toolchains.get("wibo")
+    fex = next(p for p in wibo.parts if p.get("emulator") == "fex")
+    assert fex.get("launcher") == 2
+    assert all("launcher" not in p for p in wibo.parts if p is not fex)
 
 
 def test_a_deb_whose_data_is_zstd_unpacks(tmp_path):
