@@ -995,7 +995,7 @@ def _spelled_body(source: str, name: str, arch: str, asm: str, flags, labels, st
         # and relabelled it, so the vector-order family never showed (test_vector_component_order_integration).
         proposals.append(text);labels.setdefault(text,family)
     for family,text in (_generated(copy_shape_repairs.variants, source,name,header)
-                        + _generated(capture_followup_repairs.variants, source,name,header,callees)
+                        + _generated(capture_followup_repairs.variants, source,name,header,callees,asm=asm)
                         + _generated(capture_followup_repairs.matched_callback_chain.variants, source,name,header,callees,asm)):
         proposals.append(text)
         labels[text] = family
