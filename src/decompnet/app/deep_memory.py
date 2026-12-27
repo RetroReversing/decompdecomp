@@ -4,8 +4,9 @@ Three repair families built every candidate before keeping 40, and one search pr
 computer swapping and nothing to stop it: the per-compiler limits don't cover the search processes, and the Rust
 lane's own recycle (rust_permuter.lanes_max_rss_bytes) only stops giving an over-cap process new work. Every search
 process is registered here as it starts (`watch`). While the processes under them use more than the ceiling
-together, the biggest one is killed, but not one that mostly coordinates others (`_victim`); the search records that function as an error and its own recovery starts a
-fresh process. DECOMP_DEEP_MAX_RAM_PERCENT changes the share, `0` or `off` turns it off.
+together, the biggest one is killed, but not one that mostly coordinates others (`_victim`); the search records that
+function as an error and its own recovery starts a fresh process. DECOMP_DEEP_MAX_RAM_PERCENT changes the share, `0`
+or `off` turns it off.
 
 Memory is what the system charges the process: on macOS its footprint, which counts compressed and swapped pages
 (resident size alone shrinks just when a runaway process starts to swap), on Linux resident plus swap. Windows has
