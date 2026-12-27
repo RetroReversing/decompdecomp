@@ -584,6 +584,9 @@ def register(app: App) -> None:
                 from ..engine import autopilot as autopilot_engine
                 settings.data["autopilot_projects"] = autopilot_engine.running_limit(data["autopilot_projects"])
                 autopilot_engine.configure(settings.data)
+            if "imports_at_once" in data:  # a batch import under way follows it too
+                from ..parallel_imports import at_once
+                settings.data["imports_at_once"] = at_once(data["imports_at_once"])
             if "budget_usd" in data:
                 settings.data["budget_usd"] = max(0.0, float(data["budget_usd"] or 0))
             if 'iterative_enabled' in data:

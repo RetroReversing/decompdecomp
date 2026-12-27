@@ -32,13 +32,13 @@ const ctx = {
   dialog(title, html, kind) { S.dialogKind = kind; for (const id of [...elements.keys()]) if (id !== 'libraryPick') elements.delete(id); const body = el('dialogBody'); body.title = title; body.innerHTML = html; return body; },
   beginWork: (log) => { log._workStatus = {textContent: '', dataset: {}}; return () => {}; },
   updateWorkProgress() {}, showJobError(log, message) { log.error = message; }, loadNav() { calls.push('loadNav'); },
-  followJob: () => { followers += 1; return new Promise((resolve) => { finishJob = resolve; }); },
+  followJob: (job, log, onUpdate) => { followers += 1; ctx.update = onUpdate; return new Promise((resolve) => { finishJob = resolve; }); },
   askPath: (why, path) => asked.push(path),
   api: async (url, options) => {
     calls.push(url);
     if (options?.body) bodies.push(options.body);
     if (url === '/api/rom-library/import') return options?.method === 'POST' ? {job: 'b1'} : {job: batchRunning};
-    if (url === '/api/settings') return {rom_library: options.body.rom_library};
+    if (url === '/api/settings') return {...S.st.settings, ...options.body};
     if (url === '/api/rom-library/games') return S.st.settings.rom_library ? {job: 'j1', folder: S.st.settings.rom_library} : {job: null, folder: ''};
     return {};
   },
@@ -137,6 +137,14 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.equal(JSON.stringify(bodies.at(-1)), JSON.stringify({paths: ['/g/x.z64', '/g/z.z64'], confirmed: true}));
   assert.equal(el('rlImport').textContent, 'Stop importing');
   assert.equal(el('rlImport').disabled, false);
+  // Each game importing now is listed with its step, and how many run at once can change meanwhile.
+  ctx.update(['x.z64: splitting'], {progress: {phase: 'Importing x.z64, z.z64', done: 0, total: 2, games: [
+    {name: 'x.z64', step: 'splitting', started: Date.now() / 1000 - 600}, {name: 'z.z64', step: '', started: Date.now() / 1000}]}});
+  assert.equal(el('rlRunning').hidden, false);
+  assert.match(el('rlRunning').innerHTML, /x\.z64<\/b>[^]*10 min · splitting[^]*z\.z64<\/b>[^]*just started/);
+  el('rlAtOnce').value = '4';
+  await el('rlAtOnce').onchange();
+  assert.equal(JSON.stringify(bodies.at(-1)), JSON.stringify({imports_at_once: 4}));
   // Reopened while it imports: followed again, not started again.
   batchRunning = 'b1';
   const before = followers;
@@ -151,6 +159,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
   assert.match(el('rlBatchResult').innerHTML, /Imported 1 of 2 games/);
   assert.match(el('rlBatchResult').innerHTML, /z.z64<\/b>: not a game/);
   assert.match(el('rlBatchResult').innerHTML, /href="#\/p\/x"/);
+  assert.equal(el('rlRunning').hidden, true, 'nothing importing any more');
   assert.equal(lib.selected.size, 0);
   assert.ok(calls.includes('loadNav'), 'the sidebar shows the new projects');
   assert.equal(calls.filter((u) => u === '/api/rom-library/games').length, listed + 1, 'listed again without the imported games');

@@ -687,6 +687,11 @@ If setup fails after accepting your ROM, reopen the project or retry: its verifi
 selection. Clear the folder setting to disable library searches. On POSIX systems, hashes are cached in memory until files change
 or the app restarts. Windows rehashes files because timestamps may not reliably reflect overwrites; original files are never moved by the search.
 
+**Choose from your ROM library** on the home screen lists the games there you haven't imported. Tick several and
+**Import** them together: **Games at once** (2 unless you change it, up to 8) are imported side by side, and each
+shows the step it is on. More at once finish a batch sooner, use more memory and leave the app slower to respond;
+the number can be changed while a batch runs.
+
 ## Invite browser contributors
 
 In a project's **Decompile together** section, start sharing and copy its invite link.

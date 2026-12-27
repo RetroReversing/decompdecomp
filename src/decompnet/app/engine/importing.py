@@ -22,7 +22,7 @@ from ...network import NetworkError
 from ...project import compiler_for, function_compiler_key
 from ...rom import DisassemblyTimeout, Picked, RomError, split
 from ...rom.symbols import AUTO_NAME, Symbol, SymbolTable
-from .. import recompile_review
+from .. import parallel_imports, recompile_review
 from .common import BASE_HEADER, GP_NOTE, data_preview, slugify
 
 # what the first header defines already: the game's typedefs of these names are left out (consoles/ps2/cheader.py)
@@ -351,8 +351,9 @@ class ImportMixin:
                      on_new_rom=None, rejudge_out: list | None = None) -> str:
         """ROM mode: split the program `console` read from the user's file, store every function as a target."""
         if reimport_slug is None:
-            return self._import_split(console, picked, toolchain=toolchain, flags=flags, log=log,
-                                      on_new_rom=on_new_rom)
+            with parallel_imports.claim(self, picked.info["sha1"], log):
+                return self._import_split(console, picked, toolchain=toolchain, flags=flags, log=log,
+                                          on_new_rom=on_new_rom)
         with self.progress.rebuilding(reimport_slug):
             return self._reimport_split(console, picked, toolchain=toolchain, flags=flags, log=log,
                                         reimport_slug=reimport_slug, rejudge_out=rejudge_out)
@@ -388,10 +389,7 @@ class ImportMixin:
                 if json.loads(p["config"]).get("rom", {}).get("sha1") == info["sha1"]:
                     log(f"already imported as {p['slug']}")
                     return p["slug"]
-            base = slugify(info["title"])
-            slug, n = base, 2
-            while self.store.one("SELECT 1 FROM projects WHERE slug=?", slug) or (self.workspace / slug).exists():
-                slug, n = f"{base}-{n}", n + 1
+            slug = parallel_imports.free_slug(self, slugify(info["title"]))
             workdir = self.workspace / slug
             workdir.mkdir(parents=True)
         else:
