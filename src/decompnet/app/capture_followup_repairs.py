@@ -21,6 +21,7 @@ from . import (
     guarded_packet_emission,
     linked_banked_text,
     linked_halfword_bank_clear,
+    linked_halfword_record_initializer,
     linked_halfword_views,
     linked_narrow_selector,
     linked_packed_selector,
@@ -38,7 +39,7 @@ from . import (
     split_double_wrapper,
 )
 
-FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY,sdk_nested_forward.FAMILY,project_nested_launcher.FAMILY,project_timer_scale.FAMILY,matched_callback_chain.FAMILY,split_double_wrapper.FAMILY,double_call_site.FAMILY,callback_symbol_evidence.FAMILY,guarded_packet_emission.FAMILY,overlay_widening_copy.FAMILY,four_double_wrapper.FAMILY,double_wrapper_chain.FAMILY,fixed_format_paired_copy.FAMILY,five_double_owner_call.FAMILY,forwarded_message_pointer.FAMILY,linked_narrow_selector.FAMILY,linked_two_double_outputs.FAMILY,linked_halfword_views.FAMILY,linked_halfword_bank_clear.FAMILY,sdk_fixed_transform.FAMILY,linked_banked_text.FAMILY,linked_packed_selector.FAMILY,linked_packed_selector_call.FAMILY,linked_text_cursor.FAMILY,linked_resource_id_calls.FAMILY)
+FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY,sdk_nested_forward.FAMILY,project_nested_launcher.FAMILY,project_timer_scale.FAMILY,matched_callback_chain.FAMILY,split_double_wrapper.FAMILY,double_call_site.FAMILY,callback_symbol_evidence.FAMILY,guarded_packet_emission.FAMILY,overlay_widening_copy.FAMILY,four_double_wrapper.FAMILY,double_wrapper_chain.FAMILY,fixed_format_paired_copy.FAMILY,five_double_owner_call.FAMILY,forwarded_message_pointer.FAMILY,linked_narrow_selector.FAMILY,linked_two_double_outputs.FAMILY,linked_halfword_views.FAMILY,linked_halfword_bank_clear.FAMILY,linked_halfword_record_initializer.FAMILY,sdk_fixed_transform.FAMILY,linked_banked_text.FAMILY,linked_packed_selector.FAMILY,linked_packed_selector_call.FAMILY,linked_text_cursor.FAMILY,linked_resource_id_calls.FAMILY)
 TYPE = rf'(?:{INTEGER}|void|float|double|f32|f64|{IDENT})(?:\s*\*)*'
 PARAM = re.compile(rf'\s*(?P<type>{TYPE})\s*\b(?P<name>{IDENT})\s*')
 _FLOAT_PROTOTYPE = re.compile(
@@ -82,6 +83,7 @@ def _mips_callee_seed_evidence(store, project_id, names):
 def _strip_evidence_markers(text):
     text = linked_resource_id_calls.without_facts(text)
     text = linked_halfword_bank_clear.without_facts(text)
+    text = linked_halfword_record_initializer.without_facts(text)
     text = linked_text_cursor.without_facts(text)
     text = linked_packed_selector_call.without_facts(text)
     text = linked_packed_selector.without_facts(text)
@@ -165,6 +167,7 @@ def callee_evidence(net, proj, fn, source):
             records += linked_text_cursor.evidence(net, store, proj, console, fn, source)
             records += linked_resource_id_calls.evidence(store, proj, console, fn, source)
             records += linked_halfword_bank_clear.evidence(net, proj, console, fn, source)
+            records += linked_halfword_record_initializer.evidence(net, proj, console, fn, source)
         for item in records:
             if sum(map(len, parts)) + len(item) <= 32000:
                 parts.append(item)
@@ -269,6 +272,9 @@ def _stale_float_local_edits(part, callee, header, callees, args, start, opening
 
 
 def variants(source, name, header='', callees='', _masked=False, *, asm=''):
+    record_init = linked_halfword_record_initializer.variants(source, name, header, callees)
+    if record_init:
+        return record_init
     bank_clear = linked_halfword_bank_clear.variants(source, name, header, callees)
     if bank_clear:
         return bank_clear
