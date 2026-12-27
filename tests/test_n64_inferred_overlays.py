@@ -549,3 +549,53 @@ def test_newly_closed_competing_bank_keeps_the_range_for_review(monkeypatch):
         return previous(image, at, end, vram, **kwargs)
     monkeypatch.setattr(mips_code_recovery, 'called_extent', expanded)
     assert inferred_overlays.split_concatenated(bytes(image), found) == (found, set())
+
+
+def test_self_mapping_ignores_unaligned_alias_in_second_place():
+    image = bytearray(0x4000)
+    base = 0x80232010
+    body = (0x27bdffe8, 0xafbf0014, 0x24020001, 0x8fbf0014, 0x03e00008, 0x27bd0018, 0, 0)
+    offsets = sorted(random.Random(23).sample(range(0x10, 0x1e0), 12))
+    for i, slot in enumerate(offsets):
+        at = slot * 16
+        struct.pack_into('>8I', image, at, *body)
+        # Put a second `jr ra` + nop 8 bytes before each entry so `base - 8`
+        # also hits `entries` at `i >= 2` without being 16-byte aligned.
+        struct.pack_into('>2I', image, at - 8, 0x03e00008, 0)
+        target = base + at
+        struct.pack_into('>I', image, 0x3000 + i * 4, 0x0c000000 | ((target >> 2) & 0x3ffffff))
+    found = [(0, len(image), 0x8019ADE0)]
+    result, scoped = inferred_overlays.recover(bytes(image), found)
+    assert result == [(0, len(image), base)]
+    assert scoped == {0}
+
+
+def test_self_jump_mapping_recovers_bank_without_internal_calls():
+    # Fill with branch instructions so only the true mapping avoids landing in delay slots.
+    image = bytearray(struct.pack('>I', 0x10000001) * (0x4000 // 4))
+    base = 0x80240000
+    offsets = sorted(random.Random(31).sample(range(0x10, 0x3e0), 20))
+    for slot in offsets:
+        at = slot * 16
+        # Jump with delay slot followed by a non-delay-slot target 16 bytes later.
+        jump = 0x08000000 | (((base + at + 16) >> 2) & 0x3ffffff)
+        struct.pack_into('>6I', image, at, jump, 0, 0x24020001, 0, 0x03e00008, 0)
+    wrong = [(0, len(image), 0x801B8910)]
+    result, scoped = inferred_overlays.recover(bytes(image), wrong)
+    assert result == [(0, len(image), base)]
+    assert scoped == {0}
+    # A bank already at a valid mapping is kept unchanged.
+    assert inferred_overlays.recover(bytes(image), [(0, len(image), base)]) == ([(0, len(image), base)], set())
+    # Too few jumps leaves the mapping unchanged.
+    sparse = bytearray(image)
+    for slot in offsets[10:]:
+        struct.pack_into('>I', sparse, slot * 16, 0)
+    assert inferred_overlays.recover(bytes(sparse), wrong) == (wrong, set())
+    # Concatenated jumps pointing to two different bases leave the bank untouched.
+    mixed = bytearray(image)
+    other_base = 0x80232000
+    for slot in offsets[10:]:
+        at = slot * 16
+        jump = 0x08000000 | (((other_base + at + 16) >> 2) & 0x3ffffff)
+        struct.pack_into('>I', mixed, at, jump)
+    assert inferred_overlays.recover(bytes(mixed), wrong) == (wrong, set())

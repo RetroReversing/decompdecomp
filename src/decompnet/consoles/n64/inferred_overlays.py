@@ -9,6 +9,7 @@ _MIN_CALLS = 32
 _MAX_PAIRS = 1_000_000
 _MIN_SELF_ENTRIES = 4
 _MIN_SELF_REFERENCES = 5
+_MIN_SELF_JUMPS = 16
 
 
 def _unique_closed_mapping(image, lo, hi, targets, scores, mapping, check):
@@ -146,10 +147,14 @@ def _self_mapping(image, lo, hi, vram, check):
     pointers = _code_pointers(words) - calls
     if len(entries) < _MIN_SELF_ENTRIES or (len(calls)+len(pointers)) * len(entries) > _MAX_PAIRS:
         return None
+    old_mapping = vram - lo
     scores = collections.Counter()
     for target in calls | pointers:
         check()
-        scores.update(target-at for at in entries)
+        scores.update(
+            mapping for at in entries
+            if (mapping := target - at) == old_mapping or not mapping % 16
+        )
     ranked = scores.most_common(2)
     if not ranked:
         return None
@@ -172,6 +177,62 @@ def _self_mapping(image, lo, hi, vram, check):
                               or leaf_extent(image, at, hi, target, cpu='vr4300')):
             closed += 1
     return (lo+mapping, score) if 2*closed >= score else None
+
+
+def _is_branch_or_jump(word):
+    """True when a MIPS instruction has a branch or jump delay slot."""
+    op = word >> 26
+    if op in (1, 2, 3, 4, 5, 6, 7, 20, 21, 22, 23):
+        return True
+    if op == 0 and (word & 63) in (8, 9):
+        return True
+    return op == 17 and (word >> 21) & 31 == 8
+
+
+def _self_jump_mapping(image, lo, hi, vram, check):
+    """(address, jump count) when internal `j` instructions uniquely pin a bank's mapping.
+
+    Some overlays call only resident code (too few internal `jal` targets for `_self_mapping`),
+    yet every `j` (opcode 2) instruction inside them targets a non-delay-slot instruction inside
+    the same bank. Only 16-byte-aligned mappings are considered, a valid current `vram` is kept,
+    and any ambiguity leaves the bank untouched.
+    """
+    words = struct.unpack_from(f'>{(hi-lo)//4}I', image, lo)
+    j_sites = [(i, 0x80000000 | ((word & 0x03ffffff) << 2))
+               for i, word in enumerate(words) if word >> 26 == 2]
+    if len(j_sites) < _MIN_SELF_JUMPS:
+        return None
+    old_mapping = vram - lo
+
+    def valid(mapping):
+        for _, target in j_sites:
+            offset = target - mapping - lo
+            if offset < 0 or offset >= hi - lo or offset & 3:
+                return False
+            ti = offset >> 2
+            if ti > 0 and _is_branch_or_jump(words[ti - 1]):
+                return False
+        return True
+
+    if valid(old_mapping):
+        return None
+    min_mapping = max(target - hi + 4 for _, target in j_sites)
+    max_mapping = min(target - lo for _, target in j_sites)
+    if min_mapping > max_mapping or max_mapping - min_mapping > 0x20000:
+        return None
+    start = (min_mapping + 15) & ~15
+    choices = []
+    for mapping in range(start, max_mapping + 1, 16):
+        check()
+        address = lo + mapping
+        if (mapping == old_mapping
+                or not 0x80000400 <= address < address + hi - lo <= 0x80800000):
+            continue
+        if valid(mapping):
+            choices.append(address)
+            if len(choices) > 1:
+                return None
+    return (choices[0], len(j_sites)) if len(choices) == 1 else None
 
 
 def _overlapping_scopes(result, changed):
@@ -198,7 +259,7 @@ def _recover_self_mapped(image, result, changed, taken, check):
         check()
         if lo in changed or lo < 0 or hi <= lo or hi > len(image) or (lo | hi) % 4:
             continue  # (one already corrected from other evidence keeps that answer)
-        found = _self_mapping(image, lo, hi, vram, check)
+        found = _self_mapping(image, lo, hi, vram, check) or _self_jump_mapping(image, lo, hi, vram, check)
         if found and not any(base < found[0]+hi-lo and found[0] < base+end-start for start,end,base in taken):
             moves.append((-found[1], index, found[0]))
     possible = safe_scopes(result, _overlapping_scopes(result, changed), taken) is not None
