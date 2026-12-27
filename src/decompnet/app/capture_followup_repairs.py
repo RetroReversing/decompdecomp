@@ -2,7 +2,7 @@
 import json
 import re
 
-from decomprepair import callee_layout
+from decomprepair import callee_contracts, callee_layout
 from decomprepair.integer_repair_support import IDENT, INTEGER, edit, locals_for, split_args, view
 from decomprepair.pattern_repairs import close
 
@@ -21,6 +21,16 @@ from . import (
 FAMILIES = ('typed_clamp_load','typed_pointer_load','loop_update_order','call_postincrement','callee_buffer_extent','known_call_signature','known_call_excess_arguments',callee_arity_evidence.FAMILY,sdk_nested_forward.FAMILY,split_double_wrapper.FAMILY,double_call_site.FAMILY,callback_symbol_evidence.FAMILY)
 TYPE = rf'(?:{INTEGER}|void|float|double|f32|f64|{IDENT})(?:\s*\*)*'
 PARAM = re.compile(rf'\s*(?P<type>{TYPE})\s*\b(?P<name>{IDENT})\s*')
+_FLOAT_PROTOTYPE = re.compile(
+    rf'^[ \t]*(?:extern[ \t]+)?(?P<result>f32|float)[ \t]+(?P<name>{IDENT})'
+    r'[ \t]*\((?P<params>[^(){};]*)\)[ \t]*;', re.M,
+)
+_LEADING_SCALAR = re.compile(rf'\s*({callee_layout.SCALAR})\s+({IDENT})[ \t]*;')
+_STRAIGHT_ASSIGNMENT = re.compile(rf'\s*({IDENT})[ \t]*=[ \t]*(?![=])([^;{{}}]+);')
+_LATER_DECLARATION = re.compile(
+    rf'(?:^|[;{{}}])\s*(?:(?!(?:return|else)\b){IDENT}\s+)+(?:\*\s*)*{IDENT}\s*(?=[=,;\[])',
+)
+
 
 
 def _mips_callee_seed_evidence(store, project_id, names):
@@ -149,6 +159,58 @@ def member_type(part, header, expression):
     return typ
 
 
+def _initialized_float_read(part, name, call_at):
+    """A plain float automatic assigned in the unconditional entry statements."""
+    escaped = re.escape(name)
+    body = part.body
+    if re.search(r'\b(?:goto|switch|for|while|do|typedef|setjmp|longjmp|__attribute__|__declspec__|typeof)\b', body):
+        return False
+    declarations = {}
+    pos = 0
+    while declaration := _LEADING_SCALAR.match(body, pos):
+        declarations[declaration[2]] = declaration[1]
+        pos = declaration.end()
+    if declarations.get(name) not in ('f32', 'float'):
+        return False
+    later = body[pos:]
+    if _LATER_DECLARATION.search(later) or re.search(rf'&\s*\(*\s*{escaped}\b', later):
+        return False
+    entry = body[:call_at - part.opening - 1]
+    while assignment := _STRAIGHT_ASSIGNMENT.match(entry, pos):
+        if assignment[1] == name:
+            return not re.search(rf'\b{escaped}\b', assignment[2])
+        pos = assignment.end()
+    return False
+
+
+def _stale_float_local_edits(part, callee, header, callees, args, start, opening, end):
+    """Keep the matched unary float ABI when the extra actual is a dead read."""
+    if len(args) != 2 or not re.fullmatch(IDENT, args[1]):
+        return []
+    ref = re.compile(rf'\b{re.escape(callee)}\b')
+    if ref.search(_blank(header)) or len(ref.findall(part.clean)) != 2:
+        return []
+    declarations = [p for p in _FLOAT_PROTOTYPE.finditer(part.clean, 0, part.opening) if p['name'] == callee]
+    if len(declarations) != 1:
+        return []
+    proto = declarations[0]
+    if callee_contracts.signature(proto['result'], proto['params'], named=False) != ('f32', ('f32', 'f32')):
+        return []
+    span = find(callees, callee)
+    if not span:
+        return []
+    definition = re.match(rf'\s*(f32|float)\s+{re.escape(callee)}\s*\(([^()]*)\)\s*{{',
+                          _blank(callees[span[0]:span[1]]))
+    if not definition or callee_contracts.signature(definition[1], definition[2], named=True) != ('f32', ('f32',)):
+        return []
+    if not _initialized_float_read(part, args[1], start):
+        return []
+    kept_formal, _ = split_args(proto['params'])
+    kept_actual, _ = split_args(part.clean[opening + 1:end - 1])
+    return [(proto.start('params') + kept_formal[1], proto.end('params'), ''),
+            (opening + 1 + kept_actual[1], end - 1, '')]
+
+
 def variants(source, name, header='', callees='', _masked=False):
     part = view(source,name)
     context = header+'\n'+source+'\n'+callees
@@ -275,8 +337,11 @@ def variants(source, name, header='', callees='', _masked=False):
                     amp=part.clean.rfind('&',0,pos);edits.append((amp,base+use.end(),var))
                 else:edits.append((pos,base+use.end(),var+'[0]'))
             add(FAMILIES[4],edits)
+        stale_float = _stale_float_local_edits(part, callee, header, callees, args, start, opening, end)
+        if stale_float:
+            add(FAMILIES[6], stale_float)
         # A matched callee definition, not a score or guessed prototype, establishes arity.
-        # Only drop literal trailing arguments (no reads/side effects), and update every direct site.
+        # Literal trailing arguments have no reads or side effects.
         prototypes=[p for p in _PROTO.finditer(part.clean[:part.opening]) if p[1]==callee]
         if (len(prototypes)==1 and len(args)>len(params) and len(params)<=8
             and not re.search(rf'^\s*#\s*define\s+{callee}\b',header+'\n'+source,re.M)

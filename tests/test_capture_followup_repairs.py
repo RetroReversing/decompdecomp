@@ -137,3 +137,44 @@ def test_open_callee_seed_reaches_generation_as_assembly_evidence(tmp_path):
     assert "move $t0, $a2" in evidence and "80001000" not in evidence
     assert set(repairs.definitions(evidence)) == {"f2"}
     assert "f1" not in repairs.callee_evidence(net, proj, fn, "void f0(void) { f2(); }")
+
+
+def test_matched_unary_float_call_drops_only_a_definitely_initialized_local_read():
+    from decompnet.app import capture_followup_repairs as repairs
+
+    matched = 'f32 angle_wave(f32 value) { return value * 2.0f; }'
+    source = '''f32 angle_wave(f32, f32);
+f32 limit(f32);
+
+f32 step(f32 value) {
+    f32 previous;
+    previous = value + 1.0f;
+    if (value > 2.0f) {
+        value = 2.0f;
+    }
+    return limit(value + angle_wave(previous / 3.0f, previous));
+}
+'''
+    expected = source.replace('angle_wave(f32, f32)', 'angle_wave(f32)').replace(
+        'previous / 3.0f, previous', 'previous / 3.0f',
+    )
+
+    def generated(text=source, header='', callees=matched):
+        return [child for family, child in repairs.variants(text, 'step', header, callees)
+                if family == 'known_call_excess_arguments']
+
+    assert generated() == [expected]
+    assert generated(callees='') == []
+    assert generated(callees=matched.replace('f32 angle_wave', 'f64 angle_wave')) == []
+    assert generated(callees=matched.replace('f32 value)', 'f32 value, f32 extra)')) == []
+    assert generated(header='f32 angle_wave(f32, f32);') == []
+    assert generated(source.replace('    previous = value + 1.0f;', '')) == []
+    assert generated(source.replace('    previous = value + 1.0f;', '    if (value) previous = value + 1.0f;')) == []
+    assert generated(source.replace('    previous = value + 1.0f;', '    previous = previous + value;')) == []
+    assert generated(source.replace('f32 previous;', 'volatile f32 previous;')) == []
+    assert generated(source.replace('f32 previous;', 'static f32 previous;')) == []
+    assert generated(source.replace('    return limit(', '    consume(&(previous));\n    return limit(')) == []
+    assert generated(source.replace('    return limit(', '    consume(&angle_wave);\n    return limit(')) == []
+    assert generated(source.replace('    return limit(', '    return angle_wave(value, previous) + limit(')) == []
+    assert generated(source.replace('3.0f, previous)', '3.0f, previous++)')) == []
+    assert generated(source.replace('        value = 2.0f;', '        f32 local, previous;\n        value = 2.0f;')) == []
