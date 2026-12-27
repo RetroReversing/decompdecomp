@@ -22,7 +22,14 @@ def _immediate(word):
 
 def _registers(words):
     """Reject unknown instructions and access to the caller's frame or its argument homes."""
-    frame = -_immediate(words[0]) if words[0] >> 16 == 0x27BD else 0
+    # IDO can materialize an address or move an FP value before allocating the frame.
+    prologue_at = next((i for i, word in enumerate(words[:4]) if word >> 16 == 0x27BD), None)
+    frame = -_immediate(words[prologue_at]) if prologue_at is not None else 0
+    if prologue_at and any(word >> 26 not in (9, 15, 0x11) for word in words[:prologue_at]):
+        return None
+    if prologue_at and any(word >> 26 == 0x11 and (word >> 21) & 31 not in (4, 5, 6)
+                           for word in words[:prologue_at]):
+        return None
     if frame < 0 or frame % 4:
         return None
     decoded = []
@@ -38,16 +45,18 @@ def _registers(words):
         if FP in reads | writes:
             return None
         if SP in writes:
-            prologue = index == 0 and word >> 16 == 0x27BD
+            prologue = index == prologue_at and word >> 16 == 0x27BD
             in_return_slot = index > 0 and words[index - 1] == JR_RA
-            before_final_return = index == len(words) - 3 and words[index + 1] == JR_RA
-            epilogue = (in_return_slot or before_final_return) and word >> 16 == 0x27BD and offset == frame
+            before_return = index + 2 < len(words) and words[index + 1] == JR_RA
+            epilogue = (in_return_slot or before_return) and word >> 16 == 0x27BD and offset == frame
             if not (prologue or epilogue):
                 return None
         elif SP in reads:
             width = _STACK_WIDTH.get(op)
-            first_arg_home = op == 0x2B and rt == 4 and offset == frame
-            after_restore = index >= 2 and index == len(words) - 1 and words[index - 2] >> 16 == 0x27BD and words[index - 1] == JR_RA
+            first_arg_home = width is not None and frame <= offset and offset + width <= frame + 4
+            after_restore = index >= 2 and words[index - 2] >> 16 == 0x27BD and words[index - 1] == JR_RA
+            if prologue_at is not None and index < prologue_at:
+                return None
             if (after_restore or rs != SP or width is None
                     or not (0 <= offset <= frame - width or first_arg_home)
                     or (rt == SP and op in _STACK_INTEGER_STORES)):
@@ -67,8 +76,10 @@ def _branches(words):
         relative = op in (1, 4, 5, 6, 7, 0x14, 0x15, 0x16, 0x17) or (op == 0x11 and rs == 8)
         if relative:
             target = index + 1 + _immediate(word)
-            if (not 0 <= target < len(words) or words[target] >> 16 == 0x27BD
-                    or (op == 1 and rt not in (0, 1, 2, 3))):
+            if not 0 <= target < len(words) or (op == 1 and rt not in (0, 1, 2, 3)):
+                return None
+            if (words[target] >> 16 == 0x27BD and
+                    (_immediate(words[target]) < 0 or target + 1 >= len(words) or words[target + 1] != JR_RA)):
                 return None
             destinations[index] = target
         if relative or op == 3 or word == JR_RA:

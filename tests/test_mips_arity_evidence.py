@@ -180,3 +180,77 @@ def test_unused_nested_argument_may_still_be_live_after_return():
     read_a2 = 0x00C01025
     target = code(CALL, NOP, read_a2, RETURN, NOP)
     assert not unused_argument(target, True, THIRD_ARG, vram=0x80001000, callee_unused=lambda _: True)
+
+
+def test_unused_arguments_allow_late_frame_and_shared_return():
+    from decompnet.arch.mips_arity_evidence import THIRD_ARG, unused_argument
+
+    callee = code(
+        0x3C068001,  # lui a2, 0x8001
+        0x24C60010,  # addiu a2, a2, 16
+        0x27BDFFE8,  # addiu sp, sp, -24
+        0x308500FF,  # andi a1, a0, 255
+        0x10000002,  # branch to shared frame restore
+        NOP,
+        NOP,
+        0x27BD0018,
+        RETURN,
+        NOP,
+    )
+    assert unused_second_argument(callee, True)
+    assert unused_argument(callee, True, THIRD_ARG)
+
+
+def test_published_halfword_trim_requires_target_and_single_local_use():
+    class Store:
+        def all(self, sql, *args):
+            return [{'name': 'start', 'vram': 0x80001234,
+                     'target': code(0x3C068001, WRITE_A1, RETURN, NOP)}]
+
+    assembly = """lui $v1, %hi(root)
+addiu $v1, $v1, %lo(root)
+lw $t6, 0x0($v1)
+lui $a2, %hi(published)
+lw $v0, 0x0($v1)
+addiu $a2, $a2, %lo(published)
+lw $t7, 0x4($v0)
+sw $t7, 0x0($a2)
+lh $a1, 0x1A($t7)
+addiu $a1, $a1, 0x42
+sh $a1, 0xE($v0)
+jal start
+nop"""
+    from decompnet.seeds import M2C_MACROS
+
+    source = M2C_MACROS + """
+extern void *root;
+extern void *published;
+void start(s32, s16, void **);
+
+void run(void) {
+    void *local;
+    s16 mode;
+    local = M2C_FIELD(root, M2C_UNK **, 0x4);
+    published = local;
+    mode = M2C_FIELD(local, s16 *, 0x1A) + 0x42;
+    M2C_FIELD(root, s16 *, 0xE) = mode;
+    start(1, mode, &published);
+}
+"""
+
+    def repairs(text, asm=assembly):
+        evidence = '\n'.join(callee_arity_evidence.evidence(Store(), 1, True, {'asm': asm}, ['start'], text))
+        return [child for family, child in capture_followup_repairs.variants(text, 'run', callees=evidence)
+                if family == callee_arity_evidence.FAMILY]
+
+    wide, narrow = repairs(source)
+    assert 's32 mode;' in wide
+    assert 's16 mode;' in narrow
+    assert 'void start(s32);' in wide
+    assert 'start(1);' in wide
+    assert 'M2C_FIELD(published, s16 *, 0x1A)' in wide
+    assert not repairs(source, assembly.replace('0x1A', '0x1C'))
+    assert not repairs(source, assembly.replace('sw $t7', 'sw $t8'))
+    assert not repairs(source.replace('&published', '&published[mode++]'))
+    assert not repairs(source.replace('start(1, mode', 'start(1, mode++'))
+    assert not repairs(source.replace('published = local;', 'published = local; observe(local);'))
