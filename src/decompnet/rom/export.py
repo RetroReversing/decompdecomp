@@ -154,7 +154,7 @@ def remove_foreign_bank_labels(root: Path, functions, segments=()) -> None:
         removed_entries = set()
         def keep(match, source=text, directory=path.parent.name, removed_entries=removed_entries):
             name = match[2]
-            if match[1] == 'endlabel':
+            if match[1] in ('endlabel', 'enddlabel'):  # (alone, its .size names a symbol the file doesn't have: #7130)
                 if name in removed_entries:
                     removed_entries.remove(name)
                     return ''
@@ -173,13 +173,42 @@ def remove_foreign_bank_labels(root: Path, functions, segments=()) -> None:
                 return match[0]
             next_word = _ADDR_COMMENT.search(source, match.end())
             if next_word and int(next_word[1], 16) != expected:
-                if match[1] == 'glabel':
+                if match[1] in ('glabel', 'dlabel'):
                     removed_entries.add(name)
                 return ''
             return match[0]
         updated = _SPLAT_CODE_LABEL.sub(keep, text)
         if updated != text:
             path.write_text(updated, encoding='utf-8')
+
+
+def localize_repeated_labels(root: Path, functions) -> None:
+    """Overlays that share RAM addresses give their data and labels the same names, and the link refuses two global
+    definitions of one (#7130). One stays global; the others keep their label for their own file, whose references mean
+    it. The one that stays is a function's own file, else assembly the link includes: a matched function's isn't."""
+    own = {fn['asm']: fn['name'] for fn in functions}
+    unlinked = {fn['asm'] for fn in functions if fn['kind'] == 'c'}
+    texts, places = {}, {}
+    for path in sorted((root / 'asm').rglob('*.s')):
+        texts[path] = path.read_text(encoding='utf-8')
+        relative = path.relative_to(root).as_posix()
+        for kind, name in _SPLAT_CODE_LABEL.findall(texts[path]):
+            if kind not in ('nonmatching', 'enddlabel', 'endlabel'):
+                rank = 0 if own.get(relative) == name else 2 if relative in unlinked else 1
+                places.setdefault(name, {})[path] = rank
+    changes = {}
+    for name, files in places.items():
+        kept = min(files, key=files.get)
+        for path in files:
+            if path != kept:
+                changes.setdefault(path, set()).add(name)
+    for path, names in changes.items():
+        def local(match, names=names):
+            kind, name = match[1], match[2]
+            if name not in names or kind in ('enddlabel', 'endlabel'):
+                return match[0]
+            return '' if kind == 'nonmatching' else f'{kind} {name}, local\n'  # (`nonmatching` makes a global of its own)
+        path.write_text(_SPLAT_CODE_LABEL.sub(local, texts[path]), encoding='utf-8')
 
 
 def remove_shadowed_bss(root: Path, functions) -> None:
@@ -789,6 +818,8 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
             f'The other {len(excluded) - len(overlays)} retain their original cartridge text.')
 
     progress_step(log, 3, 'Writing data and layout')
+
+    localize_repeated_labels(out, functions)
 
     # 3. everything else splat wrote: entry code, data, bss, binary blobs
     config = yaml.safe_load((out / "splat.yaml").read_text(encoding="utf-8"))

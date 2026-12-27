@@ -64,3 +64,35 @@ def backward_delay_highs(text: str, big_endian: bool) -> str:
     for start, end, replacement in reversed(replacements):
         text = text[:start] + replacement + text[end:]
     return text
+
+
+_NULL_LABEL = re.compile(r"^(\s*/\*\s*[0-9a-f]+\s+[0-9a-f]{8}\s+0{8}\s*\*/\s*\.word\s+)\.L0+[ \t]*$", re.I | re.M)
+_HALF = re.compile(r"%(hi|lo)\(\s*([\w.$]+)\s*([^()\n]*)\)")
+
+
+def null_labels(text: str) -> str:
+    """A zero in a jump table as the zero it is: splat can name it as a label at address 0, which nothing defines."""
+    return _NULL_LABEL.sub(r"\g<1>0x00000000", text)
+
+
+def unpaired_highs(text: str, big_endian: bool) -> str:
+    """The original word for a high half without its own low half, where a later low half is of the same symbol.
+
+    GNU ld takes a HI16's carry from the next LO16 of its symbol, so it would take the wrong addend's (#7130). Like
+    backward_delay_highs' words, it needs revisiting if that address is moved in a modified game.
+    """
+    halves = [(m.start(), m[1], m[2], re.sub(r"\s", "", m[3]).lower()) for m in _HALF.finditer(text)]
+    lows = {(symbol, addend) for _, half, symbol, addend in halves if half == "lo"}
+    last = {symbol: at for at, half, symbol, _ in halves if half == "lo"}
+    alone = {at for at, half, symbol, addend in halves
+             if half == "hi" and (symbol, addend) not in lows and last.get(symbol, -1) > at}
+    if not alone:
+        return text
+
+    def raw(line: re.Match) -> str:
+        high = _HALF.search(line["instruction"])
+        if not high or line.start("instruction") + high.start() not in alone:
+            return line[0]
+        word = int.from_bytes(bytes.fromhex(line["bytes"]), "big" if big_endian else "little")
+        return f"{line['prefix']}.word 0x{word:08X}" if word >> 26 == 15 else line[0]
+    return _INSTRUCTION.sub(raw, text)
