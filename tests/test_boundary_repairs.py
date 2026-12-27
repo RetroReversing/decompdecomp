@@ -932,6 +932,48 @@ def test_extend_start_preview_apply_and_undo(tmp_path, monkeypatch):
         repair.preview(net, 'game', 'fn', 'extend_start', entry=0x80001010)
 
 
+def test_extend_start_reaches_words_the_import_mapped_to_no_segment(tmp_path, monkeypatch):
+    """LEGO Racers' second overlay: three functions began after their loop's last jump, each in a segment of its own
+    that starts there, and every extent that took their first instructions crossed the mapping."""
+    net = RomNetwork(tmp_path / 'db', tmp_path)
+    image = raw(0x03E00008, 0x00000000, 0x24050000, 0x08000403, 0x24A50001, 0x03E00008, 0x00000000)
+    (tmp_path / 'rom.z64').write_bytes(image)
+    def seg(name, lo, hi):
+        return {'name': name, 'rom_start': lo, 'rom_end': hi, 'vram': 0x80001000 + lo}
+    def project(segments):
+        return json.dumps({'kind': 'rom', 'platform': 'n64', 'big_endian': True, 'gp': 0, 'rom': {'file': 'rom.z64'},
+                           'compiler': {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-O2']}, 'segments': segments})
+    with net.store.tx() as db:
+        db.execute("INSERT INTO projects(id,slug,name,root,arch,big_endian,config) VALUES(1,'game','Game',?,'mips',1,?)",
+                   (str(tmp_path), project([seg('a', 0, 8), seg('b', 16, 28)])))
+        db.execute("INSERT INTO context_versions(project_id,version,header,created_at) VALUES(1,1,'',0)")
+        for name, lo, hi in (('before', 0, 8), ('fn', 16, 28)):
+            db.execute("INSERT INTO functions(project_id,name,vram,rom_offset,size,n_insns,target,relocs,asm,unit,status) VALUES(1,?,?,?,?,?,?,'[]','','code','open')",
+                       (name, 0x80001000 + lo, lo, hi - lo, (hi - lo) // 4, image[lo:hi]))
+            db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(1,?,?,?,'func')", (name, 0x80001000 + lo, hi - lo))
+    monkeypatch.setattr(net, 'regression_test', lambda *a, **k: [])
+    before = dict(net._function('fn', 'game'))
+    with pytest.raises(NetworkError, match='crosses the original segment mapping'):
+        repair.preview(net, 'game', 'fn', 'extend_start', entry=0x80001004)
+
+    plan = repair.preview(net, 'game', 'fn', 'extend_start', entry=0x80001008)
+    assert 'segments' not in repair.public(plan)
+    result = repair.apply(net, 'game', 'fn', 'extend_start', plan['revision'], plan['image'], note='evidence', entry=0x80001008)
+    after = net._function('fn', 'game')
+    assert (after['rom_offset'], after['size'], after['target']) == (8, 20, image[8:])
+    mapped = net.cfg(net._project('game'))['segments']
+    assert [(s['rom_start'], s['rom_end']) for s in mapped] == [(0, 28)]
+    repair.preview(net, 'game', 'fn', 'adjust', end=0x80001018)  # the entry still has one mapping
+    repair.undo(net, 'game', result['key'])
+    assert dict(net._function('fn', 'game')) == before
+
+    # Another mapping in between is still refused.
+    with net.store.tx() as db:
+        db.execute('UPDATE projects SET config=?', (project([seg('a', 0, 8), {**seg('x', 8, 12), 'vram': 0x80200000}, seg('b', 16, 28)]),))
+    with pytest.raises(NetworkError, match='crosses the original segment mapping'):
+        repair.preview(net, 'game', 'fn', 'extend_start', entry=0x80001008)
+
+
 def _resplit(net, *results):
     """What a reimport of the same image does to these decisions: every function they changed is back as the split
     made it, the pieces they created are gone, and the histories stay."""

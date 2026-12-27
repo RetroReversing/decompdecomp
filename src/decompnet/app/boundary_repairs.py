@@ -6,6 +6,7 @@ import re
 import struct
 import time
 from contextlib import nullcontext
+from dataclasses import asdict
 from pathlib import Path
 
 import rabbitizer
@@ -186,6 +187,7 @@ def preview(net, slug, name, action, end=None, *, entry=None, investigation=Fals
     mapped=_image(net,proj);image,segments=mapped
     plan=_preview(net,proj,dict(net._function(name,slug)),action,end,entry=entry,investigation=investigation,mapped=mapped,retain=True)
     plan['function']=name
+    if plan.get('segments'):segments=[split.Segment(**s) for s in plan['segments']]
     owners=[s for s in segments if s.rom_start<=plan['rom']<s.rom_end and s.vram+plan['rom']-s.rom_start==plan['start']]
     if len(owners)!=1:raise NetworkError('This entry needs one unambiguous original image mapping.')
     from .. import arch
@@ -195,6 +197,17 @@ def preview(net, slug, name, action, end=None, *, entry=None, investigation=Fals
     plan['revision']=_revision(net,proj,[p['id'] for p in plan['pieces']])
     plan['image']=_digest(image)
     return plan
+
+
+def _into_gap(segments, start, finish, address):
+    """(the segment that would hold the extent, the project's segments with it), or None when it would cross another
+    mapping. An import that started an overlay function too late (LEGO Racers: on the word after a loop's last jump)
+    gave its first instructions to no segment, so no extent could reach them."""
+    from ..rom.reviewed import covered
+    now=[asdict(s) for s in segments];after=covered(now,start,finish,address)
+    if after==now:return None
+    owner=next((split.Segment(**s) for s in after if s['rom_start']<=start and finish<=s['rom_end']),None)
+    return (owner,after) if owner else None
 
 
 def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False, rows=None, mapped=None, retain=False):
@@ -254,6 +267,10 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
         raise NetworkError('Choose a boundary repair action.')
     if newend%4 or not address<newend<=address+65536:raise NetworkError('Choose an aligned extent of at most 64 KiB.')
     finish=start+newend-address
+    grown=None
+    if (start<owner.rom_start or finish>owner.rom_end) and finish<=len(image) and action in ('extend_start','adjust','delay_slot'):
+        grown=_into_gap(segments,start,finish,address)
+    if grown:owner=grown[0]
     if start<owner.rom_start or finish>owner.rom_end or finish>len(image):raise NetworkError('The proposed extent crosses the original segment mapping.')
     resizing=action in ('join_previous','delay_slot','adjust','trim_start','split_end','split_gap','extend_start')
     if resizing:
@@ -305,7 +322,7 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
     return {'function':name,'owner':fn['name'],'action':action,'end':newend,'start':address,'entry':entry if action=='split_gap' else None,
             'old_size':fn['size'],'old_end':fn['vram']+fn['size'],'new_size':len(raw),'affected':[{'id':p['id'],'name':p['name'],'size':p['size'],'start':p['vram'],'end':p['vram']+p['size']} for p in pieces],
             'warning':'Safety checks reverify existing matches and guard mappings, overlaps and changed inputs. They do not prove the proposed boundary. Sources, attempts and notes are retained. Resized functions need a fresh match.',
-            **({'stale_matches':stale} if stale else {}),
+            **({'stale_matches':stale} if stale else {}),**({'segments':grown[1]} if grown else {}),
             'pieces':pieces,'raw':raw,'unit':fn['unit'],'rom':start}
 
 
@@ -338,7 +355,7 @@ def stray_cut(proj, fn, addr):
 
 
 def public(plan):
-    return {k:v for k,v in plan.items() if k not in ('pieces','raw')}
+    return {k:v for k,v in plan.items() if k not in ('pieces','raw','segments')}
 
 
 R_MIPS_26 = 4  # a jump: the raw rebuild reads these from the words again
@@ -661,11 +678,13 @@ def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic
         history={'evidence':note[:4000],'function':name,'action':action,'time':time.time(),'before':old,'after':after,'created':created,'symbols':symbols,
                  'created_symbols':created_symbols,'automatic':bool(automatic),'start':head['vram'],'entry':plan['entry'] if action=='split_gap' else plan['end'] if action in ('trim_start','split_end') else None,
                  'image':image_hash,'symbol_after':[dict(r) for r in net.project_store(proj['id']).all('SELECT name,address,size FROM symbols WHERE project_id=? AND name=?',proj['id'],head['name'])],
-                 'config':json.dumps(_config_inputs(proj['config']),sort_keys=True),'contexts':_digest([list(r) for r in net.project_store(proj['id']).all('SELECT unit,version,header FROM context_versions WHERE project_id=? ORDER BY version',proj['id'])]),
+                 'config':json.dumps({**_config_inputs(proj['config']),**({'segments':plan['segments']} if plan.get('segments') else {})},sort_keys=True),'contexts':_digest([list(r) for r in net.project_store(proj['id']).all('SELECT unit,version,header FROM context_versions WHERE project_id=? ORDER BY version',proj['id'])]),
                  'attempt_id':db.execute('SELECT COALESCE(MAX(id),0) FROM attempts').fetchone()[0]}
         db.execute('INSERT INTO settings VALUES(?,?)',(key,json.dumps(history)))
         _invalidate_shared_entries(db, proj['id'])
         net._event(db,proj['id'],None,'boundary',f"{action}: {name}. {note[:600]}")
+    if plan.get('segments'):  # (undo leaves them: the words stay mapped, in no function)
+        net._update_cfg(proj['slug'],lambda cfg:cfg.__setitem__('segments',plan['segments']))
     _invalidate(net,proj)
     out={'key':key,'function':plan['owner'],'action':action}
     if stale and not carried_to:
