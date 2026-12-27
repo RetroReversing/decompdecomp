@@ -48,6 +48,20 @@ def _code_like(words: tuple[int, ...]) -> bool:
     return any(w == JR_RA or is_frame(w) for w in words)
 
 
+def code_stretches(rom: bytes, lo: int, hi: int) -> list[list[int]]:
+    """[start, end] of each stretch of `rom[lo:hi]` that reads as code."""
+    regions, cur = [], None
+    for off in range(lo, hi - 0x20, BLOCK):
+        end = min(off + BLOCK, hi) & ~3
+        if _code_like(struct.unpack(f">{(end - off) // 4}I", rom[off:end])):
+            if cur and off <= cur[1] + 2 * BLOCK:  # a quiet stretch inside a segment is fine
+                cur[1] = end
+            else:
+                cur = [off, end]
+                regions.append(cur)
+    return regions
+
+
 def find_segments(rom: bytes, taken: list[tuple[int, int, int]], ends: tuple[int, ...] = (), *, log=print,
                   declared: tuple[tuple[int, int, int], ...] = (),
                   source_ranges: tuple[tuple[int, int], ...] | list[tuple[int, int]] = ()) -> list[tuple[int, int, int]]:
@@ -77,15 +91,7 @@ def find_segments(rom: bytes, taken: list[tuple[int, int, int]], ends: tuple[int
     candidates = []  # (start, end, vram, how sure): every stretch placed first, the surest kept first
     stretches = []  # every stretch of code, for the second pass
     for g_lo, g_hi in gaps:
-        regions, cur = [], None
-        for off in range(g_lo, g_hi - 0x20, BLOCK):
-            end = min(off + BLOCK, g_hi) & ~3
-            if _code_like(struct.unpack(f">{(end - off) // 4}I", rom[off:end])):
-                if cur and off <= cur[1] + 2 * BLOCK:  # a quiet stretch inside a segment is fine
-                    cur[1] = end
-                else:
-                    cur = [off, end]
-                    regions.append(cur)
+        regions = code_stretches(rom, g_lo, g_hi)
         floor = g_lo
         for lo, hi in regions:
             floor = max([floor] + [e for e in ends if e < hi])  # (data has no code: one ending in it is before)
@@ -1070,6 +1076,8 @@ def add_segments(config: Path, workdir: Path, image: str, log=print, *, skip_rep
                     notes = json.loads(notes_path.read_text()) if notes_path.is_file() else []
                     notes_path.write_text(json.dumps([*notes, message]), encoding='utf-8')
                 return original
+    if not packed and taken:
+        found, scoped = _join_continued(rom, found, taken, scoped, log)
     if scoped:
         import copy
         unscoped_cfg = copy.deepcopy(cfg)
@@ -1107,6 +1115,31 @@ def add_segments(config: Path, workdir: Path, image: str, log=print, *, skip_rep
                                       loaded['decoded_programs'], log):
             return result
     return image
+
+
+def _join_continued(rom, found, taken, scoped, log):
+    """`found` with each range the search added carried on over the rest of its own program (continued_code.py).
+    Kept only if the longer ranges still fit splat: overlapping ones in exclusive scopes."""
+    from . import inferred_overlays
+    from .continued_code import continued
+
+    ends = {lo: hi for lo, hi, _ in found}
+    more = {start: end for start, end, _ in continued(rom, [*taken, *found], getattr(log, 'check_cancel', lambda: None))
+            if start in ends.values()}
+    longer = sorted((lo, more.get(hi, hi), vram) for lo, hi, vram in found)
+    if longer == sorted(found):
+        return found, scoped
+    overlapping = set(scoped)
+    for lo, hi, base in longer:
+        for other, other_end, other_base in longer:
+            if lo != other and base < other_base+other_end-other and other_base < base+hi-lo:
+                overlapping.update((lo, other))
+    safe = inferred_overlays.safe_scopes(longer, overlapping, taken)
+    if safe is None:
+        return found, scoped
+    kib = sum(more[hi]-hi for _, hi, _ in found if hi in more) // 1024
+    log(f'Recovered {kib} KiB of code that carries on past the end of a code range, at the same address.')
+    return longer, safe
 
 
 def recover_late_runtime_overlays(rom, found, taken, scoped, snapshots, sources, *, check=lambda: None):
@@ -1397,6 +1430,24 @@ def _ambiguous_overlay_scope(body, known, runtime_banks, config, observed_scope)
             and not runtime_scoped.separate_runtime_scope(body, known, runtime_banks, config))
 
 
+def _continued_bodies(rom, declared, found, taken, log=print) -> list[tuple[int, int, int]]:
+    """The functions of code that carries on past the end of a mapped range (continued_code.py), for a project
+    imported before the importer joined it: scanned like a recorded overlay, at the address it continues at."""
+    from .continued_code import continued
+    from .loader_code import complete
+
+    check = getattr(log, 'check_cancel', lambda: None)
+    owned = sorted([*found, *taken])
+    added = []
+    for start, end, vram in continued(rom, declared, check):
+        inside = [body for body in owned if body[0] < end and start < body[1]]
+        scanned = complete(rom, inside, [(start, end, vram)], taken, log, shared_slot=True, what='continued code')
+        new = [body for body in scanned if start <= body[0] < end and body not in owned]
+        added += new
+        owned = sorted(owned + new)
+    return added
+
+
 def missed_functions(config: Path, rom: bytes, log=print, known_functions=(), *, prepare_split=None,
                      checkpoint=None, expected_config=None, executed_bodies=(), runtime_observations=()) -> list[tuple[int, int, int]]:
     """In a project that exists, the functions its split left as data that an import would now find (complete_gaps,
@@ -1420,6 +1471,7 @@ def missed_functions(config: Path, rom: bytes, log=print, known_functions=(), *,
         dict(rom_start=s.rom_start, rom_end=s.rom_end, vram=s.vram, exclusive_ram_id=s.exclusive_ram_id)
         for s in known]))
     found += overlay_records.bodies(rom, records, found, taken, log)
+    found += _continued_bodies(rom, declared, found, taken, log)
     cfg = yaml.safe_load(initial_text)
     inside = _bodies_inside_code(cfg, rom, taken, known_functions, log) if known_functions else []
     if known_functions:
