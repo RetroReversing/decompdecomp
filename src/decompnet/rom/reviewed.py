@@ -110,6 +110,44 @@ def restore_matched_entries(config, functions, restored, *, only_matched=True):
             subs.sort(key=offset)
 
 
+def declare_entries_in_data(config, functions):
+    """Declare recorded functions that sit in a data range as code, keeping the rest of the range as data.
+
+    Boundary decisions can find functions inside what the split file still calls data (LEGO Racers: 16 matched
+    ones behind a graphics microcode image). Splat then lists none of them, before or after a change, and a staged
+    split that has to keep every recorded function refused every addition to the project.
+    """
+    from .export import _segments
+    result = copy.deepcopy(config)
+    banks = {s['start']: s for s in result['segments'] if isinstance(s, dict) and s.get('type') == 'code'
+             and s.get('subsegments')}
+    for bounds in _segments(result):
+        bank, end = banks.get(bounds['start']), bounds.get('end')
+        if bank is None or end is None:
+            continue
+        subs = bank['subsegments']
+        for row in sorted(map(dict, functions), key=lambda r: r.get('rom_offset') or 0):
+            lo, size = row.get('rom_offset'), row.get('size')
+            if (type(lo) is not int or not size or not bounds['start'] <= lo < lo + size <= end
+                    or bank['vram'] + lo - bounds['start'] != row.get('vram')):
+                continue
+            listed = [s for s in subs if isinstance(s, list) and len(s) >= 2 and type(s[0]) is int]
+            covering = max((s for s in listed if s[0] <= lo), key=lambda s: s[0], default=None)
+            if covering is None or covering[1] not in ('data', 'rodata', '.data', '.rodata'):
+                continue
+            hi, kind = lo + size, covering[1]
+            inside = [s for s in listed if lo <= s[0] < hi]
+            if any(s[1] != kind for s in inside):
+                continue
+            for s in inside:
+                subs.remove(s)
+            subs.append([lo, 'c', f"{bank.get('name', 'code')}_{lo:06X}"])
+            if hi < end and not any(isinstance(s, list) and s and s[0] == hi for s in subs):
+                subs.append([hi, kind, f"{bank.get('name', 'code')}_{kind.lstrip('.')}_{hi:06X}"])
+            subs.sort(key=lambda s: s[0] if isinstance(s, list) else s.get('start', float('inf')))
+    return result
+
+
 def extend_config(config, functions):
     """Extend only a code parent's immediate raw tail, stopping before the next parent.
 

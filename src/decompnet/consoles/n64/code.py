@@ -1637,7 +1637,10 @@ def missed_functions(config: Path, rom: bytes, log=print, known_functions=(), *,
     scoped = runtime_scoped.closure(rom, known, known_functions, samples, reserved=new + inside,
                                     check=getattr(log, 'check_cancel', lambda: None)) if samples else []
     bodies = [(e['rom_start'], e['rom_end'], e['vram']) for e in scoped]
-    candidates = [dict(rom_start=lo, rom_end=hi, vram=vram) for lo, hi, vram in sorted(set(new + inside + bodies))]
+    # A body over an existing function can never be added, and one of them in the batch failed the whole staged
+    # split: 2 such held up 815 sound bodies, which were then retried group by group.
+    candidates = [dict(rom_start=lo, rom_end=hi, vram=vram) for lo, hi, vram in sorted(set(new + inside + bodies))
+                  if not any(a < hi and lo < b for a, b, _ in known_functions)]
     if candidates:
         import tempfile
 

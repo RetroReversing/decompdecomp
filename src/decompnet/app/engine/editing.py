@@ -272,7 +272,8 @@ class EditMixin:
         try:
             selected_store = self.project_store(proj["id"])
             rows = selected_store.all(
-                "SELECT name,rom_offset,size,vram,target,status FROM functions WHERE project_id=? AND rom_offset IS NOT NULL", proj["id"])
+                "SELECT name,rom_offset,size,vram,target,status,gone_mark FROM functions "
+                "WHERE project_id=? AND rom_offset IS NOT NULL", proj["id"])
             # Claims, matches and SDK classification can change status while
             # the scan runs. They do not change code or its split mapping.
             original_entries = sorted((r['name'], r['rom_offset'], r['size'], r['vram'], r['target']) for r in rows)
@@ -330,8 +331,11 @@ class EditMixin:
                 # Validate the same names, extents and symbol file the rebuildable export will use. A fresh
                 # Splat run alone may guess several fragments inside one already matched database function.
                 from ...rom.export import ExportError, _export_segments, _fallthrough_entries, _segments, _symbol_lines
+                from ...rom.reviewed import declare_entries_in_data, restore_matched_entries
 
-                population = [dict(row) for row in split_rows]
+                # (not archived rows: they are out of the build, and may cover what is declared data now)
+                built = [row for row in split_rows if row['gone_mark'] is None]
+                population = [dict(row) for row in built]
                 if any(not isinstance(row['vram'], int) or not isinstance(row['size'], int) or row['size'] <= 0
                        or not 0 <= row['rom_offset'] < row['rom_offset'] + row['size'] <= len(image)
                        or row['target'] != image[row['rom_offset']:row['rom_offset'] + row['size']]
@@ -349,12 +353,16 @@ class EditMixin:
                     population.append({'name': name, 'rom_offset': lo, 'vram': vram,
                                        'size': hi - lo, 'target': image[lo:hi]})
                 try:
-                    staged = _export_segments(staged, population)
+                    staged = declare_entries_in_data(_export_segments(staged, population), population)
+                    # Splat lists a function split off a longer one as a label inside it: give each its own cut.
+                    restore_matched_entries(staged, population, [
+                        (s['start'], s['start'], s['end']) for s in _segments(staged)
+                        if s.get('type') == 'code' and s.get('end') is not None], only_matched=False)
                     lines = _symbol_lines(self, proj, population, excluded=analysis_only, segments=_segments(staged),
                                           unsized=_fallthrough_entries(population, console))
                 except ExportError as error:
                     raise ValueError(str(error)) from error
-                return staged, lines, [dict(row) for row in split_rows]
+                return staged, lines, [dict(row) for row in built]
 
             kwargs = {'prepare_split': prepare_split, 'checkpoint': checkpoint, 'expected_config': before}
             if executed:
