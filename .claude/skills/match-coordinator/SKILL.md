@@ -15,8 +15,9 @@ around it.
    whether stalled near-matches go to a stronger model (default Opus). Haiku gets
    `match-function/HAIKU.md` as its brief, one function per agent run. Use Opus for
    stuck near-misses and large functions (over 100 instructions), Sonnet for builders and sweeps.
-   Each agent runs one
-   judge process at a time (parallel grids overloaded it twice), so tell them so.
+   Each agent has its own judge slot and runs one
+   judge process at a time (parallel grids overloaded it twice), so tell them so. They don't ask before a judge run
+   and you don't grant or queue them: the pool size is the judge limit.
    **Matchers and builders are separate, because only builders load the machine.** Matchers compile no Rust and run no
    Deep Permuter, so they have no limit or queue unless the user set one (`python3
    .claude/skills/match-function/scripts/setup.py slots` lists every session on the machine). Repairs that need Rust go on

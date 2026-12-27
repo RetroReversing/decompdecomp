@@ -15,9 +15,9 @@ The coordinator dispatches and verifies work. Each matcher follows [match-functi
 2. Use the requested pool size or start with four workers, limited by available subagent slots and machine load.
    Matchers compile no Rust: repairs that need it go on the machine's repair list (`scripts/repair_queue.py`), which a
    separate builder works through under its own limit (`scripts/warm_repair.sh limit`).
-   Each worker runs one judge or compile process at a time. Across the pool, allow at most two concurrent
-   judge runs, including isolated runs. Have workers request a slot by message before a judge run and
-   report when it exits. Grant queued requests as slots free up.
+   Each worker has its own judge slot: it runs one judge or compile process at a time, so the pool runs at most
+   one judge per worker. Workers don't ask before a judge run and the coordinator doesn't grant or queue them; size
+   the pool to the machine instead (`uptime`: a judge takes a core).
 3. Use Codex's subagent controls. Spawn one matcher per slot, using the parent model by default. Use a specific
    model or reasoning effort when requested and available. Keep an open slot for a repair builder or handoff
    when needed. If subagent controls are unavailable, report the blocker.
@@ -36,7 +36,7 @@ scores, decisive edits, compiler profile changes, scaffolding, remaining repair 
 ## Verify and keep the pool moving
 
 - Use subagent messages for live workers, follow-up tasks to resume idle workers, and the agent wait control
-  for reports. Keep a record of which worker holds each function and judge slot. Replace verified finishers
+  for reports. Keep a record of which worker holds each function. Replace verified finishers
   while the requested session still has eligible work.
 - Check every completion with the shared `judge.py diff PROJECT FUNCTION` helper from match-function
   against the selected app. Require a recorded matched status with best score 0. Check that each reported
