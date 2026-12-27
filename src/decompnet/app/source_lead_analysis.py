@@ -108,6 +108,9 @@ def record(net, proj, fn, source, header, score, rows, lead=None, elapsed_ms=0, 
     comparison['next_steps']=context_hints(source,comparison,fn['asm'] or '',rows or [],proj['arch'],source_locations)+investigation_hints(rows,proj['arch'])+recommendations(source,dict(fn).get('best_source') or '',comparison)
     from .source_storage import object_hints, scope_hints, typed_object_hints
     comparison['next_steps']+=scope_hints(dict(fn).get('best_source') or '',source,header,fn['name'])+object_hints(rows,header)+typed_object_hints(rows,source,header)
+    if proj['arch']=='mips' and hasattr(net, 'is_rom'):
+        from .source_call_provenance import hints as call_provenance
+        comparison['next_steps'] += call_provenance(net, proj, fn, comparison)
     if proj['arch']=='mips':
         from .source_storage import wide_argument_hints
         comparison['next_steps']+=wide_argument_hints(fn['asm'] or '',header)
