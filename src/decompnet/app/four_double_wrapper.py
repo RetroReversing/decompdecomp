@@ -76,7 +76,7 @@ def _linked(fn):
     return target, base
 
 
-def _matched_abi(row):
+def _matched_abi(row, count=4):
     source = row['matched_source']
     span = find(source, row['name']) if source else None
     if not span:
@@ -85,7 +85,7 @@ def _matched_abi(row):
         rf'\s*(f64|double)\s+{re.escape(row["name"])}\s*\(([^()]*)\)\s*\{{',
         _blank(source[slice(*span)]),
     )
-    return bool(sig and callee_contracts.signature(sig[1], sig[2], named=True) == ('f64', ('f64',) * 4))
+    return bool(sig and callee_contracts.signature(sig[1], sig[2], named=True) == ('f64', ('f64',) * count))
 
 
 def evidence(net, store, proj, console, fn, source):
