@@ -40,10 +40,13 @@ level, an idle animation, a launch direction), gave 20180. Two neighbouring half
 - 45 -> 0: two `u16` locals declared before two others. Their priorities in global.c tie after rounding, so the
   declaration order decides which gets `$s6` and which `$s7`.
 
-**Tried, not better:** `goto` from one arm into the other's equal arm (2660); case arms that each make the whole call
-(2130); `(s16) G`, `a - G` and a comparison helper for the repeated test (60 at best, the first compare not threaded);
-`do { } while (0)` around it (460 to 660); a fresh local for the later pick, whether written as `?:` or `if`/`else`
-(1820).
+**Tried, not better:**
+
+- For the switch, from 1540: a `goto` from one arm into the other switch's equal arm (2660), arms that each make the whole
+  call (2130).
+- For the repeated test, from 60: `(s16) G`, `a - G` and a comparison helper stayed at 60, the first compare not
+  threaded; `do { } while (0)` around it gave 460 to 660.
+- For the later pick: a fresh local, written as `?:` or as `if`/`else` (1820).
 
 **Not established by the bytes:** the `cur` copy and the shared pick local are there for the code they give. They
 are plausible source, but the original may have had another form with the same effect (an inline helper with a parameter
