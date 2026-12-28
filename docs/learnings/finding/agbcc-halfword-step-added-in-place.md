@@ -27,8 +27,9 @@ Failed experiments that would otherwise be repeated:
 - With the local, every spelling of the sum stays at 10: either operand order, `+=`, the sum or the position through a
   temporary, `d` accumulated.
 - Without the local but with the velocity first, `*(u16 *)(q + 2) + *(u16 *)(p + 0x14)`: 10.
-- Under agbcc (the project's default) the same source is 20, not 0: that compiler loads the position into `r0`
-  (`ldrh r0; adds r0, r3, r0`). `ldrh r7` for a value used once pointed to old_agbcc.
+- Under agbcc (the project's default) the same source is 20, not 0. The sums are right there too; what is left is the
+  negation, `ldrh r0; rsbs r0, r0, #0` where the target (and old_agbcc) has `ldrh r2; rsbs r0, r2, #0` in one loop and
+  `r3` in the other. A value loaded into another register just to be negated into `r0` pointed to old_agbcc.
 
 What is controlled evidence and what is one function:
 
