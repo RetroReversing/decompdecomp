@@ -45,7 +45,7 @@ def test_split_function_adds_a_gap_function_another_overlay_shares_addresses_wit
     (tmp_path / 'rom.z64').write_bytes(image)
     net = RomNetwork(tmp_path / 'db', tmp_path)
     after = 4 * len(LEAF + LONG)
-    cfg = {'kind': 'rom', 'platform': 'n64', 'big_endian': True, 'gp': 0, 'rom': {'file': 'rom.z64'},
+    cfg = {'kind': 'rom', 'platform': 'n64', 'big_endian': True, 'gp': 0, 'rom': {'file': 'rom.z64', 'sha1': ''},
            'compiler': {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-O2']},
            'segments': [seg('a', 0, 8, BASE), seg('b', after, after + 8, BASE + after),
                         seg('c', 4 * len(first), len(image), BASE, 'other')]}
@@ -67,3 +67,11 @@ def test_split_function_adds_a_gap_function_another_overlay_shares_addresses_wit
     assert (row['rom_offset'], row['size']) == (8, 4 * len(LONG))
     parts = net.cfg(net._project('game'))['segments']
     assert [(s['rom_start'], s['rom_end']) for s in parts][0] == (0, after)
+
+    # One added before split_function mapped what it adds: its claim maps it, so the judge can read its jump table.
+    net._update_cfg('game', lambda c: c.__setitem__('segments', cfg['segments']))
+    proj = net._project('game')
+    assert not hasattr(net.reader(proj, net._function(row['name'], 'game')), 'own_image')
+    net.claim_row(agent, 'game', row['name'])
+    assert net.cfg(net._project('game'))['segments'] == parts
+    assert net.reader(net._project('game'), net._function(row['name'], 'game')).own_image(BASE, 4) == image[:4]
