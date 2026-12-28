@@ -1,5 +1,5 @@
 ---
-title: "agbcc a list set-up whose array, not its loop bound, is in r5: the base copied in a while round a do-while"
+title: agbcc a list set-up whose array, not its loop bound, is in r5: the base copied in a while round a do-while
 kind: function
 compiler: agbcc -mthumb-interwork -O2
 evidence: verified
