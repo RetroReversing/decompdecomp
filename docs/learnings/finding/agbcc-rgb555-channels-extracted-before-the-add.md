@@ -20,7 +20,7 @@ channel, `g = ((c & 0x3E0) >> 5) + d;`, 1405 -> 0. The app records the match. De
 
 Failed experiments that would otherwise be repeated: the statement order without the `s16` type (345), the masks written
 as literals in the staged form (855), reading only the first channel early (25; with the third channel `s16`, 165), and
-`s32` channels in any of these orders (2145 or more). The first two edits are worse alone, so no greedy search takes them.
+the loaded colour in an `s32` local instead of a `u16` (1755 to 2615 in three statement orders). The first two edits are worse alone, so no greedy search takes them.
 
 What is controlled evidence and what is one function: one function, four starting sources. `old_agbcc` gives the same
 code. The reason inside the compiler was not traced.
