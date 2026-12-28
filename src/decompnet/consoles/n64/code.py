@@ -28,6 +28,7 @@ import re
 import struct
 import zlib
 from bisect import bisect_right
+from dataclasses import asdict
 from pathlib import Path
 
 from ...arch.mips import JR_RA, SCAN_BLOCK, code_before, is_frame, jal_targets, place
@@ -1991,10 +1992,12 @@ def _bodies_between_functions(rom, known, known_functions, log=print):
     """Functions that fill the gap between two known ones on one mapping, called or not (arch/mips_gap_bodies): the
     getters and setters of a C++ game, which only a vtable or nothing at all names. The gap may lie between two code
     segments: a project that gained an overlay one function at a time has each in a segment of its own."""
-    from ...arch.mips_gap_bodies import between
+    from ...arch.mips_gap_bodies import between, ends_here
     from ...arch.mips_references import references
+    from ...rom.reviewed import covered
 
     check = getattr(log, 'check_cancel', lambda: None)
+    ordered = sorted(known_functions)
     segments = sorted((s for s in known if s.rom_end > s.rom_start), key=lambda s: s.rom_start)
     starts = [s.rom_start for s in segments]
 
@@ -2003,8 +2006,20 @@ def _bodies_between_functions(rom, known, known_functions, log=print):
         segment = segments[index] if index >= 0 else None
         return segment if segment and lo < segment.rom_end and segment.vram-segment.rom_start == vram-lo else None
 
+    # A function's row can outgrow the split file: a boundary repair that starts it earlier changes the row and the
+    # project's catalog, and a function found later may have no segment at all. The gaps beside it were skipped (45
+    # such rows in one project), so those functions are given a segment here as the catalog gives them one.
+    loose = [(lo, hi, vram) for lo, hi, vram in ordered
+             if not (owner(lo, vram) and owner(hi-4, vram+hi-4-lo) == owner(lo, vram))]
+    if loose:
+        rows = [asdict(s) for s in segments]
+        for lo, hi, vram in loose:
+            check()
+            rows = covered(rows, lo, hi, vram)
+        segments = [split.Segment(**row) for row in rows]
+        starts = [s.rom_start for s in segments]
+
     gaps = []
-    ordered = sorted(known_functions)
     reach = 0
     for (lo, end, vram), (after, _, address) in zip(ordered, ordered[1:]):
         reach = max(reach, end)
@@ -2012,7 +2027,8 @@ def _bodies_between_functions(rom, known, known_functions, log=print):
             continue
         first, last = owner(lo, vram), owner(after, address)
         if (first and last and first.exclusive_ram_id == last.exclusive_ram_id
-                and all(owner(s.rom_start, vram+s.rom_start-lo) for s in segments if end <= s.rom_start < after)):
+                and all(owner(s.rom_start, vram+s.rom_start-lo) for s in segments if end <= s.rom_start < after)
+                and ends_here(rom, lo, end, after)):
             gaps.append((end, after, vram+end-lo))
     if not gaps:
         return []
