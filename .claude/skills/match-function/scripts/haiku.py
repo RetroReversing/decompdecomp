@@ -84,17 +84,47 @@ VOLATILE_CAST = re.compile(r"\bvolatile\b(?=[\w\s]*\*[\s*]*(?:const\s*)?\)([^;{}
 VOLATILE_SYMBOL = re.compile(r"\bvolatile\b(?=[\w\s*]*?\bD_([0-9A-Fa-f]{8})\b)")
 
 
+# A literal address, with or without a pointer cast; and a local pointer declaration that starts from one. The
+# declaration starts a statement, so no `*` comes before its `volatile` (`u32 * volatile *p` isn't one).
+LITERAL = r"(?:\(\s*[\w\s]*\*\s*\)\s*)?\(?\s*0[xX]([0-9A-Fa-f]+)[uUlL]*\s*\)?\s*(?=;)"
+VOLATILE_POINTER = re.compile(r"(?<=[;{}])([\s\\]*(?:\w+\s+)*)\bvolatile\b([\w\s]*\*\s*(?:const\s+)?([A-Za-z_]\w*)"
+                              rf"\s*=\s*{LITERAL})")
+
+
 def _hardware(digits):
     return any(low <= int(digits, 16) <= high for low, high in HARDWARE)
 
 
+def _stays_on_hardware(code, name):
+    """Whether every use of the pointer `name` leaves it on a hardware register: indexed, dereferenced, or set to
+    another literal register address. Anything else (arithmetic, `++`, `&name`, `(name) = ...`, another value) could
+    move it to RAM, where its `volatile` is scaffolding."""
+    for use in re.finditer(rf"\b{name}\b", code):
+        before, after = code[:use.start()].rstrip(), code[use.end():].lstrip()
+        if before.endswith((".", "->")) or after.startswith("["):  # a member of that name, or an element
+            continue
+        if before.endswith("*") and not after.startswith(("++", "--")):
+            continue
+        assigned = re.match(rf"=\s*{LITERAL}", after)
+        if not (assigned and _hardware(assigned[1])):
+            return False
+    return True
+
+
 def _without_hardware_volatile(code):
     """Without the `volatile` on a hardware register's read or write: the SDK declares those so, and the compiler
-    needs it to give the game's bytes. Only a cast to, or a D_ symbol at, a hardware address counts."""
+    needs it to give the game's bytes. Only a cast to, or a D_ symbol at, a hardware address counts, and a local
+    pointer that starts at one and stays there (the GBA SDK's DmaSet: `volatile u32 *dma = ...; dma[2];`)."""
     def cast(found):
         return " " if any(map(_hardware, re.findall(r"0[xX]([0-9A-Fa-f]+)", found[1]))) else found[0]
 
-    code = VOLATILE_CAST.sub(cast, code)
+    def pointer(found):
+        start = found.string[:found.start()]
+        local = start.count("{") > start.count("}")
+        kept = local and _hardware(found[4]) and _stays_on_hardware(found.string, found[3])
+        return found[1] + " " + found[2] if kept else found[0]
+
+    code = VOLATILE_CAST.sub(cast, VOLATILE_POINTER.sub(pointer, code))
     return VOLATILE_SYMBOL.sub(lambda found: " " if _hardware(found[1]) else found[0], code)
 
 
