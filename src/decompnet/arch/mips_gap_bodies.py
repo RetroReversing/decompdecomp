@@ -4,7 +4,8 @@ A C++ game's getters, setters and thunks are reached through vtables, through an
 search that starts from calls never lists them: a racing game's project had 260 of them, some of only two
 instructions, between functions it did list. One closed body in arbitrary bytes proves little. Here the whole gap has
 to be accounted for: it starts where a known function ends, every body starts where the one before it ended (or after
-alignment), and the last one reaches the next known function."""
+alignment), and the last one reaches the next known function. Where it stops short of that (data after the code, or a
+neighbour listed wrongly), only the unbroken run of returning functions from its start is kept."""
 
 from __future__ import annotations
 
@@ -117,7 +118,42 @@ def bodies(image, start, end, vram, *, entries=(), big_endian=True, cpu='', tabl
             at += skip
 
 
-def between(image, start, end, vram, **options):
-    """The functions that fill image[start:end], or [] when any of it stays unexplained."""
-    found = list(bodies(image, start, end, vram, **options))
-    return [] if None in found else found
+def between(image, start, end, vram, *, big_endian=True, **options):
+    """The functions in image[start:end]: all of them when they fill it, else those in front of the first thing they
+    don't explain. One wrong row (a function's final `jr ra; nop` listed by itself) made the body before it run
+    past the gap, and the 25 complete functions in front of that body were thrown away with it.
+
+    A part of a gap has nothing at its far end to confirm it, so it is held to more: each body follows the one before
+    it with no more than alignment between them (past a long run of zeros may lie anything), and returns (data can
+    decode as a closed loop)."""
+    found = list(bodies(image, start, end, vram, big_endian=big_endian, **options))
+    if None not in found:
+        return found
+    order = 'big' if big_endian else 'little'
+    kept, reached = [], start
+    for body in found[:found.index(None)]:
+        lo, hi, _ = body
+        if lo-reached >= 16 or not any(int.from_bytes(image[at:at+4], order) == JR_RA for at in range(lo, hi, 4)):
+            break
+        kept.append(body)
+        reached = hi
+    return kept
+
+
+def ends_here(image, start, end, after, *, big_endian=True):
+    """Whether the function in image[start:end] can't go on into the gap that ends at `after`: it ends in a jump that
+    never comes back and no branch of it lands in the gap. A function listed too short would otherwise have the rest
+    of its body listed as a function of its own."""
+    order = 'big' if big_endian else 'little'
+    words = [int.from_bytes(image[at:at+4], order) for at in range(start, end-3, 4)]
+    for n, word in enumerate(words):
+        if word >> 26 in _BRANCHES or word >> 26 == 17 and (word >> 21) & 31 == 8:
+            if end <= start+4*(n+1+((word & 0xffff) ^ 0x8000)-0x8000) < after:
+                return False
+    last = len(words)-1
+    while last > 0 and not words[last]:
+        last -= 1
+    # jr, j or b (beq/bgez $zero), with its delay slot inside the function; or eret, which has none
+    return words[last:last+1] == [0x42000018] or any(
+        word >> 26 == 2 or word >> 26 == 0 and word & 63 == 8 or word >> 16 in (0x1000, 0x0401)
+        for word in words[max(last-1, 0):min(last+1, len(words)-1)])

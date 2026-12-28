@@ -1,9 +1,9 @@
-"""Functions between two known ones are listed though nothing calls them, only when the whole gap is explained."""
+"""Functions between two known ones are listed though nothing calls them, when the gap, or the run of code it starts with, is explained."""
 import struct
 
 import yaml
 
-from decompnet.arch.mips_gap_bodies import between, reads_unset_register, single_return_extent
+from decompnet.arch.mips_gap_bodies import between, ends_here, reads_unset_register, single_return_extent
 from decompnet.consoles.n64 import code, emulator, runtime_staging
 from decompnet.rom.split import Segment
 
@@ -36,10 +36,36 @@ def test_a_chain_of_uncalled_bodies_is_listed_one_by_one():
         assert [address for _, _, address in found] == [BASE, BASE+12, BASE+20, BASE+84, BASE+148]
 
 
-def test_one_unexplained_word_leaves_the_whole_gap_raw():
+def test_an_unexplained_word_keeps_the_functions_in_front_of_it_and_nothing_after():
     for odd in ([0x7000003F], [0x3F800000], [0x24020001, 0x7000003F]):
         data = packed(GETTER, [NOP], odd, GETTER, SETTER)  # (past a 16-byte boundary, so not alignment)
+        assert between(data, 0, len(data), BASE) == [(0, 12, BASE)]
+        data = packed(odd, [NOP]*3, GETTER)
         assert between(data, 0, len(data), BASE) == []
+
+
+def test_a_neighbour_listed_wrongly_does_not_discard_the_bodies_before_it():
+    # The last row is only the final `jr ra; nop` of the function in front of it, which so runs past the gap.
+    for big in (True, False):
+        data = packed(GETTER, SETTER, GETTER, big=big)
+        assert between(data, 0, len(data)-8, BASE, big_endian=big) == [(0, 12, BASE), (12, 20, BASE+12)]
+
+
+def test_a_part_of_a_gap_takes_nothing_from_the_data_after_the_code():
+    loop = [0x1000FFFF, NOP]  # a word of data that reads as a branch to itself: closed, and never returns
+    pointers = [0x80001000, 0x80001004]
+    for data in (packed(GETTER, loop, pointers), packed(GETTER, [NOP]*8, SETTER, pointers)):
+        assert between(data, 0, len(data), BASE) == [(0, 12, BASE)]
+
+
+def test_a_function_that_can_go_on_into_the_gap_does_not_end_there():
+    for words in (GETTER, SETTER, FRAMED, GETTER+[NOP, NOP], [0x08000400, NOP]):
+        data = packed(words, GETTER)
+        assert ends_here(data, 0, 4*len(words), len(data))
+    early = [0x10800003, NOP, JR, NOP]  # beqz $a0 to the word after this return
+    for words in ([0x8C820004], [0x8C820004, JR], early):
+        data = packed(words, GETTER)
+        assert not ends_here(data, 0, 4*len(words), len(data))
 
 
 def test_leftover_bytes_before_a_16_byte_boundary_are_not_a_function():
@@ -47,7 +73,7 @@ def test_leftover_bytes_before_a_16_byte_boundary_are_not_a_function():
     for filler in (0xC2433FBE, 0xAD020000, 0x00000002):
         data = packed(GETTER, [filler], SETTER)
         assert between(data, 0, len(data), BASE) == [(0, 12, BASE), (16, 24, BASE+16)]
-        assert between(data, 0, len(data), BASE, entries=[BASE+12]) == []
+        assert between(data, 0, len(data), BASE, entries=[BASE+12]) == [(0, 12, BASE)]
     assert not reads_unset_register(packed([0x27BDFFE8, 0xAFB00010]), 0, 8)
 
 
@@ -80,6 +106,24 @@ def test_gaps_inside_and_between_an_overlays_code_segments_are_both_filled():
     # Another scope, or another bank's code in between, says nothing about these bytes.
     assert find(one, Segment('two', 64, 76, BASE+64, 'other')) == [(12, 24, BASE+12), (24, 32, BASE+24)]
     assert find(one, Segment('odd', 48, 60, 0x80200000, 'slot'), two) == [(12, 24, BASE+12), (24, 32, BASE+24)]
+
+
+def test_a_function_that_outgrew_its_segment_still_bounds_a_gap():
+    data = packed(GETTER, [0x24020001], GETTER, SETTER, GETTER)
+    known = [(0, 12, BASE), (12, 28, BASE+12), (36, 48, BASE+36)]
+    one, late, last = (Segment('one', 0, 12, BASE, 'slot'), Segment('late', 16, 28, BASE+16, 'slot'),
+                       Segment('last', 36, 48, BASE+36, 'slot'))
+    find = lambda *segments: code._bodies_between_functions(data, segments, known, lambda _: None)
+    # A repair started the middle row four bytes early, and then: its segment left where it was, or none at all.
+    for segments in ((one, late, last), (one, last)):
+        assert find(*segments) == [(28, 36, BASE+28)]
+
+
+def test_the_rest_of_a_function_listed_too_short_is_not_a_function():
+    data = packed([0x8C820004], SETTER, SETTER, GETTER)
+    known = [(0, 4, BASE), (20, 32, BASE+20)]  # the first row stops before its `jr ra`
+    segment = Segment('one', 0, len(data), BASE, 'slot')
+    assert code._bodies_between_functions(data, [segment], known, lambda _: None) == []
 
 
 def test_the_search_for_missing_code_stages_both_kinds(tmp_path, monkeypatch):
