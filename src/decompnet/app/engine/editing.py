@@ -8,6 +8,7 @@ import json
 import re
 import threading
 import time
+from types import SimpleNamespace
 
 from ... import arch, consoles
 from ...network import CLAIM_ORDERS, IN_BUILD, Agent, NetworkError
@@ -201,6 +202,17 @@ class EditMixin:
         after = covered(segments, new.rom, new.rom + new.size, new.vram)
         if after != segments:
             self._update_cfg(proj["slug"], lambda cfg: cfg.__setitem__("segments", after))
+
+    def _map_recorded(self, row) -> None:
+        """Map a recorded function no segment has, as its claim does: one split_function added before it mapped what
+        it adds. The judge reads such a function's jump table from nothing, so LEGO Racers' func_80102918 stayed at
+        score 1 with exact C ("the ROM has no bytes at D_800CD5F0"), and boundary repair refused it."""
+        if row["rom_offset"] is None or row["vram"] is None or not row["size"]:
+            return
+        proj = self.project_store(row["project_id"]).one("SELECT * FROM projects WHERE id=?", row["project_id"])
+        if proj is None or not self.is_rom(proj):
+            return
+        self._map_gap(proj, SimpleNamespace(rom=row["rom_offset"], size=row["size"], vram=row["vram"]))
 
     def _add_function(self, proj, prev, new, syms: SymbolTable, agent_id: int | None, new_name: str) -> str:
         """Add a function the splitter missed after `prev`; it starts at its own address and mode."""

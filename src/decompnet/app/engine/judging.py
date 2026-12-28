@@ -953,4 +953,7 @@ class JudgeMixin:
                     function = name
                     break
         self._yield_autopilot(function, project)
-        return Network.claim_row(self, agent, project, function, strategy)
+        row = Network.claim_row(self, agent, project, function, strategy)
+        if row is not None:
+            self._map_recorded(row)
+        return row
