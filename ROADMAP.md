@@ -1024,6 +1024,14 @@ on Apple Silicon; physical Intel Mac and retail-game checks remain planned.
 - Resident N64 directory copy loops now establish overlay ROM bounds and instruction-cache
   ranges. Banks that reuse a RAM range keep separate symbols and function boundaries.
 
+## Public N64 decomps built through a compiler wrapper
+
+Battle for Naboo, Indiana Jones and the Infernal Machine and Rogue Squadron (fzurita's repositories: `decomp/Makefile`
+calling `tools/sn64_cc_wrap.py`) import by repository address and set up from your own ROM, natively, with the app's
+pinned compilers (`forks/wrapkit.py`; no Docker). A build identical to your ROM supplies the objects each source file is
+judged against. Each repository builds one release: Rogue Squadron needs the USA Rev A ROM. Not run on Linux or
+Windows yet.
+
 ## Decompkit public imports
 
 A public N64 decomp checked by Decompkit manifests (`config/decompkit.toml`, a verifier instead of a per-file build)

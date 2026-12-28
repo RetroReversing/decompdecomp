@@ -597,6 +597,10 @@ class ForkProject:
 
     def detect_platform(self) -> str:
         """Read the console declared by a public project's manifest or Splat config without running its code."""
+        from . import wrapkit
+
+        if wrapkit.detect(self.root):
+            return "n64"
         if value := (self.manifest or {}).get("platform"):
             return value
         # Public objdiff projects declare their console on per-unit scratch
@@ -921,6 +925,10 @@ class ForkProject:
         in `baseroms/<version>/baserom.z64`), or a table of `| ROM ID | description | MD5 |` rows in the README with the
         ROM named `<game>.<ROM ID>.z64` there (Perfect Dark). The hash the build is checked against is the original's
         when the game matches, as with a decomp.yaml's."""
+        from . import wrapkit
+
+        if wrapkit.detect(self.root):
+            return {"us": (wrapkit.ROM, {wrapkit.digest(self.root)})}
         out: dict[str, tuple[str, set[str]]] = {}
         base = self.root / "baseroms"
         if base.is_dir():
@@ -1454,6 +1462,10 @@ class ForkProject:
 
     def setup_commands(self, version: str | None = None) -> list[list[str]]:
         """The commands that set the project up for a version of its game, as its kind of build does it."""
+        from . import wrapkit
+
+        if wrapkit.detect(self.root):
+            return wrapkit.commands(os.cpu_count() or 4)
         kind = self.kind()
         if kind == "manifest":
             m = self.manifest
@@ -2005,6 +2017,12 @@ class ForkProject:
         from . import decompkit
 
         decompkit.prepare(self.root, log=log)  # (its units' build rules, before `make` builds them)
+        from . import wrapkit
+
+        try:
+            wrapkit.prepare(self.root, log=log)
+        except (OSError, ValueError, toolchains.ToolchainError) as error:
+            raise ForkError(str(error)) from None
         for cmd in self.setup_commands(version):
             seen: list[str] = []
 
@@ -2143,6 +2161,13 @@ class ForkProject:
 
     def generate_objdiff(self, version: str | None = None, log=print) -> bool:
         """Try the console's supported reference generator without changing an existing configuration."""
+        from . import wrapkit
+
+        if wrapkit.detect(self.root):
+            try:
+                return wrapkit.write_objdiff(self.root, log=log)
+            except (OSError, ValueError) as error:
+                raise ForkError(str(error)) from None
         if (self.root / "objdiff.json").exists():
             return False
         path = self._splat_yaml()
