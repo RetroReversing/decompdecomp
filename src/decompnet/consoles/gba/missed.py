@@ -262,6 +262,13 @@ class _Search:
                         self.called.insert(k, ins.target)
                     self.evidence[ins.target, thumb] = "known code calls it"
                     self.sure.add((ins.target, thumb))
+            if ins.call and ins.target is None and (key := self._called_register(flow, ins)) is not None \
+                    and key[0] not in self.spans:
+                k = bisect.bisect_left(self.called, key[0])
+                if k == len(self.called) or self.called[k] != key[0]:
+                    self.called.insert(k, key[0])
+                self.evidence[key] = "known code calls it"
+                self.sure.add(key)
             if ins.literal is not None and BASE <= ins.literal <= self.top - 4:
                 self.pool.add(ins.literal)
                 value = _word(self.rom, ins.literal - BASE)
@@ -272,6 +279,26 @@ class _Search:
                     key = value & ~1, bool(value & 1)
                     if self.evidence.get(key, "the table").startswith("the table"):  # (which proves less)
                         self.evidence[key] = "known code loads its address"
+
+    def _called_register(self, flow: arm_flow.Flow, call: arm_flow.Ins) -> tuple[int, bool] | None:
+        """(address, is Thumb) of what a `bx rN` call goes to, when the code right before it loaded rN with it. The
+        start code calls a game's main so, and main never returns: only being called says it is a function."""
+        register, size = call.operands, 2 if flow.thumb else 4
+        for back in range(1, 5):
+            ins = flow.reached.get(call.address - back * size)
+            if ins is None or ins.call or ins.ends:
+                return None
+            if register not in ins.writes:
+                continue
+            if ins.literal is None or not BASE <= ins.literal <= self.top - 4:
+                return None
+            value = _word(self.rom, ins.literal - BASE)
+            address, thumb = value & ~1, bool(value & 1)
+            if not CODE <= address < self.top - 8 or value & 2 and not thumb \
+                    or not thumb and _word(self.rom, address - BASE) >> 28 != 0xE:
+                return None
+            return address, thumb
+        return None
 
     def tables(self) -> None:
         """Words outside any function that name code with a frame."""
@@ -398,6 +425,54 @@ class _Search:
                         heapq.heappush(heads, (at, True, True))  # (every start of a file was two bytes early)
                 break
         return out
+
+    def halves(self) -> dict[int, int]:
+        """{address: whole size} of the listed functions that go on in ones listed behind them, which are no functions.
+        A Thumb `b` reaches 2 KiB, so a function of many writes its long jumps as `bl`, and one that goes into its far
+        half reads as a call: that half is then listed, and what each half jumps to in the other is a call too. The
+        half behind opens no frame of its own and jumps back into the middle of the first, and nothing else calls it.
+        (One function of 9 KiB was listed as two, with 210 bytes between them in neither.)"""
+        out: dict[int, int] = {}
+        for address in list(self.starts):
+            if address not in self.spans:
+                continue
+            end, thumb = self.spans[address]
+            if not thumb or self.rom[address - BASE + 1] != 0xB5:
+                continue
+            k = bisect.bisect_right(self.starts, address)
+            following = self.starts[k:k + 8]
+            whole = None
+            for count, start in enumerate(following):
+                stop, mode = self.spans[start]
+                if not mode or self.rom[start - BASE + 1] == 0xB5 or stop - address > MAX_BYTES or start - end > MAX_GAP:
+                    break
+                if not any(ins.call and ins.target is not None and address < ins.target < start
+                           for ins in self.flow(start, stop - start, mode).reached.values()):
+                    continue  # (it makes no `bl` into the middle of what is before it)
+                limit = self.limit(start)
+                size = extent(self.rom, address, True, limit, called=True, known=self.owned, shared=True)
+                if size is None or address + size <= start:
+                    continue
+                flow = self.flow(address, size, True)
+                pieces = following[:count + 1]
+                if all(a in flow.reached for a in pieces) \
+                        and any(ins.target in pieces for ins in flow.reached.values()) \
+                        and not self._called_from_outside(pieces, address, address + size):
+                    whole = size, pieces
+            if whole:
+                size, pieces = whole
+                for start in pieces:
+                    self.starts.remove(start)
+                    del self.spans[start]
+                self.spans[address] = (address + size, True)
+                self.learn(address)
+                out[address] = size
+        return out
+
+    def _called_from_outside(self, starts: list[int], low: int, high: int) -> bool:
+        """Whether a function outside `low`-`high` calls one of `starts`."""
+        return any(ins.call and ins.target in starts for address, (end, thumb) in self.spans.items()
+                   if not low <= address < high for ins in self.flow(address, end - address, thumb).reached.values())
 
     def blocking(self) -> set[int]:
         """Listed starts nothing names that are a pool word of the function before, when that one is missing: only a
@@ -683,7 +758,10 @@ def _complete(rom: bytes, functions: list[tuple[int, int, bool]], check=lambda: 
     if false := search.false_starts():
         search = _Search(rom, [f for f in functions if f[0] not in false], flows, check, false)
         grown = search.split_up()
+    halves = search.halves()
+    false |= {a for a, _, _ in functions if any(h < a < h + size for h, size in halves.items())}
     grown.update(search.grow())
+    grown.update(halves)
     if (entry := _entry(rom)) is not None:
         search.evidence[entry, False] = "the cartridge starts there"
         search.sure.add((entry, False))
