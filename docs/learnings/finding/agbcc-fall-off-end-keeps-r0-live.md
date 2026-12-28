@@ -23,7 +23,7 @@ The source change, and the measured result before and after (scores, the judge u
 
 Failed experiments that would otherwise be repeated:
 
-About 60 earlier tries under five profiles kept `return arg0;` and stayed at 245 or 230: declaration order, masks in
+About 50 earlier tries under five profiles kept `return arg0;` and stayed at 245 or 230: declaration order, masks in
 locals, the shared `return NULL` label. A result local set at entry (`ret = arg0;`) gives 230 or 430. With the byte cast
 in place, `return arg0;` and `return ret;` both give 565. `(flags & 0x80) || (flags & 0x10)` folds to the plain test.
 
