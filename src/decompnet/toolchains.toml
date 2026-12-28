@@ -850,10 +850,10 @@ platforms = ["windows-x86_64"]
 name = "m2c decompiler"
 kind = "tool"
 license = "GPL-3.0"
-source = "matt-kempster/m2c @ 708d2d2c (2026-09-16)"
+source = "RetroReversing/m2c @ 450f84ef (includes fzurita/ijim-n64)"
 description = "Machine decompiler for MIPS and PowerPC. Produces the starting point agents see for a new function."
-git = "https://github.com/matt-kempster/m2c"
-commit = "708d2d2cb2698f091a92492b328f73b24209f72d"
+git = "https://github.com/RetroReversing/m2c"
+commit = "450f84ef1447863d0649396fe0566ce1ebfb7bfd"
 
 [decomp-permuter]
 name = "decomp-permuter"
