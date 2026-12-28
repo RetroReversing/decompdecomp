@@ -867,12 +867,14 @@ def test_gcc_kmc_and_egcs_folders_named_by_detected_os_are_linked_on_a_mac(tmp_p
     (root / "tools").mkdir()
     (root / "Makefile").write_text("ifeq ($(UNAME_S),Darwin)\n    DETECTED_OS := mac\nendif\n"
                                    "COMPILER_DIR := tools/gcc_kmc/$(DETECTED_OS)/2.7.2\n"
-                                   "COMPILER_DIR := tools/gcc_egcs/$(DETECTED_OS)/1.1.2-4\n")
+                                   "COMPILER_DIR := tools/gcc_egcs/$(DETECTED_OS)/1.1.2-4\n"
+                                   "IDO_53_CC := tools/ido_recomp/$(DETECTED_OS)/5.3/cc\n")
     (root / "lib/Makefile").write_text("ifeq ($(UNAME_S),Darwin)\n\tDETECTED_OS := macos\nendif\n"
                                        "COMPILER_DIR := ../tools/gcc_kmc/$(DETECTED_OS)/2.7.2\n")
     buildtools._provide_compiler_dirs(SimpleNamespace(root=root))
     assert (root / "tools/gcc_kmc/mac/2.7.2").resolve() == kmc.resolve()
     assert (root / "tools/gcc_egcs/mac/1.1.2-4").resolve() == egcs.resolve()
+    assert (root / "tools/ido_recomp/mac/5.3").is_symlink()
     assert (root / "tools/gcc_kmc/macos/2.7.2").resolve() == kmc.resolve()
 
 
