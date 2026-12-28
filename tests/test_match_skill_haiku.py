@@ -58,6 +58,44 @@ def test_volatile_elsewhere_is_still_refused(source):
     assert any("volatile" in f for f in haiku.faults(source))
 
 
+DMA = "volatile u32 *dma = (volatile u32 *)0x040000D4;"
+
+
+@pytest.mark.parametrize("source", [
+    f"void f(u32 s, u32 d, u32 c) {{ {DMA} dma[0] = s; dma[1] = d; dma[2] = c; dma[2]; }}",  # the SDK's DmaSet
+    f"void f(u32 s) {{ {{ {DMA} dma[0] = s; }} {{ {DMA} dma[1] = s; }} }}",
+    "void f(u16 v) { u16 volatile *ime = (u16 *)0x04000208; *ime = 0; *ime = v; }",
+    "void f(void) { register volatile unsigned short * const reg = (vu16 *)(0x04000200u); g = *reg; }",
+    "void f(void) { volatile u32 *reg = (u32 *)0x040000B0; reg[0] = 0; reg = (u32 *)0x040000BC; reg[0] = 0; }",
+])
+def test_a_local_pointer_to_a_hardware_register_may_be_volatile(source):
+    assert haiku.faults(source) == []
+
+
+@pytest.mark.parametrize("source", [
+    "void f(void) { volatile u32 *p = (u32 *)0x03007FF8; p[0]; }",  # RAM
+    "void f(u32 *q) { volatile u32 *p = q; p[0]; }",
+    "void f(u32 a) { volatile u32 *p = (u32 *)(0x040000D4 + a); p[0]; }",
+    "void f(void) { volatile u32 *p; p = (u32 *)0x040000D4; p[0]; }",  # not initialised where declared
+    "void f(void) { volatile u32 x = 0x040000D4; g = x; }",
+    "void f(void) { volatile u32 *p = (u32 *)0x040000D4, x; g = x; }",
+    "void f(void) { u32 * volatile p = (u32 *)0x040000D4; p[0]; }",
+    "void f(void) { volatile u32 * volatile p = (u32 *)0x040000D4; p[0]; }",
+    "void f(void) { u32 * volatile *p = (u32 **)0x040000D4; p[0]; }",
+    "volatile u32 *p = (u32 *)0x040000D4; void f(void) { p[0]; }",  # not a local
+    f"void f(void) {{ {DMA} dma[0]; dma = (u32 *)0x03000000; dma[0]; }}",
+    f"void f(u32 *q) {{ {DMA} dma = q; dma[0]; }}",
+    f"void f(u32 *q) {{ {DMA} (dma) = q; dma[0]; }}",
+    f"void f(u32 n) {{ {DMA} dma += n; dma[0]; }}",
+    f"void f(void) {{ {DMA} dma++; dma[0]; }}",
+    f"void f(void) {{ {DMA} *dma++ = 0; }}",
+    f"void f(void) {{ {DMA} *++dma = 0; }}",
+    f"void f(void) {{ {DMA} g(&dma); dma[0]; }}",
+])
+def test_any_other_volatile_pointer_is_still_refused(source):
+    assert any("volatile" in f for f in haiku.faults(source))
+
+
 def test_ordinary_c_is_not_refused():
     source = """/* do { } while (0) in a comment */
     typedef struct { u8 pad[0x10]; s32 x; } T;
