@@ -614,6 +614,7 @@ def test_executed_body_and_enclosing_observation_can_share_a_scope(tmp_path, mon
     known = [(0x1000, 0x1010, 0x80001000), (0x1020, 0x1028, 0x80001020)]
     monkeypatch.setattr(code, 'complete_gaps', lambda *a, **kw: [])
     monkeypatch.setattr(code, '_bodies_inside_code', lambda *a, **kw: [])
+    monkeypatch.setattr(code, '_bodies_between_functions', lambda *a, **kw: [])
     monkeypatch.setattr(emulator, 'installed', lambda: tmp_path)
     monkeypatch.setattr(loaded_code, 'moved_banks', lambda *a, **kw: [])
     monkeypatch.setattr(loaded_code, 'find', lambda *a, **kw: {'segments': [], 'overlap_segments': [bank]})
@@ -1309,6 +1310,7 @@ def test_executed_overlapping_candidate_keeps_existing_function(tmp_path, monkey
     body = (0x1008, 0x1020, 0x80001008)
     monkeypatch.setattr(code, 'complete_gaps', lambda *a, **kw: [])
     monkeypatch.setattr(code, '_bodies_inside_code', lambda *a, **kw: [])
+    monkeypatch.setattr(code, '_bodies_between_functions', lambda *a, **kw: [])
     monkeypatch.setattr(emulator, 'installed', lambda: None)
     assert missed_functions(config, image(), log=lambda *_: None, known_functions=known, executed_bodies=[body]) == []
     assert config.read_text() == original

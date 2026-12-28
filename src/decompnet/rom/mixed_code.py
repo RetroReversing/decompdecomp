@@ -9,8 +9,7 @@ from ..arch.mips import is_frame
 from ..arch.mips_references import references
 from .generated_cleanup import clear_generated
 
-MAX_PASSES = 3
-MAX_CANDIDATES = 512
+MAX_PASSES = 8  # each one disassembles the game again; a pass that recovers nothing ends the search
 REFINE_TIMEOUT = 120
 
 
@@ -225,7 +224,7 @@ def refine(config, workdir, image, console, log=print, *, visited=None):
             if any(w>>26==3 and (((at+mapping)&0xF0000000)|((w&0x3FFFFFF)<<2)) in known_entries for w in words):
                 probes.append((at,at+mapping,next(r for r in dropped if r[0]<=at<r[1])))  # visited is set when probed
     accepted=[]; leaves=set()
-    for offset,target,row in probes[:MAX_CANDIDATES]:
+    for offset,target,row in probes:
         check_cancel()
         visited.add((offset,target,row[1]))
         size=validate(rom,offset,row[1],target,big_endian=console.big_endian,cpu=console.cpu_variant,
@@ -308,9 +307,7 @@ def refine(config, workdir, image, console, log=print, *, visited=None):
         message=f'Recovered {len(accepted)} {kind} with call evidence from raw disassembler output; unmatched code still needs normal exact judging.'
         # Only a log line: coverage notes become a banner, and this needs nothing from the user.
         log(message)
-    if len(probes)>MAX_CANDIDATES:
-        notes.append(f'Mixed-code recovery reached its {MAX_CANDIDATES}-candidate pass limit; coverage remains incomplete.')
-    if changed or len(probes)>MAX_CANDIDATES:
+    if changed:
         note_path.write_text(json.dumps(list(dict.fromkeys(notes))),encoding='utf-8')
     return bool(changed)
 

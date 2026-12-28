@@ -279,12 +279,20 @@ def test_a_later_pass_resolves_a_new_source_unit_back_to_its_code_parent(tmp_pat
     assert [s[0] for s in subs]==[0,0x20,0x40,0x58,0x80,0x98]
 
 
-def test_a_candidate_limit_is_reported_without_changing_targets(tmp_path,monkeypatch):
-    path,console=project(tmp_path);before=path.read_bytes()
-    monkeypatch.setattr(mixed_code,'MAX_CANDIDATES',0)
-    assert not mixed_code.refine(path,tmp_path,'rom.bin',console,log=lambda _:None)
-    assert path.read_bytes()==before
-    assert any('pass limit' in note for note in json_notes(tmp_path))
+def test_every_called_body_is_checked_in_one_pass(tmp_path):
+    """A 512-candidate limit left a racing game's overlay for later passes, and the pass limit left it unfinished."""
+    path,console=project(tmp_path);count=600
+    data=bytearray((tmp_path/'rom.bin').read_bytes()[:0x20])
+    first=0x20+8*count
+    caller=[w for i in range(count) for w in (0x0C000000|((BASE+first+len(BODY)*4*i)>>2)&0x3FFFFFF,0)]
+    data+=packed(caller)+packed(BODY)*count
+    (tmp_path/'rom.bin').write_bytes(data)
+    cfg=yaml.safe_load(path.read_text());cfg['segments'][-1]=[len(data)];path.write_text(yaml.safe_dump(cfg))
+    asm(tmp_path/'asm/nonmatchings/unit/many.s',caller,0x20)
+    asm(tmp_path/'asm/nonmatchings/unit/dropped.s',BODY*count,first,raw=True)
+    assert mixed_code.refine(path,tmp_path,'rom.bin',console,log=lambda _:None)
+    starts={s[0] for s in yaml.safe_load(path.read_text())['segments'][0]['subsegments']}
+    assert {first+len(BODY)*4*i for i in range(count)}<=starts
 
 
 def test_existing_switch_pieces_keep_their_original_unit(tmp_path):
