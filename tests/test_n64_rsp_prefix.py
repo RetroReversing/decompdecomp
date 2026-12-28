@@ -295,3 +295,31 @@ def test_linked_microcode_runs_from_the_bootstrap_to_the_next_cpu_code():
     # Without a microcode's vector code a bootstrap match is not enough.
     image[0x200:0xc00] = bytes(0xa00)
     assert list(linked_regions(bytes(image))) == []
+
+
+def test_a_short_audio_program_gives_back_the_cpu_functions_loaded_with_it():
+    from decompnet.consoles.n64.rsp_prefix import audio_spans
+
+    image = bytearray(0x2100)
+    image[0x100:0x10c] = bytes.fromhex('400558008c3c00308c3b0034')
+    for i in range(0x40, 0x300):
+        struct.pack_into('>I', image, 0x100 + i*4, 0x4a000000)
+    for i in range(3):
+        struct.pack_into('>I', image, 0x180 + i*4, 0x09000400+i)
+    # The program ends in a jump and its delay slot, then zeros up to 16 bytes.
+    struct.pack_into('>2I', image, 0x100+0x2fc*4, 0x09000401, 0x23defff8)
+    struct.pack_into('>2I', image, 0x100+0x2fe*4, 0, 0)
+    getter = struct.pack('>4I', 0x8c820004, 0x24420001, 0x03e00008, 0)
+    cut = 0x100+0x300*4
+    image[cut:0x1200] = getter*((0x1200-cut)//16)
+    assert list(audio_spans(image)) == [(0x100, cut)]
+
+    entered = bytearray(image)
+    struct.pack_into('>I', entered, 0x18c, 0x09000400+0x3ff)  # the program jumps past that point
+    assert list(audio_spans(entered)) == [(0x100, 0x1100)]
+    vector = bytearray(image)
+    struct.pack_into('>I', vector, 0x10f0, 0x4a000000)
+    assert list(audio_spans(vector)) == [(0x100, 0x1100)]
+    data = bytearray(image)
+    data[cut:0x1200] = struct.pack('>4I', 0x3f800000, 0, 0x03e00008, 0)*((0x1200-cut)//16)  # not functions
+    assert list(audio_spans(data)) == [(0x100, 0x1100)]

@@ -27,6 +27,7 @@ import json
 import re
 import struct
 import zlib
+from bisect import bisect_right
 from pathlib import Path
 
 from ...arch.mips import JR_RA, SCAN_BLOCK, code_before, is_frame, jal_targets, place
@@ -1569,6 +1570,19 @@ def missed_functions(config: Path, rom: bytes, log=print, known_functions=(), *,
         log(f'Checking {len(executed)} closed bodies captured executing at call targets.')
         runtime_banks.extend(sorted(executed))
         overlap_banks.extend(sorted(executed))
+    # Last, and only where nothing else speaks for the bytes: an address seen while the game ran outranks the one the
+    # neighbours imply, and a called body its extent.
+    others = {*found, *inside, *executed, *moved_data}
+    for body in _bodies_between_functions(rom, known, known_functions, log) if known_functions else ():
+        lo, hi, vram = body
+        if (reviews and not safe(body) or any(a < hi and lo < b and (a, b, v) != body for a, b, v in others)
+                or any(a < hi and lo < b and v-a != vram-lo for a, b, v in runtime_banks)):
+            continue
+        if any(a < hi and lo < b for a, b, _ in taken):
+            inside.append(body)
+        else:
+            found.append(body)
+    inside = sorted(set(inside))
     new = sorted({r for r in found if not any(a < r[1] and r[0] < b for a, b, _ in taken)} | executed)
     # A raw child of a code parent is absent from code_ranges, but it is still inside that parent.
     # Inserting another top-level segment there truncates the parent's later children and breaks its split.
@@ -1971,6 +1985,50 @@ def _bodies_inside_code(cfg, rom, taken, known, log):
     found += sdk
     found += _called_scoped_bin_bodies(cfg, rom, spans, log)
     return sorted(set(found) - set(spans))
+
+
+def _bodies_between_functions(rom, known, known_functions, log=print):
+    """Functions that fill the gap between two known ones on one mapping, called or not (arch/mips_gap_bodies): the
+    getters and setters of a C++ game, which only a vtable or nothing at all names. The gap may lie between two code
+    segments: a project that gained an overlay one function at a time has each in a segment of its own."""
+    from ...arch.mips_gap_bodies import between
+    from ...arch.mips_references import references
+
+    check = getattr(log, 'check_cancel', lambda: None)
+    segments = sorted((s for s in known if s.rom_end > s.rom_start), key=lambda s: s.rom_start)
+    starts = [s.rom_start for s in segments]
+
+    def owner(lo, vram):
+        index = bisect_right(starts, lo)-1
+        segment = segments[index] if index >= 0 else None
+        return segment if segment and lo < segment.rom_end and segment.vram-segment.rom_start == vram-lo else None
+
+    gaps = []
+    ordered = sorted(known_functions)
+    reach = 0
+    for (lo, end, vram), (after, _, address) in zip(ordered, ordered[1:]):
+        reach = max(reach, end)
+        if end != reach or end >= after or address-after != vram-lo or not any(rom[end:after]):
+            continue
+        first, last = owner(lo, vram), owner(after, address)
+        if (first and last and first.exclusive_ram_id == last.exclusive_ram_id
+                and all(owner(s.rom_start, vram+s.rom_start-lo) for s in segments if end <= s.rom_start < after)):
+            gaps.append((end, after, vram+end-lo))
+    if not gaps:
+        return []
+    entries = {}
+    for lo, hi, vram in ordered:
+        check()
+        entries.setdefault(vram-lo, set()).update(
+            target for target, _, kind in references(rom, lo, hi, vram) if kind in ('call', 'address'))
+    tables = [dict(rom_start=s.rom_start, rom_end=s.rom_end, vram=s.vram) for s in segments]
+    found = []
+    for lo, hi, vram in gaps:
+        found += between(rom, lo, hi, vram, entries=entries.get(vram-lo, ()), cpu='vr4300', table_ranges=tables,
+                         check=check)
+    if found:
+        log(f'Found {len(found)} functions between known ones that nothing calls directly.')
+    return found
 
 
 def _slot_bank_bodies(rom, known, known_functions, log):

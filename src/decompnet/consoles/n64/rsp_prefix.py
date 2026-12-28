@@ -16,8 +16,53 @@ def _vector(word):
 
 
 
+def _program_end(image, start, end):
+    """Where a program loaded as a full 4 KiB of IMEM really ends: a shorter one is loaded with the CPU code that
+    follows it, and calling all of it RSP hid the eleven functions after a racing game's audio program.
+
+    The program must end in an unconditional jump and zeros up to 16 bytes, hold no jump or branch past that point,
+    and complete CPU functions must follow it, three in a row, with no vector instruction after them."""
+    from itertools import islice
+
+    from ...arch.mips_gap_bodies import bodies
+
+    words = struct.unpack_from(f'>{(end-start)//4}I', image, start)
+    last = 0  # the furthest word the program enters, and its last vector instruction
+    for index in range(len(words)-1):
+        cut = index+1
+        word, op = words[index], words[index] >> 26
+        if op in (2, 3):
+            last = max(last, word & 0x3ff)
+        elif op in (1, 4, 5, 6, 7):
+            last = max(last, index+1+((word & 0xffff) ^ 0x8000)-0x8000)
+        elif _vector(word) or op in (0x32, 0x3a):
+            last = max(last, index)
+        if word or cut % 4 or not words[cut] or last >= cut:
+            continue
+        stop = index
+        while stop and not words[stop]:
+            stop -= 1
+        # The delay slot of the last jump can itself be a nop.
+        if not any(at >= 0 and (words[at] >> 26 == 2 or words[at] >> 26 == 0 and words[at] & 63 == 8)
+                   for at in (stop-1, stop)):
+            continue
+        if any(_vector(later) or later >> 26 in (0x32, 0x3a) for later in words[cut:]):
+            continue
+        at = start+4*cut
+        # The address isn't known here, so a body with an absolute jump can't be followed: the first three will do.
+        following = list(islice(bodies(image, at, min(len(image), end+0x1000), 0x80000000, cpu='vr4300'), 3))
+        if len(following) == 3 and None not in following:
+            return at
+    return end
+
+
 def audio_spans(image):
     """Find vector-rich audio RSP programs with a known task entry."""
+    for start, end in _audio_images(image):
+        yield start, _program_end(image, start, end)
+
+
+def _audio_images(image):
     from .port import RSPBOOT
 
     variant = bytes.fromhex('342100010900041a') + RSPBOOT[4:]
