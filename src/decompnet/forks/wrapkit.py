@@ -133,7 +133,7 @@ def _exclude(root: Path) -> None:
                            + "\n".join(missing) + "\n", encoding="utf-8")
 
 
-def commands(jobs: int) -> list[list[str]]:
+def commands(root: Path, jobs: int) -> list[list[str]]:
     return [["make", "-C", DECOMP, "extract"], ["make", "-C", DECOMP, f"-j{jobs}", "all"]]
 
 

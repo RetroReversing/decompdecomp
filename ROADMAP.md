@@ -1032,6 +1032,12 @@ pinned compilers (`forks/wrapkit.py`; no Docker). A build identical to your ROM 
 judged against. Each repository builds one release. Run on macOS with Battle for Naboo and Indiana Jones; Rogue
 Squadron (needs the USA Rev A ROM), Linux and Windows have not been run.
 
+## Top Gear Rally from jeff-strutb/brally
+
+Its N64 decompilation (`src/tgrally/`) imports by repository address and sets up from your Top Gear Rally (USA) ROM with
+the app's IDO 5.3 (`forks/tgrkit.py`), once the repository's own grader finds every function identical to the ROM. The
+repository's Boss Rally (PC) decompilation is not set up: it needs the game's disc and Visual C++ 5.0. Run on macOS.
+
 ## Decompkit public imports
 
 A public N64 decomp checked by Decompkit manifests (`config/decompkit.toml`, a verifier instead of a per-file build)

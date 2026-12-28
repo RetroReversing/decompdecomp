@@ -595,11 +595,15 @@ class ForkProject:
     def versions(self) -> list[str]:
         return sorted(p.parent.name for p in self.root.glob("config/*/config.yml"))
 
+    def _kit(self):
+        """The adapter for a repository with a build of its own (wrapkit, tgrkit), or None."""
+        from . import tgrkit, wrapkit
+
+        return next((kit for kit in (wrapkit, tgrkit) if kit.detect(self.root)), None)
+
     def detect_platform(self) -> str:
         """Read the console declared by a public project's manifest or Splat config without running its code."""
-        from . import wrapkit
-
-        if wrapkit.detect(self.root):
+        if self._kit():
             return "n64"
         if value := (self.manifest or {}).get("platform"):
             return value
@@ -1257,6 +1261,10 @@ class ForkProject:
             return {"what": "your copy of the game for this saved progress", "path": "baserom.z64",
                     "sha1": manifest["game"]["sha1"], "auto": True, "saved_progress": True,
                     "help": "decompdecomp will restore the bundled sources, drafts, names, notes and compiler settings, and verify saved matches against your game."}
+        from . import tgrkit
+
+        if tgrkit.detect(self.root):
+            return tgrkit.needs(self.root)
         kind = self.kind()
         manual = {"what": "your copy of the game", "path": None, "sha1": None, "auto": False,
                   "help": "This project has its own setup. Follow its README in a terminal, in the project folder; "
@@ -1462,10 +1470,8 @@ class ForkProject:
 
     def setup_commands(self, version: str | None = None) -> list[list[str]]:
         """The commands that set the project up for a version of its game, as its kind of build does it."""
-        from . import wrapkit
-
-        if wrapkit.detect(self.root):
-            return wrapkit.commands(os.cpu_count() or 4)
+        if kit := self._kit():
+            return kit.commands(self.root, os.cpu_count() or 4)
         kind = self.kind()
         if kind == "manifest":
             m = self.manifest
@@ -2017,10 +2023,10 @@ class ForkProject:
         from . import decompkit
 
         decompkit.prepare(self.root, log=log)  # (its units' build rules, before `make` builds them)
-        from . import wrapkit
-
+        kit = self._kit()
         try:
-            wrapkit.prepare(self.root, log=log)
+            if kit:
+                kit.prepare(self.root, log=log)
         except (OSError, ValueError, toolchains.ToolchainError) as error:
             raise ForkError(str(error)) from None
         for cmd in self.setup_commands(version):
@@ -2136,9 +2142,9 @@ class ForkProject:
         if (self.root / "objdiff.json").exists() and self._all_source():
             log("compiling every source file, so objdiff can measure each one (some work in progress may not compile)")
             self.build_all(log=log)
-        if wrapkit.detect(self.root) and (self.root / "objdiff.json").exists():
+        if kit and (self.root / "objdiff.json").exists():
             try:  # (set up again after pulling the repository: its new sources are listed too)
-                wrapkit.write_objdiff(self.root, log=log)
+                kit.write_objdiff(self.root, log=log)
             except (OSError, ValueError) as error:
                 log(f"kept the earlier targets: {error}")
         if not (self.root / "objdiff.json").exists():
@@ -2166,11 +2172,9 @@ class ForkProject:
 
     def generate_objdiff(self, version: str | None = None, log=print) -> bool:
         """Try the console's supported reference generator without changing an existing configuration."""
-        from . import wrapkit
-
-        if wrapkit.detect(self.root):
+        if kit := self._kit():
             try:
-                return wrapkit.write_objdiff(self.root, log=log)
+                return kit.write_objdiff(self.root, log=log)
             except (OSError, ValueError) as error:
                 raise ForkError(str(error)) from None
         if (self.root / "objdiff.json").exists():
