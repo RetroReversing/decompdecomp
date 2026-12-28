@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 
 import pytest
 
@@ -88,3 +89,7 @@ def test_only_a_build_identical_to_the_rom_becomes_the_target(tmp_path):
     config = json.loads((root / "objdiff.json").read_text(encoding="utf-8"))
     assert config["units"][0]["metadata"]["source_path"] == "decomp/src/matching/main.c"
     assert (root / "decomp/expected/main/main.o").read_bytes() == b"object"
+    later = (build / "game.z64").stat().st_mtime + 5
+    os.utime(build / "main/main.o", (later, later))
+    with pytest.raises(ValueError, match="rebuilt after"):
+        wrapkit.write_objdiff(root)

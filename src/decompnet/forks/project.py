@@ -2136,6 +2136,11 @@ class ForkProject:
         if (self.root / "objdiff.json").exists() and self._all_source():
             log("compiling every source file, so objdiff can measure each one (some work in progress may not compile)")
             self.build_all(log=log)
+        if wrapkit.detect(self.root) and (self.root / "objdiff.json").exists():
+            try:  # (set up again after pulling the repository: its new sources are listed too)
+                wrapkit.write_objdiff(self.root, log=log)
+            except (OSError, ValueError) as error:
+                log(f"kept the earlier targets: {error}")
         if not (self.root / "objdiff.json").exists():
             self.generate_objdiff(version=version, log=log)
         if not (self.root / "objdiff.json").exists():

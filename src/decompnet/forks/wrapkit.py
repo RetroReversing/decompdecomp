@@ -143,11 +143,14 @@ def write_objdiff(root: Path, log=print) -> bool:
     built = root / DECOMP / "build" / out[1] if out else None
     if built is None or not built.is_file() or hashlib.md5(built.read_bytes()).hexdigest() != digest(root):
         raise ValueError("The build did not reproduce your ROM, so it can't be used to measure matches.")
-    listed = []
-    for obj, source in units(root):
-        base = root / DECOMP / "build" / f"{obj}.o"
+    found = [(obj, source, root / DECOMP / "build" / f"{obj}.o") for obj, source in units(root)]
+    for obj, source, base in found:
         if not base.is_file():
             raise ValueError(f"The build made no object for {source}.")
+        if base.stat().st_mtime_ns > built.stat().st_mtime_ns:  # rebuilt alone since the link: not what was checked
+            raise ValueError(f"{source} was rebuilt after the ROM was linked: run setup again.")
+    listed = []
+    for obj, source, base in found:
         target = root / DECOMP / "expected" / f"{obj}.o"
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(base, target)

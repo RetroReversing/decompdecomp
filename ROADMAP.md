@@ -1029,8 +1029,8 @@ on Apple Silicon; physical Intel Mac and retail-game checks remain planned.
 Battle for Naboo, Indiana Jones and the Infernal Machine and Rogue Squadron (fzurita's repositories: `decomp/Makefile`
 calling `tools/sn64_cc_wrap.py`) import by repository address and set up from your own ROM, natively, with the app's
 pinned compilers (`forks/wrapkit.py`; no Docker). A build identical to your ROM supplies the objects each source file is
-judged against. Each repository builds one release: Rogue Squadron needs the USA Rev A ROM. Not run on Linux or
-Windows yet.
+judged against. Each repository builds one release. Run on macOS with Battle for Naboo and Indiana Jones; Rogue
+Squadron (needs the USA Rev A ROM), Linux and Windows have not been run.
 
 ## Decompkit public imports
 
