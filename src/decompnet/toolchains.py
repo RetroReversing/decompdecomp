@@ -1070,6 +1070,8 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 _build_sn64_gcc(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "gcc-papermario":
                 _build_gcc_papermario(archive, dest, part.get("subdir"), log)
+            elif part.get("build") == "gcc-2.95.1-mips":
+                _build_gcc_2951(archive, dest, part, log)
             elif part.get("build") == "gcc-2.7.2-kmc":
                 _build_gcc_kmc(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "binutils-2.6-kmc":
@@ -2724,6 +2726,51 @@ def _build_gcc_4_4_0(archive: Path, dest: Path, part: dict, log) -> None:
                 **{f"mips64-elf/bin/{name}": tools / file for name, file in built.items() if name != "readelf"}},
                dest, what)
         _check_gnu_probe("gcc-4.4.0-n64", dest, root_, what)
+
+
+# GCC 2.95.1's Mac-only fixes on top of the project's 64-bit host patch: macOS declares sys_nerr itself, and Apple
+# arm64 passes a `...` pointer's arguments on the stack while the insn generators take them in registers.
+_GCC_2951_MAC_EDITS = {
+    "libiberty/strerror.c": (("extern int sys_nerr;\nextern char *sys_errlist[];\n", "#include <stdio.h>\n"),),
+    "gcc/expr.h": (("insn_gen_function[]) PROTO ((rtx, ...));", "insn_gen_function[]) ();"),),
+}
+
+
+def _build_gcc_2951(archive: Path, dest: Path, part: dict, log) -> None:
+    """GCC 2.95.1's C compiler and preprocessor for mips-elf, built from GNU's source with the host-porting patch of
+    the decompilation that identified it (fzurita/n64-bfn-decomp). Linux x86_64 is that project's recipe."""
+    what = "GCC 2.95.1"
+    _need_build_tools(what, "patch")
+    patch = _part_extra(part, "patch", log)
+    with tempfile.TemporaryDirectory(prefix="decomp-gcc-2951-") as tmp:
+        source, build = Path(tmp) / "source", Path(tmp) / "build"
+        source.mkdir()
+        build.mkdir()
+        _extract(archive, source, part.get("subdir"))
+        _old_gnu_build(source, [["/usr/bin/patch", "-s", "-p2", "-i", str(patch)]], "", what, log)
+        if sys.platform == "darwin":
+            _edit_exactly(source, {}, _GCC_2951_MAC_EDITS, what)
+            expr = source / "gcc" / "expr.c"
+            text = expr.read_text(encoding="latin-1")
+            pointers = (("(*) (rtx, ...), enum machine_mode,", "(*) (), enum machine_mode,"),
+                        ("rtx (*genfun) PROTO ((rtx, ...));", "rtx (*genfun) ();"))
+            for old, new in pointers:
+                if text.count(old) != 2:
+                    raise ToolchainError(f"The pinned {what} gcc/expr.c no longer matches its arm64 fix.")
+                text = text.replace(old, new)
+            expr.write_text(text, encoding="latin-1")
+        _date_generated(source, ("gcc/c-parse.c", "gcc/c-parse.h", "gcc/cexp.c"), what)
+        quiet = "-std=gnu89 -fcommon -fwrapv -fno-strict-aliasing " + _GNU_MODERN_QUIET
+        flags = f"CFLAGS=-g -O1 {quiet}"
+        jobs = "-j" + str(min(6, os.cpu_count() or 1))
+        triple = "i386-pc-linux-gnu"  # (the old configure knows no darwin; the patch's host file is i386's)
+        _old_gnu_build(build, [
+            [str(source / "configure"), "--target=mips-elf", f"--host={triple}", f"--build={triple}",
+             "--enable-languages=c", "--disable-nls"],
+            ["/usr/bin/make", jobs, "-C", "libiberty", "CC=/usr/bin/clang", flags],
+            ["/usr/bin/make", jobs, "-C", "gcc", "cc1", "cpp", "CC=/usr/bin/clang", "HOST_CC=/usr/bin/clang", flags],
+        ], quiet, what, log)
+        _place({"cc1": build / "gcc" / "cc1", "cpp": build / "gcc" / "cpp"}, dest, what)
 
 
 def _build_binutils_kmc(archive: Path, dest: Path, subdir: str | None, log) -> None:
