@@ -17,6 +17,8 @@ too: the code is close to agbcc's, it has no `-fprologue-bugfix`, the bytes befo
 compiler whose name ends in `-arm` builds the ARM functions. It builds C++ as well.
 
 What moves the output
+- A leaf with branches that never pushes `lr` was built by old_agbcc or by agbcc with `-fprologue-bugfix`: judge both. If it
+  also never writes `r0` after copying the parameter out, it is the second, declared `s32` with no return statement.
 - Local declaration order and first use change register allocation. Reorder before rewriting.
 - Narrow types: every `u8`/`s16` local or parameter gets truncation shifts after arithmetic; `int` locals don't.
   Match the shifts in the target by choosing types.
