@@ -30,7 +30,7 @@ A `mov.s` of a value that stays in use therefore means: one function-level local
 block. decomp-repair has `block_local_merge` for the scope and the rule `float_abs_helper_early_return` for the helper.
 
 Failed experiments that would otherwise be repeated:
-With block locals everywhere, five other spellings of the absolute value (a second local, tested or negated either way)
+With block locals everywhere, four other spellings (a second local, tested or negated either way, and the conditional)
 all scored the same as the plain form.
 
 What is controlled evidence and what is one function:
