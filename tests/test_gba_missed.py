@@ -555,3 +555,36 @@ def test_the_sdks_own_bytes_say_how_long_its_assembly_is(monkeypatch):
     false, grown, found = missed.complete(image, [(BASE + 0x200, 6, True), (BASE + 0x208, 4, True), (BASE + 0x20C, 12, True)])
     assert grown[BASE + 0x208] == 16 and BASE + 0x20C in false and BASE + 0x208 not in false
     assert not any(0x208 <= a - BASE < 0x218 for a, *_ in found)
+
+
+def test_a_main_the_start_code_calls_through_a_register_never_returns():
+    # ARM: ldr r1, =main; mov lr, pc; bx r1; b back. Thumb main: push; a call; b to the call again, for ever
+    start = word(0xE59F1008, 0xE1A0E00F, 0xE12FFF11, 0xEAFFFFFB, BASE + 0x221)
+    main = half(PUSH) + bl(0x222, 0x300) + half(0xE7FC)
+    image = rom({0x200: start, 0x220: main, 0x300: half(BX_LR)})
+    assert added(image, (0x200, len(start), False), (0x300, 2, True))[0x220] == (len(main), True)
+
+
+def two_halves(caller_of_the_second: bool = False) -> tuple[bytes, list[tuple[int, int, bool]]]:
+    """A function too long for `b`: it goes into its far half by `bl`, and that half comes back into the first."""
+    body = bytearray(half(NOP) * 0x900)
+    body[0:6] = half(PUSH, 0x2800, 0xD001)  # push {lr}; cmp r0, #0; beq over the jump
+    body[6:10] = bl(0x216, 0x210 + 0x1000)
+    body[0x1000:0x1000 + 4] = bl(0x1210, 0x21A)  # the far half: straight back into the first
+    body[0x1200 - 2:0x1200] = half(POP)
+    body[0x1004:0x1008] = half(0xD1FC, 0xE0FA)  # bne back; b to the return
+    parts = {0x200: caller(0x200, 0x210), 0x210: bytes(body)}
+    listed = [(0x200, 8, True), (0x210, 0xF00, True), (0x1210, 0x200, True)]
+    if caller_of_the_second:
+        parts[0x3000] = caller(0x3000, 0x1210)
+        listed.append((0x3000, 8, True))
+    return rom(parts), [(BASE + at, size, thumb) for at, size, thumb in listed]
+
+
+def test_a_long_function_listed_as_two_halves_is_one():
+    image, listed = two_halves()
+    false, grown, found = missed.settled(image, listed)
+    assert false == {BASE + 0x1210} and grown[BASE + 0x210] == 0x1200 and not found
+    # a half another function calls is a function
+    image, listed = two_halves(caller_of_the_second=True)
+    assert BASE + 0x1210 not in missed.complete(image, listed)[0]
