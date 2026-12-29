@@ -102,6 +102,30 @@ def read(asm):
             'evidence': {_name(r): evidence[r] for r in registers}}
 
 
+def ignores(asm, register, listing=lambda name: None, depth=3):
+    """Whether no run of the code can use what the caller left in `register` ($a0-$a3): nothing reads it before the listing
+    writes it, and every callee it is handed to before that ignores it too (`listing(name)`: that one's assembly)."""
+    name = register.lstrip('$')
+    rows = [row for row in parse(asm) if not row[4]]
+    for at, (_, op, rest, _, _) in enumerate(rows):
+        reads, writes = effects(op, rest)
+        if name in reads:
+            return False
+        if name in writes:
+            return True
+        if op in _LINKS:
+            if at + 1 < len(rows):
+                slot_reads, slot_writes = effects(rows[at + 1][1], rows[at + 1][2])
+                if name in slot_reads:
+                    return False
+                if name in slot_writes:
+                    return True  # (the delay slot runs before the callee)
+            passed = listing(rest.split()[0]) if op == 'jal' and depth and rest.split() else None
+            if not passed or not ignores(passed, register, listing, depth - 1):
+                return False
+    return bool(rows)
+
+
 def _ctype(op, rest):
     if op in _LOADS:
         return _LOADS[op]
