@@ -338,21 +338,29 @@ def rom_renames(syms, source: str, a: Print, b: Print, a_name: str, b_name: str,
     out: dict[str, str] = {}
     if a_name != b_name:
         out[a_name] = b_name
+    written: dict[int, list[str]] = {}  # address -> the names the C writes for exactly it
+    for word in sorted(words - {a_name}):
+        address = syms.resolve(word)
+        if address is not None:
+            written.setdefault(address, []).append(word)
     for in_a, in_b in zip(a.addrs, b.addrs):
         if in_a == in_b and syms_b is None:
             continue
-        # A name the C writes for exactly this address that the symbol table doesn't hold (`extern u8 D_801C7469;`)
-        # is its base: walking down to the nearest named symbol found the function itself, and a global both
-        # look-alikes share then had to be both functions' names, so no mapping was made at all. `sub_` is the GBA's:
-        # a callee the split lists no function for (a veneer), which the copy then kept and missed by.
-        auto = next((f"{prefix}{in_a:08X}" for prefix in ("D_", "func_", "sub_")
-                     if f"{prefix}{in_a:08X}" in words), None)
-        if auto is not None and (syms.by_addr.get(in_a) is None or syms.by_addr[in_a].name not in words):
-            to = in_b
-            other = (syms_b or syms).by_addr.get(to)
-            name = other.name if other is not None else f"{auto.split('_')[0]}_{to:08X}"
-            if out.setdefault(auto, name) != name:
-                return None
+        # A name the C writes for exactly this address that the address's own symbol isn't: an automatic one
+        # (`extern u8 D_801C7469;`), an alias, or a name with its overlay's suffix that the table has since renamed
+        # (`func_802338E4_code_80232010`, now setPlayerAnimState: the copy kept the donor's callee and missed by it).
+        # Walking down to the nearest named symbol found the function itself, and a global both look-alikes share
+        # then had to be both functions' names, so no mapping was made at all. `sub_` is the GBA's: a callee the
+        # split lists no function for (a veneer), which the copy then kept and missed by.
+        named = syms.by_addr.get(in_a)
+        autos = written.get(in_a, ()) if named is None or named.name not in words else ()
+        if autos:
+            other = (syms_b or syms).by_addr.get(in_b)
+            for auto in autos:
+                kind = auto.split("_")[0] if auto.startswith(("D_", "func_", "sub_")) else "D"
+                name = other.name if other is not None else f"{kind}_{in_b:08X}"
+                if out.setdefault(auto, name) != name:
+                    return None
             continue
         below = bisect.bisect_right(syms.starts, in_a) - 1
         base = None
