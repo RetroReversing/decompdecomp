@@ -650,7 +650,7 @@ class Statements:
         edits = []
         for i, (size, ours, _, _, _) in self.stores.items():
             theirs = self.their_stores.get(self.body.pairs.get(i))
-            if theirs is None or theirs[0] != size or theirs[1] is None or theirs[1][0] != 'int' or theirs[1] == ours or i not in self.lines:
+            if theirs is None or not self._same_place(self.stores[i], theirs) or theirs[0] != size or theirs[1] is None or theirs[1][0] != 'int' or theirs[1] == ours or i not in self.lines:
                 continue
             if ours is not None and ours[0] == 'int' and size < 4 and (ours[1] ^ theirs[1][1]) & (1 << 8 * size) - 1 == 0:
                 continue
@@ -665,7 +665,7 @@ class Statements:
         for i, ours in self.calls.items():
             j = self.body.pairs.get(i)
             theirs = self.their_calls.get(j)
-            if theirs is None:
+            if theirs is None or not self._same_callee(i, j):
                 continue
             spans = self._call(i)
             for n, value in theirs.items():
@@ -675,6 +675,21 @@ class Statements:
                 lead = len(self.code[lo:hi]) - len(self.code[lo:hi].lstrip())
                 edits.append((lo + lead, hi, _text(value[1])))
         return [e for e in dict.fromkeys(edits) if self.body.source[e[0]:e[1]] != e[2]]
+
+    def _same_place(self, ours, theirs):
+        """Whether two stores write the same member or global. The alignment pairs instructions by their shape, so an inserted `sh $zero,
+        0xC($a2)` was lined up with the target's `sh $v0, 0x8($a2)` and given its 78."""
+        (_, _, _, offset, ref), (_, _, _, their_offset, their_ref) = ours, theirs
+        if ref is None or their_ref is None:
+            return ref is None and their_ref is None and offset == their_offset
+        kind, symbol, addend = ref
+        return their_ref[0] == kind and self.name_at(their_ref[1] - addend) == symbol
+
+    def _same_callee(self, i, j):
+        ours, theirs = self.body.refs.get(i), self.target.refs.get(j)
+        if ours is None or theirs is None:
+            return ours is None and theirs is None
+        return self.name_at(theirs[1], True) == ours[1]
 
     def shifts(self):
         """[edit]: the scale or shift count on the line of a constant shift the target makes by another amount."""
@@ -731,10 +746,11 @@ class Statements:
             if j in back or value is None or value[0] != 'int' or base == 29:
                 continue
             kind = {1: 's8', 2: 's16', 4: 'f32' if self.target.words[j] >> 26 == 57 else 's32'}[size]
+            held = self._held(exprs, base, j)
             if ref is not None:
                 where = f'*({kind} *) &{self.name_at(ref[1])}'
-            elif base in exprs:
-                where = f'*({kind} *) ((u8 *) {exprs[base]} + {offset:#x})'
+            elif held is not None:
+                where = f'*({kind} *) ((u8 *) {held} + {offset:#x})'
             else:
                 continue
             text = f"{where} = {_text(value[1], 'float' if kind == 'f32' else None)};"
@@ -745,7 +761,7 @@ class Statements:
             callee, written = self.name_at(self.target.refs[j][1], True), []
             for n in range(max(arguments, default=-1) + 1):
                 value = arguments.get(n)
-                written.append(self._spelled(value) or (exprs.get(value[1]) if value and value[0] == 'copy' else None))
+                written.append(self._spelled(value) or (self._held(exprs, value[1], j) if value and value[0] == 'copy' else None))
             if None in written:
                 written = None
             for n in places(j):
@@ -770,7 +786,7 @@ class Statements:
         return out
 
     def _registers(self, back):
-        """{the target's register: the C expression it holds}, from the calls both make: `move $a0, $s0` beside `f(obj, 1)`;
+        """{the target's register: [(instruction, the C expression it holds there)]}, from the calls both make: `move $a0, $s0` beside `f(obj, 1)`;
         and the pointer the C stores through where both store."""
         out = {}
         for i, j in self.body.pairs.items():
@@ -780,13 +796,23 @@ class Statements:
                     if value and value[0] == 'copy' and spans and n < len(spans):
                         text = self.body.source[slice(*spans[n])].strip()
                         if re.fullmatch(r'(?:\([\w ]+\**\s*\)\s*)?[A-Za-z_]\w*', text):
-                            out.setdefault(value[1], text)
+                            out.setdefault(value[1], []).append((j, text))
             if self.body.words[i] >> 26 in MEMORY and i in self.lines and self.body.words[i] >> 21 & 31 not in STACK and i not in self.body.refs:
                 line = self.code[self.starts[self.lines[i] - 1]:self.starts[self.lines[i]] - 1]
                 pointers = set(re.findall(r'\b([A-Za-z_]\w*)\s*->', line)) | set(re.findall(r'M2C_FIELD\(\s*([A-Za-z_]\w*)\s*,', line))
                 if len(pointers) == 1:
-                    out.setdefault(self.target.words[j] >> 21 & 31, next(iter(pointers)))
+                    out.setdefault(self.target.words[j] >> 21 & 31, []).append((j, next(iter(pointers))))
         return out
+
+    def _held(self, exprs, register, at):
+        """The expression `register` holds at the target's instruction `at`: from a place nothing between sets the register again."""
+        for seen, text in sorted(exprs.get(register, ()), key=lambda found: abs(found[0] - at)):
+            lo, hi = sorted((seen, at))
+            # (A value read at `seen` must not be what that instruction itself wrote; a call keeps only the saved registers.)
+            between = self.target.words[lo:hi]
+            if not any(mips_values.written(w) == register or mips_values.calls_out(w) and register not in mips_values.SAVED for w in between):
+                return text
+        return None
 
 
 def _runs_here(before):
