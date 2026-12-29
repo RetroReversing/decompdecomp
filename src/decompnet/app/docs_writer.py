@@ -49,15 +49,26 @@ PROMPT = (
     "sentences, short sections, no introduction or summary that adds nothing. Say only what the facts and the code you "
     "read show. A fact that is a guess stays one on the page (\"probably\", and why); never fill a gap with what such "
     "games usually do.\n"
+    "{diagrams}"
     "A fact the code contradicts, or too small or odd for any page: leave_facts_off(facts, why). The user reads why.\n"
     "Do up to {count} batches, then end; when {lists} are empty, end the session."
+)
+# (Mermaid's own reading errors come mostly from unquoted labels; the names in a diagram aren't links, so they'd go stale)
+DIAGRAMS = (
+    "Draw what a picture shows better than sentences, as a ```mermaid block, which the Docs tab draws: flowchart TD for "
+    "the order things happen in, a decision or how systems feed each other, stateDiagram-v2 for states and what moves "
+    "between them, sequenceDiagram for threads, tasks or chips passing messages, classDiagram for structs that point at "
+    "each other. One idea per diagram, at most about 12 boxes, short labels that say what happens, every flowchart label "
+    "in quotes (step[\"Read input (30 Hz)\"]), no colours or styles of your own and no [[links]] inside: link the "
+    "functions in the text around it, which has to make sense without the picture. A diagram shows only what the code "
+    "you read shows, like the text. A page with nothing to draw has none.\n"
 )
 DRAFT = (
     "Then draft the pages the game lacks. Loop: parts_to_write() gives you the game's main parts and what is known about "
     "the next one without a page. Read its main functions (get_function, get_callers or the source files) before you "
     "write: a description is a lead, not proof. Then write_doc one page: open with a paragraph on what the part does in "
     "the game, then how it works, with the real values, states and structs, then a table of its key functions and what "
-    "each does. Say near the top what rests on matched C, and mark what is only inferred from names, descriptions or "
+    "each does. Nearly every part has something to draw: its flow, its states or its data. Say near the top what rests on matched C, and mark what is only inferred from names, descriptions or "
     "code that isn't matched. Leave out what you didn't find out instead of filling it in. The overview comes last; each "
     "page or the overview counts as one batch. The project's repository may have docs of its own (docs() lists them): "
     "they are other people's words about the game, to check against the code and to credit, never to copy.\n"
@@ -148,7 +159,7 @@ def prompt(net, session) -> str:
     from .agent_startup import project_facts
     title = project_facts(net, session.slug).get("title") or session.slug
     draft = session.options.get("draft_pages", False)
-    text = PROMPT.format(title=title, count=session.options.get("per_session", 8), draft=DRAFT if draft else "",
+    text = PROMPT.format(title=title, count=session.options.get("per_session", 8), draft=DRAFT if draft else "", diagrams=DIAGRAMS,
                          lists="all three lists" if draft else "both lists")
     if wish := net.instructions(session.slug):
         text += f"\nThe user's instructions for this project (they come first):\n{wish}\n"

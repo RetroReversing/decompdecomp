@@ -13,7 +13,7 @@ const answers={'':{pages:[{id:'code',title:'Code',about:'A'}],topics:[],written:
   '&repository=docs%2Fengine.md':{title:'The <engine>',file:'docs/engine.md',body,cut:true,name:repository.name,url:repository.url,original:repository.url+'/blob/HEAD/docs/engine.md',files:['docs/engine.md','docs/formats/a.md']},
   '&repository=':{title:'All',about:'What they wrote',name:repository.name,url:repository.url,sections:[{title:'Files',about:'',columns:[['title','Page','page'],['file','File','code'],['size','Size','bytes']],rows:[{title:'A',page:'repo:docs/formats/a.md',file:'docs/formats/a.md',size:3}],sort:'file'}]}};
 const ctx={$,esc,S:{slug:'game',tab:'docs',map:[],byName:new Map([['func_a',0]])},location:{hash:''},hex8:n=>'0x'+n.toString(16),plural:(n,w)=>`${n} ${w}${n===1?'':'s'}`,
-  LIVE:['working'],LZ:{},showLaunch(){ctx.launched=true;},closeAll(){},closeDialog(){},openFn(n){ctx.opened=n;},setTimeout:f=>f(),dialog(){return element();},toast(){},
+  LIVE:['working'],LZ:{},showLaunch(){ctx.launched=true;},closeAll(){},closeDialog(){},openFn(n){ctx.opened=n;},drawDiagrams(){},setTimeout:f=>f(),dialog(){return element();},toast(){},
   api(url){const more=url.replace('/api/docs?slug=game','');asked.push(more);return Promise.resolve(answers[more]||{id:'code',sections:[],unavailable:'',tab:''});}};
 vm.createContext(ctx);vm.runInContext(markdown+js('docs.js')+';globalThis.D=D;',ctx);
 const press=(box,dataset)=>$(box).on.click({target:{closest:q=>q==='button'||dataset[q.slice(6,-1).replace(/-(.)/g,(_,c)=>c.toUpperCase())]!==undefined?{dataset}:null}});

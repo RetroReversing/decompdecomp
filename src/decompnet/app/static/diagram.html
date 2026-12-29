@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Draws Mermaid diagrams for js/diagrams.js, which says why it is a frame. It can load its own two scripts, style what
+     it draws, and nothing else: no network, no pictures, no app. (http: and https:, as 'self' is nobody in a sandbox.) -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src http: https:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">
+<title>Diagrams</title>
+</head>
+<body>
+<script src="vendor/mermaid/mermaid.min.js"></script>
+<script src="js/diagram-frame.js"></script>
+</body>
+</html>

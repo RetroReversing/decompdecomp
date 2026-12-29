@@ -91,8 +91,9 @@ async function handle(request) {
     try { return await fetch(request); }
     catch { return Response.json({error:'Offline: connect to your Mac to make changes. Nothing has been queued.'}, {status:503}); }
   }
-  const navigation = request.mode === 'navigate';
   const asset = url.pathname.startsWith('/assets/');
+  // (diagram.html, a frame, navigates too: kept as the page, it would be what an offline start shows)
+  const navigation = request.mode === 'navigate' && !asset;
   const read = READS.has(url.pathname) && !(url.pathname === '/api/map' && url.searchParams.has('since'));
   const key = navigation ? local('/') : dataKey(url);
   try {

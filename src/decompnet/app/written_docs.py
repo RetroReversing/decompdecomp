@@ -53,6 +53,7 @@ MAX_WHY = 1000  # characters of what an agent's check found
 GONE = "is gone"
 FACTS = "facts"  # the page of agents' facts (doc_facts.py)
 LINK = re.compile(r"\[\[(page:)?([\w.$@?:~-]+)\]\]")
+DIAGRAM = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*mermaid\b.*?(?:^[ \t]*\1|\Z)", re.S | re.M | re.I)
 
 
 def _ready(store) -> bool:
@@ -125,9 +126,9 @@ def resolve(store, pid: int, names) -> dict[str, dict]:
 
 
 def links(text: str) -> tuple[list[str], list[str]]:
-    """(functions and globals, pages) a text links to, each once, in order."""
+    """(functions and globals, pages) a text links to, each once, in order. In a diagram [[name]] is a box's shape."""
     names, pages = {}, {}
-    for page, name in LINK.findall(text):
+    for page, name in LINK.findall(DIAGRAM.sub("", text)):
         (pages if page else names)[name] = None
     return list(names), list(pages)
 

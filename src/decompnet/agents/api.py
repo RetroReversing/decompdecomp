@@ -1064,7 +1064,8 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
                       "code you read; mark a guess as one. Not for one function or matching tips.",
                       s(title=st("what the page explains", True),
                         text=st("the whole page in Markdown; link what it rests on as [[function_or_global]] (at least "
-                                "one), other pages as [[page:name]]", True),
+                                "one), other pages as [[page:name]]; a ```mermaid block is drawn as a diagram (quote its "
+                                "labels, no links in it)", True),
                         topic=st("mechanics | formats | build | other"), page=st("existing page to replace"),
                         revision=it("that page's revision, from docs(page=...)"),
                         facts=st('numbers of the kept facts it now says, like "3, 5"'))),
