@@ -30,6 +30,7 @@ from . import (
     twin_evidence,
     twin_frame,
     twin_packets,
+    twin_reads,
     twin_records,
     twin_statements,
     twin_surplus,
@@ -281,6 +282,13 @@ class Fit:
                  if body.words[i] >> 26 == 3 and (symbol if (found := self.syms.resolve(symbol)) is None else found) in more}
         return twin_surplus.sources(body.source, self.fn['name'], names)
 
+    def reads(self, body):
+        """Sources reading through a global the member the target reads, or testing the other way (twin_reads.py)."""
+        if not body.flow:
+            return []
+        return [*twin_reads.members(body, self.target, self.flow, self.fn['name'], self.name_at, self.syms.resolve),
+                *twin_reads.negated(body, self.target, self.lines(body))]
+
     def statements(self, body):
         """Sources with the constants the target stores and passes, without what it lacks, with what only it does."""
         self.at = self.lines(body)
@@ -478,7 +486,8 @@ class Fit:
         """Every evidence step once, then the first single edit that helps. False when nothing did."""
         moved = False
         for step in (self.symbols, self.strings, self.records, self.stepped, self.strides, self.vectors, self.exchanged, self.layouts, self.numbers,
-                     self.pooled, self.parameters, self.result, self.elements, self.bases, self.surplus):
+                     self.pooled, self.parameters, self.result, self.elements, self.bases, self.surplus,
+                     self.reads):
             before = self.best
             for source in step(before):
                 if self._try(step.__name__, source, sideways=self.best is before):
