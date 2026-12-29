@@ -485,7 +485,8 @@ def numbers(body: Body, target, compile_, shared=False):
             continue  # (a zero builds no number, but an offset of zero builds an access: `M2C_FIELD(p, s32 *, 0)`)
         if literal[5] > 1 and literal[5] & literal[5] - 1 == 0 and re.search(r'[*/%]\s*$|<<\s*$|>>\s*$', body.source[max(0, literal[0] - 8):literal[0]]):
             continue  # (a scale builds a shift, and its mark a chain of them: Statements.shifts reads it)
-        if literal[5] & mask not in near or any(lo <= literal[0] < hi for lo, hi in skip) or len(chosen) >= MARKS:
+        subscript = body.source[:literal[0]].rstrip().endswith('[')  # (`tc[1]` is off by the element's size, not by 1)
+        if literal[5] & mask not in near and not subscript or any(lo <= literal[0] < hi for lo, hi in skip) or len(chosen) >= MARKS:
             continue
         mark = _mark(literal[5], len(chosen))
         text = literal_text._written(literal, -mark & mask if literal[5] < 0 else mark)
@@ -527,7 +528,9 @@ def numbers(body: Body, target, compile_, shared=False):
                 continue
             for scale in (1, -1, 2, 4, 8):
                 step = value - mark * scale
-                if abs(step) <= (1 if scale in (1, -1) else 0) and (goal - step) % scale == 0:
+                # (an element after a member's offset: our own number says the same step, `8 + 1 * 2`)
+                placed = scale in (2, 4, 8) and i in ours and step == ours[i] - literal[5] * scale
+                if (abs(step) <= (1 if scale in (1, -1) else 0) or placed) and (goal - step) % scale == 0:
                     wanted[k][(goal - step) // scale] += 1
                     break
     edits = []
