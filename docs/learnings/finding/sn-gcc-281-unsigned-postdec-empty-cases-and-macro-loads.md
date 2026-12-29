@@ -2,7 +2,7 @@
 title: SN GCC 2.8.1: unsigned `n-- > 0`, two empty low cases, and `$at` data loads
 kind: finding
 compiler: sn-n64-281 -G0 -mips3 -O2 -mgas
-evidence: judged
+evidence: verified
 date: 2026-12-29
 ---
 
