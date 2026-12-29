@@ -49,6 +49,8 @@ processor and the project (app/profile_probe.py). This only names the console's 
 """
 from __future__ import annotations
 
+import re
+
 from ...arch import mips_profile_evidence as rules
 from .sn64 import NO_DIVIDE_CHECKS
 
@@ -181,15 +183,27 @@ def probes(facts) -> list[dict]:
     return out
 
 
+def _split_where_the_target_did_not(rows) -> bool:
+    """A row whose target builds an address's high half in `$at` (the assembler did) and whose candidate builds the same
+    one in a register of its own (the compiler did): a plain `lwc1` of a global, which no table access shows."""
+    for row in rows or ():
+        theirs, ours = (re.match(r'\s*lui\s+\$(\w+),\s*(\S+)', str(text or '')) for text in tuple(row)[1:3])
+        if theirs and ours and theirs[1] == 'at' != ours[1] and theirs[2] == ours[2]:
+            return True
+    return False
+
+
 def unsplit_addresses(facts) -> list[dict]:
-    """SN GCC 2.8.1 with `-mno-split-addresses` for a target that indexes a table through `$at`, and with the other
-    floating-point file too when the target's registers point to it (one game's audio library mixes them)."""
+    """SN GCC 2.8.1 with `-mno-split-addresses` for a target that indexes a table through `$at`, or loads a global
+    through it where the judged candidate splits the address, and with the other floating-point file too when the
+    target's registers point to it (one game's audio library mixes them)."""
     from ...app import fp_fingerprints
     own, flags = facts.own['toolchain'], list(facts.own.get('flags') or ())
-    if own != SN_281 or NO_SPLIT in flags or not rules.table_access_through_at(facts.words):
+    table = rules.table_access_through_at(facts.words)
+    if own != SN_281 or NO_SPLIT in flags or not (table or _split_where_the_target_did_not(facts.rows)):
         return []
-    why = 'it indexes a table through `$at`, an address the compiler left to the assembler, and SN GCC 2.8.1 splits ' \
-          'addresses itself unless told not to'
+    why = ('it indexes a table through `$at`' if table else 'it loads a global through `$at` where the candidate splits it') \
+          + ', an address the compiler left to the assembler, and SN GCC 2.8.1 splits addresses itself unless told not to'
     out = [{'toolchain': own, 'flags': [*flags, NO_SPLIT], 'family': 'no_split_addresses', 'lead': True, 'why': why}]
     code = b''.join(w.to_bytes(4, 'big' if facts.big_endian else 'little') for w in facts.words)
     if any(f in fp_fingerprints.FP_FLAGS for f in flags) and fp_fingerprints.why(flags, code, facts.rows, facts.big_endian):
