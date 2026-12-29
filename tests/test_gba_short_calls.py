@@ -2,7 +2,8 @@
 from types import SimpleNamespace
 
 from decompnet.consoles.gba.matched import pipeline as matched
-from decompnet.consoles.gba.native import lower, pipeline as native
+from decompnet.consoles.gba.native import lower
+from decompnet.consoles.gba.native import pipeline as native
 
 IR = """define void @caller(ptr noundef %0) {
   call void @scroll(ptr noundef %0)
