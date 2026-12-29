@@ -91,6 +91,8 @@ class Fix:
             words = 'the words before it are' if self.at - self.vram > 4 else 'the word before it is'
             return (f'{self.name} starts {self.at - self.vram} bytes late: the real entry is 0x{self.at:08X}; '
                     f'{words} left in the image as padding')
+        if self.kind == 'extend_start':
+            return f'{self.name} starts {self.vram - self.at} bytes early at 0x{self.at:08X}: its first words were in no function'
         if self.kind == 'padding':
             return f'{self.name} is leftover words between two functions; it is archived as padding'
         if self.kind == 'join_previous':
