@@ -118,3 +118,23 @@ def test_an_unmatched_callee_given_leftover_floats_is_declared_from_the_register
     assert callee_prototypes.from_registers(net, proj, fn, draft, 'void callee(f32, f32);') == []
     integers = draft.replace('callee(f32, f32, s32, void *)', 'callee(s32, void *)')
     assert callee_prototypes.from_registers(net, proj, fn, integers, '') == []
+
+
+def test_an_unmatched_callee_that_reads_only_float_registers_is_declared_with_floats():
+    """m2c passed $a0's leftovers beside the floats the callee's code reads."""
+    reads_floats = ('glabel callee\n/* 0 0 0 */ c.lt.s $f12, $f14\n/* 0 0 0 */ mov.s $f0, $f12\n'
+                    '/* 0 0 0 */ jr $ra\n/* 0 0 0 */ nop\n')
+    draft = ('M2C_UNK callee(f32, f32, s32 *);                /* extern */\n\nvoid f(void) {\n'
+             '    D = callee(temp, 1.5f, &sp10);\n}\n')
+
+    def declared(listing):
+        class Store:
+            def all(self, sql, *args):
+                return [] if "status='matched'" in sql else [{'name': 'callee', 'vram': 0x80000000, 'asm': listing}]
+        net = SimpleNamespace(project_store=lambda _id: Store())
+        return callee_prototypes.from_registers(net, {'id': 1, 'arch': 'mips'}, {'name': 'f'}, draft, '')
+
+    assert declared(reads_floats) == [f'f32 callee(f32, f32); {CALLEE_MARK}']
+    # a later block may read what the entry path does not reach, and a double is not two floats
+    assert declared(reads_floats + '/* 0 0 0 */ lw $v0, 0x0($a2)\n') == []
+    assert declared(reads_floats.replace('c.lt.s', 'c.lt.d')) == []
