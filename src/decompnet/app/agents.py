@@ -552,6 +552,7 @@ class Session:
                 "focus_converted": bool(self.options.get("focus_converted")),
                 "task": self.options.get("task") or "",  # "readable": it polishes matched code
                 "refile_folder": self.options.get("refile_folder") or "",  # filing: the folder it does again
+                "draft_pages": bool(self.options.get("draft_pages")),  # docs: it also drafts pages (app/docs_outline.py)
                 "slug": self.slug, "agent": self.agent_name, "model": self.model, "state": self.state, "why": self.why,
                 "provider_waiting": self.provider_waiting, "provider_retry_requested": self.provider_retry_requested,
                 "configuration_error": self.configuration_error, "todo": self.todo, "until": self.until, "stopped_by": self.stopped_by,
@@ -1576,10 +1577,10 @@ class Manager:
             "SELECT COUNT(*) AS n FROM attempts WHERE agent_id=?", agent_id)
         return row["n"] + getattr(self.net, "_session_diagnostic_compiles", {}).get(agent_id, 0)
 
-    def _left(self, slug: str, task: str = "", refile: str = "") -> int:
+    def _left(self, slug: str, task: str = "", options: dict | None = None) -> int:
         """What the session's task has left in the project: open functions, or for polishing, matched ones it can
         still take (app/readable.py)."""
-        proj = self.net.project_row(slug)
+        proj, options = self.net.project_row(slug), options or {}
         if task == "assets":
             from .asset_agents import left
             return left(self.net,slug)
@@ -1602,10 +1603,10 @@ class Manager:
             return left(self.net, slug)
         if task == "docs":
             from .docs_writer import left
-            return left(self.net, slug)
+            return left(self.net, slug, options.get("draft_pages", False))
         if task == "filing":
             from .filing_agents import left
-            return left(self.net, slug, refile)
+            return left(self.net, slug, options.get("refile_folder", ""))
         if task == "playthrough":
             from .playthrough_agents import left
             return left(self.net, slug)
@@ -1854,10 +1855,10 @@ class Manager:
             if task == 'boundary' and boundary_investigations.reported(self.net,s):
                 self._finish(s,'Boundary recommendation saved; review it in Review function boundaries.')
                 break
-            if task != 'boundary' and self._left(s.slug, task, s.options.get('refile_folder', '')) == 0:
+            if task != 'boundary' and self._left(s.slug, task, s.options) == 0:
                 what = {'readable': 'polish', 'globals': 'polish', 'filing': 'file in a folder', 'data': 'write as C', 'port': 'fix for the PC',
                         'boot': 'find a dev boot for', 'playthrough': 'script a playthrough for',
-                        'mods': 'write a mod for', 'docs': 'write up or check'}.get(task, 'decompile')
+                        'mods': 'write a mod for', 'docs': 'write up, draft or check'}.get(task, 'decompile')
                 self._finish(s, f"nothing left to {what} here 🎉")
                 break
             if task not in NOT_MATCHING and not s.options.get("focus_id") and (ruled := self._ruled_out(s.slug, agent.name)):
@@ -2010,7 +2011,7 @@ class Manager:
                 s.push('info', 'Session ended early; continuing once with explicit compilation guidance.')
             # polishing a global is progress when it names one or releases one with notes (global_polish.release)
             readable_progress = task in EVENT_TASKS and self.net.project_store(s.slug).one('SELECT COUNT(*) AS n FROM events WHERE agent_id=?',agent.id)['n'] > activity_before
-            work_remains = task != "boundary" and self._left(s.slug, task, s.options.get('refile_folder', '')) > 0
+            work_remains = task != "boundary" and self._left(s.slug, task, s.options) > 0
             runner_down = (self.net.readability.blocked_reason(s.slug) if task == 'readable' and ok and work_remains
                            and compiled == 0 and not s.stop.is_set() and not s.rotated else "")
             no_progress = (task not in {'boundary', 'readable'} and not (task in EVENT_TASKS and readable_progress)

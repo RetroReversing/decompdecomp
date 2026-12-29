@@ -769,6 +769,7 @@ async function startAgents(a, model, count, btn, extra = {}, models = []) {
       }
     }
     if (LZ.task === "filing" && LZ.refile && LZ.refileSlug === slug && !replacement) options.refile_folder = LZ.refile;
+    if (LZ.task === "docs" && LZ.draftPages && !replacement) options.draft_pages = true;
     if(LZ.task==='assets' && !replacement){
       const scope=LZ.assetSlug===slug&&LZ.assetScope?LZ.assetScope:{mode:'unknown'};
       const run=LZ.assetSlug===slug?LZ.assetRun||'':'';
@@ -830,7 +831,7 @@ const TASKS = [["", "Decompile", "match functions the game has, byte for byte"],
   ["data","Write data as C","turn the game's data into C for a port; each definition is kept only if it holds the game's bytes"],
   ["port","Fix C for the PC","fix what Compile for PC lists; each fix is kept only if the console build still matches and the PC build improves"],
   ["mods","Write mods from their specs","write the C of each mod whose spec is waiting in the Modding tab; a mod is finished only when its checks pass, with a summary of what it changes and what is left"],
-  ["docs","Write Docs pages","turn the facts you kept in the Docs tab into pages that explain how the game works, and go over pages whose code changed; one writer at a time"],
+  ["docs","Write Docs pages","turn the facts you kept in the Docs tab into pages that explain how the game works, go over pages whose code changed and, if you ask, draft pages on the main parts of the game; one writer at a time"],
   ["boot","Find the dev boot","find how the port can start straight into gameplay, skipping the menus; kept only if a run of the port with it reaches gameplay and one without it doesn't"]];
 const POLISH_FROM_SHARE = 0.5;  // polishing comes once most of the work is matching: before that, agents decompile
 // of the game's own code (cFunctions, as the header counts): an Xbox game whose 33 functions all matched had no Polish
@@ -969,8 +970,9 @@ function renderLauncher(box, compact = true) {
       ${folders.map(([k, count]) => `<option value="${esc(k)}" ${LZ.refile === k ? "selected" : ""}>Refile ${esc(k)}/ (${plural(count, "function")})</option>`).join("")}
     </select>${LZ.refile ? `<span class="muted small">Every function in src/${esc(LZ.refile)}/ and its subfolders is looked at again, including any you filed there yourself. Each stays where it is until a helper has chosen its folder. A refile that was stopped goes on where it was.</span>` : ""}</label>`;
   }
+  const draftPages = ready && LZ.task === "docs" && !LZ.replacement ? `<label class="check"><input data-f="draft-pages" type="checkbox" ${LZ.draftPages ? "checked" : ""}><span>Draft pages from what is known <span class="muted small">— also explain the main parts of the game and how they fit together, from the names, descriptions and folders its functions have: up to 11 pages</span></span></label>` : "";
   const workSettingsOpen = ready && !LZ.task && !LZ.replacement && box.querySelector("[data-launch-selection]")?.open;
-  box.innerHTML = `${LZ.replacement ? `<p>Replace <b>${esc(LZ.replacement.label)}</b> with the chosen model. Its task, account and work settings are kept. The original stops after the replacement is created; its history stays in Agents.</p>` : `${tasks}${playthroughPicker}${refilePicker}<div class="lz-kinds">${kinds}</div>`}
+  box.innerHTML = `${LZ.replacement ? `<p>Replace <b>${esc(LZ.replacement.label)}</b> with the chosen model. Its task, account and work settings are kept. The original stops after the replacement is created; its history stays in Agents.</p>` : `${tasks}${playthroughPicker}${refilePicker}${draftPages}<div class="lz-kinds">${kinds}</div>`}
     <div class="lz-body">${body}
       ${ready && !LZ.task && !LZ.replacement ? `<details data-launch-selection ${workSettingsOpen ? "open" : ""}>
         <summary>Agent work settings</summary>
@@ -1000,6 +1002,8 @@ function renderLauncher(box, compact = true) {
   const account = box.querySelector('[data-f="account"]');
   if (account) account.onchange = () => { LZ.account = account.value; renderLauncher(box, compact); };
   const rerender = () => renderLauncher(box, compact);
+  const drafts = box.querySelector('[data-f="draft-pages"]');
+  if (drafts) drafts.onchange = () => { LZ.draftPages = drafts.checked; };
   const refile = box.querySelector('[data-f="refile-folder"]');
   if (refile) refile.onchange = () => { LZ.refile = refile.value; rerender(); };
   const ptSel = box.querySelector('[data-f="playthrough-id"]');

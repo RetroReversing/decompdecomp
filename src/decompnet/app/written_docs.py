@@ -473,21 +473,24 @@ def delete(net, slug: str, page: str) -> dict:
 # ---------------------------------------------------------------------------------------------- the agents' tools
 
 def agent_list(net, slug: str) -> str:
-    from . import doc_facts, docs_view
+    from . import doc_facts, docs_view, repository_docs
     pages = listing(net, slug)
     lines = [f"- {p['id']}: {p['title']} ({TOPICS.get(p['topic'], p['topic'])})" + (", needs another look" if p["changed"] else "")
              for p in pages]
     made = [f"- {key}: {title}. {about}" for key, (title, about, _) in docs_view.PAGES.items()]
     return "\n".join(["Written pages:" if lines else "No page has been written about this game yet.", *lines,
                       f"- {FACTS}: Facts agents found ({doc_facts.count(net, slug)})", "",
-                      "Made from the project's records (docs(page=..., query=...) filters their rows):", *made])
+                      "Made from the project's records (docs(page=..., query=...) filters their rows):", *made,
+                      *repository_docs.agent_list(net, slug)])
 
 
 def agent_read(net, slug: str, page: str = "", query: str = "") -> str:
     """The `docs` tool: the pages there are, or one of them."""
-    from . import doc_facts, docs_view
+    from . import doc_facts, docs_view, repository_docs
     if not page:
         return agent_list(net, slug)
+    if page.startswith(repository_docs.PREFIX):
+        return repository_docs.agent_read(net, slug, page, query)
     if page == FACTS:
         return doc_facts.as_text(net, slug, query)
     # (a page written before decompdecomp made one of that name is still the one its links mean)
@@ -502,13 +505,15 @@ def agent_read(net, slug: str, page: str = "", query: str = "") -> str:
 
 
 def agent_search(net, slug: str, query: str) -> str:
-    """The `search_docs` tool: written pages, then facts, then rows of the generated pages that were already built."""
-    from . import doc_facts, docs_view
+    """The `search_docs` tool: written pages, then facts, then rows of the generated pages that were already built,
+    then the docs of the repository the project builds from."""
+    from . import doc_facts, docs_view, repository_docs
     if not query.strip():
         raise NetworkError('search_docs needs a few words, e.g. search_docs("lap timer")')
     lines = [f"- {hit['id']}: {hit['title']}: {hit['line']}" for hit in search(net, slug, query)]
     lines += doc_facts.search(net, slug, query.lower().split())
     lines += docs_view.search_built(net, slug, query)
+    lines += repository_docs.search(net, slug, query)
     return "\n".join(lines) or f"Nothing in the Docs mentions {query!r}. docs() lists the pages there are."
 
 

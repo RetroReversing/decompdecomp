@@ -1070,6 +1070,7 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
                         facts=st('numbers of the kept facts it now says, like "3, 5"'))),
         "facts_to_write": ("Docs writer: a batch of facts the user kept that are on no page yet, and the pages there are.",
                            s(limit=it("how many (default 20)"))),
+        "parts_to_write": ("Docs writer: the game's main parts, and what is known about the next one that has no page yet.", s()),
         "pages_to_check": ("Docs writer: pages marked for another look, with the code that changed since each was written.", s()),
         "page_checked": ("Clear a page's mark once it is right about today's code (write_doc the corrections first).",
                          s(page=st("page name", True),

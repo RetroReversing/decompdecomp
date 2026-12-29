@@ -982,6 +982,7 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "propose_doc": lambda net, agent, slug, text="", basis="", evidence="", page="", fact=0:
         doc_facts.propose(net, agent, slug, text, basis, evidence, page, int(fact or 0)),
     "facts_to_write": lambda net, agent, slug, limit=20: _docs_writer().facts_to_write(net, slug, limit),
+    "parts_to_write": lambda net, agent, slug: _docs_writer().parts_to_write(net, agent, slug),
     "pages_to_check": lambda net, agent, slug: _docs_writer().pages_to_check(net, slug),
     "page_checked": lambda net, agent, slug, page, why: written_docs.agent_checked(net, agent, slug, page, why),
     "leave_facts_off": lambda net, agent, slug, facts, why: doc_facts.leave_off(net, agent, slug, facts, why),
@@ -1497,7 +1498,7 @@ ALWAYS_LOAD = agents.TOOL_META
 # Tools that read, claim or note without compiling: they share a lane no compile can fill.
 QUICK_TOOLS = frozenset({
     'guide', 'project_info', 'get_claims', 'list_functions', 'get_function', 'get_assembly', 'get_context',
-    'last_diff', 'search_notes', 'docs', 'search_docs', 'write_doc', 'propose_doc', 'facts_to_write', 'leave_facts_off', 'pages_to_check', 'page_checked', 'search_learnings', 'search_rom', 'read_file', 'search_code', 'file_status', 'get_class', 'get_callers', 'compiler_map',
+    'last_diff', 'search_notes', 'docs', 'search_docs', 'write_doc', 'propose_doc', 'facts_to_write', 'leave_facts_off', 'parts_to_write', 'pages_to_check', 'page_checked', 'search_learnings', 'search_rom', 'read_file', 'search_code', 'file_status', 'get_class', 'get_callers', 'compiler_map',
     'get_candidate', 'get_compiler_trial', 'get_search_brief', 'family_targets', 'get_boundary_evidence',
     'resolve_addresses', 'read_data', 'standins_for', 'claim_function', 'claim_readable', 'release_function', automatic_assignment.RELEASE,
     'search_repair_examples', 'get_repair_examples', 'upvote_repair_example', 'add_repair_rule',
@@ -2544,6 +2545,12 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
         """The Docs writer: a batch of facts the user kept that are on no page yet, with what each rests on, and the
         pages there are."""
         return await run(ctx, "facts_to_write", limit=limit)
+
+    @tool
+    async def parts_to_write(ctx: Context) -> str:
+        """The Docs writer: the game's main parts, and what is known about the next one that has no page yet (its
+        functions, what they do, who calls them). The overview of the whole game comes last."""
+        return await run(ctx, "parts_to_write")
 
     @tool
     async def pages_to_check(ctx: Context) -> str:
