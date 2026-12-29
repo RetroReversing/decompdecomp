@@ -375,6 +375,16 @@ def _arg_list(args):
     return ', '.join(args) or 'void'
 
 
+def registers_read(asm):
+    """How many of $a0-$a3 a leaf function reads anywhere in its code (its highest, +1), or None when that can't bound its
+    parameters: it calls or jumps out (a later callee may take them untouched), or it has no instructions to read."""
+    insns = _insns(asm)
+    if not insns or any(m in ('jal', 'jalr', 'j') or m == 'jr' and ops != ['$ra'] for m, ops, _ in insns):
+        return None
+    read = [ARG_REGS.index(r) + 1 for m, ops, _ in insns for r in _reads(m, ops) if r in ARG_REGS]
+    return max(read, default=0)
+
+
 def unmatched_listings(store, proj, names, matched):
     """{callee: its target assembly} for the called names that have no matched C here (`matched`: the names that
     do), read from the project's functions. A call by the address name a function had before a rename
@@ -499,10 +509,23 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
             else:
                 paired = theirs
             loaded[id(call)] = {position for site in paired for position in site['set_args']}
+    unread = set()
     for call in c_calls:
         callee, n = call['callee'], len(call['args'])
         where = f"line {call['line']}: {callee}({_arg_list(call['args'])})"
         definition = matched.get(callee)
+        if mips and not definition and callee in (callee_asm or {}) and (call['line'], callee) not in unread:
+            declared = header_protos.get(callee) or source_protos.get(callee) or {}
+            needed = registers_read(callee_asm[callee])
+            if needed is not None and needed < min(n, len(ARG_REGS)) and not declared.get('varargs') \
+                    and not {'f32', 'f64'} & set(declared.get('types') or ()):
+                unread.add((call['line'], callee))
+                add('unread-argument', callee, call['line'],
+                    f"{where} passes {n}, and {callee} has no matched C, but it calls nothing and its code reads "
+                    + (f"no argument register past {ARG_REGS[needed - 1]}" if needed else "no argument register")
+                    + f": try {needed} argument{'s' if needed != 1 else ''} in the call and the prototype (an m2c guess "
+                    "from a register that only still held a value). Where the target keeps a register copy that then "
+                    "goes, try `-g3` on an IDO function too.")
         if definition and definition['params'] is not None and not definition['varargs'] and n != definition['params']:
             split = split_argument(call['args'], definition['types']) if mips else None
             if split:
