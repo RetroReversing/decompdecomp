@@ -728,7 +728,8 @@ class Statements:
         for i, j in self.body.pairs.items():
             ours, theirs = self.body.words[i], self.target.words[j]
             old, new = ours >> 6 & 31, theirs >> 6 & 31
-            if ours >> 26 or theirs >> 26 or ours & 63 not in (0, 2, 3) or ours & 63 != theirs & 63 or old == new or i not in self.lines:
+            # (By 31 is a sign taken, the compiler's own beside a division's shift: lined up with the quotient's `>> 1`, it cut `x >> 0x1F` to `x >> 0x1`.)
+            if ours >> 26 or theirs >> 26 or ours & 63 not in (0, 2, 3) or ours & 63 != theirs & 63 or old == new or 31 in (old, new) or i not in self.lines:
                 continue
             lo, hi = self.starts[self.lines[i] - 1], self.starts[self.lines[i]] - 1
             for literal in literal_text.literals(self.body.source):
