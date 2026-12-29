@@ -30,6 +30,7 @@ from . import (
     twin_packets,
     twin_records,
     twin_statements,
+    twin_surplus,
     twin_unset,
 )
 from .twin_evidence import Body
@@ -251,6 +252,14 @@ class Fit:
     def strides(self, body):
         return twin_records.strides(body, self.flow, self.struct_sizes) if body.flow else []
 
+    def surplus(self, body):
+        """Sources without a condition that calls what the target calls less often (twin_surplus.py)."""
+        made, wanted = self._effects(body), self._effects(self.target)
+        more = {kind[1] for kind, count in made.items() if kind[0] == 'call' and count > wanted[kind]}
+        names = {symbol for i, (_, symbol, _) in body.refs.items()
+                 if body.words[i] >> 26 == 3 and (symbol if (found := self.syms.resolve(symbol)) is None else found) in more}
+        return twin_surplus.sources(body.source, self.fn['name'], names)
+
     def statements(self, body):
         """Sources with the constants the target stores and passes, without what it lacks, with what only it does."""
         self.at = self.lines(body)
@@ -442,7 +451,7 @@ class Fit:
         """Every evidence step once, then the first single edit that helps. False when nothing did."""
         moved = False
         for step in (self.symbols, self.strings, self.records, self.stepped, self.strides, self.vectors, self.exchanged, self.layouts, self.numbers,
-                     self.pooled, self.parameters):
+                     self.pooled, self.parameters, self.surplus):
             before = self.best
             for source in step(before):
                 if self._try(step.__name__, source, sideways=self.best is before):
