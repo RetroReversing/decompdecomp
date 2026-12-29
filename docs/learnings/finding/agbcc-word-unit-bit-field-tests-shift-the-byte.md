@@ -19,7 +19,8 @@ The rule, one record tested and stored in one function, only its declaration cha
 | `u32 f:2`, record of 8 bytes or more | `ldrb r0; lsls r0, r0, #0x1C; lsrs r0, r0, #0x1E; cmp` (the target) |
 
 A field that reaches the byte's top is one `lsrs r0, r0, #4`, and a test of the low bits one `lsls`. Stores are byte `ldrb; ands; orrs;
-strb` with every declaration, so a function that only stores fields does not say which unit it was. This is how the SDK declares
+strb` with every declaration, so a function that only stores constants in fields does not say which unit it was (a variable's store
+differs in registers for a byte unit: agbcc-byte-unit-bit-field-store-register). This is how the SDK declares
 its sprite attributes: write such a record that way first. Write one member store a statement, in the order in which the bytes are first loaded; a
 byte's one `strb` comes at its last field store.
 
