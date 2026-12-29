@@ -164,3 +164,14 @@ def test_stride_candidates_reach_cross_function_priority_queue(monkeypatch):
     [(family, candidate)] = repairs.variants(net, proj, fn, source, '')
     assert family == FAMILY and family in repairs.FAMILIES
     assert 'padding[10]' in candidate
+
+
+def test_a_last_argument_the_callee_cannot_use_is_dropped():
+    """The `addiu $a1` in a branch's delay slot was for the call below; the callee writes $a1 before anything reads it."""
+    fn, proj = {"id": 1, "name": "f"}, {"id": 1, "arch": "mips"}
+    source = "void callee(u32, s32);\nvoid f(u32 x) {\n    callee(x, 3);\n}\n"
+    ignores = "glabel callee\n lui $a1, 0x8000\n sw $a0, 0($a1)\n jal other\n nop\n jr $ra\n nop\n"
+    children = repairs.surplus_argument_variants(_missing_net(ignores), proj, fn, source, "")
+    assert children == [(repairs.SURPLUS, "void callee(u32);\nvoid f(u32 x) {\n    callee(x);\n}\n")]
+    for reads in ("glabel callee\n addu $v0, $a1, $zero\n jr $ra\n nop\n", "glabel callee\n jal other\n nop\n jr $ra\n nop\n"):
+        assert repairs.surplus_argument_variants(_missing_net(reads), proj, fn, source, "") == []

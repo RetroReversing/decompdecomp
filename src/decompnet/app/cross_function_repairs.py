@@ -28,7 +28,10 @@ MISSING = 'callee_reads_unpassed_argument'
 # The same for a callee whose matched C takes one argument more than the call passes: m2c writes `f();` where the value is
 # still in the register from the call before (`x = alloc(8); f();`). Any processor: the callee's C is the evidence.
 DROPPED = 'matched_callee_takes_another_argument'
-FAMILIES = (CALL, RECORD, array_stride_repairs.FAMILY, MISSING, DROPPED)
+# And the other way round, for a callee without C that no run of can use its last argument: m2c reads a value another
+# call's set-up left in the delay slot above (`func_8004FCC0(x, 3)` where the 3 is for the call below).
+SURPLUS = 'callee_never_uses_the_last_argument'
+FAMILIES = (CALL, RECORD, array_stride_repairs.FAMILY, MISSING, DROPPED, SURPLUS)
 MISSING_CHILDREN = 4  # per call
 DROPPED_CHILDREN = 24  # per function
 # a local's declaration, pointers included (integer_repair_support.locals_for lists the integers only)
@@ -220,6 +223,48 @@ def missing_argument_variants(net, proj, fn, source, header, asm):
     return result
 
 
+def surplus_argument_variants(net, proj, fn, source, header):
+    """One child per callee without matched C whose own code cannot use the last argument the source passes it: that
+    argument gone from every call and from the source's prototype."""
+    processor = processors.get(proj['arch'])
+    part = view(source, fn['name'])
+    own = call_signatures.body(source, fn['name'])
+    if not processor.argument_unused or not part or not own:
+        return []
+    names = sorted({c['callee'] for c in call_signatures.calls(own)} - {fn['name']})
+    if not names:
+        return []
+    store = net.project_store(proj['id'])
+    matched = {r['name'] for r in store.all(
+        "SELECT name FROM functions WHERE project_id=? AND status='matched' AND matched_source IS NOT NULL AND name "
+        "IN (SELECT value FROM json_each(?))", proj['id'], json.dumps(names))}
+    result = []
+
+    def listing(name):
+        return call_signatures.unmatched_listings(store, proj, [name], set()).get(name)
+    for callee, asm in call_signatures.unmatched_listings(store, proj, names, matched).items():
+        spans = list(call_spans(part, callee))
+        counts = {len(split_args(part.clean[start:end])) for start, end in spans}
+        if len(counts) != 1 or not 0 < (passed := counts.pop()) <= 4 or callee in call_signatures.prototypes(header) \
+                or not processor.argument_unused(asm, f'$a{passed - 1}', listing):
+            continue
+        edits = []
+        for start, end in spans:
+            args = split_args(part.clean[start:end])
+            edits.append((start + (args[-2][1] if passed > 1 else 0), end, ''))
+        declared = [m for m in re.finditer(rf'\b{re.escape(callee)}\s*\(([^(){{}};]*)\)\s*;', part.clean)
+                    if not part.opening < m.start() < part.end]
+        parameters = split_args(declared[0][1]) if len(declared) == 1 else []
+        if len(declared) > 1 or parameters and declared[0][1].strip() not in ('', 'void') and len(parameters) != passed:
+            continue
+        if parameters and declared[0][1].strip() not in ('', 'void'):
+            at = declared[0].start(1)
+            edits.append((at + (parameters[-2][1] if passed > 1 else 0), declared[0].end(1), '' if passed > 1 else 'void'))
+        if child := edit(source, sorted(edits)):
+            result.append((SURPLUS, child))
+    return result
+
+
 def dropped_argument_variants(net, proj, fn, source, header):
     """The calls that pass one argument fewer than the callee's matched definition takes, with a local or parameter
     named just before the call added: first the nearest value at every such call (each of them takes one, and alone an
@@ -294,4 +339,4 @@ def variants(net, proj, fn, source, header):
             indexed += array_stride_repairs.global_variants(source, fn['name'], header, groups)
     return (list(dict.fromkeys(indexed))[:4] + call_variants(net, proj, fn, source, header, asm)
             + record_variants(net, proj, fn, source) + missing_argument_variants(net, proj, fn, source, header, asm)
-            + dropped)
+            + surplus_argument_variants(net, proj, fn, source, header) + dropped)
