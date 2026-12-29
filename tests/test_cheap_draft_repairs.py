@@ -137,3 +137,30 @@ def test_a_wrapper_draft_gets_its_unread_parameter_and_its_returned_call_togethe
 def test_a_wrapper_whose_target_drops_the_result_stays_void():
     found = cheap_draft_repairs.variants(WRAPPER, 'f', 'arm', WRAPPER_ASM.replace('pop {r1}\n\tbx r1', 'pop {r0}\n\tbx r0'))
     assert [family for family, _ in found] == ['unused_parameter_insert']
+
+
+def test_frame_records_are_joined_one_after_another(monkeypatch):
+    """Two records m2c split in the frame: the first joined, then both, lowest slot first."""
+    draft = 'void f(void) {\n    s32 sp20;\n    s32 sp24;\n    s32 sp40;\n    s32 sp44;\n}\n'
+
+    def records(source, name, arch, asm, header, flags, modules=()):
+        def call():
+            found = []
+            for slot in ('40', '20'):  # (the module's own order does not decide)
+                if f'Sp{slot}Record' not in source:
+                    found.append(('addressed_frame_record', f'typedef struct {{ s32 unk0; }} Sp{slot}Record;\n{source}'))
+            return found
+        if modules == ('addressed_frame_record',):
+            yield 'addressed_frame_record', call
+
+    monkeypatch.setattr(cheap_draft_repairs, '_declared', records)
+    joined = cheap_draft_repairs._frame_records(draft, 'f', 'mips', '', '', ())
+    assert [source.count('Record;') for _family, source in joined] == [1, 2]
+    assert 'Sp20Record' in joined[0][1] and 'Sp40Record' not in joined[0][1]
+
+
+def test_a_draft_that_passes_a_frame_address_gets_its_record_from_the_pinned_library():
+    draft = ('void g(s32 *);\nvoid f(void) {\n    s32 sp20;\n    s32 sp24;\n\n    sp20 = 1;\n    sp24 = 2;\n'
+             '    g(&sp20);\n}\n')
+    found = cheap_draft_repairs.variants(draft, 'f', 'mips')
+    assert any(family == 'addressed_frame_record' and 'sp20.unk4 = 2;' in source for family, source in found)
