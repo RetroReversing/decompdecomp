@@ -230,6 +230,13 @@ _LIBULTRA['697c1e895fc840826fcb6a6f37411a2af6d6f47c'] = {
     '012c65c7bddb3281b60ae206830c42c12b75e3da9acbeaeae50a7536211d62b1':
         ('osSetIntMask', 160, False, 'os/setintmask.s'),
 }
+# The local libultra EEPROM write object matches all 548 bytes after applying
+# its 26 relocations. Keep the signature bound to the image with those addresses.
+_LIBULTRA['b941246af78748f4e081f496dac0a9e2056d3d8d'] = {
+    '2a63c9625e76fe23e5db9c21e1ace684232f87a2d15693503ee354965fd17da3':
+        ('osEepromWrite', 548, True, 'io/conteepwrite.c'),
+}
+
 # Reviewed linked entries: the exception block agrees with a known SDK build,
 # and the memory copy, LookAt and RDB helpers agree with their library sources.
 _REVIEWED_IMAGE = '9672fa010a06adf01074c9720ee46031f5d9e101'
