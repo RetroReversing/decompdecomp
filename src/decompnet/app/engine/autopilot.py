@@ -827,6 +827,12 @@ class AutopilotMixin:
                 fresh = store.one('SELECT * FROM functions WHERE id=? AND project_id=?',fid,proj['id'])
                 if fresh is not None and fresh['status'] == 'open' and fresh['best_source'] != fn['best_source'] and return_repair(self, agent, proj, fresh):
                     return 'match'
+            if 'match' not in outcomes and report['scored']:
+                # a draft that lands near may be exact under the game's other compiler build: not left to the later
+                # passes, which agents get to first (profile_probe.run_near_draft)
+                from ..profile_probe_autopilot import near_draft
+                if near_draft(self, agent, proj, store.one('SELECT * FROM functions WHERE id=? AND project_id=?', fid, proj['id'])):
+                    return 'match'
             if 'match' not in outcomes and not (_draft_pipeline.get() and report['scored']):
                 # The pipeline's scored drafts get this in the saved-source pass, after every function has a first draft.
                 from ..twin_fit_autopilot import run as twin_fit

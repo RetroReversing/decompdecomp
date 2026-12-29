@@ -17,9 +17,8 @@ from . import deep_permuter, opt_levels, profile_probe
 PROBES = 2 * (profile_probe.MAX_PROBES + opt_levels.LEVELS_MAX + 1) + 1 + 2 * profile_probe.RESERVE + profile_probe.CHILD_PROBES + profile_probe.OTHER_LEVELS
 
 
-def run(net, agent, proj, fn):
-    if not fn['best_source'] or not profile_probe.supported(net, proj):
-        return False
+def _search(net, proj, fn, probes):
+    """The pass's own search: it stops with the autopilot's Stop, and logs its misses quietly."""
     stop = net.autopilots.get(proj['slug'], {}).get('stop')
 
     class Log:
@@ -35,13 +34,33 @@ def run(net, agent, proj, fn):
         def check_cancel(self):
             if stop and stop.is_set():
                 raise deep_permuter.SearchLimit('Stopped')
-    search = deep_permuter.Search(net, 2, PROBES, Log(), fn)
+    return deep_permuter.Search(net, 2, probes, Log(), fn), stop
+
+
+def _probed(net, agent, proj, fn, probes, call) -> bool:
+    search, stop = _search(net, proj, fn, probes)
     try:
-        return profile_probe.run(search, agent, proj, fn, fn['best_source'], climb=False)
+        return call(search, agent, proj, fn)
     except deep_permuter.SearchLimit:
         if stop and stop.is_set():
             raise
         return False
+
+
+def run(net, agent, proj, fn):
+    if not fn['best_source'] or not profile_probe.supported(net, proj):
+        return False
+    return _probed(net, agent, proj, fn, PROBES,
+                   lambda search, *args: profile_probe.run(search, *args, fn['best_source'], climb=False))
+
+
+def near_draft(net, agent, proj, fn) -> bool:
+    """The few quick profiles for a draft that landed near (profile_probe.run_near_draft), in the draft stage."""
+    score = fn['best_score'] if fn else None
+    if score is None or not 0 < score <= profile_probe.DRAFT_NEAR or not profile_probe.supported(net, proj):
+        return False
+    return _probed(net, agent, proj, fn, profile_probe.DRAFT_PROBES + profile_probe.RESERVE,
+                   profile_probe.run_near_draft)
 
 
 def catch_up(net, slug, function_id, minutes, variants, log) -> bool:
