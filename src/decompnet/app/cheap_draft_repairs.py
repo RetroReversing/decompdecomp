@@ -12,12 +12,19 @@ extra compiles per function; the raw draft is still tried first and stays the st
 not here: it works from a compiled jump table's differences, so it can only run after a compile (the Deep Permuter's
 diff-gated step).
 
+A wrapper's draft often differs only in its signature, which the target settles: a Thumb epilogue `pop {r1}; bx r1`
+keeps r0, so the function returns its last call's result where m2c wrote `void`, and a target that reads r1 and never r0
+has an unread first parameter m2c left out. Both repairs existed and only the later search ran them, so a game's dozens
+of such wrappers sat at 10-15 until agents matched them one at a time.
+
 A target jump table that sends several entries to one place is the other gate (`_table_copies`): m2c stacks those case
 labels over one body, where the game wrote the body per label. The stage is the only automatic lane that returns to an
 open function after a library update, and without it a function with 400 recorded trials, all from before
 `case_label_copies` existed, never kept that step (2655 -> 800, exact with `symbol_run_pointer` on top). The tables come
 from `switch_tables.read`, which reads MIPS ROM games only, so other consoles get nothing here yet (ROADMAP.md).
 """
+import re
+
 from decomprepair import (
     case_label_copies,
     frame_padding_repairs,
@@ -41,6 +48,9 @@ SETTING = 'cheap_draft_repairs'
 MAX_CANDIDATES = 8  # extra compiles per function, the most one draft may cost
 # Declared (registry) repairs that belong here, by module name.
 DECLARED = ('rule:abs_idiom', 'loop_argument_inline')  # a JSON rule's module is named `rule:<id>`
+# Thumb rules that turn a `void` draft into one returning what the target leaves in r0 (each gated on `pop {r1}; bx r1`)
+RETURNS = ('rule:thumb_void_tail_call_returned', 'rule:thumb_void_returns_call_result',
+           'rule:thumb_void_returns_last_calls', 'rule:thumb_void_pops_r1_returns_word')
 
 
 def _leaf_frame(source, name, asm):
@@ -71,12 +81,38 @@ def _stages(source, name, arch, asm, header):
     yield 'target_call_arity', lambda: target_call_arity_repairs.variants(source, name, asm)
 
 
-def _declared(source, name, arch, asm, header, flags):
+def _declared(source, name, arch, asm, header, flags, modules=DECLARED):
     from decomprepair import registry
     context = library_registry.draft_context(source, name, header, arch, asm, flags)
+    # the pinned library's own rules are not the package's: `registry.run` raises for one only the library has
+    library = {repair.module for repair in library_registry.library_rules()}
     for repair in library_registry.runnable('draft', arch):
-        if repair.module in DECLARED:
-            yield repair.module, lambda repair=repair: registry.run(repair.module, **repair.arguments(context))
+        if repair.module in modules:
+            run = library_registry.run_rule if repair.module in library else registry.run
+            yield repair.module, lambda repair=repair, run=run: run(repair.module, **repair.arguments(context))
+
+
+def _unread_first(source, name, asm, header):
+    """The draft with the unread first parameter the target's registers show, or []. The module's other places for a
+    parameter are guesses, left to the search.
+
+    The pinned library's own module (`run_rule`): the Python package's copy of this repair is older and only appends
+    parameters, so calling it never put one first."""
+    leading = re.compile(rf'\b{re.escape(name)}\s*\(\s*s32 unused_parameter,')
+    found = library_registry.run_rule('unused_parameter_insert', source=source, name=name, header=header, asm=asm)
+    return [child for child in found if leading.search(child[1])][:1]
+
+
+def _signature(source, name, arch, asm, header, flags):
+    """The repairs a wrapper's signature needs, each alone and then together."""
+    out = []
+    lead = _unread_first(source, name, asm, header) if asm else []
+    bases = [('', source)] + [(f'{family}+', text) for family, text in lead]
+    out += lead
+    for prefix, text in bases:
+        for _module, call in _declared(text, name, arch, asm, header, flags, RETURNS):
+            out += [(prefix + family, child) for family, child in call() or ()]
+    return out
 
 
 def _table_copies(draft, name, tables):
@@ -101,7 +137,9 @@ def variants(draft: str, name: str, arch: str, asm: str = '', header: str = '', 
     A family that fails on unusual source is skipped: a draft is never lost to a rewrite."""
     asm, header = asm or '', header or ''
     out, seen = [], {draft}
-    calls = [(case_label_copies.FAMILY, lambda: _table_copies(draft, name, tables))]
+    # the signature first: each is gated on registers the target shows, and a wrapper needs nothing else
+    calls = [('signature', lambda: _signature(draft, name, arch, asm, header, flags)),
+             (case_label_copies.FAMILY, lambda: _table_copies(draft, name, tables))]
     calls += list(_stages(draft, name, arch, asm, header))
     try:
         calls += list(_declared(draft, name, arch, asm, header, flags))
