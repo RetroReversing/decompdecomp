@@ -8,6 +8,7 @@ import struct
 import pytest
 
 from decompnet.app import draft_repairs, float_literal_words, library_registry, repair_asm
+from decompnet.network import AmbiguousRead
 from decomprepair import registry
 from decomprepair.symbols import Symbol, SymbolTable
 
@@ -359,3 +360,17 @@ def test_bytes_no_segment_maps_are_a_constant_only_when_somebody_would_write_it(
     assert set(_unmapped({0x8000930C: 0x43FA0000, 0x80009310: 0xC1E6028D})) == {'D_8000930C', 'D_80009310'}
     assert set(_unmapped({0x8000930C: 0x43FA0000, 0x8016D208: 0xC1E6028D})) == {'D_8000930C'}
     assert _unmapped({0x8000930C: 0x43FA0000}, kind='bss') == {}
+
+
+def test_an_address_the_banks_disagree_about_is_read_with_the_codes_own_image():
+    """gt64 func_801BDCC8, 0.9f: the captured runtime banks disagreed at its pool word, so no literal was offered."""
+    net = _net(word=0x3F666666)
+
+    def reader(proj, fn):
+        def read(address, size):
+            raise AmbiguousRead('captured runtime banks do not agree')
+        read.own_image = lambda address, size: net.memory.get(address)
+        return read
+
+    net.reader = reader
+    assert float_literal_words.read(net, PROJ, FN) == {'D_8000930C': 0x3F666666}

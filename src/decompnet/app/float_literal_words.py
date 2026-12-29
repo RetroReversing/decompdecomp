@@ -9,7 +9,9 @@ cannot show. This reads it, read only, from the ROM: for each symbol the target'
 - the word is a plausible float literal (the library's `literal`: normal, finite, not zero, magnitude 2**-32..2**32,
   so a pointer or a small integer is never offered).
 A symbol the function also stores to, or takes the address of, is a variable whatever its bytes say (`changed`). Bytes that
-no segment of the split maps are read at the code's own ROM offset, which past an image's data is another file's bytes: there a
+no segment of the split maps, or that several banks or overlays give differently (a game whose captured memory shows
+other code at the address: the judge compares the literal's bytes, so a wrong word only costs one compile), are read at
+the code's own ROM offset, which past an image's data is another file's bytes: there a
 symbol known as .bss has no word, and a value nobody would write (`written`) needs a plainer constant of the same function
 near it. A racing game's globals had read as literals of up to 1e14, each of them one more child to judge.
 A symbol loaded with `ldc1` the same way is a double: its eight bytes are read and handed to decomprepair's
@@ -24,6 +26,8 @@ processors (PowerPC's `lfs` from the small data, x86's `fld`) have no reader yet
 import math
 import re
 import struct
+
+from ..network import AmbiguousRead
 
 LIMIT = 256  # symbols per function (a 3,047-instruction N64 renderer loads 109 pool constants; the library combines them all)
 _LOAD = re.compile(r'\b(lwc1|ldc1)\s+\$\w+\s*,\s*%(?:lo\(\s*([A-Za-z_]\w*)\s*\)\s*\(\s*\$at\s*\)|gp_rel\(\s*([A-Za-z_]\w*)\s*\)\s*\(\s*\$gp\s*\))')
@@ -220,7 +224,9 @@ def _read(net, proj, fn, names, raw=frozenset()):
             continue  # another bank may have the same runtime address
         try:
             data = reader(address, size)
-        except Exception:  # (an address several overlays cover: no guess)
+        except AmbiguousRead:  # (banks or overlays disagree; the constant pool loaded with the code still decides)
+            data = None
+        except Exception:
             continue
         if data is None and (own := getattr(reader, 'own_image', None)) is not None:
             # An overlay's constants between its code and the next segment are mapped by nothing, but loaded with
