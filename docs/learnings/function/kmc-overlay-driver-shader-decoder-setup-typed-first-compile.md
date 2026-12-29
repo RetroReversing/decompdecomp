@@ -1,5 +1,5 @@
 ---
-title: Four racing-game functions (442 to 611 instructions) typed from the target, 0 in two to seven compiles, and their last edits (KMC GCC 2.7.2)
+title: Four racing-game functions (442 to 611 instructions) typed from the target, and their last edits (KMC GCC 2.7.2)
 kind: function
 compiler: gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2
 evidence: verified
@@ -20,7 +20,7 @@ The source change, and the measured result before and after (scores, the judge u
 - Value decoder (488; 30240; 6245 -> 0): `if (v >= A && v < B) .. else if (v < D && v >= C) .. else ..` is a `switch` with
   two runs of four cases and a default (245). GCC folds the ladder to `addiu; sltiu`; the switch's tree is `slti; bnez; slti;
   beqz`. Then a member tested and used in both arms is read into the result itself, `v = p->x; if (v < 0.0f) v = (v - w) * K;`.
-- Vertex shader (442; 25737; 17696 -> 0): colour bytes kept in `s16` locals, not `u8` (980: the target has `move` copies of
+- Vertex shader (442; 25737; 17696 -> 0): colour bytes kept in `s16` locals, not `u8`, and a stepped vertex pointer, not `vtx[i]` (980 together: the target has `move` copies of
   them before the loop, which are sign extensions combine folded, and signed `slt`); `v++, i++` in the header, not `i++, v++` (640);
   the far end of a blend, `r1` in `r0 + (r1 - r0) * f`, as `s32` (0; any one of the three or all). loop.c lowers its threshold
   with each extension it moves out, so one extension less lets the last one move, the target's extra `move` and `$s5`.
