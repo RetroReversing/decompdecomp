@@ -60,6 +60,9 @@ def test_a_turned_test_with_the_arms_left_in_place_is_not_taken():
     assert inverted(before, before.replace('(D != 0)', '(!(D != 0))'))
     assert not inverted(before, 'if (D == 0) {\n    v = a + b;\n} else {\n    v = a - b;\n}')  # (the arms went with it)
     assert not inverted(before, before.replace('a - b', 'a - c'))
+    two = 'if (x == 2) {\n    v = 0x808080;\n} else {\n    v = 0xFFFFFF;\n}'
+    assert inverted(two, two.replace('0x808080', 'A').replace('0xFFFFFF', '0x808080').replace('A', '0xFFFFFF'))
+    assert not inverted(two, two.replace('0x808080', '0x707070'))  # (another value is no exchange)
     held = fit(body(NOP))
     held.floor = held._effects(body(NOP))
     held.floor_source = before
