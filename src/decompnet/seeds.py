@@ -1322,6 +1322,14 @@ def _run_m2c(asm_text: str, name: str, target: str, context_header: str = "", da
             # got worse, 3 better, when every shared call was written out)
             return _run_m2c(original, name, target, context_header, data_asm, timeout, valid, strict,
                             (*options, KEEP_SWITCHES) if keep_switches else options, whole_tails=True)
+        if "second half of f64" in reason and target.startswith('mips-'):
+            # only then: where m2c reads the two words anyway, one double is often further from the target
+            from .arch.mips import abi_register_names
+
+            words = abi_register_names(original)
+            if (whole := m2c_fp64.whole_doubles(words)) != words:
+                return _run_m2c(whole, name, target, context_header, data_asm, timeout, valid, strict,
+                                (*options, KEEP_SWITCHES) if keep_switches else options, whole_tails)
         if res.returncode != 0 or not out or errors:
             if strict:
                 raise DraftError(reason or (_failure(res) if out or res.stderr or res.returncode else 'm2c produced no C for this function.'))

@@ -141,3 +141,24 @@ def test_64_bit_code_is_still_renamed_as_before(asm):
 
 def test_a_likely_branchs_slot_is_not_what_the_code_after_it_reads():
     assert not m2c_fp64._word_pairs("lwc1 $f1, 0($a0)\nbnezl $a1, .L1\nlwc1 $f0, 4($a0)\nadd.d $f2, $f0, $f0\n")
+
+
+def test_a_double_that_32_bit_code_only_moves_is_loaded_and_saved_whole():
+    # gt64: a double argument saved across a call and reloaded, its words split over a delay slot
+    asm = "\n".join(["swc1 $f13, 0x18($sp)", "jal g", "swc1 $f12, 0x1C($sp)",
+                     "lwc1 $f13, 0x18($sp)", "lwc1 $f12, 0x1C($sp)",
+                     "swc1 $f0, 0x4C($sp)", "blez $s3, .L1", "swc1 $f1, 0x48($sp)"])
+    assert m2c_fp64.whole_doubles(asm).split("\n") == [
+        "sdc1 $f12, 0x18($sp)", "jal g", "nop", "ldc1 $f12, 0x18($sp)", "nop",
+        "sdc1 $f0, 0x48($sp)", "blez $s3, .L1", "nop"]
+
+
+def test_words_that_need_not_be_one_double_stay_apart():
+    for asm in (
+        # 64-bit code: it computes with an odd register, so that one holds its own value
+        "lwc1 $f13, 0x18($sp)\nlwc1 $f12, 0x1C($sp)\nadd.s $f13, $f13, $f13",
+        "lwc1 $f13, 0x1C($sp)\nlwc1 $f12, 0x20($sp)",  # no double starts there
+        "swc1 $f13, 0x18($sp)\n.L1:\nswc1 $f12, 0x1C($sp)",  # another way leads to the second
+        "swc1 $f13, 0x18($sp)\nmtc1 $zero, $f12\nswc1 $f12, 0x1C($sp)",  # the value changed between
+    ):
+        assert m2c_fp64.whole_doubles(asm) == asm
