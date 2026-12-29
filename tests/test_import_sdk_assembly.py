@@ -211,6 +211,24 @@ def test_exact_runtime_backfill_requires_the_linked_image_and_library_setting(mo
     assert discover_known(net, net.project_row(slug)) == 1
 
 
+def test_function_scoped_linked_sdk_backfill_leaves_other_entries_open(monkeypatch, tmp_path):
+    from decompnet.consoles.n64 import sdk_linked
+
+    net, slug = import_toy(tmp_path, monkeypatch, duplicate=True)
+    proj = net.project_row(slug)
+    image = net.cfg(proj)['rom']['analysis_sha1']
+    digest = hashlib.sha256(BODY).hexdigest()
+    monkeypatch.setattr(sdk_linked, '_LIBULTRA', {image: {digest: ('sdkToy', len(BODY), True, 'io/toy.c')}})
+    monkeypatch.setattr(sdk_linked, 'SIZES', (len(BODY),))
+    monkeypatch.setattr(N64, 'sdk_linked_sizes', (len(BODY),))
+
+    selected = net._function('func_80001000', slug)
+    assert discover_known(net, proj, function_id=selected['id']) == 1
+    selected = net._function('func_80001000', slug)
+    assert selected['status'] == 'asm' and detail(proj, selected)['from_c']
+    assert net._function('func_80001008', slug)['status'] == 'open'
+
+
 def test_a_reference_to_a_hardware_register_does_not_stop_an_exact_sdk_routine(monkeypatch):
     """The SP_STATUS poll of libultra's rmon is relocated against 0xA4040010 in every game; its digest covers the
     words, so only a reference to the game's own memory keeps a body from being identified."""
@@ -303,6 +321,17 @@ def test_builtin_register_helpers_are_scoped_to_their_linked_image():
     for name, size, from_c, _ in entries.values():
         if name in names:
             assert size in N64.sdk_linked_sizes and not from_c
+
+
+def test_linked_eeprom_write_is_registered_for_one_image():
+    from decompnet.consoles.n64 import sdk_linked
+
+    image = 'b941246af78748f4e081f496dac0a9e2056d3d8d'
+    digest = '2a63c9625e76fe23e5db9c21e1ace684232f87a2d15693503ee354965fd17da3'
+    assert sdk_linked._LIBULTRA[image][digest] == ('osEepromWrite', 548, True, 'io/conteepwrite.c')
+    assert all(digest not in entries for key, entries in sdk_linked._LIBULTRA.items() if key != image)
+    assert 548 in N64.sdk_linked_sizes
+    assert sdk_linked.identify(bytes(548), image) is None
 
 
 @pytest.mark.parametrize('stub', [[0x0c000040, 0x24040000], [0x24040000, 0x0c000040, 0]])
