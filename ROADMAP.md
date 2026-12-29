@@ -1077,6 +1077,13 @@ It imports by repository address and sets up from your USA ROM with the app's ID
 once the built ROM is identical to yours. The SDK sources are not in the repository: its `tools/import_sdk.py` installs
 them from a checkout you have. Run on macOS. The European and Japanese releases are not set up.
 
+## Extreme-G 2 from jrnelluc/xg2-decomp
+
+It imports by repository address and sets up from your USA ROM with the app's SN GCC 2.8.1 (`forks/xg2kit.py`). The
+repository's matching build needs a disassembly it has not published, so each target is made from the ROM's own bytes,
+and setup stops unless every file in `src/` compiles to them. Unfinished functions start from the drafts in
+`port/drafts`; their sizes are read up to the last return. Jump tables are not checked. Run on macOS.
+
 ## Decompkit public imports
 
 A public N64 decomp checked by Decompkit manifests (`config/decompkit.toml`, a verifier instead of a per-file build)

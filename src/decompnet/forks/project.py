@@ -596,10 +596,10 @@ class ForkProject:
         return sorted(p.parent.name for p in self.root.glob("config/*/config.yml"))
 
     def _kit(self):
-        """The adapter for a repository with a build of its own (wrapkit, tgrkit, offroadkit, kmcsplatkit, ddgqkit, herculeskit, paperboykit, jfgkit), or None."""
-        from . import ddgqkit, herculeskit, jfgkit, kmcsplatkit, offroadkit, paperboykit, tgrkit, wrapkit
+        """The adapter for a repository with a build of its own (wrapkit, tgrkit, offroadkit, kmcsplatkit, ddgqkit, herculeskit, paperboykit, jfgkit, xg2kit), or None."""
+        from . import ddgqkit, herculeskit, jfgkit, kmcsplatkit, offroadkit, paperboykit, tgrkit, wrapkit, xg2kit
 
-        return next((kit for kit in (wrapkit, tgrkit, offroadkit, kmcsplatkit, ddgqkit, herculeskit, paperboykit, jfgkit) if kit.detect(self.root)), None)
+        return next((kit for kit in (wrapkit, tgrkit, offroadkit, kmcsplatkit, ddgqkit, herculeskit, paperboykit, jfgkit, xg2kit) if kit.detect(self.root)), None)
 
     def detect_platform(self) -> str:
         """Read the console declared by a public project's manifest or Splat config without running its code."""
@@ -1261,9 +1261,9 @@ class ForkProject:
             return {"what": "your copy of the game for this saved progress", "path": "baserom.z64",
                     "sha1": manifest["game"]["sha1"], "auto": True, "saved_progress": True,
                     "help": "decompdecomp will restore the bundled sources, drafts, names, notes and compiler settings, and verify saved matches against your game."}
-        from . import ddgqkit, herculeskit, jfgkit, kmcsplatkit, offroadkit, paperboykit, tgrkit
+        from . import ddgqkit, herculeskit, jfgkit, kmcsplatkit, offroadkit, paperboykit, tgrkit, xg2kit
 
-        for kit in (tgrkit, offroadkit, kmcsplatkit, ddgqkit, herculeskit, paperboykit, jfgkit):
+        for kit in (tgrkit, offroadkit, kmcsplatkit, ddgqkit, herculeskit, paperboykit, jfgkit, xg2kit):
             if kit.detect(self.root):
                 return kit.needs(self.root)
         kind = self.kind()
