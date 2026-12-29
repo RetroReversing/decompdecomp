@@ -367,3 +367,36 @@ def test_an_unmatched_leaf_that_reads_one_register_is_not_passed_three():
     # a callee that calls on may forward them
     wrapper = 'jal other\nnop\njr $ra\nnop'
     assert 'unread-argument' not in [x['kind'] for x in cs.check('f', source, callee_asm={'unlink': wrapper})]
+
+
+def test_a_register_that_only_fed_another_argument_is_no_argument():
+    """`lui $a3; ori $a3; ...; and $a1, $a1, $a3`: the mask, not a fourth argument (tarzan func_80020C40)."""
+    asm = """glabel f
+    lui $a3, (0x0FFFFFFF >> 16)
+    ori $a3, $a3, (0x0FFFFFFF & 0xFFFF)
+    lw $a1, 0($v1)
+    move $a0, $v0
+    jal g
+    and $a1, $a1, $a3
+    jr $ra
+    nop
+"""
+    [site] = cs.call_sites(asm)
+    assert site['spent_args'] == [3] and site['unread_args'] == [0, 1]
+    source = 'void f(void) { g(p, q & 0x0FFFFFFF, 0x0FFFFFFF); }'
+    found = cs.check('f', source, callee_sources={'g': 'void g(s32 a, s32 b) { }'}, asm=asm)
+    assert [one['kind'] for one in found if one['callee'] == 'g'] == ['extra-argument']
+
+
+def test_an_argument_the_matched_callee_does_not_take_but_only_the_call_reads():
+    """The callee hands $a1 on without naming it: its matched C takes one (space-invaders func_80031DF4)."""
+    asm = """glabel f
+    lui $a1, %hi(D_800998EC)
+    addiu $a1, $a1, %lo(D_800998EC)
+    jal g
+    lw $a0, 0($s0)
+    jr $ra
+    nop
+"""
+    found = cs.check('f', 'void f(void) { g(*p); }', callee_sources={'g': 'void g(s32 a) { }'}, asm=asm)
+    assert [one['kind'] for one in found if one['callee'] == 'g'] == ['forwarded-argument']
