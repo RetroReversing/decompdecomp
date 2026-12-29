@@ -59,3 +59,26 @@ def sources(body, target, flow, lines, name, text):
             out.insert(line, indent + statement)
         return '\n'.join(out)
     return list(dict.fromkeys([written_(edits), *(written_([edit]) for edit in edits[:4])]))
+
+
+LOCAL = re.compile(r'^[ \t]*(?!return\b|goto\b|else\b)(?:(?:volatile|const|unsigned|signed|struct|union)\s+)*[A-Za-z_]\w*(?:\s+|\s*\*+\s*)'
+                   r'(\w+)\s*(?:\[[^\]\n]*\])*[ \t]*;[ \t]*\n', re.M)
+
+
+def unused(source, name):
+    """`source` without the locals nothing names: a donor's padding, or what a fit left behind. All of them together, then
+    one at a time. Only worth a compile where the stack frames differ."""
+    span = csource.find(source, name)
+    if not span:
+        return []
+    code = regional_adapt._code_only(source)
+    opening = code.find('{', span[0])
+    cuts = [m.span() for m in LOCAL.finditer(code, opening, span[1]) if len(re.findall(rf'\b{m[1]}\b', code[opening:span[1]])) == 1
+            and 'volatile' not in m[0]]
+
+    def without(chosen):
+        out = source
+        for lo, hi in reversed(chosen):
+            out = out[:lo] + out[hi:]
+        return out
+    return list(dict.fromkeys([without(cuts), *(without([cut]) for cut in cuts[:4])])) if cuts else []

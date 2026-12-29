@@ -31,3 +31,10 @@ def test_a_store_outside_the_array_or_of_a_computed_value_is_left():
     assert made({2: ((4, False), ('frame', -16), 12, ('int', 1))}) == []
     assert made({2: ((4, False), ('frame', -16), 8, ('param', 0))}) == []
     assert made({2: ((4, False), ('frame', -16), 4, ('int', 1))}) == []  # (that one is set already)
+
+
+def test_locals_nothing_names_are_dropped():
+    source = 'void f(int *p) {\n    f32 pad[4];\n    s32 used;\n    volatile s32 hw;\n    used = 1;\n    *p = used;\n}\n'
+    made = twin_frame.unused(source, 'f')
+    assert made == ['void f(int *p) {\n    s32 used;\n    volatile s32 hw;\n    used = 1;\n    *p = used;\n}\n']
+    assert twin_frame.unused(made[0], 'f') == []

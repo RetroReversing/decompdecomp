@@ -279,6 +279,11 @@ class Fit:
             return []
         return twin_frame.sources(body, self.target, self.flow, self.lines(body), self.fn['name'], twin_evidence._text)
 
+    def frame(self, body):
+        """Sources without a local nothing names, where the stack frames differ (twin_frame.py)."""
+        framed = any(marker.strip() and '$sp' in theirs + ours for marker, theirs, ours in body.rows)
+        return twin_frame.unused(body.source, self.fn['name']) if framed else []
+
     def bases(self, body):
         """Sources reaching memory through another pointer where the target's base holds another value (twin_bases.py)."""
         if not body.flow:
@@ -484,8 +489,25 @@ class Fit:
                 self._climb(self._writer(self.closest).straight(), '')
             except Spent:  # (reading the struct sizes takes a compile, and the time was up)
                 pass
+        if self.closest is not None and not self.closest.exact:  # (last: dropped earlier, it sends the climb elsewhere)
+            self._trim()
         self.settings = self.closest_settings if self.closest else self.settings
         return self.closest
+
+    def _trim(self):
+        """The closest without its unread locals, where that is closer."""
+        self.left = 5
+        keep, self.settings = self.settings, self.closest_settings
+        if self.settings != keep:
+            from . import lookalike_profiles
+            self.proj = lookalike_profiles.private(self.proj, self.fn, self.settings)
+        try:
+            for source in self.frame(self.closest):
+                body = self.build(source)
+                if body is not None and body.score < self.closest.score and self._keeps(body):
+                    self.closest = body
+        except Spent:
+            pass
 
     def _climb(self, starts, fallback):
         self.best, self.seen = None, set()
