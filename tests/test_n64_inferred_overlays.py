@@ -599,3 +599,54 @@ def test_self_jump_mapping_recovers_bank_without_internal_calls():
         jump = 0x08000000 | (((other_base + at + 16) >> 2) & 0x3ffffff)
         struct.pack_into('>I', mixed, at, jump)
     assert inferred_overlays.recover(bytes(mixed), wrong) == (wrong, set())
+
+
+def test_split_concatenated_separates_jump_clustered_banks_across_pointer_gap():
+    # Two concatenated overlays with no internal jal calls, separated by a pointer/zero
+    # rodata gap, where each bank's internal `j` instructions uniquely pin its own base.
+    image = bytearray(struct.pack('>I', 0x10000001) * (0x5000 // 4))
+    first_base, second_base = 0x80232000, 0x80240000
+    second_start = 0x2800
+    first_offsets = sorted(random.Random(41).sample(range(0x10, 0x1d0), 20))
+    for slot in first_offsets:
+        at = slot * 16
+        jump = 0x08000000 | (((first_base + at + 16) >> 2) & 0x3ffffff)
+        struct.pack_into('>6I', image, at, jump, 0, 0x24020001, 0, 0x03e00008, 0)
+    first_end = first_offsets[-1] * 16 + 24
+    # Fill the gap between the last `jr ra` + delay slot and the next bank with KSEG0 pointers.
+    for at in range(first_end, second_start, 4):
+        struct.pack_into('>I', image, at, first_base + 0x100)
+    second_offsets = sorted(random.Random(43).sample(range(0x04, 0x200), 20))
+    for slot in second_offsets:
+        at = second_start + slot * 16
+        jump = 0x08000000 | (((second_base + slot * 16 + 16) >> 2) & 0x3ffffff)
+        struct.pack_into('>6I', image, at, jump, 0, 0x24020001, 0, 0x03e00008, 0)
+    found = [(0, len(image), 0x801AC9D8)]
+    result, changed = inferred_overlays.split_concatenated(bytes(image), found)
+    assert result == [
+        (0, first_end, first_base),
+        (second_start, len(image), second_base),
+    ]
+    assert changed == {0, second_start}
+
+
+def test_split_concatenated_separates_three_jump_clustered_banks():
+    image = bytearray(struct.pack('>I', 0x10000001) * (0x7800 // 4))
+    base = 0x80240000
+    starts = [0, 0x2800, 0x5000]
+    ends = []
+    for idx, start in enumerate(starts):
+        offsets = sorted(random.Random(51 + idx).sample(range(0x10, 0x1d0), 20))
+        for slot in offsets:
+            at = start + slot * 16
+            jump = 0x08000000 | (((base + slot * 16 + 16) >> 2) & 0x3ffffff)
+            struct.pack_into('>6I', image, at, jump, 0, 0x24020001, 0, 0x03e00008, 0)
+        end = start + offsets[-1] * 16 + 24
+        ends.append(end if idx + 1 < len(starts) else len(image))
+        if idx + 1 < len(starts):
+            for at in range(end, starts[idx + 1], 4):
+                struct.pack_into('>I', image, at, base + 0x100)
+    found = [(0, len(image), 0x801C0380)]
+    result, changed = inferred_overlays.split_concatenated(bytes(image), found)
+    assert result == [(start, end, base) for start, end in zip(starts, ends)]
+    assert changed == set(starts)
