@@ -204,6 +204,34 @@ def _guard_slot(word, index, condition, cpu=''):
             or word & 0xffe0003f in (0x46000001, 0x46000002, 0x46000006))
 
 
+def _guard_halfword_store(image, start, guard, delay, order, vram, end, table, count, condition):
+    """Prove the added SH does not alter the loaded table or the candidate code."""
+    reg = (delay >> 21) & 31
+    if reg in (0, condition) or guard - start < 8:
+        return None
+    low = int.from_bytes(image[guard - 4:guard], order)
+    pair = guard - 8
+    high = int.from_bytes(image[pair:pair + 4], order)
+    if high >> 26 == 43 and pair - 4 >= start:  # one intervening SW cannot clobber the address register
+        pair -= 4
+        high = int.from_bytes(image[pair:pair + 4], order)
+    if high >> 16 != 0x3c00 | reg or low >> 16 != 0x2400 | reg << 5 | reg:
+        return None
+    address = (((high & 0xffff) << 16) + signed(low) + signed(delay)) & 0xffffffff
+
+    # Check physical ranges to account for cached/uncached aliases. Stay within the first
+    # two MiB of direct-mapped RAM, where smaller MIPS systems also have no RAM mirrors.
+    physical = []
+    for addr, size in ((address, 2), (table, count * 4), (vram, end - start)):
+        if addr >> 29 not in (4, 5) or (addr & 0x1fffffff) + size > 0x200000:
+            return None
+        physical.append(addr & 0x1fffffff)
+    store, table, code = physical
+    if store % 2 or table % 4 or table - 2 < store < table + count * 4 or code - 2 < store < code + end - start:
+        return None
+    return pair
+
+
 def _guard_stack_save(image, start, guard, word, order):
     """Allow a callee-save spill inside an unchanged, bounded stack frame."""
     import rabbitizer
@@ -314,6 +342,7 @@ def jump_table(image,start,end,vram,at,order,ranges=(),mappings=(),*,reader=None
     uses_ido_guard = False
     stack_guard = False
     early_returns = False
+    store_start = None
     address_pair = None
     # Some compilers leave an explicit nop between the load and indirect jump.
     gap = 4 if allow_load_delay and image[at-4:at] == bytes(4) else 0
@@ -349,12 +378,20 @@ def jump_table(image,start,end,vram,at,order,ranges=(),mappings=(),*,reader=None
         dest=(jump>>21)&31;base=(hi>>16)&31;scaled=(scale>>11)&31
         if bound>>26!=11 or not 0<count<=MAX_ENTRIES or not index or not condition or condition==index:continue
         if branch>>26 not in (4,20) or {(branch>>21)&31,(branch>>16)&31}!={0,condition}:continue
-        if not _guard_slot(delay, index, condition, cpu):continue
+        store_slot = not scheduled and delay >> 26 == 41
+        if not store_slot and not _guard_slot(delay, index, condition, cpu):continue
         if scale>>26 or scale&63 or (scale>>6)&31!=2 or (scale>>16)&31!=index or (scale>>21)&31:continue
         if hi>>26!=15 or not base or not scaled or base==scaled:continue
         if add>>26 or add&63!=33 or (add>>11)&31!=base or {(add>>21)&31,(add>>16)&31}!={base,scaled}:continue
         if load>>26!=35 or (load>>21)&31!=base or (load>>16)&31!=dest or jump&0xfc1fffff!=8 or not dest or slot:continue
         address=(((hi&0xffff)<<16)+signed(load))&0xffffffff
+        if store_slot:
+            # The proof requires a contiguous address pair, bound and branch.
+            if branch_pc != guard + 4:
+                return None
+            store_start = _guard_halfword_store(image, start, guard, delay, order, vram, end, address, count, condition)
+            if store_start is None:
+                return None
         address_pair = (at - gap - 12 - start, at - gap - 4 - start)
         break
     else:
@@ -389,11 +426,25 @@ def jump_table(image,start,end,vram,at,order,ranges=(),mappings=(),*,reader=None
     result={'guard_address':vram+guard-start,'address':vram+at-start,'table_address':address,'entry_count':count,'state':'unresolved'}
     if address_pair is not None:
         result['address_pair'] = address_pair
+    if store_start is not None:
+        import rabbitizer
+
     for p in range(start,end-3,4):
         w=int.from_bytes(image[p:p+4],order);op=w>>26
+        if store_start is not None:
+            ins = rabbitizer.Instruction(w)
+            if (not ins.isValid() or w == 0x42000018 or op == 3
+                    or op == 1 and (w >> 16) & 31 in (16, 17, 18, 19)
+                    or p == store_start - 4 and ins.hasDelaySlot()):
+                return None
         if op in (1,4,5,6,7,20,21,22,23) or (op==17 and (w>>21)&31==8):target=p+4+signed(w)*4
         elif op in (2,3):target=start+((((vram+p-start+4)&0xf0000000)|((w&0x3ffffff)<<2))-vram)
-        else:continue
+        else:
+            if store_start is not None and ins.hasDelaySlot() and p != at and w != 0x03e00008:
+                return None
+            continue
+        if store_start is not None and store_start < target <= at + 4:
+            return None
         # A normal FP branch can compute the bound in its delay slot,
         # then jump directly to the guard branch. Both paths run the bound.
         bound_in_slot = (p == guard-4 and target == branch_pc
@@ -404,7 +455,8 @@ def jump_table(image,start,end,vram,at,order,ranges=(),mappings=(),*,reader=None
         targets=[prefix|int.from_bytes(data[p:p+4],order) for p in range(0,len(data),4)]
         if early_returns and any(t <= vram + at - start + 4 for t in targets):
             return None
-        if all(t%4==0 and vram<=t<vram+end-start and not vram+guard-start<t<=vram+at-start+4 for t in targets):
+        entry_guard = guard if store_start is None else store_start
+        if all(t%4==0 and vram<=t<vram+end-start and not vram+entry_guard-start<t<=vram+at-start+4 for t in targets):
             return targets
         return None
 

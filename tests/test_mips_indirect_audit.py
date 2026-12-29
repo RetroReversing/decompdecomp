@@ -636,3 +636,45 @@ def test_a_module_linked_without_kseg0_dispatches_through_entries_without_it():
     result = jump_table(image, 0x1000, 0x1040, 0x80001000, 0x1020, order,
                         reader=lambda at, size: entries if (at, size) == (0x80001100, 8) else None)
     assert result is None or result['state'] != 'validated'
+
+
+@pytest.mark.parametrize('order', ['big', 'little'])
+@pytest.mark.parametrize('case', [
+    'safe', 'cached-alias', 'uncached-alias', 'code-alias', 'unaligned', 'unknown-base',
+    'clobber', 'direct-bypass', 'table-bypass', 'indirect-bypass', 'materialize-in-delay',
+])
+def test_guarded_switch_halfword_store_needs_a_disjoint_dominating_address(order, case):
+    image, ranges = fixture(order)
+    # Establish a constant SH address across one ordinary SW. The bound,
+    # dispatch and all destinations keep their original relative positions.
+    start = 0x0ff0
+    prefix = [0, 0x3c058000, 0xafa60010, 0x24a51200]  # nop; lui a1; sw a2; addiu a1
+    delay = 0xa4a00000  # sh zero, 0(a1)
+    if case == 'cached-alias':
+        prefix[3] = 0x24a51102
+    elif case == 'uncached-alias':
+        prefix[1], prefix[3] = 0x3c05a000, 0x24a51102
+    elif case == 'code-alias':
+        prefix[3] = 0x24a51024
+    elif case == 'unaligned':
+        delay += 1
+    elif case == 'unknown-base':
+        delay = 0xa4e00000  # sh zero, 0(a3)
+    elif case == 'clobber':
+        prefix[2] = 0x00c02825  # or a1, a2, zero
+    elif case == 'direct-bypass':
+        prefix[0] = 0x10000002  # enter the ADDIU without its LUI on the ordinary edge
+    elif case == 'materialize-in-delay':
+        prefix[0] = 0x50c00000  # beql a2, zero, next; annuls the LUI on fallthrough
+    image[start:0x1000] = b''.join(w.to_bytes(4, order) for w in prefix)
+    image[0x1008:0x100c] = delay.to_bytes(4, order)
+    if case == 'table-bypass':
+        image[0x1100:0x1104] = (0x80000ffc).to_bytes(4, order)
+    if case == 'indirect-bypass':
+        image[0x1024:0x1028] = (0x00800008).to_bytes(4, order)  # jr a0
+
+    result = jump_table(image, start, 0x103c, 0x80000ff0, 0x101c, order, ranges)
+    assert (result is not None and result['state'] == 'validated') is (case == 'safe')
+    if case == 'safe':
+        assert result['targets'] == [0x80001024, 0x8000102c]
+        assert extent(image, start, 0x103c, 0x80000ff0, order, table_ranges=ranges)['flow_closed']
