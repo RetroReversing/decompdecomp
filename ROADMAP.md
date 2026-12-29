@@ -1084,6 +1084,15 @@ repository's matching build needs a disassembly it has not published, so each ta
 and setup stops unless every file in `src/` compiles to them. Unfinished functions start from the drafts in
 `port/drafts`; their sizes are read up to the last return. Jump tables are not checked. Run on macOS.
 
+## Rogue Squadron 1.0 from fzurita/n64-rs-decomp
+
+The repository matches Rev A. It now also sets up from the 1.0 cartridge (`forks/wrapkit.py`, `forks/rs_unit.py`):
+its C is compiled, each function is looked for in the ROM and checked against what it refers to, and targets are made
+from what is there. The files 1.0 built with KMC GCC instead of SN's 2.8.1 are compiled that way. What's left:
+- About 520 of the 2,400 functions could not be placed, mostly in the engine libraries, so they aren't listed.
+- For functions that don't match yet the targets carry no read-only data, so a wrong constant can score 100%.
+- Jump tables are not checked. Run on macOS.
+
 ## Decompkit public imports
 
 A public N64 decomp checked by Decompkit manifests (`config/decompkit.toml`, a verifier instead of a per-file build)
