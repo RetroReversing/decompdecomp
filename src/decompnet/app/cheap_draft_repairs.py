@@ -12,6 +12,13 @@ extra compiles per function; the raw draft is still tried first and stays the st
 not here: it works from a compiled jump table's differences, so it can only run after a compile (the Deep Permuter's
 diff-gated step).
 
+m2c also splits a record in the frame into loose scalars when the function hands a callee only its address: the
+compiler then drops the stores nothing reads, and the draft is far from the target. The library's
+`addressed_frame_record` joins one record per child, which alone leaves a function with several of them far off, so here
+they are joined one after another, lowest slot first, each step its own candidate (at most FRAME_RECORDS, beyond
+MAX_CANDIDATES; none where the draft passes no such address). A 791-instruction N64 function with five: 54435 with
+m2c's draft, 28400 with the best single record, 23758 with the first four.
+
 A wrapper's draft often differs only in its signature, which the target settles: a Thumb epilogue `pop {r1}; bx r1`
 keeps r0, so the function returns its last call's result where m2c wrote `void`, and a target that reads r1 and never r0
 has an unread first parameter m2c left out. Both repairs existed and only the later search ran them, so a game's dozens
@@ -45,7 +52,9 @@ from . import library_registry
 
 # Project setting (`cheap_draft_repairs`, default on): off leaves autopilot's draft stage as it was.
 SETTING = 'cheap_draft_repairs'
-MAX_CANDIDATES = 8  # extra compiles per function, the most one draft may cost
+MAX_CANDIDATES = 8  # extra compiles per function for the families, the most they may cost
+FRAME_RECORDS = 5  # and for the frame's records, joined one after another (module docstring)
+_RECORD = re.compile(r'\bSp([0-9A-F]+)Record\b')
 # Declared (registry) repairs that belong here, by module name.
 DECLARED = ('rule:abs_idiom', 'loop_argument_inline')  # a JSON rule's module is named `rule:<id>`
 # Thumb rules that turn a `void` draft into one returning what the target leaves in r0 (each gated on `pop {r1}; bx r1`)
@@ -131,10 +140,29 @@ def _table_copies(draft, name, tables):
     return out
 
 
+def _frame_records(draft, name, arch, asm, header, flags):
+    """The draft with its first frame record joined, then the first two, and so on up to FRAME_RECORDS."""
+    out, source = [], draft
+    for _ in range(FRAME_RECORDS):
+        done = set(_RECORD.findall(source))
+        found = {}
+        for _module, call in _declared(source, name, arch, asm, header, flags, ('addressed_frame_record',)):
+            for family, child in call() or ():
+                new = set(_RECORD.findall(child)) - done
+                if len(new) == 1:  # (the module's first child for a record is the one without a trailing word)
+                    found.setdefault(int(new.pop(), 16), (family, child))
+        if not found:
+            break
+        family, source = found[min(found)]
+        out.append((family, source))
+    return out
+
+
 def variants(draft: str, name: str, arch: str, asm: str = '', header: str = '', flags=(),
              tables=()) -> list[tuple[str, str]]:
-    """[(family, source)] of the cheap families' changes to `draft`, each a separate candidate, at most MAX_CANDIDATES.
-    A family that fails on unusual source is skipped: a draft is never lost to a rewrite."""
+    """[(family, source)] of the cheap families' changes to `draft`, each a separate candidate: at most MAX_CANDIDATES,
+    then at most FRAME_RECORDS with the frame's records joined. A family that fails on unusual source is skipped: a draft
+    is never lost to a rewrite."""
     asm, header = asm or '', header or ''
     out, seen = [], {draft}
     # the signature first: each is gated on registers the target shows, and a wrapper needs nothing else
@@ -145,6 +173,10 @@ def variants(draft: str, name: str, arch: str, asm: str = '', header: str = '', 
         calls += list(_declared(draft, name, arch, asm, header, flags))
     except Exception:  # noqa: BLE001 - a registry that can't be asked costs the extras, not the draft
         pass
+    try:
+        joined = _frame_records(draft, name, arch, asm, header, flags)
+    except Exception:  # noqa: BLE001 - as above
+        joined = []
     for family, call in calls:
         try:
             found = call() or ()
@@ -156,8 +188,10 @@ def variants(draft: str, name: str, arch: str, asm: str = '', header: str = '', 
                 seen.add(text)
                 out.append((label, text))
                 if len(out) >= MAX_CANDIDATES:
-                    return out
-    return out
+                    break
+        if len(out) >= MAX_CANDIDATES:
+            break
+    return out + [(family, text) for family, text in joined if text not in seen]
 
 
 def enabled(cfg) -> bool:
