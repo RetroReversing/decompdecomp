@@ -18,6 +18,12 @@ if _interval > 0:
     sys.setswitchinterval(_interval)
 
 
+from . import engine_pin  # noqa: E402
+
+# before anything imports the repair package: its own engine is older than the pin
+engine_pin.install()
+
+
 def _hide_console_windows() -> None:
     """Windows: every console program a GUI process starts (a compiler, objdiff, git, the judge's workers) opens its
     own console window unless told not to. Verifying a project's saved functions compiles hundreds of them, and a
