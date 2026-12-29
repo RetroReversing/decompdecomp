@@ -36,3 +36,6 @@ be even (`even-difference-halved-by-division-leaves-frame-slot-kmc`).
 
 What is controlled evidence and what is one function: one function, each row scored on its own. The decomp-repair rules
 `halfword_argument_scale_shift` (3113 -> 2113) and `indexed_store_element_record` (2113 -> 18) do the last two steps.
+
+Solved later the same day (18 -> 0): the frame buffer pointers read through a static inline accessor of a plain table;
+`kmc-table-pair-inline-accessor-leaves-frame-slots`.

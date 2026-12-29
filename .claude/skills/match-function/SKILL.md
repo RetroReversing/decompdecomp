@@ -336,6 +336,10 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
   every arm. A quotient built in a saved register (`subu $s4` twice in one remainder) where the target has it in `$v1`: `r` is a word and the
   source's is an `s16` (or narrower) (1420 -> 0; m2c's draft 22119 -> 0 by decomp-repair #7470's and #7494's rules,
   docs/learnings/function/kmc-particle-spawner-remainder-locals-s16.md).
+- **KMC GCC 2.7.2, every instruction right and the frame 8, 16 or 24 bytes too small, with two elements of one pointer table passed side by side
+  (`memcpy(T[i], T[i ^ 1], n)`):** the table is read through a `static inline` accessor of the plain array (18 -> 0; decomp-repair
+  `table_element_pair_arguments_inline_accessor`, docs/learnings/finding/kmc-table-pair-inline-accessor-leaves-frame-slots.md). `addiu $v0, $w, 8;
+  subu` in a round-up is `w + (8 - (w & 7))` (1200 -> 0; `round_up_remainder_taken_from_multiple`).
 - **KMC GCC 2.7.2, a straight-line float matrix leaf (cofactors, inverse) whose m2c draft is 60 `spXX` and 70 `temp_*` locals:** write it from
   the maths, `f32 m00 = m[0]; ...` for every input (a store through the output makes GCC forget fields read in place), one statement a
   store, the statements in the order of their lowest spill slot, not of the `swc1`s (50867 -> 0 at the first compile;
