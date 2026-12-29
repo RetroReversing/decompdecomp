@@ -9,7 +9,7 @@ date: 2026-12-29
 What the function (or case) looked like and the exact compiler and flags:
 
 A 224-instruction GBA set-up function, `agbcc -mthumb-interwork -O2`: a loop counts the entries of one type, a second and
-a third place an object for each entry of two types. Its saved best (1570) had survived some sixty small edits by earlier
+a third place an object for each entry of two types. Its saved best (1570) had survived over forty small edits by earlier
 agents; the rows left were registers (`mov r8`/`mov r9` exchanged in the last loop) and the entry of the first loop. The
 draft reached the map record at a work-RAM address through a pointer local with cached bound and table, through literal
 casts, and through a pointer local set inside a `while`.
