@@ -76,6 +76,9 @@ One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search
 - **KMC GCC, a row loop bounded by a word at `0x114` of the first argument, over sample rows (`* 3 + 1 >> 2`, colour tables, a Huffman state):** libjpeg.
   Write the published routine first; do not tune the draft (`h2v1_fancy_upsample`: 10 -> 0 at the first compile, no pad; decomp-repair
   `tripled_byte_shares_word_local`, docs/learnings/function/kmc272-libjpeg-h2v1-fancy-upsample-invalue.md).
+  **One library routine recognised means the whole library is linked:** compile every published file with the game's flags and compare
+  each function's words, relocated fields masked, with every open function (55 libjpeg 6b functions, up to 18665 -> 0, one session;
+  docs/learnings/finding/libjpeg-6b-whole-library-by-word-compare.md).
 - **The draft has an extra or missing call argument.** Drop arguments the target never sets up. Add one the callee's
   matched C reads: a register still holding a value at the call is an argument; a float in an integer register is a
   missing argument; a `bnel` where you wrote `bnez` hints an argument already in `$a0`, and so does a compare temporary
