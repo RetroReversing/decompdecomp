@@ -46,8 +46,8 @@ async function shell(response, epoch = generation) {
   const html = await response.clone().text();
   if (!html.includes('data-server-mode="1"')) return;
   await remember(local('/'), response, epoch);
-  const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"?#]+)"/g)].map(match => match[1]);
-  assets.push('/assets/fonts/Archivo-400_800.woff2','/assets/fonts/IBMPlexMono-400.woff2','/assets/fonts/IBMPlexMono-600.woff2','/assets/server.css');
+  const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"#]+)"/g)].map(match => match[1]);
+  assets.push('/assets/fonts/Archivo-400_800.woff2','/assets/fonts/IBMPlexMono-400.woff2','/assets/fonts/IBMPlexMono-600.woff2');
   const cache = await caches.open(CACHE);
   await Promise.allSettled([...new Set(assets)].map(async path => {
     const res = await fetch(path);

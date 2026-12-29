@@ -2427,6 +2427,10 @@ class Network:
             stores = [(self.project_store(proj['id']), [proj['id']])]
         else:
             stores = self.project_stores()
+            if self._project_files is not None:
+                # Without a project, project_stores gives the catalog, which holds no claims and refuses events:
+                # revoking a manual connection failed after the last project was removed.
+                stores = [(store, projects) for store, projects in stores if store is not self.store]
         for store, projects in stores:
             with store.tx() as db:
                 for aid in agent_ids:

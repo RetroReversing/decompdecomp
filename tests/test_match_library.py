@@ -77,6 +77,20 @@ def test_stopped_maintenance_task_leaves_capture_pending_without_an_error_report
     assert lib.summary()['functions']==1
 
 
+def test_capture_waits_for_the_next_scan_while_fingerprints_are_being_built(library,monkeypatch,caplog):
+    from decompnet.read_cache import ReadPending
+    net,lib=library
+    def pending(read,**_):raise ReadPending('Shared metadata is still being prepared.')
+    with monkeypatch.context() as busy:
+        busy.setattr('decompnet.app.match_library.patiently',pending)
+        with net.store.tx():
+            lib.capture(net.project_row('game1'),1)
+    assert not [r for r in caplog.records if r.levelname=='ERROR']
+    assert lib.summary()['functions']==0
+    lib.backfill(only_changed=True)
+    assert lib.summary()['functions']==1
+
+
 def test_store_nested_commit_callbacks_run_once_and_not_on_rollback(tmp_path):
     store=Store(tmp_path/'db.sqlite');calls=[]
     with store.tx():

@@ -19,6 +19,17 @@ def visit(net, slug):
     return 0 if policy is None else policy.visit(slug)
 
 
+def with_game(net, task):
+    """`task(slug, log)` for a project whose game can be read. One whose folder (#265) or ROM file was moved away has
+    nothing to set up: each of its startup tasks failed instead, and again at every look at the project."""
+    def run(slug, log):
+        if why := net.game_missing(net.project_row(slug)):
+            log(why)
+            return
+        task(slug, log)
+    return run
+
+
 class Activity:
     def __init__(self, manager, jobs, clock=time.monotonic, lease=30, net=None):
         self.manager, self.jobs, self.clock, self.lease = manager, jobs, clock, lease
