@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from ..labels import resolver
+from . import export, pictures
 from .pipeline import OWN_C, PROOF_FRAMES, STEPS, TRIAL_INPUT, BuildError, Project, guessable, program, refusal
 from .pipeline import build as _build
 
@@ -26,7 +27,7 @@ RUNTIME_SUMMARY = "Graphics, sound, saves and controllers in a window of its own
 MODE_SUMMARY = ("Compiles your C for this computer's processor, with nothing emulating the console's. The game's own assembly is translated. It plays as far as your C goes "
                 "and stops at the first function it needs that has none.")
 
-__all__ = ["OWN_C", "PROOF_FRAMES", "STEPS", "TRIAL_INPUT", "BuildError", "guessable", "Project", "build", "folder", "load", "play_command", "program", "refusal", "resolver", "save"]
+__all__ = ["OWN_C", "PROOF_FRAMES", "STEPS", "TRIAL_INPUT", "BuildError", "guessable", "Project", "build", "export", "pictures", "folder", "load", "play_command", "program", "refusal", "resolver", "save"]
 
 
 def folder(root: Path) -> Path:

@@ -6,6 +6,7 @@ Each is fn(slug, request, data) wrapped by with_project, which checks the reques
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import secrets
 import shutil
@@ -453,6 +454,39 @@ def register(app: App) -> None:
                 return {"job": running["id"]}
             return {"job": jobs.start("pc-compile", lambda log: checker.check(net, slug, log), project=slug,
                                       cancel_message="Compile for PC was stopped.")}
+
+    def p_pc_pictures(slug, request, data):
+        """The native port's pictures against the console's emulator's (app/native_port.py), in the background."""
+        from .. import native_port
+        try:
+            frames = int(data.get("frames") or 5400)
+        except (TypeError, ValueError):
+            raise NetworkError("How far to run is a number of frames") from None
+        if not 200 <= frames <= 60000:
+            raise NetworkError("Run between 200 and 60,000 frames")
+        text = str(data.get("input") or "")
+        with jobs._lock:
+            if running := jobs.active(("pc-pictures",), project=slug):
+                return {"job": running["id"]}
+            return {"job": jobs.start("pc-pictures", lambda log: native_port.check_pictures(net, slug, text, frames, log), project=slug,
+                                      cancel_message="The native port's picture check was stopped.")}
+
+    def g_pc_picture(slug, request, data):
+        proj = net.project_row(slug, sync=False)
+        kit = net.console(proj).native_port
+        path = kit and kit.pictures.image(kit.folder(Path(proj["root"])), str(request.query_params.get("file") or ""))
+        if not path:
+            raise NetworkError("That picture isn't there any more: check again.")
+        return {"url": "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode()}
+
+    def p_pc_export(slug, request, data):
+        """The native port as a Mac app (app/native_port.py `export`), in the background."""
+        from .. import native_port
+        with jobs._lock:
+            if running := jobs.active(("pc-export",), project=slug):
+                return {"job": running["id"]}
+            return {"job": jobs.start("pc-export", lambda log: native_port.export(net, slug, log), project=slug,
+                                      cancel_message="Making the Mac app was stopped.")}
 
     def p_port_identity(slug, request, data):
         """The user confirms which library function a function is, for the port (port/identities.py)."""
@@ -1106,6 +1140,8 @@ def register(app: App) -> None:
                           "replaying": running_view.get("replaying") if running_view else None,
                           "export_job": jobs.active(("play-export",), project=slug),
                           "compile_job": jobs.active(("pc-compile",), project=slug),
+                          "native_pictures_job": jobs.active(("pc-pictures",), project=slug),
+                          "native_export_job": jobs.active(("pc-export",), project=slug),
                           "behaviour_job": jobs.active(("behaviour-check",), project=slug),
                           "trace_job": jobs.active(("function-trace",), project=slug),
                           "render_scan_job": jobs.active(("render-scan",), project=slug),
@@ -2452,6 +2488,9 @@ def register(app: App) -> None:
         "/api/data-unit": (p_data_unit, ["GET", "POST"]),
         "/api/data-drafts": (p_data_drafts, ["POST"]),
         "/api/pc-compile": (p_pc_compile, ["POST"]),
+        "/api/pc-pictures": (p_pc_pictures, ["POST"]),
+        "/api/pc-pictures/image": (g_pc_picture, ["GET"]),
+        "/api/pc-export": (p_pc_export, ["POST"]),
         "/api/asset-map": (p_asset_map, ["POST"]),
         "/api/play": (p_play, ["POST"]),
         "/api/play-export": (p_play_export, ["POST"]),

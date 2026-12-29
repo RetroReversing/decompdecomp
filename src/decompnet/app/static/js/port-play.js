@@ -315,6 +315,8 @@ async function showExport(state, kind, button) {
 function attachPlay(play) {
   if (!play) return;
   if (play.compile_job && !compileJob) compileForPc(play.compile_job);
+  if (play.native_pictures_job && !nativeJob) runNativeJob("pictures", play.native_pictures_job);
+  if (play.native_export_job && !nativeJob) runNativeJob("export", play.native_export_job);
   if (play.behaviour_job && !behaviourJob) checkBehaviour(play.behaviour_job);
   if (play.render_scan_job && !scanJob) scanRenderFaults(play.render_scan_job);
   if (play.pictures_job && !picturesJob) checkPictures(play.pictures_job);

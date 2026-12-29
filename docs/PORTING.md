@@ -1696,6 +1696,19 @@ apart, with the same events. Its music and effects agree in 127 of 130 quarter s
 frame may draw differently. C that reads or writes a whole struct with a pointer in it at once isn't lowered and is a stub. Code a game writes itself, rather than copies, can't run. One real game has been played this
 way, and not to its end.
 
+### GBA: checking the native port and keeping it
+
+In the Porting tab, under **Check the native port and keep it**:
+
+- **Check native pictures** runs the program and mGBA with the same controller script and compares their screens every 200
+  frames. A moment matches when mGBA shows that picture within two frames of it, since the program isn't cycle for cycle
+  with the console. It checks only what the script reaches: add presses to get into a level.
+- **Make Mac app** packs the program into `build/gba-export/native`, with SDL beside it and no ROM: the app asks for yours
+  and checks its SHA-1. It runs on the kind of Mac that made it, and since it holds C made from the game's assembly, it is
+  for its maker, not to pass on.
+
+The HTTP routes are `/api/pc-pictures` (`frames`, `input`) and `/api/pc-export`.
+
 ## Which functions run in each scene (Function trace)
 
 Porting a game, or choosing what to match next, starts with the code that shows: what runs at boot, in the title
