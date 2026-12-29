@@ -119,7 +119,8 @@ RESERVE = 3  # compiles left in a search's allowance before one more profile: it
 # v20: more signs of NCC's C++, whose repair children are judged under it (ido_releases)
 # v21: GCC 2.96 for a loaded base indexed in one access, GCC 3.0 without interwork for a sibling call (consoles/gba)
 # v22: an agbcc draft whose diff is only order, however its rows pair up, and its repair children under GCC 3.0
-SIGNATURE = 'profile-probe-v22:'
+# v23: -mno-split-addresses for SN 2.8.1 where only the diff's rows show a global loaded through `$at`
+SIGNATURE = 'profile-probe-v23:'
 FP_FLAGS = ('-mfp32', '-mfp64')
 # libultra's own names: osXxx, __osXxx, __rmon*, __sc*, the routines whose compiler was the library's, not the game's
 LIBRARY_NAME = re.compile(r'^_{0,2}(?:os[A-Z]|rmon|sc[A-Z])')

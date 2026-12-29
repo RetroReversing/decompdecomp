@@ -1886,3 +1886,12 @@ def test_the_matched_function_right_beside_it_gives_its_profile_to_try():
     assert found == (('sibling', 'ido-7.1', ('-g3', '-O3')),)
     got = profile_probe.plan(N64, facts(own=IDO_PROJECT, adjacent=found))
     assert got[0]['family'] == 'adjacent' and got[0]['flags'] == ['-g3', '-O3']
+
+
+def test_a_global_loaded_through_at_where_the_candidate_splits_it_points_to_unsplit_addresses():
+    from decompnet.consoles.n64 import profile_probes
+    rows = [('x', 'lui $at, 0x14', 'lui $v0, 0x14')]
+    found = profile_probes.unsplit_addresses(facts(rows=rows))
+    assert [p['flags'][-1] for p in found] == ['-mno-split-addresses']
+    assert profile_probes.unsplit_addresses(facts(rows=[(' ', 'lui $at, 0x14', 'lui $at, 0x14')])) == []
+    assert profile_probes.unsplit_addresses(facts(rows=[('x', 'lui $at, 0x14', 'lui $v0, 0x15')])) == []
