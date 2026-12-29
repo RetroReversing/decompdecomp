@@ -210,6 +210,88 @@ def _into_gap(segments, start, finish, address):
     return (owner,after) if owner else None
 
 
+def _split_overlay_prefix(net, proj, fn, entry, image, segments, *, db=None):
+    """Map a reviewed entry in the raw gap directly before a split overlay body."""
+    import yaml
+
+    from ..rom.export import _segments
+
+    delta = fn['vram'] - fn['rom_offset']
+    start = entry - delta
+    body = fn['rom_offset']
+    finish = body + fn['size']
+    if not 0 <= start < body < finish <= len(image):
+        return None
+    if any(seg.rom_start < finish and start < seg.rom_end for seg in segments):
+        return None
+
+    matches = []
+    for path in sorted(Path(proj['root']).glob('*.yaml')):
+        try:
+            config = yaml.safe_load(path.read_text(encoding='utf-8'))
+        except (OSError, yaml.YAMLError):
+            continue
+        if not isinstance(config, dict) or not isinstance(config.get('segments'), list):
+            continue
+        options = config.get('options')
+        if not isinstance(options, dict) or options.get('target_path') != net.cfg(proj)['rom']['file']:
+            continue
+        raw = config['segments']
+        if any(not ((isinstance(seg, dict) and type(seg.get('start')) is int)
+                    or (isinstance(seg, list) and seg and type(seg[0]) is int)) for seg in raw):
+            continue
+        try:
+            parents = _segments(config)
+        except (KeyError, TypeError):
+            continue
+        for gap, owner in zip(parents, parents[1:]):
+            if (gap.get('type') == 'bin' and gap['start'] <= start < gap['end'] == body
+                    and owner.get('type') == 'code' and owner['start'] == body and owner['end'] == finish
+                    and owner.get('vram') == fn['vram'] and isinstance(owner.get('name'), str)
+                    and isinstance(owner.get('exclusive_ram_id'), str) and owner['exclusive_ram_id']):
+                matches.append((owner, parents))
+    if len(matches) != 1:
+        return None
+
+    owner, parents = matches[0]
+    mapped = [
+        split.Segment(seg.get('name', ''), seg['start'], seg['end'], seg['vram'], seg.get('exclusive_ram_id', ''))
+        for seg in parents
+        if seg.get('type') == 'code' and isinstance(seg.get('vram'), int) and isinstance(seg.get('end'), int)
+    ]
+    def query(sql, *args):
+        if db is not None:
+            return db.execute(sql, args).fetchone()
+        return net.project_store(proj['id']).one(sql, *args)
+
+    if query(
+        'SELECT 1 FROM functions WHERE project_id=? AND rom_offset<? AND rom_offset+size>?',
+        proj['id'], body, start,
+    ):
+        return None
+    from .. import arch
+
+    order = proj['big_endian']
+    facts = arch.get(proj['arch']).boundary_instruction
+    for offset in range(start, body, 4):
+        word = int.from_bytes(image[offset:offset + 4], 'big' if order else 'little')
+        native = facts(word, offset + delta)
+        if (not rabbitizer.Instruction(word, offset + delta).isValid()
+                or native['delay_slot'] or native['terminal'] or native['call']):
+            return None
+    flow = _flow_targets(image, mapped, order)
+    # The new entry is for review. A reference to an interior prefix word would
+    # instead need a decision about a separate entry.
+    if any(at in flow or _pointed_at(image, order, at) for at in range(entry + 4, fn['vram'], 4)):
+        return None
+    if query(
+        "SELECT 1 FROM symbols WHERE project_id=? AND address>? AND address<?",
+        proj['id'], entry, fn['vram'],
+    ):
+        return None
+    return split.Segment(owner['name'], start, finish, entry, owner['exclusive_ram_id'])
+
+
 def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False, rows=None, mapped=None, retain=False):
     # Discovery shares immutable inputs within one pass. Every selected decision
     # still goes through a fresh public preview and the transaction-time guards.
@@ -234,8 +316,13 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
     if start is None or address is None or image[start:start+fn['size']]!=fn['target']:
         raise NetworkError('Stored bytes differ from the original mapped image. Reimport/review the mapping first.')
     owners=[s for s in segments if s.rom_start<=start<s.rom_end and s.vram+start-s.rom_start==address]
-    if len(owners)!=1:raise NetworkError('This entry needs one unambiguous original image mapping.')
-    owner=owners[0];pieces=[fn];newend=address+fn['size']
+    overlay = (_split_overlay_prefix(net, proj, fn, entry, image, segments)
+               if not owners and retain and action == 'extend_start'
+               and type(entry) is int and entry % 4 == 0 and 0 < address - entry <= 65536 else None)
+    if len(owners) != 1 and overlay is None:
+        raise NetworkError('This entry needs one unambiguous original image mapping.')
+    owner = overlay or owners[0]
+    pieces=[fn];newend=address+fn['size']
     if action=='join_previous':
         # The piece before may sit in another source unit of the same segment: an import that cut a function's
         # body into units of its own (an N64 game's overlay bank, cut right after a call) left no way to join it.
@@ -270,7 +357,7 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
         raise NetworkError('Choose a boundary repair action.')
     if newend%4 or not address<newend<=address+65536:raise NetworkError('Choose an aligned extent of at most 64 KiB.')
     finish=start+newend-address
-    grown=None
+    grown = (overlay, [asdict(s) for s in sorted([*segments, overlay], key=lambda s: s.rom_start)]) if overlay else None
     if (start<owner.rom_start or finish>owner.rom_end) and finish<=len(image) and action in ('extend_start','adjust','delay_slot'):
         grown=_into_gap(segments,start,finish,address)
     if grown:owner=grown[0]
@@ -328,6 +415,7 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
             'warning':'Safety checks reverify existing matches and guard mappings, overlaps and changed inputs. They do not prove the proposed boundary. Sources, attempts and notes are retained. Resized functions need a fresh match.',
             **({'stale_matches':stale} if stale else {}),
             **({'reopens':reopens,'warning':f'{reopens} is matched: its C covers only part of this extent, so this reopens it and it needs a fresh match. Sources, attempts and notes are retained; Undo brings the match back.'} if reopens else {}),**({'segments':grown[1]} if grown else {}),
+            **({'overlay_mapping': asdict(overlay)} if overlay else {}),
             'pieces':pieces,'raw':raw,'unit':fn['unit'],'rom':start}
 
 
@@ -607,6 +695,11 @@ def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic
     with net.project_store(proj['id']).tx() as db:
         if _revision(net,proj,[p['id'] for p in rows])!=revision:raise NetworkError('Project inputs changed while checking matches. Preview again.')
         if _digest(_image(net,proj)[0])!=image_hash:raise NetworkError('The original image changed. Preview again.')
+        if plan.get('overlay_mapping'):
+            image, segments = _image(net, proj)
+            current = _split_overlay_prefix(net, proj, head, plan['start'], image, segments, db=db)
+            if current is None or asdict(current) != plan['overlay_mapping']:
+                raise NetworkError('Project inputs changed while checking matches. Preview again.')
         if any(db.execute('SELECT 1 FROM claims WHERE function_id=?',(p['id'],)).fetchone() for p in rows):raise NetworkError('An affected function was claimed. Release it and preview again.')
         meta=json.loads(head['meta'] or '{}');meta.pop('shared_entry', None);meta.pop('boundary_override_source', None)
         meta['boundary_decision']={'action':action,'evidence':note[:4000],'time':time.time()}
