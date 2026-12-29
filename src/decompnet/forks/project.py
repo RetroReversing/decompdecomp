@@ -932,7 +932,7 @@ class ForkProject:
         from . import wrapkit
 
         if wrapkit.detect(self.root):
-            return {"us": (wrapkit.ROM, {wrapkit.digest(self.root)})}
+            return {"us": (wrapkit.ROM, wrapkit.digests(self.root))}
         out: dict[str, tuple[str, set[str]]] = {}
         base = self.root / "baseroms"
         if base.is_dir():
