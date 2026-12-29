@@ -190,7 +190,8 @@ gui/$(id -u)/com.decompdecomp.nightly-deep-pass`.
 **Autopilot every day.** `tools/decomp-daily-autopilot.sh` does the same for Autopilot over every project
 (`tools/autopilot_all.py`, options such as `--parallel 10` passed through): it uses the home's app if it's running,
 otherwise starts it headless with compiler scratch in RAM and quits it at the end. A run that finds the last one
-still going exits. `tools/launchd/com.decompdecomp.daily-autopilot.plist` runs it at 13:00, installed the same way;
+still going exits. A project the app stops at its memory ceiling is tried again once there is room, with one project
+running at a time until then. `tools/launchd/com.decompdecomp.daily-autopilot.plist` runs it at 13:00, installed the same way;
 its log is `.decomp/logs/daily-autopilot.log`.
 
 **Linux (cron).** Add a line with `crontab -e`, with the paths of your checkout and data home:

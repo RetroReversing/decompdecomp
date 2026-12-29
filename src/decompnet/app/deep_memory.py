@@ -143,6 +143,18 @@ def app_bytes() -> int:
     return sum(_memory_of(pid, resident[pid]) for pid in _tree([os.getpid()], children) if pid in resident)
 
 
+def headroom(pid: int) -> int | None:
+    """How far the app running as `pid`, with everything it started, is below the ceiling: for a script beside it
+    (tools/autopilot_all.py). Negative when over; None when it can't be told or there is no ceiling."""
+    ceiling = ceiling_bytes()
+    if not ceiling or os.name == "nt":
+        return None
+    children, resident = limits._process_memory_snapshot()
+    if pid not in resident:
+        return None
+    return ceiling - sum(_memory_of(p, resident[p]) for p in _tree([pid], children) if p in resident)
+
+
 def _available() -> int | None:
     from . import lane_memory
     now = time.monotonic()
