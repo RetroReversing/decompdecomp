@@ -1836,3 +1836,20 @@ def test_an_address_argument_built_again_after_its_call_probes_without_expensive
     assert not reloads_call_argument_address([lui_v0, addiu_v0, 0x0C000100, NOP, NOP, lui_v0, addiu_v0])
     got = profile_probe.mips_gcc(facts(own=KMC, words=words))
     assert [p['flags'][-1] for p in got if p['family'] == 'reload_address'] == ['-fno-expensive-optimizations']
+
+
+def test_the_matched_function_right_beside_it_gives_its_profile_to_try():
+    rows = [{'id': 2, 'name': 'sibling', 'vram': 0x80000000, 'size': 36}]
+
+    class Store:
+        def all(self, sql, *params):
+            assert params[-4:] == (0x80000024 - profile_probe.ADJACENT_GAP, 0x80000024, 0x80000048, 0x80000050)
+            return rows
+
+    net = SimpleNamespace(project_store=lambda pid: Store())
+    cfg = {'compiler': IDO_PROJECT, 'function_compilers': {'sibling': {'function': 'sibling', 'vram': 0x80000000, 'toolchain': 'ido-7.1', 'flags': ['-g3', '-O3']}}}
+    fn = {'id': 1, 'name': 'f', 'vram': 0x80000024, 'size': 36, 'unit': 'u'}
+    found = profile_probe.adjacent_profiles(net, PROJ, cfg, fn)
+    assert found == (('sibling', 'ido-7.1', ('-g3', '-O3')),)
+    got = profile_probe.plan(N64, facts(own=IDO_PROJECT, adjacent=found))
+    assert got[0]['family'] == 'adjacent' and got[0]['flags'] == ['-g3', '-O3']
