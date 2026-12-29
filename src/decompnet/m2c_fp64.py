@@ -155,6 +155,60 @@ def _other_word(lines: list[str], index: int) -> tuple[int, bool] | None:
     return None
 
 
+_MOVED_WORD = re.compile(r'^\s*(?:/\*.*?\*/\s*)?(?P<op>[ls]wc1)\s+\$(?P<reg>\w+),\s*(?P<at>-?(?:0x[0-9A-Fa-f]+|\d+))\(\$(?P<base>\w+)\)\s*$')
+
+
+def _nothing_between(lines: list[str], first: int, second: int, odd: int, base: str) -> bool:
+    """Whether two word moves are one access: nothing between them touches the pair or the base, or branches away.
+    A branch or a call may stand just before the second, which is then in its delay slot and runs on both ways."""
+    if first and _JUMP.match(lines[first - 1]):
+        return False  # (the first is a delay slot: what follows is reached another way too)
+    for at in range(first + 1, second):
+        line = _LINE.match(lines[at])
+        if not line or 'label' in line['op'] or _JUMP.match(lines[at]) and (at != second - 1 or _LIKELY.match(line['op'])):
+            return False
+        if f'${base},' in lines[at] and line['op'] not in ('sw', 'swc1') or any(
+                _NUMBER.get(name, -2) | 1 == odd for name in _REGISTER.findall(line['rest'] or '')):
+            return False
+    return True
+
+
+def whole_doubles(asm: str) -> str:
+    """`asm` with a double that 32-bit code loads or saves a word at a time written as the one `ldc1`/`sdc1`.
+
+    IDO -mips1 keeps a double live across a call as `swc1 $f13, 0x18($sp); jal f; swc1 $f12, 0x1C($sp)`, and copies
+    one as two loads and two stores. Where the function computes nothing with it, nothing tells m2c the two words are
+    one value, and it printed `(second half of f64)`, so the function had no draft (gt64). Only where no instruction
+    computes with an odd register: there, 32-bit code gives one no value of its own, so a move of it beside the even
+    register's word is half of a double."""
+    if 'wc1' not in asm:
+        return asm
+    lines = asm.split('\n')
+    words = {index: (found['op'], _NUMBER[found['reg']], int(found['at'], 0), found['base'])
+             for index, line in enumerate(lines) if (found := _MOVED_WORD.match(line)) and found['reg'] in _NUMBER}
+    if not any(number % 2 for _, number, _, _ in words.values()):
+        return asm
+    for line in lines:
+        match = _LINE.match(line)
+        if match and match['op'] not in _SINGLE_MOVES and any(
+                _NUMBER.get(name, 0) % 2 for name in _REGISTER.findall(match['rest'] or '')):
+            return asm
+    for index, (op, odd, offset, base) in words.items():
+        if odd % 2 == 0 or base == 'sp' and offset % 8:
+            continue
+        even = (op, odd - 1, offset + WORD_BYTES, base)
+        partner = next((at for distance in range(1, 4) for at in (index + distance, index - distance)
+                        if words.get(at) == even and _nothing_between(lines, *sorted((index, at)), odd, base)), None)
+        if partner is None:
+            continue
+        register = _MOVED_WORD.match(lines[partner])['reg']
+        first, second = sorted((index, partner))
+        double = f'{"sdc1" if op == "swc1" else "ldc1"} ${register}, {_MOVED_WORD.match(lines[index])["at"]}(${base})'
+        lines[first] = lines[first][:lines[first].index(op)] + double
+        lines[second] = lines[second][:lines[second].index(op)] + 'nop'
+    return '\n'.join(lines)
+
+
 def join_words(asm: str) -> str:
     """`asm` with a double's second word beside its first (m2c takes only neighbours for a double) and named from it
     (`%lo(D_80100000 + 0x4)`) where the split gave the word a symbol of its own: `pair_free` pairs two words by their
