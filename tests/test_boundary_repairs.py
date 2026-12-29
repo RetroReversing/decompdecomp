@@ -1176,3 +1176,59 @@ def test_extend_start_reopens_a_matched_fragment_and_undo_brings_the_match_back(
     repair.undo(net,'game',result['key'])
     row=net._function('normal','game')
     assert (row['status'],row['vram'],row['size'],row['matched_source'])==('matched',0x80001010,8,'fragment C')
+
+
+def test_extend_start_uses_reviewed_overlay_split_mapping(tmp_path, monkeypatch):
+    net = RomNetwork(tmp_path / 'db', tmp_path)
+    entry = 0x80100008
+    image = raw(0x03E00008, 0, 0x3C07800E, 0x24E7B5D0, 0x8CE40000, 0x03E00008, 0)
+    (tmp_path / 'rom.z64').write_bytes(image)
+    cfg = {'kind': 'rom', 'platform': 'n64', 'big_endian': True, 'gp': 0, 'rom': {'file': 'rom.z64'},
+           'compiler': {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-O2']},
+           'segments': [{'name': 'main', 'rom_start': 0, 'rom_end': 8, 'vram': 0x80001000}]}
+    with net.store.tx() as db:
+        db.execute("INSERT INTO projects(id,slug,name,root,arch,big_endian,config) VALUES(1,'game','Game',?,'mips',1,?)",
+                   (str(tmp_path), json.dumps(cfg)))
+        db.execute("INSERT INTO context_versions(project_id,version,header,created_at) VALUES(1,1,'',0)")
+        db.execute("INSERT INTO functions(project_id,name,vram,rom_offset,size,n_insns,target,relocs,asm,unit,status) "
+                   "VALUES(1,'fn',?,20,8,2,?,'[]','','fn','open')", (entry + 12, image[20:]))
+        db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(1,'fn',?,8,'func')", (entry + 12,))
+    monkeypatch.setattr(net, 'regression_test', lambda *a, **k: [])
+    split_config = {'options': {'target_path': 'rom.z64'}, 'segments': [
+        {'name': 'previous', 'type': 'code', 'start': 0, 'vram': entry - 8,
+         'exclusive_ram_id': 'bank', 'subsegments': [[0, 'c', 'previous']]},
+        {'type': 'bin', 'start': 8},
+        {'name': 'overlay', 'type': 'code', 'start': 20, 'vram': entry + 12, 'exclusive_ram_id': 'bank'},
+        [len(image)],
+    ]}
+    split_path = tmp_path / 'game.yaml'
+    split_path.write_text(json.dumps(split_config))
+    before = dict(net._function('fn', 'game'))
+    plan = repair.preview(net, 'game', 'fn', 'extend_start', entry=entry)
+    assert plan['overlay_mapping']['exclusive_ram_id'] == 'bank'
+    for key, value in [('vram', entry + 16), ('exclusive_ram_id', '')]:
+        split_path.write_text(json.dumps({
+            **split_config, 'segments': [*split_config['segments'][:2],
+                                         {**split_config['segments'][2], key: value}, [len(image)]],
+        }))
+        with pytest.raises(NetworkError, match='unambiguous'):
+            repair.preview(net, 'game', 'fn', 'extend_start', entry=entry)
+    split_path.write_text(json.dumps(split_config))
+    with net.store.tx() as db:
+        db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(1,'interior',?,4,'func')", (entry + 4,))
+    with pytest.raises(NetworkError, match='unambiguous'):
+        repair.preview(net, 'game', 'fn', 'extend_start', entry=entry)
+    with net.store.tx() as db:
+        db.execute("DELETE FROM symbols WHERE project_id=1 AND name='interior'")
+    plan = repair.preview(net, 'game', 'fn', 'extend_start', entry=entry)
+    result = repair.apply(net, 'game', 'fn', 'extend_start', plan['revision'], plan['image'],
+                          note='Review confirms the owner load falls through to the body', entry=entry)
+    row = net._function('fn', 'game')
+    assert (row['vram'], row['rom_offset'], row['target']) == (entry, 8, image[8:])
+    from decompnet.rom.reviewed import _raw_gap_segments
+
+    _raw_gap_segments(split_config, [row])
+    assert not any(seg.get('type') == 'bin' for seg in split_config['segments'] if isinstance(seg, dict))
+    assert split_config['segments'][0]['exclusive_ram_id'] == 'bank'
+    repair.undo(net, 'game', result['key'])
+    assert dict(net._function('fn', 'game')) == before
