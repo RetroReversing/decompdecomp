@@ -154,3 +154,27 @@ def test_a_subscript_after_a_members_offset_is_read_from_the_address():
         return twin_evidence.Body(source, [addiu(8 + 2 * index)], {})
 
     assert 'g(&v->tc[0])' in twin_evidence.numbers(body, target, compile_)
+
+
+def test_a_far_closer_look_alike_that_lost_a_call_is_not_saved(monkeypatch):
+    """However much closer it scores (1284 -> 634 was saved once): only an exact one may lack what the saved best makes."""
+    from contextlib import nullcontext
+
+    from decompnet.app import twin_fit_autopilot
+    recorded, now = [], {'status': 'open', 'best_score': 1000, 'best_source': 'best'}
+    net = SimpleNamespace(
+        _compile=lambda *_: SimpleNamespace(ok=True, obj=b''), _target_obj=lambda *_: b'',
+        project_store=lambda _: SimpleNamespace(one=lambda *_: now),
+        _record=lambda fn, agent, score, *_, **kw: recorded.append((score, kw['matched'])))
+    monkeypatch.setattr(twin_fit_autopilot, 'repair_trial', lambda _: nullcontext())
+    monkeypatch.setattr(twin_fit_autopilot.scoring, 'diff', lambda *_: SimpleNamespace(score=100, bytes_match=False))
+
+    def save(lost, exact=False):
+        net._evaluate = lambda *_: (b'', exact, None)
+        monkeypatch.setattr(twin_fit_autopilot, '_loses', lambda *_: lost)
+        twin_fit_autopilot._save(net, None, {'id': 1, 'arch': 'mips'}, {'id': 1}, {'header': '', 'version': 1}, 'c', None)
+        return [recorded.pop() for _ in list(recorded)]
+
+    assert save(lost=True) == []
+    assert save(lost=False) == [(100, False)]
+    assert save(lost=True, exact=True) == [(0, True)]

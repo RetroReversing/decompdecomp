@@ -210,9 +210,9 @@ def _save(net, agent, proj, fn, context, source, settings) -> bool:
     now = net.project_store(proj['id']).one('SELECT status, best_score, best_source FROM functions WHERE id=?', fn['id'])
     if now is None or now['status'] != 'open' or now['best_score'] is not None and score >= now['best_score']:
         return False
-    # A look-alike may lack a call the saved best makes, and score a little closer for it: that is another program. Only a
-    # fit less than half as far replaces the best with less of what the target does.
-    if not exact and now['best_source'] and now['best_score'] is not None and score * 2 > now['best_score'] \
+    # A look-alike may lack a call or a store the saved best makes, and score closer for it: that is another program,
+    # however much closer it is. Only an exact match replaces the best then.
+    if not exact and now['best_source'] and now['best_score'] is not None \
             and _loses(net, proj, fn, context, source, result, now['best_source']):
         return False
     with repair_trial({'kind': 'machine draft', 'family': 'twin_fit'}):

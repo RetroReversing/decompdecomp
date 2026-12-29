@@ -441,6 +441,7 @@ def lane(monkeypatch, body, *, best=100, judged=50, own=KMC, donor=KMC, stop=Fal
         try_quietly=lambda agent, proj, fn, source, **kw: seen.quietly.append((json.loads(proj['config']), kw)) or {'matched': True})
     monkeypatch.setattr(twin_fit_autopilot, '_settings', lambda n, p, f: own if f is fn else donor)
     monkeypatch.setattr(twin_adapt, 'Fit', Fit)
+    monkeypatch.setattr(twin_fit_autopilot, '_loses', lambda *a: False)  # (its own tests: test_twin_fit_stores.py)
     monkeypatch.setattr(twin_drafts, 'look_alikes', lambda *a, **kw: [(look, .8, ['void f(void) {}'], '')])
     monkeypatch.setattr(twin_shapes, 'donors', lambda *a: [])
     monkeypatch.setattr(twin_inlined, 'donors', lambda *a: [])
