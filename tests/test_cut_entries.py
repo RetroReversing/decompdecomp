@@ -172,3 +172,25 @@ def test_a_first_instruction_that_is_also_the_delay_slot_before_it_does_not_bloc
         db.execute("UPDATE functions SET size=20,target=? WHERE name='before'", (target + first,))
     assert ('adjust', 'a') in fixed(net)
     assert extent(net, 'a') == (AT, 16, True) and extent(net, 'before') == (BASE, 20, True)
+
+
+def test_the_epilogue_after_an_endless_loop_is_joined_to_it(tmp_path, monkeypatch):
+    # a thread's loop: GCC still writes the epilogue, which nothing reaches
+    loop = [addiu(SP, SP, -0x20), sw(RA, SP, 0x1C), sw(16, SP, 0x18), jal(0x80023D58), NOP, j(AT + 12), NOP]
+    tail = [lw(RA, SP, 0x1C), lw(16, SP, 0x18), JR_RA, addiu(SP, SP, 0x20)]
+    net, _ = project(tmp_path, monkeypatch, [
+        PREV, ('loop', loop, 'open', []), ('tail', tail, 'asm', []), ('user', calling(AT), 'open', [])])
+    assert fixed(net) == [('join_previous', 'loop')]
+    assert pieces(net) == [('prev', 16), ('loop', 44), ('user', 28)]
+
+
+@pytest.mark.parametrize('why', ['another frame', 'another register', 'called'])
+def test_an_epilogue_that_is_not_the_loops_stays(tmp_path, monkeypatch, why):
+    loop = [addiu(SP, SP, -0x20), sw(RA, SP, 0x1C), sw(16, SP, 0x18), jal(0x80023D58), NOP, j(AT + 12), NOP]
+    tail = [lw(RA, SP, 0x1C), lw(17 if why == 'another register' else 16, SP, 0x18), JR_RA,
+            addiu(SP, SP, 0x18 if why == 'another frame' else 0x20)]
+    caller = calling(AT + 4 * len(loop) if why == 'called' else AT)
+    net, _ = project(tmp_path, monkeypatch, [
+        PREV, ('loop', loop, 'open', []), ('tail', tail, 'asm', []), ('user', caller, 'open', [])])
+    fixed(net)
+    assert ('tail', 16) in pieces(net)
