@@ -1156,3 +1156,23 @@ def test_a_piece_whose_match_is_not_one_of_its_bytes_joins_and_hands_over_its_c(
     assert head['gone_mark'] is not None and head['status']=='open' and head['matched_source']==before['matched_source']
     repair.undo(net,'game',result['key'])
     assert dict(net._function('head','game'))==before
+
+
+def test_extend_start_reopens_a_matched_fragment_and_undo_brings_the_match_back(game):
+    # A split that started a function one return too late: the fragment matched as it stood.
+    net,_=game
+    entry=0x80001008
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET vram=?,rom_offset=16,size=8,target=(SELECT target FROM functions WHERE name='normal'),"
+                   "status='matched',matched_source='fragment C' WHERE name='normal'",(0x80001010,))
+        db.execute("UPDATE functions SET meta=? WHERE name='intact'",(json.dumps({'gone':True}),))
+    with pytest.raises(NetworkError,match='matched function'):
+        repair.preview(net,'game','normal','adjust',0x80001014)
+    plan=repair.preview(net,'game','normal','extend_start',entry=entry)
+    assert plan['reopens']=='normal' and 'reopens' in plan['warning']
+    result=repair.apply(net,'game','normal','extend_start',plan['revision'],plan['image'],note='The jr ra before it',entry=entry)
+    row=net._function('normal','game')
+    assert (row['status'],row['vram'],row['size'],row['best_score'])==('open',entry,16,None)
+    repair.undo(net,'game',result['key'])
+    row=net._function('normal','game')
+    assert (row['status'],row['vram'],row['size'],row['matched_source'])==('matched',0x80001010,8,'fragment C')

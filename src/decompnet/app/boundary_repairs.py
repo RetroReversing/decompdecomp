@@ -224,7 +224,10 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
         if meta.get('boundary_absorbed_by') or meta.get('boundary_classification') not in ('padding','data'):
             raise NetworkError('Another function holds this entry now. Undo that repair instead.')
     else:
-        if fn['status']=='matched':raise NetworkError('A matched function cannot be reclassified or resized.')
+        # extend_start takes a matched function and reopens it: a split that started one too late gets the fragment
+        # matched as it stands (a game's setter minus its first three stores, two getters as empty bodies), and
+        # that match then locked the real start out. Every other change still refuses a match.
+        if fn['status']=='matched' and action!='extend_start':raise NetworkError('A matched function cannot be reclassified or resized.')
         if meta.get('gone'):raise NetworkError('This entry is archived. Restore it, or undo its repair, before editing it.')
     image,segments=mapped if mapped is not None else _image(net,proj)
     start=fn['rom_offset'];address=fn['vram']
@@ -303,7 +306,8 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
                 raise NetworkError(f'{row["name"]} covers these bytes now. An archived entry comes back only where no function does.')
     # (discovery compiles nothing: it leaves every matched piece alone; a decision asked for judges it first)
     stale=[p['name'] for p in _stale_matches(net,proj,[p for p in pieces if p['status']=='matched'])] if retain and action!='restore' else []
-    if action!='restore' and any(p['status']=='matched' and p['name'] not in stale for p in pieces):
+    reopens=fn['name'] if action=='extend_start' and fn['status']=='matched' else None
+    if action!='restore' and any(p['status']=='matched' and p['name'] not in stale and p['name']!=reopens for p in pieces):
         raise NetworkError('The repair would change an existing matched function.')
     if any(image[p['rom_offset']:p['rom_offset']+p['size']]!=p['target'] for p in pieces):
         raise NetworkError('A proposed piece differs from the original image. Review/reimport before joining.')
@@ -322,7 +326,8 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
     return {'function':name,'owner':fn['name'],'action':action,'end':newend,'start':address,'entry':entry if action=='split_gap' else None,
             'old_size':fn['size'],'old_end':fn['vram']+fn['size'],'new_size':len(raw),'affected':[{'id':p['id'],'name':p['name'],'size':p['size'],'start':p['vram'],'end':p['vram']+p['size']} for p in pieces],
             'warning':'Safety checks reverify existing matches and guard mappings, overlaps and changed inputs. They do not prove the proposed boundary. Sources, attempts and notes are retained. Resized functions need a fresh match.',
-            **({'stale_matches':stale} if stale else {}),**({'segments':grown[1]} if grown else {}),
+            **({'stale_matches':stale} if stale else {}),
+            **({'reopens':reopens,'warning':f'{reopens} is matched: its C covers only part of this extent, so this reopens it and it needs a fresh match. Sources, attempts and notes are retained; Undo brings the match back.'} if reopens else {}),**({'segments':grown[1]} if grown else {}),
             'pieces':pieces,'raw':raw,'unit':fn['unit'],'rom':start}
 
 
