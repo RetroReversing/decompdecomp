@@ -22,7 +22,7 @@ from ...network import NetworkError, state_text
 from ...project import compiler_for
 from ...read_cache import ReadPending, patiently
 from ...rom import gp_data, match, split
-from .. import inlined_drafts
+from .. import function_data, inlined_drafts
 from ..lost_labels import lost_labels
 from .common import _ADDRESS, _AUTO_TOKEN
 
@@ -115,6 +115,7 @@ class BriefMixin:
             fn["asm"], lambda address: self.symbols(proj["id"]).name_at(address), fn))
         if gp := consoles.small_gp(self.cfg(proj)):
             asm = gp_data.named(asm, gp, self.symbols(proj["id"]).name_at)
+        asm = function_data.named(asm, self.symbols(proj["id"]))  # (two overlays' addresses, one name)
         return split.draft_asm(asm, fn["name"], fn["vram"])
 
     def _header_index(self, project_id: int, ctx, for_m2c: bool = True) -> seeds.HeaderIndex:
