@@ -49,6 +49,16 @@ AFTER = 16       # proposals still tried in a round once one of them helped: the
 SINGLE = 6       # renames tried one by one when all of them together don't build
 
 
+def _conditional(word):
+    """A MIPS branch that may or may not be taken (`beq $zero, $zero` is how the compiler writes `b`)."""
+    op, rs, rt = word >> 26, word >> 21 & 31, word >> 16 & 31
+    if op in (4, 20):
+        return rs != rt
+    if op == 1:
+        return rt < 4 or bool(rs)
+    return op in (5, 6, 7, 21, 22, 23) or op == 17 and rs == 8
+
+
 class Spent(Exception):
     """The start's compiles are used up."""
 
@@ -345,7 +355,8 @@ class Fit:
     flow = None
 
     def _effects(self, body):
-        """Its calls by callee and its stores (by address where one is known, else by size), frame stores left out."""
+        """Its calls by callee, its stores (by address where one is known, else by size; frame stores left out) and how many
+        conditional branches it makes."""
         flow = self.flow if body is self.target and self.flow else Flow(body.words, body.refs, self.fn['name'])
         out = Counter()
 
@@ -358,6 +369,8 @@ class Fit:
                 out['call', name if found is None else found] += 1
             elif word >> 26 == 0 and word & 63 == 9:
                 out['call', None] += 1
+            elif _conditional(word):
+                out['branch',] += 1
         for (size, _), base, offset, _ in flow.stores.values():
             if base[0] == 'frame':
                 continue
@@ -371,15 +384,15 @@ class Fit:
         return out
 
     def lost(self, body, before):
-        """Whether `body` lacks a call or a store the target makes and `before` made."""
+        """Whether `body` lacks a call, a store or a condition the target makes and `before` made."""
         made, had, wanted = self._effects(body), self._effects(before), self._effects(self.target)
         return any(made[kind] < min(count, wanted[kind]) for kind, count in had.items())
 
     def _keeps(self, body):
-        """Whether what the fit returns still makes the calls and stores the target makes too, of those the C it began from
-        made (`floor`). A closer score has come from deleting a store (the line whose instructions lined up with none: the
-        store sat in a call's delay slot), which is a wrong program. The climb may pass through such a source: a statement
-        goes before it is written back elsewhere."""
+        """Whether what the fit returns still makes the calls, stores and conditional branches the target makes too, of those
+        the C it began from made (`floor`). A closer score has come from deleting a store (the line whose instructions lined up
+        with none: the store sat in a call's delay slot) or an `if` around two writes, which is a wrong program. The climb may
+        pass through such a source: a statement goes before it is written back elsewhere."""
         if body.exact:
             return True
         if self.steps and twin_unset.unstepped(body.source, self.fn['name'], self.steps):
