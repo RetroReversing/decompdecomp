@@ -527,6 +527,16 @@ class Nintendo64(Console):
         rom, info = read_info(Path(file).read_bytes() if isinstance(file, (str, Path)) else bytes(file))
         return Picked(self.id, rom, "rom.z64", info.to_dict() | {"platform": self.id, "gp": 0}, True)
 
+    def find_gp(self, image: bytes, program: bytes, segments: list) -> int:
+        from .small_data import find_gp
+
+        return find_gp(image, segments)
+
+    def on_start(self, net, slug: str, log=print) -> None:
+        from .small_data import record
+
+        record(net, slug, log=log)
+
     def library_sha1(self, path: Path) -> str:
         from .rom import file_hashes
 
