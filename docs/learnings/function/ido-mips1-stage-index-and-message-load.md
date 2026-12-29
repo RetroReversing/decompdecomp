@@ -24,3 +24,5 @@ applied MIPS I to this function.
 
 The score-60 and score-zero sources isolate the combined index and message
 staging change.
+A second notification route with a different mode-specific callee also
+matched after applying this same source and profile change.
