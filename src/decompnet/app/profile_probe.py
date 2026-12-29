@@ -74,6 +74,7 @@ from ..arch.mips_profile_evidence import (
     has_call,
     keeps_frame_pointer,
     reads_through_held_address,
+    reloads_call_argument_address,
     saves_before_parameter_moves,
     stages_load_address,
     words_of,
@@ -191,6 +192,10 @@ def mips_gcc(facts) -> list[dict]:
                              'the target reads its float pool through $at (small data) and uses the other FP register file'))
     out += force_addr(facts, flags)
     out += second_cse(own, facts.rows)
+    off = '-fno-expensive-optimizations'
+    if own['toolchain'] == 'gcc-2.7.2-kmc' and off not in flags and reloads_call_argument_address(facts.words):
+        out.append(probe({'toolchain': own['toolchain'], 'flags': [*flags, off]}, 'reload_address',
+                         "the target builds a call's address argument again after the call"))
     return out
 
 
@@ -556,7 +561,7 @@ def with_levels(planned, levels) -> list[dict]:
 # (a closer neighbours profile is adopted outright: adopt_neighbours)
 # (`fp` and `small_data`: a float leaf scored 35 under its own register file and 20 under -mfp32, two repairs from
 # exact there, and only ever got a note)
-CLIMB_FAMILIES = ('project', 'project_default', 'ido_release', 'fp', 'small_data', 'small_data_fp')
+CLIMB_FAMILIES = ('project', 'project_default', 'ido_release', 'fp', 'small_data', 'small_data_fp', 'reload_address')
 
 
 def climb_keys(planned, levels) -> set:
@@ -824,7 +829,7 @@ def _lacks_newer_leads(record) -> bool:
     probes = record.get('probes') or ()
     # (a near-exact profile now gets its repair children, and a closer register file or small-data threshold is searched)
     if not record.get('near') and near_profile(probes, own_score) \
-            or not record.get('lead') and any(e.get('family') in ('fp', 'small_data', 'small_data_fp') and e.get('score') is not None
+            or not record.get('lead') and any(e.get('family') in ('fp', 'small_data', 'small_data_fp', 'reload_address') and e.get('score') is not None
                                               and e['score'] <= own_score * NOTE_AT for e in probes):
         return True
     if record.get('second_cse'):
