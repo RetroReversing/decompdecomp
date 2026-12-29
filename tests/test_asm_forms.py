@@ -25,3 +25,17 @@ def test_a_jump_with_two_nops_behind_it_is_a_form_of_its_own():
     assert not asm_forms.unfilled_jumps(code("jalr $a0", "nop", "jr $ra", "nop"), mips.register_names)
     assert form in asm_evidence._occurs("mips", target) and form not in asm_evidence._occurs("mips", target[:4])
     assert not asm_evidence._unfilled(SimpleNamespace(ends_in_delay_branch=None, register_names=None), target)
+
+
+def test_the_same_linked_word_is_the_same_instruction_however_it_is_named():
+    """The original's `lui $a0, %hi(entrypoint)` and a literal address in the C link to the same bytes."""
+    from decompnet import asm_evidence
+    from decompnet.arch.asm_forms import Op
+
+    def op(at, text, word, goes=()):
+        return Op(at, 4, text.split()[0], '', text, goes, word=word)
+    target = [op(0, 'lui $a0, %hi(entrypoint)', b'\x3c\x04\x80\x30'), op(4, 'cache 0x10, 0($a0)', b'c')]
+    mine = [op(0, 'lui $a0, 0x8030', b'\x3c\x04\x80\x30')]
+    assert asm_evidence.same_beside(target, mine, {1})
+    assert asm_evidence.elsewhere(target, mine, {1}) == []
+    assert not asm_evidence.same_beside(target, [op(0, 'lui $a0, 0x8040', b'\x3c\x04\x80\x40')], {1})

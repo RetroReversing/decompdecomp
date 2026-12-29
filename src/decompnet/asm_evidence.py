@@ -77,7 +77,7 @@ def target_ops(net, proj, fn, obj=None) -> list[asm_forms.Op]:
     obj = obj or target_code(net, proj, fn)
     own = arch.get(obj.arch).asm_forms
     if own is None:
-        return asm_forms.read(obj)
+        return asm_forms.read(obj, linked=getattr(net, "is_rom", lambda _: False)(proj))
     if getattr(net, "is_rom", lambda _: False)(proj):  # (linked code: its words are addresses already)
         return own.read(obj.code, obj.arch == "thumb", {}, fn["name"], fn["vram"])
     return own.read(obj.code, obj.arch == "thumb", _names(obj), fn["name"])
@@ -101,7 +101,7 @@ def candidate_ops(net, proj, fn, obj: bytes) -> list[asm_forms.Op] | None:
         candidate, _, _ = net._evaluate(fn, proj, obj)
         if candidate is None:
             return None
-        return asm_forms.read(candidate) if own is None else \
+        return asm_forms.read(candidate, linked=getattr(net, "is_rom", lambda _: False)(proj)) if own is None else \
             own.read(candidate.code, target.arch == "thumb", _names(candidate), fn["name"])
     found = own.from_object(obj, fn["name"])
     if found is None:
@@ -171,7 +171,9 @@ def same_beside(target: list[asm_forms.Op], mine: list[asm_forms.Op], covered: s
         gaps.append((start, run[-1] + 1, len(run), Counter(o for i in feed if (o := _operation(target[i])))))
     def same(xs, ys) -> bool:
         return len(xs) == len(ys) and all(
-            x.text == y.text or OWN_DATA in y.text and x.text.startswith(y.text.partition("=")[0] + "=") for x, y in zip(xs, ys))
+            # (the same linked word is the same instruction, however each listing names its address; a branch's
+            # word says how far, which `flows` judges)
+            x.text == y.text or x.word and x.word == y.word and not x.goes or OWN_DATA in y.text and x.text.startswith(y.text.partition("=")[0] + "=") for x, y in zip(xs, ys))
 
     def flows(places: list[tuple[int, int]]) -> bool:
         """Each branch goes to the counterpart. places: where each gap's content is in `mine`."""
@@ -224,7 +226,9 @@ def elsewhere(target: list[asm_forms.Op], mine: list[asm_forms.Op], covered: set
     """The target's instructions beside the covered ones that `mine` doesn't have, for the refusal."""
     from difflib import SequenceMatcher
     out = []
-    for op, a, b, c, d in SequenceMatcher(None, [o.text for o in target], [o.text for o in mine], autojunk=False).get_opcodes():
+    named = {o.word: o.text for o in target if o.word and not o.goes}  # (the original's names for the same words)
+    theirs_named = [named.get(o.word, o.text) if o.word and not o.goes else o.text for o in mine]
+    for op, a, b, c, d in SequenceMatcher(None, [o.text for o in target], theirs_named, autojunk=False).get_opcodes():
         if op == "equal":
             continue
         lines = [i for i in range(a, b) if i not in covered]
