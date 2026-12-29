@@ -14,12 +14,12 @@ What the target said:
 
 - `ldrh r0, [r1]; adds r4, r0, #0; ldrh r0, [r1, #2]; ldrh r1, [r1]`: a halfword copied after its load and then loaded
   again is a `volatile` read; a plain table's entry is loaded straight into its register and reused. The volatile
-  alone took the old best from 1490 to 890 (old_agbcc).
+  alone took the old best from 1705 to 890 under old_agbcc.
 - `lsls; adds; lsrs; lsls; cmp; blt` and the same with `bgt`: `while (arg0 < 0) { arg0 += 0x54; } while (arg0 > 0x53) {
   arg0 -= 0x54; }` on the `s16` parameter itself, no `u16` copy.
 - The entry read through a pointer to it (`p = &table[i]; p[0]; p[1] - p[0]`), not three subscripts (3310 -> 230, agbcc).
 - The table's address loaded ahead of `lsls r1, r1, #16`: a local, `table = D_08022336;`, set after the loops and before
-  the test of the other parameter (210 -> 0, old_agbcc). Set at the top of the block: 1175; between the loops: 235.
+  the test of the other parameter (210 -> 0, old_agbcc). Set before both loops: 65; between them: 235.
 
 The exact source scores 20 under agbcc (four register rows at the record member) and 0 under old_agbcc, so the profile
 changed too. Failed: the lerp or the wrap loops as a `static inline` helper (2285 and up).
