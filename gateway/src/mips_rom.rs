@@ -540,6 +540,54 @@ impl<'a, R: Reader> Linker<'a, R> {
         Ok(Some(address))
     }
 
+    /// link.layout_problems: a writable section of the object is linked at one address, so every datum placed in it must
+    /// agree where it starts. Placed one by one, statics named after the game's globals in another order each got
+    /// the address their instruction wanted, and a program that read two of them in exchanged roles scored 0.
+    fn verify_layout(&mut self) -> Result<(), String> {
+        let mut sections: BTreeMap<usize, Vec<(i64, i64)>> = BTreeMap::new();
+        for (&(section, off), &address) in &self.placements {
+            sections.entry(section).or_default().push((off, address));
+        }
+        let hi_half = |address: i64| (((address + 0x8000) >> 16) & 0xffff) as u16;
+        for (section, placed) in sections {
+            // constants: the original file keeps other functions' between them, so each is only compared where read
+            let name = self.section_name(section)?;
+            if [".rodata", ".rdata", ".lit"].iter().any(|prefix| name.starts_with(prefix)) {
+                continue;
+            }
+            // a datum only a `%hi` placed is known to its upper half: it can't say where the section starts
+            let bases: BTreeSet<u32> = placed
+                .iter()
+                .filter(|&&(off, _)| !self.hi_placed.contains(&(section, off)))
+                .map(|&(off, address)| (address - off) as u32)
+                .collect();
+            let fits = match bases.len() {
+                0 => true,
+                1 => bases.iter().all(|&base| {
+                    placed
+                        .iter()
+                        .all(|&(off, address)| hi_half(i64::from(base) + off) == hi_half(address))
+                }),
+                _ => false,
+            };
+            if fits {
+                continue;
+            }
+            let at = placed
+                .iter()
+                .take(4)
+                .map(|&(off, address)| format!("+0x{off:X} at 0x{:08X}", address as u32))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let more = if placed.len() > 4 { ", …" } else { "" };
+            self.problem(format!(
+                "no one address for {} puts your data where the game's code reads it ({at}{more}): declare the game's globals `extern` and keep your own data in the game's order",
+                name
+            ));
+        }
+        Ok(())
+    }
+
     async fn run_core(&mut self, relocs: &[Reference], prefer_base: bool) -> Result<(Vec<u8>, Vec<DiffReloc>, bool), String> {
         self.vote_bases(relocs).await?;
         let mut linked = self.code[..self.code.len() / 4 * 4].to_vec();
@@ -590,6 +638,7 @@ impl<'a, R: Reader> Linker<'a, R> {
         for key in self.data.keys().copied().collect::<Vec<_>>() {
             self.verify_data(key, instructions_exact).await?;
         }
+        self.verify_layout()?;
         Ok((linked, canonical, instructions_exact))
     }
 

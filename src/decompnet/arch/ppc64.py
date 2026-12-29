@@ -27,7 +27,7 @@ import capstone
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
 
-from ..rom.link import LinkResult, significant
+from ..rom.link import LinkResult, layout_problems, significant
 
 R_PPC64_ADDR32, R_PPC64_ADDR16, R_PPC64_ADDR16_LO, R_PPC64_ADDR16_HI, R_PPC64_ADDR16_HA = 1, 3, 4, 5, 6
 R_PPC64_REL24, R_PPC64_REL32, R_PPC64_ADDR64 = 10, 26, 38
@@ -454,6 +454,9 @@ def link(obj: bytes, name: str, target: PpcTarget, symbols, read) -> LinkResult:
                 code[field_at:field_at + length] = ((cand & ~mask) | (tgt & mask)).to_bytes(length, "big")
 
     _verify_own(elf, name, shndx, start, target, symbols, read, own, problem)
+    # (the linker builds the TOC itself, pooling entries: its slots have no layout of their own)
+    for text in layout_problems(elf, {k: v for k, v in own.items() if k[0] not in toc_idx.values()}):
+        problem(text)
     placements: dict[str, dict[int, int]] = {}
     for (sec_idx, offset), original in own.items():
         placements.setdefault(elf.get_section(sec_idx).name, {})[offset] = original
