@@ -15,7 +15,7 @@ unused in the arms without a call.
 - The state word cleared in seven places, `ldr r2, =0xF0033C33; ldr r3, =G; ldr r1, [r3]; ands r1, r2`: the mask comes
   before the address. `*(u32 *)&G &= K;` loads the word first, in either operand order, through a union member,
   an `s32` view or a volatile one. `mask = K; *(u32 *)&G &= mask;` is the target. The seven sites share one
-  function-level local: a local of its own block for each swaps `r1` and `r2` (38 rows still). 38 -> 22, 685 in the app.
+  function-level local: a local of its own block for each swaps `r1` and `r2` (46 rows, worse). 38 -> 22, 685 in the app.
 - `flags & 0x90` in two loops, `movs r1, #0x90; mov r2, sb; ands r2, r1`: the result is in the copy of the variable.
   One mask puts it in the mask's register. `(flags & 0x10) || (flags & 0x80)` (and `!(..) && !(..)`) is joined into one
   `ands` again, with the operands the target's way round. 685 -> 0.
