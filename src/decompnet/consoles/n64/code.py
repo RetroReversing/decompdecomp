@@ -947,9 +947,12 @@ def add_segments(config: Path, workdir: Path, image: str, log=print, *, skip_rep
     found, banks = inferred_overlays.split_concatenated(rom, found, getattr(log, 'check_cancel', lambda: None),
                                                        taken=taken)
     found, tabled = overlay_records.rebase(found, records) if records else (found, tabled)
+    from . import jump_mapping
+
+    found, jumped = jump_mapping.proven(rom, found, taken, log)
     found, scoped = inferred_overlays.recover(rom, found, taken, getattr(log, 'check_cancel', lambda: None),
                                              changed=runtime | banks | {start for start,_,_ in overlaps}
-                                             | {start for start,_,_ in entries} | tabled, fixed=tabled)
+                                             | {start for start,_,_ in entries} | tabled | jumped, fixed=tabled | jumped)
     # Corrected addresses can expose a called prologue whose frame lies beyond
     # the scanner's original alignment tail.
     from .code_tails import bridge_called_frame, bridge_observed_delay_cut
