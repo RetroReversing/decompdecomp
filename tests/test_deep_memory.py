@@ -69,7 +69,7 @@ def test_the_whole_app_counts_and_only_a_registered_process_is_stopped(parent, m
         assert deep_memory.check() is None and unregistered.poll() is None  # nothing registered: nothing stopped
         deep_memory._ROOTS.append(parent)
         killed = deep_memory.check()
-        assert killed not in (None, unregistered.pid) and "over its limit" in deep_memory.stopped(killed)
+        assert killed not in (None, unregistered.pid) and "of memory, over its limit of" in deep_memory.stopped(killed)  # tools/autopilot_all.py reads it
         assert parent.stdout.readline().strip() == "-9" and unregistered.poll() is None
     finally:
         unregistered.kill()
@@ -106,3 +106,12 @@ def test_another_worker_starts_only_with_room_for_it(monkeypatch):
     monkeypatch.setattr(deep_memory, "app_bytes", lambda: 1 << 30)
     monkeypatch.setattr(deep_memory, "_available", lambda: 1 << 30)
     assert not deep_memory.fits(2 << 30)
+
+
+def test_headroom_is_what_the_named_app_has_left(parent, monkeypatch):
+    monkeypatch.setattr(deep_memory, "ceiling_bytes", lambda: 1 << 30)
+    left = deep_memory.headroom(parent.pid)
+    assert 0 < left < 724 << 20  # (its child holds 300 MB)
+    assert deep_memory.headroom(1 << 30) is None  # no such process
+    monkeypatch.setattr(deep_memory, "ceiling_bytes", lambda: 0)
+    assert deep_memory.headroom(parent.pid) is None

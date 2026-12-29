@@ -299,3 +299,104 @@ def test_a_second_batch_on_the_same_progress_file_exits(tmp_path, monkeypatch, c
     assert 'already running' in capsys.readouterr().err
     held.close()
     assert batch.one_at_a_time(path) is not None
+
+
+class Full:
+    """An app that stops the named projects for memory (`stops` times each), saying so as deep_memory.check does."""
+
+    def __init__(self, stops, started, live, most):
+        self.stops, self.started, self.live, self.most, self.slug = stops, started, live, most, None
+
+    def request(self, path, body=None):
+        import time
+        if body is not None:
+            self.slug = body['slug']
+            self.started.append(self.slug)
+            self.live.add(self.slug)
+            self.most.append(len(self.live))
+            return {'autopilot': {'state': 'running', 'started_at': len(self.started)}}
+        if self.slug is None:
+            return {'autopilot': None}
+        time.sleep(0.02)
+        self.live.discard(self.slug)
+        if self.stops.get(self.slug):
+            self.stops[self.slug] -= 1
+            return {'autopilot': {'state': 'stopped', 'no_drafts': 'Autopilot was stopped because decompdecomp was '
+                                  'using 8 GB of memory, over its limit of 8 GB. Its finished work is saved.'}}
+        return {'autopilot': {'state': 'done'}}
+
+
+def test_projects_stopped_for_memory_run_again_one_at_a_time(tmp_path, monkeypatch):
+    """A nightly run skipped 58 of 79 projects: each was stopped at the memory ceiling twice within minutes."""
+    import json
+    monkeypatch.setattr(batch, 'ROOM_POLL', 0)
+    path, started, most = tmp_path / 'batch.json', [], []
+    free = iter([0, 0])
+    room = batch.Room(2, lambda: next(free, batch.ROOM_BYTES))  # room for one, never for two
+    state = {'selection': [], 'remaining': ['a', 'b', 'c', 'd']}
+    stops, live = {'a': 3, 'b': 1}, set()
+    failures = batch.run_parallel(tmp_path, path, state, 2, room=room, interval=0,
+                                  make_app=lambda: Full(stops, started, live, most))
+    saved = json.loads(path.read_text())
+    assert failures == [] and saved['remaining'] == [] and not saved.get('skipped') and saved['memory_stops'] == {}
+    assert started.count('a') == 4 and started.count('b') == 2 and next(free, None) is None
+    assert max(most[:2]) == 2 and set(most[-4:]) == {1}
+
+
+def test_a_project_that_never_fits_is_skipped_in_the_end(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(batch, 'ROOM_WAIT', 0)
+    path, started = tmp_path / 'batch.json', []
+    state = {'selection': [], 'remaining': ['huge', 'b']}
+    batch.run_parallel(tmp_path, path, state, 1, room=batch.Room(1, lambda: None), interval=0,
+                       make_app=lambda: Full({'huge': 99}, started, set(), []))
+    saved = json.loads(path.read_text())
+    assert started.count('huge') == batch.MEMORY_TRIES and started.count('b') == 1
+    assert 'stopped for memory 4 times' in saved['skipped']['huge'] and saved['remaining'] == []
+
+
+def test_without_parallel_a_memory_stop_also_waits_and_retries(tmp_path, monkeypatch, capsys):
+    import json
+    path, started, waits = tmp_path / 'batch.json', [], iter([0, 0])
+
+    class App:
+        def __init__(self, home):
+            self.home = tmp_path
+
+        def read(self, path):
+            return [{'slug': 'a'}, {'slug': 'b'}]
+
+    def run_project(app, slug):
+        started.append(slug)
+        if started == ['a']:
+            raise batch.MemoryStopped('full')
+        return {'state': 'done'}
+
+    monkeypatch.setattr(batch, 'App', App)
+    monkeypatch.setattr(batch, 'run_project', run_project)
+    monkeypatch.setattr(batch, 'ROOM_POLL', 0)
+    monkeypatch.setattr(batch, 'headroom', lambda home: next(waits, batch.ROOM_BYTES))
+    monkeypatch.setattr(batch.time, 'sleep', lambda _: None)
+    monkeypatch.setattr('sys.argv', ['autopilot_all.py', '--home', str(tmp_path), '--progress-file', str(path)])
+    assert batch.main() == 0
+    assert started == ['a', 'b', 'a'] and next(waits, None) is None
+    assert not json.loads(path.read_text()).get('skipped')
+    assert 'waiting for room' in capsys.readouterr().out
+
+
+def test_room_waits_a_limited_time_and_returns_to_all_projects(monkeypatch):
+    clock, free = [0.0], [0]
+    monkeypatch.setattr(batch.time, 'monotonic', lambda: clock[0])
+    room = batch.Room(2, lambda: free[0])
+    assert room.ready() and room.limit == 2
+    room.stopped()
+    assert room.limit == 1 and not room.ready()
+    clock[0] = batch.ROOM_WAIT - 1
+    assert not room.ready()
+    clock[0] = batch.ROOM_WAIT
+    assert room.ready()  # still full, but tried
+    room.finished()
+    assert room.limit == 1
+    free[0] = 2 * batch.ROOM_BYTES
+    room.finished()
+    assert room.limit == 2
