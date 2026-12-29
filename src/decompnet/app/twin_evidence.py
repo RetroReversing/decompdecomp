@@ -725,7 +725,7 @@ class Statements:
         def places(j):
             after = next((self.lines[back[k]] for k in range(j + 1, len(self.target.words)) if back.get(k) in self.lines), None)
             before_ = next((self.lines[back[k]] + 1 for k in range(j - 1, -1, -1) if back.get(k) in self.lines), None)
-            return [n for n in dict.fromkeys((before_, after)) if n and n <= len(self.text)]
+            return [n for n in dict.fromkeys((before_, after)) if n and n <= len(self.text) and _runs_here(self.code[:self.starts[n - 1]])]
 
         for j, (size, value, base, offset, ref) in self.their_stores.items():
             if j in back or value is None or value[0] != 'int' or base == 29:
@@ -753,6 +753,19 @@ class Statements:
                     out.append((self.starts[n - 1], self.starts[n - 1], f"{callee}({', '.join(args)});\n"))
         return out
 
+    def switched(self):
+        """[[edit, edit]]: a call on the line before a `switch` written as what it switches on. m2c's twin stored the result in
+        a field after the switch, so the fit's donor switches on the field and the call stands before it, its result lost."""
+        out = []
+        for n in range(2, len(self.text) + 1):
+            lo, above = self.starts[n - 1], self.starts[n - 2]
+            head = re.match(r'(\s*switch\s*\()(.*)\)\s*\{?\s*$', self.code[lo:self.starts[n] - 1])
+            call = head and re.match(r'\s*([A-Za-z_]\w*\s*\(.*\))\s*;\s*$', self.code[above:lo - 1])
+            if call and call[1].split('(')[0].strip() not in ('if', 'while', 'for', 'switch') and _runs_here(self.code[:above]):
+                made = self.body.source[above + call.start(1):above + call.end(1)]
+                out.append([(above, lo, ''), (lo + head.start(2), lo + head.end(2), made)])
+        return out
+
     def _registers(self, back):
         """{the target's register: the C expression it holds}, from the calls both make: `move $a0, $s0` beside `f(obj, 1)`;
         and the pointer the C stores through where both store."""
@@ -771,6 +784,17 @@ class Statements:
                 if len(pointers) == 1:
                     out.setdefault(self.target.words[j] >> 21 & 31, next(iter(pointers)))
         return out
+
+
+def _runs_here(before):
+    """Whether a statement written after this code would be reached as one of its own: not the body of an `if` or `else`
+    without braces, not between a `switch` and its first `case`, not after a jump out."""
+    before = before.rstrip()
+    if not before or before[-1] not in ';{}:':
+        return False
+    if before[-1] == '{':
+        return not re.search(r'\bswitch\s*\([^{};]*\)\s*\{$', before)
+    return not re.search(r'(?:^|[;{}:])\s*(?:break|continue|return\b[^;{}]*|goto\s+\w+)\s*;$', before)
 
 
 def _closed(code, opening):

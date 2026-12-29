@@ -261,6 +261,7 @@ class Fit:
         out += [[edit] for edit in values[:SINGLE]]
         out += [extra] if len(extra) > 1 else []
         out += [[edit] for edit in [*extra[:SINGLE], *missing[:SINGLE]]]
+        out += seen.switched()[:SINGLE]
         moved = twin_evidence.named_members(body, self.target, self.at, self.struct_sizes)
         arms = twin_arms.sources(self._writer(body), self.read, 'big' if self.big else 'little') if body.flow and 'switch' in body.source else []
         written = arms + self._writer(body).sources(extra) if body.flow else []
