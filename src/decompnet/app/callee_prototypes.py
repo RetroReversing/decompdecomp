@@ -23,7 +23,9 @@ An unmatched callee has no C at all, and m2c gives it whatever the caller's regi
 $f14 from the arithmetic before the call was passed as its first two arguments, in front of the pointers in $a0/$a1.
 Its own code says which registers it reads (`Arch.entry_arguments`): where it reads $a registers and neither float
 register, and the draft passes a float first, `from_registers` declares it with pointers only (a 44-instruction
-function: 520 with m2c's guess, 0 with that).
+function: 520 with m2c's guess, 0 with that). The other way round, where its code reads $f12 (and perhaps $f14) and
+no $a register and no double anywhere, and m2c's guess is anything else (integers or pointers left in $a0 passed beside or instead of the
+floats), it is declared `f32` for each float register it reads.
 
 ROM projects only: a project-mode draft has its source file's own headers (ROADMAP.md).
 """
@@ -216,8 +218,16 @@ def of_callees(net, proj, fn, asm, header):
 _EXTERN = r'(?m)^[^\s/#][^\n;(]*?\b{name}\(([^()\n]*)\);[ \t]*/\* extern \*/'
 
 
+# an instruction that leaves a value in $f0: what a callee that returns a float must do
+_SETS_F0 = re.compile(r'\b(?!swc1|sdc1|c\.)[a-z]+(?:\.[a-z]+)*\s+\$(?:fv0|f0)\b|\b[md]mtc1\s+\$\w+\s*,\s*\$(?:fv0|f0)\b')
+_FLOAT = re.compile(r'f(?:32|64)\b')
+_A_REGISTER = re.compile(r'\$(?:a[0-3]|[4-7])\b')  # (the entry path is a lower bound: a later block may read one)
+_DOUBLE = re.compile(r'\.d\b[^\n]*\$(?:fa[01]|f1[24])\b')
+
+
 def from_registers(net, proj, fn, draft, context):
-    """([prototype lines]) for the unmatched callees m2c passed leftover floats to (module docstring)."""
+    """([prototype lines]) for the unmatched callees whose guessed parameters are not the registers their code reads
+    (module docstring)."""
     reader = getattr(arch.get(proj['arch']), 'entry_arguments', None)
     body = call_signatures.body(draft, fn['name']) or ''
     if not reader or not body:
@@ -226,8 +236,8 @@ def from_registers(net, proj, fn, draft, context):
     guessed = {}
     for name in sorted({c['callee'] for c in call_signatures.calls(body)} - {fn['name']}):
         extern = re.search(_EXTERN.format(name=re.escape(name)), draft)
-        if extern and re.match(r'\s*f(?:32|64)\b', extern[1]) and not re.search(rf'\b{re.escape(name)}\s*\(', declared):
-            guessed[name] = [p.strip() for p in extern[1].split(',')]
+        if extern and not re.search(rf'\b{re.escape(name)}\s*\(', declared):
+            guessed[name] = [p.strip() for p in extern[1].split(',') if p.strip() not in ('', 'void')]
     if not guessed:
         return []
     store = net.project_store(proj['id'])
@@ -237,10 +247,23 @@ def from_registers(net, proj, fn, draft, context):
     lines = []
     for name, listing in sorted(call_signatures.unmatched_listings(store, proj, list(guessed), matched).items())[:LIMIT]:
         entry = reader(listing) or {}
-        if not entry.get('count') or {'$f12', '$f14'} & set(entry['registers']):
+        registers, parameters = set(entry.get('registers') or ()), guessed[name]
+        if not entry.get('count'):
             continue
-        # (what m2c passed after the floats is kept: `count` is only what the callee reads before it writes or calls)
-        count = max(entry['count'], sum(not re.match(r'f(?:32|64)\b', p) for p in guessed[name]))
-        returns = 'int' if any(c['used'] for c in call_signatures.calls(body, {name})) else 'void'
-        lines.append(f"{returns} {name}({', '.join(['void *'] * count)}); {CALLEE_MARK}")
+        used = any(c['used'] for c in call_signatures.calls(body, {name}))
+        returns = 'int' if used else 'void'
+        if '$f12' in registers and registers <= {'$f12', '$f14'}:
+            code = re.sub(r'/\*.*?\*/', ' ', listing)
+            if _A_REGISTER.search(code) or _DOUBLE.search(code):
+                continue
+            floats = len(registers)
+            if len(parameters) == floats and all(map(_FLOAT.match, parameters)):
+                continue
+            if used and _SETS_F0.search(listing):
+                returns = 'f32'
+            lines.append(f"{returns} {name}({', '.join(['f32'] * floats)}); {CALLEE_MARK}")
+        elif not {'$f12', '$f14'} & registers and parameters and _FLOAT.match(parameters[0]):
+            # (what m2c passed after the floats is kept: `count` is only what the callee reads before it writes or calls)
+            count = max(entry['count'], sum(not _FLOAT.match(p) for p in parameters))
+            lines.append(f"{returns} {name}({', '.join(['void *'] * count)}); {CALLEE_MARK}")
     return lines
