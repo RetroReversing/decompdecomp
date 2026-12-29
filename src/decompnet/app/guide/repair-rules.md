@@ -195,6 +195,13 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   `{type_of:mask}`, and a computed literal takes them too: `{=-1 - mask:x}` is the mask that clears the field
   (`rules/thumb_bit_field_set_value_first.json`). In a site on `helpers` the base is the helper's own parameter or local.
   (Library releases before this never match a bit-field.)
+- `{"members_in_a_row": {"base": "p", "members": ["a", "b", "c"], "as": "el"}}` holds when the members the groups captured
+  stand one right after another in the record `p` is or points at, with one scalar type, which `{type_of:el}` writes: reads
+  of them in order are the elements a cursor steps over (`rules/named_members_in_order_stepped_cursor.json`). (Library
+  releases before this refuse a rule that has it.)
+- `{"called_unprototyped": "callee"}` holds when every `(*f)(..)` the file or header declares for the member the captured
+  callee ends in says `()` or `(void)` and returns a scalar or a pointer, so a call through `void (*)()` passes the same
+  arguments (`rules/table_entry_unread_calls_void.json`). (Library releases before this refuse a rule that has it.)
 - `{"derives_from": {"group": "class", "base": "(?P<base>\\w+)"}}` is a C++ class or struct the file declares with a base: `base` must
   match the first base's name, and `{type_of:base}` writes it (`rules/derived_pointer_copy_from_base_local.json`). (Library
   releases before this refuse a rule that has it.)
