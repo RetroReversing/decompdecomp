@@ -26,3 +26,9 @@ call directly in the loop condition as a conjunction scored 1550.
 
 These are controlled comparisons for one function. The repair needs
 both the loop shape and the call output extent to reach zero.
+
+A second menu initializer matched with the same typed buffer and
+loop on the same profile. Its target selected a different callback
+and exited the loop on a nonzero call result, the opposite polarity.
+Adapting those two parts took its saved score of 493 to 0. The
+app independently verified all 59 instructions.
