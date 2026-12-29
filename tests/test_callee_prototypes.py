@@ -1,5 +1,8 @@
+from types import SimpleNamespace
+
 from decompnet import seeds
 from decompnet.app import callee_prototypes
+from decompnet.seeds import CALLEE_MARK
 
 HEADER = 'typedef unsigned char u8;\ntypedef float f32;\ntypedef int s32;\n'
 
@@ -95,3 +98,23 @@ def test_a_variadic_callee_keeps_its_ellipsis():
     assert callee_prototypes.prototype('s32 printTo(u8 *out, char *format, ...) {\n    return 0;\n}\n', 'printTo', HEADER) == (
         's32 printTo(u8 *, char *, ...);', {'s32', 'u8'})
     assert callee_prototypes.prototype('void log(...) {\n    D = 1;\n}\n', 'log', HEADER) is None
+
+
+def test_an_unmatched_callee_given_leftover_floats_is_declared_from_the_registers_it_reads():
+    """m2c passed $f12/$f14, left from the arithmetic, in front of the two pointers the callee's code reads."""
+    listing = ('glabel callee\n/* 0 0 0 */ lw $v1, 0x0($a0)\n/* 0 0 0 */ lwc1 $f2, 0x0($a1)\n'
+               '/* 0 0 0 */ jr $ra\n/* 0 0 0 */ nop\n')
+    draft = ('M2C_UNK callee(f32, f32, s32, void *);         /* extern */\n\nvoid f(void *arg0) {\n'
+             '    callee(temp, 1.5f, 1, arg0);\n}\n')
+
+    class Store:
+        def all(self, sql, *args):
+            return [] if "status='matched'" in sql else [{'name': 'callee', 'vram': 0x80000000, 'asm': listing}]
+
+    net = SimpleNamespace(project_store=lambda _id: Store())
+    proj, fn = {'id': 1, 'arch': 'mips'}, {'name': 'f'}
+    assert callee_prototypes.from_registers(net, proj, fn, draft, '') == [
+        f'void callee(void *, void *); {CALLEE_MARK}']
+    assert callee_prototypes.from_registers(net, proj, fn, draft, 'void callee(f32, f32);') == []
+    integers = draft.replace('callee(f32, f32, s32, void *)', 'callee(s32, void *)')
+    assert callee_prototypes.from_registers(net, proj, fn, integers, '') == []

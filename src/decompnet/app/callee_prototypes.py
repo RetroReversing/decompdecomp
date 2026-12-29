@@ -19,10 +19,17 @@ Two more things the matched C cannot say for itself:
   A caller passing a pointer or integer first means no parameter is in $f12 (O32), so m2c gets the callers' types, and
   a further $a register spilled at entry is `float` when its home is read with `lwc1`.
 
+An unmatched callee has no C at all, and m2c gives it whatever the caller's registers hold: a float left in $f12 and
+$f14 from the arithmetic before the call was passed as its first two arguments, in front of the pointers in $a0/$a1.
+Its own code says which registers it reads (`Arch.entry_arguments`): where it reads $a registers and neither float
+register, and the draft passes a float first, `from_registers` declares it with pointers only (a 44-instruction
+function: 520 with m2c's guess, 0 with that).
+
 ROM projects only: a project-mode draft has its source file's own headers (ROADMAP.md).
 """
 import re
 
+from .. import arch
 from ..forks.csource import _blank, find
 from ..seeds import CALLEE_MARK
 from . import call_signatures, xref_evidence
@@ -204,3 +211,36 @@ def of_callees(net, proj, fn, asm, header):
             lines.append(f'{found[0]} {CALLEE_MARK}')
             needed |= found[1]
     return lines, needed
+
+
+_EXTERN = r'(?m)^[^\s/#][^\n;(]*?\b{name}\(([^()\n]*)\);[ \t]*/\* extern \*/'
+
+
+def from_registers(net, proj, fn, draft, context):
+    """([prototype lines]) for the unmatched callees m2c passed leftover floats to (module docstring)."""
+    reader = getattr(arch.get(proj['arch']), 'entry_arguments', None)
+    body = call_signatures.body(draft, fn['name']) or ''
+    if not reader or not body:
+        return []
+    declared = _blank(context)
+    guessed = {}
+    for name in sorted({c['callee'] for c in call_signatures.calls(body)} - {fn['name']}):
+        extern = re.search(_EXTERN.format(name=re.escape(name)), draft)
+        if extern and re.match(r'\s*f(?:32|64)\b', extern[1]) and not re.search(rf'\b{re.escape(name)}\s*\(', declared):
+            guessed[name] = [p.strip() for p in extern[1].split(',')]
+    if not guessed:
+        return []
+    store = net.project_store(proj['id'])
+    matched = {row['name'] for row in store.all(
+        f"SELECT name FROM functions WHERE project_id=? AND status='matched' AND name IN ({','.join('?' * len(guessed))})",
+        proj['id'], *guessed)}
+    lines = []
+    for name, listing in sorted(call_signatures.unmatched_listings(store, proj, list(guessed), matched).items())[:LIMIT]:
+        entry = reader(listing) or {}
+        if not entry.get('count') or {'$f12', '$f14'} & set(entry['registers']):
+            continue
+        # (what m2c passed after the floats is kept: `count` is only what the callee reads before it writes or calls)
+        count = max(entry['count'], sum(not re.match(r'f(?:32|64)\b', p) for p in guessed[name]))
+        returns = 'int' if any(c['used'] for c in call_signatures.calls(body, {name})) else 'void'
+        lines.append(f"{returns} {name}({', '.join(['void *'] * count)}); {CALLEE_MARK}")
+    return lines
