@@ -152,3 +152,15 @@ def test_gnu_c_is_not_offered_to_ido():
     assert draft_repairs.buildable(source, texts, ido) == ['x = b;']
     assert draft_repairs.buildable(source, texts, gcc) == texts
     assert draft_repairs.buildable(texts[1], texts, ido) == texts  # (a source that has some already is left alone)
+
+
+def test_every_statement_move_after_a_const_table_read_is_offered():
+    """Two moves for each statement: the one that gains was 28th of 48, and a cap of 24 could cut it."""
+    def make(source):
+        if source == 'raw':
+            return [('const_extern_read_table', 'table')]
+        if source == 'table':
+            return [('far_statement_moves', f'move {n}') for n in range(48)]
+        return []
+    found = [child for _, child in repair_companions.closures('raw', make('raw'), make)]
+    assert {f'move {n}' for n in range(48)} <= set(found)
