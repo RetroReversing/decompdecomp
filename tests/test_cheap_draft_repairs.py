@@ -164,3 +164,23 @@ def test_a_draft_that_passes_a_frame_address_gets_its_record_from_the_pinned_lib
              '    g(&sp20);\n}\n')
     found = cheap_draft_repairs.variants(draft, 'f', 'mips')
     assert any(family == 'addressed_frame_record' and 'sp20.unk4 = 2;' in source for family, source in found)
+
+
+def test_the_gba_shape_rules_run_on_a_draft(monkeypatch):
+    """Rules run in the permuter by themselves; autopilot's draft stage judges only what it lists, and these each
+    match a small function straight from its draft (a table at a literal address: 60 -> 0)."""
+    from types import SimpleNamespace
+
+    from decompnet.app import library_registry
+
+    modules = [f'rule:{name}' for name in (
+        'thumb_literal_table_address_as_extern_element', 'thumb_stack_halfword_literal_store_through_cast',
+        'thumb_literal_arguments_through_inline_wrapper', 'thumb_halfword_product_callee_returns_halfword',
+        'stored_local_read_from_its_place')]
+    repairs = [SimpleNamespace(module=module, arguments=lambda context: {}) for module in modules]
+    monkeypatch.setattr(library_registry, 'library_rules', lambda: repairs)
+    monkeypatch.setattr(library_registry, 'runnable', lambda lane, arch=None: repairs)
+    monkeypatch.setattr(library_registry, 'run_rule', lambda module, **context: [(module, f'/* {module} */')])
+
+    found = [family for family, _ in cheap_draft_repairs.variants('void f(void) {\n}\n', 'f', 'arm')]
+    assert set(modules) <= set(found)
