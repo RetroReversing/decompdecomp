@@ -99,7 +99,7 @@ def link_rom(obj, target, symbols, read, exchange):
         if "switch_extent" in request:
             address, offsets = request["switch_extent"]
             start = len(evidence.required_data_reads)
-            extent = evidence.switch_extent(address, set(offsets))
+            extent = evidence.switch_extent(address, set(offsets), own_image=getattr(read, "own_image", None))
             return {"extent": extent, "required": _encode_reads(evidence.required_data_reads[start:])}
         if "elf_name" in request:
             return symbol_at(evidence.symtab, *request["elf_name"])
