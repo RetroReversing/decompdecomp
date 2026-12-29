@@ -7,7 +7,7 @@ date: 2026-12-29
 ---
 
 What the function (or case) looked like and the exact compiler and flags: 114 Thumb instructions, `agbcc -mthumb-interwork
--O2` (its exact C was judged under this profile only). Two nested loops look for a key in each path's word list and write
+-O2` (the same C is exact under `old_agbcc`). Two nested loops look for a key in each path's word list and write
 a 20-byte record per hit, with pointers to the 16-byte segments before and after it, or NULL. The target steps three
 values beside the counter: the word list, the segments, and the segments less 0x10 (`movs r1, #0x10; negs r1, r1; adds r1,
 r1, r6`).
