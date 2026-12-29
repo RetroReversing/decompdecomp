@@ -1046,6 +1046,12 @@ compared, not jump tables or float pools (the repository audits those itself). R
 - The 13 front-end functions the repository has only as drafts (`src/nonmatching/frontend/fe_main.c`) and its two
   remaining assembly ranges have no unit to match against.
 
+## Earthworm Jim 3D from groovyguy99/earthwormjim3d-n64-decomp
+
+It imports by repository address and sets up from your Earthworm Jim 3D (USA) ROM with the app's KMC GCC 2.7.2 and
+binutils instead of the repository's Docker image (`forks/kmcsplatkit.py`), once the built ROM is identical to yours.
+Run on macOS.
+
 ## Decompkit public imports
 
 A public N64 decomp checked by Decompkit manifests (`config/decompkit.toml`, a verifier instead of a per-file build)
