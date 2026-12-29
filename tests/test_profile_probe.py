@@ -1801,3 +1801,25 @@ def test_a_clearly_closer_register_file_is_searched_and_old_passes_are_redone():
 def test_a_near_exact_text_tries_frame_and_declaration_families_first():
     labels = ['record_view_merge', 'ido_sp_frame_gaps', 'declaration_order', 'typed_draft']
     assert sorted(labels, key=profile_probe.near_child_order)[:2] == ['ido_sp_frame_gaps', 'declaration_order']
+
+
+def test_a_near_exact_function_on_another_compiler_gets_repairs_under_the_projects(monkeypatch):
+    """20 under IDO was one library family from exact under the project's SN, where the same draft scored 650."""
+    from decompnet.app import deep_profiles, draft_repairs
+
+    default = {'toolchain': 'sn', 'flags': ['-O2']}
+    search, _ = arrange(monkeypatch, {'-a': 900, '-b': 900})
+    search.net.cfg = lambda proj: {'compiler': default}
+    probed = []
+
+    def probe(search_, agent, proj, fn, source, profile, **kw):
+        probed.append((source, profile['toolchain']))
+        search_.tested += 1
+        return 0 if source == 'REPAIRED' else 900
+
+    monkeypatch.setattr(deep_profiles, 'probe', probe)
+    monkeypatch.setattr(draft_repairs, 'variants', lambda source, *a, **k: ['REPAIRED'])
+    assert profile_probe.run(search, None, PROJ, {**FN, 'best_score': 20}, 'C', climb=False) is True
+    assert probed[-1] == ('REPAIRED', 'sn')
+    assert profile_probe.stuck_abroad(default, {'toolchain': 'sn'}, 20) is None
+    assert profile_probe.stuck_abroad(default, {'toolchain': 'ido'}, 400) is None

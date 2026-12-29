@@ -752,6 +752,8 @@ def marker_lead(net, proj, fn, own):
     except Exception:  # noqa: BLE001 - as above
         shown, switched = [], False
     lead = (lead, 'isa') if any(shown) else lead
+    if stuck_abroad(default, own, dict(fn).get('best_score')):
+        lead = (lead, 'abroad')
     try:
         from . import opt_levels
         unshown = opt_levels.ido_unshown_isa(own.get('toolchain') or '', own.get('flags') or (), words)
@@ -1157,6 +1159,11 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
                     matched = True
                     return True
                 scores.append({**item, 'score': score})
+            if home := stuck_abroad(net.cfg(proj).get('compiler'), facts.own, fn['best_score']):
+                record_near = True
+                if judge_children(search, agent, proj, fn, (draft, source), facts, [home], scores):
+                    matched = True
+                    return True
             if near := near_profile(scores, fn['best_score']):
                 record_near = True
                 if judge_near(search, agent, proj, fn, source, draft, near, facts):
@@ -1238,6 +1245,17 @@ def near_profile(scores, own_score) -> dict | None:
     near = [e for e in scores if e['score'] is not None and 0 < e['score'] <= min(NEAR_EXACT, own_score * NOTE_AT)
             and not e.get('children')]
     return min(near, key=lambda e: e['score'], default=None)
+
+
+def stuck_abroad(default, own, score) -> dict | None:
+    """The project's compiler, with its repair children to judge, for a function that sits a few operands from exact
+    under another one. The rows left there are that compiler's own habits (a store through `$at`, IDO's `$t6` for a
+    leaf's temporaries), which no C changes, while the C that looks far off under the project's compiler was one library
+    family from exact (20 under IDO, 650 under SN, 0 after `m2c_field_record_view`)."""
+    if not default or default.get('cmd') or not default.get('toolchain') or default['toolchain'] == own.get('toolchain') \
+            or not score or score > NEAR_EXACT:
+        return None
+    return {**probe(default, 'project_default', "the project's compiler"), 'children': NEAR_CHILDREN, 'near': True}
 
 
 def near_child_order(label: str) -> bool:
