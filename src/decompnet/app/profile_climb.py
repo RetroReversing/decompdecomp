@@ -67,6 +67,7 @@ def lead(search, agent, proj, fn, source, own_score, *, check=None):
                       profile_hypotheses.kmc_cse_skip_probe(own, rows),
                       profile_hypotheses.kmc_expensive_probe(own, rows),
                       profile_hypotheses.kmc_strength_reduce_probe(own, rows),
+                      profile_hypotheses.kmc_soft_float_probe(own, fn['asm'] or '', rows),
                       fp_fingerprints.probe(own, bytes(fn['target']) if 'target' in fn.keys() and fn['target'] else b'',
                                             rows, big_endian)):
             if not flags:
