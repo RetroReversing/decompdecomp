@@ -131,6 +131,12 @@ def _mnemonic(text: str) -> str:
     return (text.split() or [''])[0]
 
 
+def _used(text: str) -> str:
+    """An instruction without its numbers and the registers allocation may pick: what a number of another instruction
+    must share with ours to be evidence for it (`addiu $a1, $v0, 0x104` takes nothing from `addiu $a0, $zero, 0x233`)."""
+    return re.sub(r'\$(?!a[0-3]\b|zero\b|sp\b)\w+', 'R', NUMBER.sub('N', text)).replace(' ', '')
+
+
 def _operands(text: str) -> str:
     return text.split(None, 1)[1] if len(text.split(None, 1)) > 1 else ''
 
@@ -195,6 +201,8 @@ def _line_edits(source, lines, index, marker, target, ours, found, add, on_line)
     """The edits one differing instruction asks for on one C line."""
     line = lines[index - 1]
     if marker == 'i':  # the same instruction, other numbers: a constant in the C
+        if _used(target) != _used(ours):
+            return
         ts, os_ = NUMBER.findall(_operands(target)), NUMBER.findall(_operands(ours))
         if len(ts) == len(os_):
             for t, o in zip(ts, os_):

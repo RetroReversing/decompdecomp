@@ -448,6 +448,24 @@ def _skipped(source):
     return spans
 
 
+def _same_use(ours: int, theirs: int) -> bool:
+    """Whether the number of the target's instruction is evidence for ours: the same kind of access or operation, both
+    building from nothing or both adding to a register, and a number built from nothing for the same argument. An
+    alignment paired `addiu $a1, $v0, 0x104` with the `li $a0, 0x233` of another call, and an offset took the value."""
+    a, b = ours >> 26, theirs >> 26
+    if a in MEMORY or b in MEMORY:
+        return a in MEMORY and b in MEMORY
+    if a != b:
+        return False
+    if a not in (9, 13):
+        return True
+    from_nothing = ours >> 21 & 31 == 0, theirs >> 21 & 31 == 0
+    if from_nothing[0] != from_nothing[1]:
+        return False
+    into = ours >> 16 & 31, theirs >> 16 & 31
+    return not from_nothing[0] or into[0] == into[1] or not any(4 <= r < 8 for r in into)
+
+
 def numbers(body: Body, target, compile_, shared=False):
     """The C with each literal the number the target's aligned instruction has. Only literals whose value the bodies disagree on somewhere are
     marked; one instruction off by a fixed step from its literal (`x > 20` is `slti 21`, an index is scaled) keeps the step. `shared`: a float the C writes twice stays one number, as GCC keeps
@@ -497,6 +515,8 @@ def numbers(body: Body, target, compile_, shared=False):
         i = back.get(j)
         there = body.pairs.get(i) if i is not None else straight.get(j)
         if there is None or there not in theirs or (i is not None and ours.get(i) == value):
+            continue
+        if not _same_use(probe.words[j], target.words[there]):
             continue
         goal = theirs[there]
         for k, (kind, literal, mark) in enumerate(chosen):
