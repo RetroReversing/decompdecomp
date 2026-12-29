@@ -296,7 +296,8 @@ def details(net, slug: str, published: set[str], names: bool, others: list[str] 
     rows = function_rows(net, slug, published, names)
     for other in others:  # another project of the same ROM: its matches fill the addresses this one hasn't matched
         try:
-            theirs = {r[1]: r for r in function_rows(net, other, published, names)["rows"] if r[0] in "mp"}
+            theirs = {r[1]: r for r in function_rows(net, other, published, names)["rows"]
+                      if r[0] in "mp" and r[1] is not None}
         except (NetworkError, OSError, ValueError):
             continue
         for row in rows["rows"]:
@@ -462,16 +463,6 @@ def rom_rows(net, slug: str, names: bool) -> dict:
     return {"rows": rows[:MAP_ROWS], "size": report.get("size")}
 
 
-def _matched_at(net, slug: str) -> dict[str, object]:
-    """A project's published-match keys and where each is: its address, else (no address) its name."""
-    proj = net._project(slug)
-    return {hashlib.sha256(f"{r['unit'] or ''}\0{r['name']}".encode()).hexdigest()[:24]:
-            r["vram"] if r["vram"] is not None else r["name"]
-            for r in net.project_store(proj["id"]).all(
-                f"SELECT name, unit, vram FROM functions WHERE project_id=? AND status='matched' AND {IN_C} "
-                f"AND NOT {SET_ASIDE}", proj["id"])}
-
-
 def _remember_rom(home: Path, slug: str, sha1: str) -> tuple[dict, dict]:
     with _lock:
         data = settings(home)
@@ -489,6 +480,57 @@ def _retire(home: Path, data: dict, slug: str, project: dict, post, log) -> None
         post(data["url"] + "/api/remove", data["session"], {"id": project["id"]})
         old.unlink(missing_ok=True)
         log("  Its own page was taken down: it is part of the other project's page now.")
+
+
+def _forget_deleted(net, home: Path, data: dict, slug: str, sha1: str, log, post) -> dict:
+    """A deleted project no longer holds its ROM's page. It kept Dark Rift's: the fork of the same ROM published
+    "with" a project that wasn't there, so the page stayed at the deleted one's numbers for good. What was sent
+    under the ROM's address is kept, so the next publish takes down whatever the heir doesn't have."""
+    deleted = []
+    for other, project in data["projects"].items():
+        if other != slug and sha1 and project.get("rom") == sha1:
+            try:
+                net._project(other)
+            except (NetworkError, KeyError):
+                deleted.append(other)
+    if not deleted:
+        return data
+    mine = data["projects"][slug]
+    if mine["id"] != sha1 and any(data["projects"][other]["id"] == sha1 for other in deleted):
+        _retire(home, data, slug, mine, post, log)  # its own page, or renaming it would land on the ROM's
+    with _lock:
+        data = settings(home)
+        for other in deleted:
+            data["projects"].pop(other, None)
+        _write(Path(home) / "public-progress.json", data)
+    return data
+
+
+def _places(net, slug: str) -> dict[str, tuple[str, object, bool]]:
+    """Each function in a project's total, by its page key: name, address (none in a fork) and whether matched in C."""
+    proj = net._project(slug)
+    return {hashlib.sha256(f"{r['unit'] or ''}\0{r['name']}".encode()).hexdigest()[:24]:
+            (r["name"], r["vram"], bool(r["matched"]))
+            for r in net.project_store(proj["id"]).all(
+                f"SELECT name, unit, vram, (status='matched' AND {IN_C}) AS matched FROM functions "
+                f"WHERE project_id=? AND NOT {SET_ASIDE}", proj["id"])}
+
+
+def _fill(functions: dict, mine: dict, theirs: dict, places: dict) -> None:
+    """Add another project's matches, only on functions of this one that are still unmatched, so the page never counts
+    a function twice or more than the game has. A fork has no addresses, so its functions are found by name: compared
+    by address alone, every one of Dark Rift's fork matches was added again and the page said 1289 of 839, 100%."""
+    open_at = {vram: key for key, (_, vram, done) in mine.items() if vram is not None and not done}
+    open_named = {name: key for key, (name, _, done) in mine.items() if not done}
+    for key, found in theirs.items():
+        if key not in places:
+            continue
+        name, vram, _ = places[key]
+        here = open_at.get(vram) or open_named.get(name)
+        # (a name at another address is another function)
+        if not here or here in functions or (vram is not None and mine[here][1] not in (None, vram)):
+            continue
+        functions[here] = {**found, "key": here}
 
 
 # ---------------------------------------------------------------- the matches, for others to start from
@@ -1030,6 +1072,8 @@ def publish(net, home: Path, slug: str, log, *, post=_post, is_public=_is_public
     proj = net._project(slug)
     sha1 = rom_sha1(net, proj, net.cfg(proj))
     data, project = _remember_rom(home, slug, sha1)
+    data = _forget_deleted(net, home, data, slug, sha1, log, post)
+    project = data["projects"][slug]
     group = sorted(s for s, p in data["projects"].items() if sha1 and p.get("rom") == sha1)
     primary = next((s for s in group if data["projects"][s].get("id") == sha1), slug)
     if primary != slug:
@@ -1049,13 +1093,11 @@ def publish(net, home: Path, slug: str, log, *, post=_post, is_public=_is_public
         try:
             other_repo = repository(_folders(net, net._project(other), net.cfg(net._project(other))), is_public)
             _, theirs = collect(net, other, project.get("names", True), other_repo)
+            _fill(functions, _places(net, slug), theirs, _places(net, other))
         except (NetworkError, OSError, ValueError) as error:
             log(f"  {other}'s matches weren't added: {error}")
             continue
-        taken = set(_matched_at(net, slug).values())
-        for key, at in _matched_at(net, other).items():
-            if key in theirs and at not in taken and key not in functions:
-                functions[key] = theirs[key]
+        game["repo"] = game.get("repo") or other_repo.get("url", "")  # a fork's, for the ROM project's page
     project = _rom_id(home, data, slug, sha1, log, post)
     game["id"] = project["id"]
     sent_path = Path(home) / "public-progress" / f"{project['id']}.json"

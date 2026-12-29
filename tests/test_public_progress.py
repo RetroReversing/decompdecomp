@@ -321,12 +321,13 @@ def test_two_projects_of_one_rom_are_one_page(tmp_path, monkeypatch):
     """The second project's matches join the first's page at the addresses it hasn't matched; its own page comes down."""
     sha1 = "cd" * 20
     stores = {}
-    for slug, rows in {"a": [("f1", 0x100), ("f2", 0x200)], "b": [("x1", 0x100), ("x3", 0x300)]}.items():
+    for slug, rows in {"a": [("f1", 0x100), ("f2", 0x200), ("f3", 0x300)],
+                       "b": [("x1", 0x100), ("x3", 0x300), ("x4", 0x400)]}.items():
         store = Store(tmp_path / f"{slug}.db")
         with store.tx() as db:
             for name, at in rows:
                 db.execute("INSERT INTO functions (project_id, name, unit, vram, size, meta, status) "
-                           "VALUES (1, ?, '', ?, 4, '{}', 'matched')", (name, at))
+                           "VALUES (1, ?, '', ?, 4, '{}', ?)", (name, at, "open" if name == "f3" else "matched"))
         stores[slug] = store
     projs = {s: {"id": 1, "slug": s, "name": s.upper(), "root": str(tmp_path)} for s in stores}
     net = types.SimpleNamespace(_project=projs.__getitem__, cfg=lambda p: {"platform": "n64", "rom": {"sha1": sha1}},
@@ -339,7 +340,7 @@ def test_two_projects_of_one_rom_are_one_page(tmp_path, monkeypatch):
         return real_project(slug)
     net._project = project
     def collect(net_, slug, names, repo):
-        rows = stores[slug].all("SELECT name, unit FROM functions")
+        rows = stores[slug].all("SELECT name, unit FROM functions WHERE status='matched'")
         import hashlib
         return {"title": slug, "functions": 3, "bytes": 12}, {
             hashlib.sha256(f"\0{r['name']}".encode()).hexdigest()[:24]: {"key": hashlib.sha256(f"\0{r['name']}".encode()).hexdigest()[:24], "name": r["name"], "size": 4, "link": "", "code": ""} for r in rows}
@@ -362,8 +363,79 @@ def test_two_projects_of_one_rom_are_one_page(tmp_path, monkeypatch):
     public_progress.publish(net, tmp_path, "b", print, post=post)
     assert ("remove", {"id": old_b}) in sent
     names = {f["name"] for kind, body in sent if kind == "sync" for f in body["upsert"]}
-    assert names == {"x3"}  # f1/f2 were sent already; x1 is at f1's address; x3 is new
+    # f1/f2 were sent already; x1 is at f1's address; x3 fills the unmatched f3; the first game has nothing at x4's
+    assert names == {"x3"}
     assert all(body["game"]["id"] == sha1 for kind, body in sent if kind == "sync")
+
+
+def _rom_and_fork(tmp_path, monkeypatch, sha1):
+    """A ROM project "rom" and a fork "fork" (no addresses) of one game, both published."""
+    import hashlib
+    rows = {"rom": [("func_100", 0x100, "matched"), ("func_200", 0x200, "open"), ("func_300", 0x300, "open")],
+            "fork": [("func_100", None, "matched"), ("func_200", None, "matched"), ("elsewhere", None, "matched")]}
+    stores, ids = {}, {"rom": 1, "fork": 2}
+    for slug, functions in rows.items():
+        store = Store(tmp_path / f"{slug}.db")
+        with store.tx() as db:
+            for name, at, status in functions:
+                db.execute("INSERT INTO functions (project_id, name, unit, vram, size, meta, status) "
+                           "VALUES (?, ?, '', ?, 4, '{}', ?)", (ids[slug], name, at, status))
+        stores[slug] = store
+    projs = {s: {"id": ids[s], "slug": s, "name": s, "root": str(tmp_path)} for s in stores}
+    net = types.SimpleNamespace(_project=lambda slug: projs[slug],
+                                project_store=lambda pid: stores["rom" if pid == 1 else "fork"],
+                                cfg=lambda p: {"platform": "n64", "rom": {"sha1": sha1}}, is_rom=lambda p: False)
+
+    def collect(net_, slug, names, repo):
+        found = {}
+        for r in stores[slug].all("SELECT name FROM functions WHERE status='matched'"):
+            key = hashlib.sha256(f"\0{r['name']}".encode()).hexdigest()[:24]
+            found[key] = {"key": key, "name": r["name"], "size": 4, "link": "", "code": ""}
+        return {"title": slug, "functions": 3, "bytes": 12, "repo": repo.get("url", "")}, found
+    monkeypatch.setattr(public_progress, "collect", collect)
+    monkeypatch.setattr(public_progress, "_folders", lambda net_, p, cfg: [p["slug"]])
+    monkeypatch.setattr(public_progress, "repository", lambda folders, *a: {"kind": "public", "url":
+                        "https://github.com/me/game", "files": {}} if folders == ["fork"] else {"kind": "none"})
+    monkeypatch.setattr(public_progress, "details", lambda *a: {})
+    monkeypatch.setattr(public_progress, "send_bundle", lambda *a: None)
+    _signed_in(tmp_path)
+    for slug in ("rom", "fork"):
+        public_progress.configure(tmp_path, slug, published=True)
+        public_progress._remember_rom(tmp_path, slug, sha1)
+    return net, projs
+
+
+def test_a_forks_matches_are_not_counted_twice_and_give_the_page_its_repository(tmp_path, monkeypatch):
+    """Dark Rift: 1289 of 839 functions, 100%, and no link to the fork's repository."""
+    sha1 = "ef" * 20
+    net, _ = _rom_and_fork(tmp_path, monkeypatch, sha1)
+    sent = []
+    post = lambda url, token, body: sent.append(body) or {}
+    public_progress.publish(net, tmp_path, "rom", print, post=post)
+    assert sorted(f["name"] for body in sent for f in body["upsert"]) == ["func_100", "func_200"]
+    assert sent[0]["game"]["repo"] == "https://github.com/me/game"
+
+
+def test_a_deleted_projects_page_passes_to_the_other_of_its_rom(tmp_path, monkeypatch):
+    sha1 = "ef" * 20
+    net, projs = _rom_and_fork(tmp_path, monkeypatch, sha1)
+    sent = []
+    post = lambda url, token, body: sent.append((url.rsplit("/", 1)[1], body)) or {}
+    public_progress.publish(net, tmp_path, "rom", print, post=post)
+    public_progress.publish(net, tmp_path, "fork", print, post=post)
+    del projs["rom"]
+    gone_key = "stale"
+    record = tmp_path / "public-progress" / f"{sha1}.json"
+    data = json.loads(record.read_text())
+    data["functions"][gone_key] = "x"
+    record.write_text(json.dumps(data))
+    sent.clear()
+    public_progress.publish(net, tmp_path, "fork", print, post=post)
+    assert "rom" not in public_progress.settings(tmp_path)["projects"]
+    assert public_progress.settings(tmp_path)["projects"]["fork"]["id"] == sha1
+    bodies = [body for kind, body in sent if kind == "sync"]
+    assert bodies and all(body["game"]["id"] == sha1 for body in bodies)
+    assert gone_key in [key for body in bodies for key in body["remove"]]
 
 
 def _bundle_net(tmp_path, monkeypatch):
