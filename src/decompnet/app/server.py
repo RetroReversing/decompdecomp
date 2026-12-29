@@ -190,7 +190,7 @@ def build(net: RomNetwork, home: Path, port: int, secret: str, *, headless: bool
     settings = Settings(home / "settings.json")
     from .compiler_ramdisk import Workspace
     compiler_ramdisk = Workspace()
-    compiler_ramdisk.start(settings.data.get("compiler_ramdisk", False), jobs.logger)
+    compiler_ramdisk.start(settings.compiler_ramdisk, jobs.logger)
     settings.compiler_ramdisk_error = compiler_ramdisk.error
     settings.compiler_ramdisk_path = os.environ.get("DECOMP_COMPILER_TMPDIR", "")
     maintenance.configure_cpu(settings.data.get("maintenance_cpu_percent", 0))
