@@ -178,3 +178,17 @@ def test_a_far_closer_look_alike_that_lost_a_call_is_not_saved(monkeypatch):
     assert save(lost=True) == []
     assert save(lost=False) == [(100, False)]
     assert save(lost=True, exact=True) == [(0, True)]
+
+
+def test_a_turned_test_whose_arms_only_changed_their_symbols_is_not_taken():
+    """The fit turned a switch's test and rotated the callbacks the arms store: each arm ran for the wrong case."""
+    from decompnet.app.regional_edits import inverted
+    before = 'if (x >= 2) {\n    if (x != 2) {\n        cb = 0;\n    } else {\n        cb = &func_80000030;\n    }\n' \
+             '} else {\n    cb = &func_80000010;\n}'
+    after = before.replace('x >= 2', 'x < 2').replace('&func_80000030', '&func_80000020')
+    assert inverted(before, after)
+    pair = 'if (x == 2) {\n    cb = &func_80000010;\n} else {\n    cb = &func_80000020;\n}'
+    assert inverted(pair, pair.replace('==', '!='))
+    exchanged = 'if (x != 2) {\n    cb = &func_80000020;\n} else {\n    cb = &func_80000010;\n}'
+    assert not inverted(pair, exchanged)  # (the arms went with the test)
+    assert inverted(pair, pair.replace('80000010', 'A').replace('80000020', '80000010').replace('A', '80000020'))
