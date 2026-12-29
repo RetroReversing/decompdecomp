@@ -26,6 +26,19 @@ FAMILIES = (FAMILY,)
 LIMIT = 30
 
 
+def _last_read(part, flow, names, pair):
+    """(position, (the written name's position, the statement's end)) of the first top-level `local = ...;` after which
+    nothing of `names` is read but what it writes, or (None, None). The parameter may stand on its right side: a
+    Park-Miller step, `var = (arg0 % 127773) * 16807 - ...;`, is `arg0 = ...;` in the game."""
+    for node in sorted(flow.nodes, key=lambda item: item.start):
+        assignment = re.compile(rf'\s*(?P<lhs>{IDENT})\s*=(?!=)[^;]*;\s*').fullmatch(part.clean, node.start, node.end)
+        if not assignment or assignment['lhs'] not in node.defines & names:continue
+        later = set().union(*(flow.nodes[n].live for n in node.successors))
+        if later & names <= node.defines and all(d.end()<node.start for d in pair) and block_path(part,node.start)==[part.opening]:
+            return node.start, (assignment.start('lhs'), node.end)
+    return None, None
+
+
 def variants(source, name, header='', arch=None):
     source=split_plain_declarations(source,name,header)
     part = view(source, name)
@@ -58,7 +71,8 @@ def variants(source, name, header='', arch=None):
         return not hits if decl in parameters else len(hits)==1 and hits[0].start()==decl.start()
     locals_ = [d for d in locals_ if unshadowed(d)]
     result = []
-    for param in parameters:
+    for param, late in itertools.product(parameters,(False,True)):
+        if late and result:break  # (the narrower phase first: the later one only where it finds nothing)
         if param['name'] not in flow.names or not unshadowed(param):continue
         pairs = list(itertools.combinations(locals_[:6],2))+[(d,) for d in locals_[:6]]
         for pair in pairs:
@@ -68,9 +82,15 @@ def variants(source, name, header='', arch=None):
             cuts = sorted(n.start for n in flow.nodes if n.defines & names and not n.live & names
                           and all(d.end()<n.start for d in pair)
                           and block_path(part,n.start)==[part.opening])
-            if not cuts:continue
-            cut = cuts[0]
-            uses = {d['name']:[h for h in refs(part,d) if h.start()>=cut] for d in slots}
+            if late:
+                cut, written = _last_read(part,flow,names,pair)
+                if cut is None:continue
+            elif cuts:
+                cut, written = cuts[0], None
+            else:continue
+            # (at a statement that reads the parameter a last time, its right side keeps the old names)
+            rest = cut if written is None else written[1]
+            uses = {d['name']:[h for h in refs(part,d) if h.start()>=rest or written and h.start()==written[0]] for d in slots}
             if any(not uses[d['name']] for d in pair):continue
             for order in itertools.permutations(slots):
                 mapping = {old['name']:new['name'] for old,new in zip(slots,order)}

@@ -50,8 +50,8 @@ def test_hidden_control_or_capture_is_not_rewritten():
 
 def test_dead_parameter_can_hold_one_later_local():
     source='int f(int input) { int result; result=input*3; use(result); return result; }'
-    # Entry input remains live in the result's RHS, so that phase cannot be renamed.
-    assert not generated(source)
+    # The right side reads the input a last time, so the local's name, and it alone, becomes the input's.
+    assert generated(source)==['int f(int input) { int result; input=input*3; use(input); return input; }']
     source='int f(int input) { int product; int result; product=input*3; result=product+7; return result; }'
     assert any('input=product+7; return input;' in s for s in generated(source))
 
@@ -68,3 +68,17 @@ def test_every_proposal_preserves_both_paths_on_independent_host_control(tmp_pat
     built=subprocess.run(limits.capped([cc,str(path),'-o',str(exe)],memory=1<<30),capture_output=True,text=True,timeout=30)
     assert built.returncode==0,built.stderr
     assert subprocess.run([str(exe)],timeout=10).returncode==0
+
+
+def test_a_parameter_takes_over_at_the_statement_that_reads_it_last():
+    """A Park-Miller step, `var = (arg % M) * A - (arg / M) * R;`, is `arg = ...;` in the game (45 -> 0)."""
+    source = '''int f(int seed) {
+    int next;
+    next = ((seed % 127773) * 16807) - ((seed / 127773) * 2836);
+    if (next <= 0) {
+        next += 0x7FFFFFFF;
+    }
+    return next;
+}'''
+    assert any('seed = ((seed % 127773)' in s and 'return seed;' in s and 'seed += 0x7FFFFFFF;' in s for s in generated(source))
+    assert not generated(source.replace('return next;', 'return next + seed;'))
