@@ -21,6 +21,9 @@ Why the tail merges, and what stops it (read in `jump.c`, `find_cross_jump`):
 - It stops at anything else between the instruction and the end of its arm: a `USE`, a volatile or old-style `asm`, or
   a **BARRIER left above the join**. In a function that returns a value the `USE` of the return register does it, which
   is why `return 0;` twice stays twice. A void function has none.
+- `combine` can leave such a `USE` too: a test right after the join that it folds to a constant (a value from a 3-bit field
+  tested against a bit it cannot have) goes, and the `USE` of the tested register stays above the join. Both tails were
+  kept that way in the same function (score 0), but the arm it guards can never run, so it is scaffolding as well.
 - A never-true call that does not return, as the last statement of the second arm, leaves such a barrier: flow deletes
   the call into notes, combine makes the branch round it an unconditional jump to the join, jump2 deletes that jump,
   and the notes keep the call's barrier from going with it (`.combine`, `.jump2` dumps). It is the mechanism of
