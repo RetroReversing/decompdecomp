@@ -849,6 +849,20 @@ class Twins:
                     return other
         return None
 
+    def matched_while_held(self, proj, fn) -> str:
+        """A line for the helper holding `fn` when a function identical to it but for names has been matched: a claimed
+        twin is left to its holder (try_pair), who read its brief before that match and would work it out again (four
+        agents each matched one of four identical overlay functions, minutes apart)."""
+        try:
+            twin = self.twin_of(proj, fn['id'])
+        except ReadPending:
+            return ''  # the fingerprints are being made again: the next compile says it
+        if twin is None:
+            return ''
+        row = self.net.project_store(proj['id']).one('SELECT name FROM functions WHERE id=?', twin)
+        return (f"\nMatched meanwhile: {row['name']} is this function but for the names it uses. Read it with get_function and "
+                "compile its C under this function's name and addresses.")
+
     def update_boosts(self, proj, pending: bool = False) -> int:
         """Store the claim order twins give (functions.boost): for each group of identical unmatched functions, one
         gets the group's size - 1 (matching it matches the others), the others -1. `pending`: a pass is about to

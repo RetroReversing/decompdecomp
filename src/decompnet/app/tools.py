@@ -724,6 +724,7 @@ def _compile_one(net: RomNetwork, agent: Agent, slug: str, name: str, source: st
         state = net.stall_status(fn['id'],agent.id)
         remaining = max(0,state['after']-state['no_better'])
         result += f"\nBudget: {remaining}/{state['after']} without improvement remaining; Candidate revision {revision}."
+        result += net.twins.matched_while_held(project, saved_function)
         limit = net.attempt_limit_note(agent,names[0],slug)
         if limit:
             result += limit
