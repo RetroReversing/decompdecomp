@@ -1,6 +1,6 @@
 """Owner-specific original-image bytes witnessed in runtime bank captures."""
 
-from ..network import NetworkError
+from ..network import AmbiguousRead, NetworkError
 
 
 def reader(image, spec, function, image_sha1):
@@ -43,8 +43,8 @@ def reader(image, spec, function, image_sha1):
         if not present:
             return None
         if len(present) != 1 or any(value is None for value in values):
-            raise NetworkError(f'Cannot verify bytes at 0x{address:X}: captured runtime banks do not agree. '
-                               'Review the overlay mappings.')
+            raise AmbiguousRead(f'Cannot verify bytes at 0x{address:X}: captured runtime banks do not agree. '
+                                'Review the overlay mappings.')
         return present.pop()
     return read
 

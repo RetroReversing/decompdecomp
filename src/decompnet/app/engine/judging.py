@@ -9,11 +9,21 @@ import threading
 import time
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
+from dataclasses import replace
 from pathlib import Path
 
 from ... import asm_allowance, compile_sessions, compile_timing, consoles, scoring
 from ...candidate_work import trial
-from ...network import MACHINE_AGENTS, Agent, Network, NetworkError, large_plateau, same_source, stall_line
+from ...network import (
+    MACHINE_AGENTS,
+    Agent,
+    AmbiguousRead,
+    Network,
+    NetworkError,
+    large_plateau,
+    same_source,
+    stall_line,
+)
 from ...release_receipts import operation as release_operation
 from ...request_timing import build as timed_build
 from ...request_timing import timed_lock
@@ -32,6 +42,26 @@ def search_evaluation():
     token = _search_evaluation.set(True)
     try:yield
     finally:_search_evaluation.reset(token)
+
+def _refused_link(read, link):
+    """Link a candidate whose data stands at an address several overlays share: never exact, since those bytes can't
+    be checked, but still a candidate to score. The reader's error used to fail the whole judge, and one such function
+    ended a racing game's compiler comparison after 285 others."""
+    unknown = {}
+
+    def noted(address, size):
+        try:
+            return read(address, size)
+        except AmbiguousRead as error:
+            unknown[str(error)] = None
+            return None
+
+    if (own_image := getattr(read, "own_image", None)) is not None:
+        noted.own_image = own_image
+    result = link(noted)
+    return replace(result, exact=False, problems=[*result.problems, *(
+        unknown or ["Cannot verify this candidate's data: several ROM overlays cover its address."])])
+
 
 # Releases with no compile pushed back per claim with the full advice; then the agent is told to stop (_push_back)
 UNCOMPILED_PUSH_BACKS = 2
@@ -144,8 +174,12 @@ class JudgeMixin:
                 return session.links.link(scope, target, symbols, obj, read,
                                           lambda reader: console.link_function(obj, fn["name"], target, symbols, reader))
 
-            res = (attempt_workers.run("rom-link", (dict(proj), dict(fn), obj, target, symbols), local_link)
-                   if attempt_workers.active() and "rom_offset" in fn.keys() else local_link())
+            try:
+                res = (attempt_workers.run("rom-link", (dict(proj), dict(fn), obj, target, symbols), local_link)
+                       if attempt_workers.active() and "rom_offset" in fn.keys() else local_link())
+            except AmbiguousRead:
+                res = _refused_link(self.reader(proj, fn), lambda read: console.link_function(
+                    obj, fn["name"], target, symbols, read))
         if diagnose is None:
             return res.candidate, res.exact if res.candidate is not None else None, res.problems
         if _search_evaluation.get():
