@@ -194,3 +194,21 @@ def test_an_epilogue_that_is_not_the_loops_stays(tmp_path, monkeypatch, why):
         PREV, ('loop', loop, 'open', []), ('tail', tail, 'asm', []), ('user', caller, 'open', [])])
     fixed(net)
     assert ('tail', 16) in pieces(net)
+
+
+def test_a_function_behind_a_stray_word_whose_body_no_entry_holds(tmp_path, monkeypatch):
+    # reached only by pointer: the import kept the stray word and the first instruction, and nothing for the rest
+    net, _ = project(tmp_path, monkeypatch, [
+        PREV, ('glued', [0, 0x04000000, addiu(SP, SP, -0x18)], 'open', []), ('user', calling(0x80023D58), 'open', [])])
+    with net.store.tx() as db:  # (move `user` on, so the body's words are in no entry)
+        body = [sw(RA, SP, 0x10), jal(0x80023D58), NOP, lw(RA, SP, 0x10), JR_RA, addiu(SP, SP, 0x18)]
+        data = (tmp_path / 'rom.z64').read_bytes()
+        at = 4 * 7
+        (tmp_path / 'rom.z64').write_bytes(data[:at] + b''.join(w.to_bytes(4, 'big') for w in body) + data[at:])
+        db.execute("UPDATE functions SET vram=vram+24, rom_offset=rom_offset+24 WHERE name='user'")
+        db.execute("UPDATE symbols SET address=address+24 WHERE name='user'")
+        config = json.loads(db.execute('SELECT config FROM projects').fetchone()[0])
+        config['segments'][0]['rom_end'] += 24
+        db.execute('UPDATE projects SET config=?', (json.dumps(config),))
+    fixed(net)
+    assert pieces(net) == [('prev', 16), (f'func_{AT + 8:08X}', 28), ('user', 28)]
