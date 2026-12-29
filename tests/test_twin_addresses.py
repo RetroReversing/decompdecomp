@@ -46,15 +46,14 @@ def test_small_numbers_are_never_addresses():
 
 def test_a_transfer_in_every_path_goes_through_it():
     """twin_drafts is the plain-data entry: the donor's number address becomes the target's."""
-    from types import SimpleNamespace
-
     from decompnet.app import twin_drafts
+    from decompnet.repairs.owned.symbols import SymbolTable
 
     relocs = lambda address: f'[[8, 2, {address}]]'  # noqa: E731
     code = bytes(12)
     donor = {'name': 'sub_A', 'target': code, 'relocs': relocs(0x03001A90), 'matched_source': 'void sub_A(void) { *(s8 *)0x03001A90 = 0; }'}
     target = {'name': 'sub_B', 'target': code, 'relocs': relocs(0x03003190)}
-    syms = SimpleNamespace(by_addr={}, by_name={}, starts=[])
+    syms = SymbolTable()
     a, b = Print('k', [], 12, [0x03001A90]), Print('k', [], 12, [0x03003190])
     out = twin_drafts.transplant(donor, target, syms, a, b, [], [], '', '', False, syms_b=syms)
     assert out and out[-1] == 'void sub_B(void) { *(s8 *)0x03003190 = 0; }'

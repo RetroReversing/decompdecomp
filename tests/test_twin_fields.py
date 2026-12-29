@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from decompnet.app import twin_fields
 from decompnet.app.twins import Print, apply, rom_renames
+from decompnet.repairs.owned.symbols import Symbol, SymbolTable
 
 DONOR = '''extern u8 D_80001000[];
 extern s32 D_80009000;
@@ -26,7 +27,7 @@ def symbols():
     own = SimpleNamespace(name='func_80002000', address=0x80002000)
     table = SimpleNamespace(name='D_80001000', address=0x80001000)
     by_addr = {s.address: s for s in (own, table)}
-    return SimpleNamespace(by_addr=by_addr, by_name={s.name: s for s in by_addr.values()}, starts=sorted(by_addr))
+    return SymbolTable([Symbol(s.name, s.address) for s in by_addr.values()])
 
 
 def test_a_jump_inside_the_donor_is_no_name():
@@ -60,7 +61,7 @@ def test_a_gba_callee_with_no_symbol_takes_its_counterparts_name():
     own = SimpleNamespace(name='sub_0800BAA0', address=0x0800BAA0)
     veneer = SimpleNamespace(name='_call_via_r3_0808CCAC', address=0x0808CCAC)
     by_addr = {s.address: s for s in (own, veneer)}
-    syms = SimpleNamespace(by_addr=by_addr, by_name={s.name: s for s in by_addr.values()}, starts=sorted(by_addr))
+    syms = SymbolTable([Symbol(s.name, s.address) for s in by_addr.values()])
     donor = 'void sub_0800CCAC(void);\nvoid sub_0800BAA0(void)\n{\n    sub_0800CCAC();\n}\n'
     a, b = Print('k', [], 0x40, [0x0800CCAC]), Print('k', [], 0x40, [0x0808CCAC])
     assert rom_renames(syms, donor, a, b, 'sub_0800BAA0', 'sub_0808BAA0') == {
@@ -68,3 +69,13 @@ def test_a_gba_callee_with_no_symbol_takes_its_counterparts_name():
     # neither has a symbol: the copy's own automatic name, of the same kind
     b = Print('k', [], 0x40, [0x0808DDDC])
     assert rom_renames(syms, donor, a, b, 'sub_0800BAA0', 'sub_0808BAA0')['sub_0800CCAC'] == 'sub_0808DDDC'
+
+
+def test_a_renamed_overlay_callee_takes_its_counterparts_name():
+    """The donor's C still said func_802338E4_code_80232010 after the symbol was renamed; the copy kept it and missed."""
+    syms = SymbolTable([Symbol('donor', 0x80238520), Symbol('setPlayerAnimState', 0x802338E4),
+                        Symbol('startPlayerAnim', 0x80233528)], scopes={'code_80232010': (0x80232010, 0x80240000)})
+    donor = 'void func_802338E4_code_80232010(int);\nvoid donor(void) { func_802338E4_code_80232010(82); }\n'
+    a, b = Print('k', [], 0x40, [0x802338E4]), Print('k', [], 0x40, [0x80233528])
+    assert rom_renames(syms, donor, a, b, 'donor', 'copy') == {
+        'donor': 'copy', 'func_802338E4_code_80232010': 'startPlayerAnim'}

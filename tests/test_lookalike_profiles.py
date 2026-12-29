@@ -3,7 +3,6 @@
 
 import json
 import re
-from types import SimpleNamespace
 
 import pytest
 
@@ -11,6 +10,7 @@ from decompnet.app import lookalike_profiles as lp
 from decompnet.app import similar_matches as sm
 from decompnet.app.twins import Job, Print, rom_renames
 from decompnet.arch import mips_immediates
+from decompnet.repairs.owned.symbols import Symbol, SymbolTable
 
 from .test_similar_matches import code
 from .test_similar_matches import pair as pair_fixture
@@ -213,8 +213,7 @@ def test_a_new_match_runs_its_open_look_alikes_at_once(game, monkeypatch):
 
 
 def test_same_game_renames_keep_shared_globals_and_map_unnamed_data():
-    syms = SimpleNamespace(by_addr={0x80001000: SimpleNamespace(name='donor', address=0x80001000)},
-                           starts=[0x80001000])
+    syms = SymbolTable([Symbol('donor', 0x80001000)])
     source = 'extern u8 D_801C7469; extern int D_80200000; int donor(void) { return D_801C7469 + D_80200000; }'
     a = Print('k', [], 32, addrs=[0x801C7469, 0x80200000])
     b = Print('k', [], 32, addrs=[0x801C7479, 0x80200000])
