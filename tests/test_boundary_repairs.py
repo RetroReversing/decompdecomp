@@ -557,12 +557,16 @@ def test_your_join_may_take_back_a_return_matched_as_an_empty_function(tmp_path,
 
 
 @pytest.mark.parametrize('affected',[(),(1,),(1,2)])
-def test_revision_keeps_the_complete_previous_safety_fingerprint(game,affected):
+@pytest.mark.parametrize('matched_source', [None, '', 'ABCD', 'matched\n' * 200])
+def test_revision_keeps_the_complete_previous_safety_fingerprint(game, affected, matched_source):
     net,_=game;proj=net.project_row('game')
     with net.store.tx() as db:
         db.execute("UPDATE functions SET asm=?,seed=?,best_source=?,matched_source=? WHERE name='normal'",
-                   ('assembly\n'*200,'seed\n'*200,'draft\n'*200,'matched\n'*200))
+                   ('assembly\n'*200,'seed\n'*200,'draft\n'*200,matched_source))
         db.execute("UPDATE functions SET target=NULL WHERE name='padding'")
+    stored_type = net.store.one("SELECT typeof(matched_source) AS kind FROM main.functions WHERE name='normal'")['kind']
+    assert stored_type == ('blob' if matched_source and len(matched_source) >= 512 else
+                           'null' if matched_source is None else 'text')
     rows=[]
     for row in repair._rows(net,proj):
         rows.append({k:v for k,v in row.items() if k not in repair.WORK_COLUMNS} if row['id'] in affected else
