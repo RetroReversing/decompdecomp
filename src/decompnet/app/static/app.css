@@ -1900,6 +1900,7 @@ body:has(.pwa-status:not([hidden])) { padding-bottom:80px; }
 .coverage-counts { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin-top:18px; border:1px solid var(--line-soft); border-radius:var(--r); }
 .coverage-counts > div { display:grid; gap:6px; padding:16px; border-left:1px solid var(--line-soft); }
 .coverage-counts > div:first-child { border:0; }
+.coverage-counts:has(> div:only-child) { grid-template-columns:1fr; }
 .coverage-counts b { font-size:24px; font-variant-numeric:tabular-nums; line-height:1.2; }
 .coverage-counts span { font-size:11px; color:var(--muted); line-height:1.5; }
 .coverage-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px 14px; }
