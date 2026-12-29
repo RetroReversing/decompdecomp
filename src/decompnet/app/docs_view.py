@@ -24,7 +24,16 @@ from collections import Counter, defaultdict
 from .. import classes, consoles, structs
 from ..network import IN_BUILD, NetworkError, set_aside
 from ..project import compiler_for
-from . import doc_facts, docs_subjects, sdk_functions, third_party, view_cache, written_docs
+from . import (
+    doc_facts,
+    docs_outline,
+    docs_subjects,
+    repository_docs,
+    sdk_functions,
+    third_party,
+    view_cache,
+    written_docs,
+)
 
 MAX_STRUCTS = 400  # the most used layouts are the game's own types; past this they are two-field guesses
 MIN_STRUCT_FIELDS = 2  # one field seen says a pointer is read, not what the struct is
@@ -38,7 +47,7 @@ ONE_OF_MANY = re.compile(r"\s+(?:\d+(?:×\d+)?|\(\d+ images?\))(?=\s|$)")
 def _section(title: str, about: str, columns: list[tuple[str, str, str]], rows: list[dict], *, sort: str = "",
              empty: str = "", more: str = "") -> dict:
     """`columns`: (key, heading, kind). Kinds js/docs.js knows: text, num, bytes, addr, code, fn (a function's name)
-    fns (a list of function names, shown as a count that opens them)
+    fns (a list of function names, shown as a count that opens them), page (a title that opens the row's `page`)
     and detail (a name that opens the row's `c`). `sort`: the column sorted by at first,
     highest first with a leading "-". `more`: what was left out, when something was."""
     return {"title": title, "about": about, "columns": [list(c) for c in columns], "rows": rows, "sort": sort,
@@ -393,6 +402,7 @@ PAGES = {
 
 def listing(net, slug: str) -> dict:
     return {"written": written_docs.listing(net, slug), "facts_waiting": doc_facts.waiting(net, slug),
+            "to_draft": docs_outline.left(net, slug), "repository": repository_docs.listing(net, slug),
             "topics": [{"id": key, "title": title} for key, title in written_docs.TOPICS.items()],
             "pages": [{"id": key, "title": title, "about": about} for key, (title, about, _) in PAGES.items()]}
 

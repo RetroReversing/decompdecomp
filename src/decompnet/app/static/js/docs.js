@@ -1,10 +1,11 @@
-/* The Docs tab, two kinds of page. Pages made from what the project already recorded (app/docs_view.py) are sections of
+/* The Docs tab, three kinds of page. Pages made from what the project already recorded (app/docs_view.py) are sections of
    typed columns, drawn by the one table here; a count of functions opens them in the side drawer. Written pages
-   ("doc:<name>", app/written_docs.py) are the user's and the agents' own Markdown, edited here.
+   ("doc:<name>", app/written_docs.py) are the user's and the agents' own Markdown, edited here. The docs of the repository a project builds from
+   ("repo:<file>", app/repository_docs.py) are read as they are, credited to it; "repo:" alone lists them all.
    D keeps the page, the search and each table's order while the tab is redrawn; `drafts` the text being written in each
    project, which must survive a visit to another page, tab or project. */
-const D = { slug: null, page: "code", pages: [], written: [], topics: [], doc: null, gone: null, writing: false, drafts: {}, facts: null, factsWaiting: 0, factsShown: "all", stopping: "", writerSeen: "", q: "", sorts: {}, limits: {}, request: 0 };
-const WRITTEN = "doc:", FACTS = "facts";
+const D = { slug: null, page: "code", pages: [], written: [], topics: [], doc: null, gone: null, writing: false, drafts: {}, facts: null, factsWaiting: 0, toDraft: 0, repository: null, factsShown: "all", stopping: "", writerSeen: "", q: "", sorts: {}, limits: {}, request: 0 };
+const WRITTEN = "doc:", FACTS = "facts", REPO = "repo:";
 const DOC_ROWS = 100;
 const DOC_RETRY_MS = 1500;  // a page still being built answers 503 (ReadPending): ask again
 const docNumeric = new Set(["num", "bytes", "addr", "fns"]);
@@ -14,11 +15,12 @@ const docsUrl = (slug, more) => `/api/docs?slug=${encodeURIComponent(slug)}${mor
 
 async function loadDocs(slug) {
   if (!slug) return;
-  if (D.slug !== slug) Object.assign(D, { slug, doc: null, facts: null, writerSeen: "", gone: null, writing: false, written: [], q: "", sorts: {}, limits: {} });
+  if (D.slug !== slug) Object.assign(D, { slug, doc: null, facts: null, writerSeen: "", gone: null, writing: false, written: [], toDraft: 0, repository: null, q: "", sorts: {}, limits: {} });
   $("docsSearch").value = D.q;
   if (!await loadDocsList(slug)) return;
   if (D.writing) return renderDocs();
   // a page deleted since, or another project's
+  if (D.page.startsWith(REPO) && !D.repository) D.page = "code";
   if (D.page.startsWith(WRITTEN) && !D.written.some((p) => WRITTEN + p.id === D.page)) D.page = "code";
   return openDocsPage(D.page);
 }
@@ -27,7 +29,7 @@ async function loadDocsList(slug) {
   try {
     const list = await api(docsUrl(slug, ""));
     if (S.slug !== slug || S.tab !== "docs") return false;
-    Object.assign(D, { pages: list.pages, written: list.written, topics: list.topics, factsWaiting: list.facts_waiting });
+    Object.assign(D, { pages: list.pages, written: list.written, topics: list.topics, factsWaiting: list.facts_waiting, toDraft: list.to_draft || 0, repository: list.repository || null });
     return true;
   } catch (error) {
     if (S.slug === slug && S.tab === "docs") docsError(error);
@@ -52,6 +54,12 @@ async function openDocsPage(id) {
     }
     if (id.startsWith(WRITTEN)) {
       const doc = await api(docsUrl(slug, `&doc=${encodeURIComponent(id.slice(WRITTEN.length))}`));
+      if (!docsHere(slug, request)) return;
+      D.doc = { ...doc, slug, page: id };
+      return renderDocs();
+    }
+    if (id.startsWith(REPO)) {
+      const doc = await api(docsUrl(slug, `&repository=${encodeURIComponent(id.slice(REPO.length))}`));
       if (!docsHere(slug, request)) return;
       D.doc = { ...doc, slug, page: id };
       return renderDocs();
@@ -119,6 +127,7 @@ function docCell(row, [key, , kind], at, index) {
   if (kind === "fns") return `<td class="r mono">${v.length ? `<button type="button" class="link" data-doc-fns="${at}:${index}:${esc(key)}" title="Show these functions">${v.length.toLocaleString()}</button>` : `<span class="dim">0</span>`}</td>`;
   if (v === "" || v == null) return `<td class="${docNumeric.has(kind) ? "r " : ""}dim">–</td>`;
   if (kind === "fn") return `<td class="mono"><button type="button" class="fn link" data-fn="${esc(v)}">${esc(v)}</button></td>`;
+  if (kind === "page") return `<td class="doc-text"><button type="button" class="link" data-doc-page="${esc(row.page)}">${esc(v)}</button></td>`;
   if (kind === "detail") return `<td class="mono"><button type="button" class="link" data-doc-detail="${at}:${index}" title="Show the whole layout">${esc(v)}</button></td>`;
   if (kind === "addr") return `<td class="mono dim">${hex8(v)}</td>`;
   if (kind === "num" || kind === "bytes") return `<td class="r mono">${v.toLocaleString()}${kind === "bytes" ? ` <span class="dim">bytes</span>` : ""}</td>`;
@@ -149,7 +158,62 @@ function renderDocsNav() {
   $("docsNav").innerHTML = `<button type="button" class="docs-new${D.writing ? " on" : ""}" data-doc-new>${draft ? `Unsaved: ${esc(draft.title || "new page")}` : "+ New page"}</button>`
     + topics.map(([topic, pages]) => `<h3>${esc(topic.title)}</h3>${pages.map((p) => button(WRITTEN + p.id, p.changed ? `${p.title} (check)` : p.title)).join("")}`).join("")
     + `<h3>Found while matching</h3>${button(FACTS, facts)}`
+    + repositoryNav(button)
     + `<h3>From the project's records</h3>${D.pages.map((p) => button(p.id, p.title)).join("")}`;
+}
+
+/* The repository's own docs, before what the app made itself: the first few by name, then the list of them all. */
+function repositoryNav(button) {
+  const repo = D.repository;
+  if (!repo) return "";
+  const listed = repo.pages.some((p) => p.id === D.page) || !D.page.startsWith(REPO) || D.page === REPO ? [] : [{ id: D.page, title: D.doc?.title || D.page.slice(REPO.length) }];
+  return `<h3>From ${esc(repo.name)}</h3>${[...repo.pages, ...listed].map((p) => button(p.id, p.title)).join("")}`
+    + (repo.total > repo.pages.length ? button(REPO, `All ${repo.total.toLocaleString()} files`) : "");
+}
+
+/* A repository's Markdown: links to its other docs open here, those to its other files where the repository is, and a
+   function named in `code` opens it. transcriptMarkdown has escaped the text and made the links to the web. */
+function repositoryMarkdown(doc) {
+  const files = new Set(doc.files), at = doc.file.split("/").slice(0, -1);
+  const resolve = (to) => {
+    const parts = to.startsWith("/") ? [] : [...at];
+    for (const part of to.split("/")) {
+      if (part === "..") parts.pop();
+      else if (part && part !== ".") parts.push(part);
+    }
+    return parts.join("/");
+  };
+  const link = (label, to) => {
+    const path = to.replace(/[#?].*$/, "");
+    if (!path) return label;  // a place on this page
+    let file;
+    try { file = resolve(decodeURIComponent(path.replaceAll("&amp;", "&"))); } catch { return label; }
+    if (files.has(file)) return `<button type="button" class="link" data-doc-page="${esc(REPO + file)}">${label}</button>`;
+    return doc.url && !/^[a-z][a-z0-9+.-]*:/i.test(path) ? `<a href="${esc(`${doc.url}/blob/HEAD/${file.split("/").map(encodeURIComponent).join("/")}`)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
+  };
+  // (whole code blocks first, then links, then a name in `code`: each is taken once, so nothing inside code is a link)
+  return transcriptMarkdown(doc.body).replace(/<pre>[\s\S]*?<\/pre>|!?\[((?:<code>[^<]*<\/code>|[^\]<])+)\]\(([^\s()]+)\)|<code>([A-Za-z_]\w*)(?:\(\))?<\/code>|<code>([\w./-]+\.(?:md|markdown))<\/code>/g, (whole, label, to, name, file) => {
+    if (to) return link(label, to);
+    // a file named in `code`, from the repository's top or from this one's folder
+    const named = file && [file, resolve(file)].find((path) => files.has(path));
+    if (named) return `<button type="button" class="link" data-doc-page="${esc(REPO + named)}"><code>${file}</code></button>`;
+    if (name && S.byName?.has(name)) return `<button type="button" class="fn link mono" data-fn="${esc(name)}">${esc(name)}</button>`;
+    return whole;
+  });
+}
+
+function renderRepository() {
+  const doc = D.doc, repo = D.repository, from = doc || repo || { name: "", url: "" };
+  $("docsTools").hidden = true;
+  const all = D.page === REPO;
+  $("docsSearch").hidden = !all;
+  $("docsTitle").textContent = doc?.title || repo?.pages.find((p) => p.id === D.page)?.title || (all ? "All of the repository's docs" : D.page.slice(REPO.length));
+  $("docsAbout").textContent = all ? doc?.about || "" : "";
+  if (!doc) { $("docsBody").innerHTML = ""; return; }
+  const web = (url, text) => url ? `<a class="link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>` : esc(text);
+  $("docsBody").innerHTML = all ? `<p class="muted small">Written by the people of ${web(from.url, from.name)}.</p>${doc.sections.map(docSection).join("")}`
+    : `<p class="muted small docs-check">Written by the people of ${web(from.url, from.name)}, shown as it is in your copy. ${web(doc.original, doc.file)}</p>
+      <article class="docs-written transcript-markdown">${repositoryMarkdown(doc)}</article>${doc.cut ? `<p class="notice">This file is too long to show in full: open ${esc(doc.file)} for the rest.</p>` : ""}`;
 }
 
 /* A written page's Markdown (escaped by transcriptMarkdown), its [[links]] made buttons. A name the project no longer
@@ -191,22 +255,26 @@ const factWaits = (f) => f.status === "kept" && !f.written && !f.aside && !f.cha
 const pageWaits = (p) => p.changed && p.open_to_agents;
 const docsWriter = () => (S.sessions || []).find((s) => s.task === "docs" && LIVE.includes(s.state));
 
-/* The writer (app/docs_writer.py), started and stopped where its work comes from. */
+/* The writer (app/docs_writer.py), started and stopped where its work comes from. `drafting`: also where nothing waits
+   but pages can be drafted from what is known (app/docs_outline.py). */
 function writerBox() {
   const live = docsWriter(), waiting = (D.facts || []).filter(factWaits).length, marked = D.written.filter(pageWaits).length;
   const work = [waiting && `write up ${plural(waiting, "fact")}`, marked && `check ${plural(marked, "page")}`].filter(Boolean).join(" and ");
+  const draft = D.toDraft;
   if (live) {
     const stopping = D.stopping === live.id;
     return `<div class="docs-writer"><div class="workbar" role="progressbar" aria-label="Writing pages"><i></i></div>
-      <p class="small" role="status"><b>${esc(live.label)}</b> is working on the pages. ${work ? `Left: ${work}.` : "Finishing."}</p>
+      <p class="small" role="status"><b>${esc(live.label)}</b> is working on the pages. ${[work && `Left: ${work}.`, live.draft_pages && draft && `Still to draft: ${plural(draft, "page")}.`].filter(Boolean).join(" ") || "Finishing."}</p>
       <button class="ghost small-btn" type="button" data-writer="stop"${stopping ? " disabled" : ""}>${stopping ? "Stopping…" : "Stop"}</button></div>`;
   }
-  return work ? `<div class="docs-writer"><p class="small">Start a helper that writes the facts you kept up as pages, and goes over pages whose code changed since. It reads the code first.</p>
-    <button class="primary small-btn" type="button" data-writer="start">${work[0].toUpperCase()}${work.slice(1)}</button></div>` : "";
+  return (work ? `<div class="docs-writer"><p class="small">Start a helper that writes the facts you kept up as pages, and goes over pages whose code changed since. It reads the code first.</p>
+    <button class="primary small-btn" type="button" data-writer="start">${work[0].toUpperCase()}${work.slice(1)}</button></div>` : "")
+    + (draft ? `<div class="docs-writer"><p class="small">Start a helper that explains the main parts of the game, a page each, then how they fit together. It starts from the names, descriptions and folders your functions have, and reads their code.</p>
+    <button class="${work ? "ghost" : "primary"} small-btn" type="button" data-writer="draft">Draft ${plural(draft, "page")}</button></div>` : "");
 }
 
-function startDocsWriter() {
-  Object.assign(LZ, { task: "docs", count: 1, multiple: false });
+function startDocsWriter(draft = false) {
+  Object.assign(LZ, { task: "docs", count: 1, multiple: false, draftPages: draft });
   showLaunch();
 }
 
@@ -216,7 +284,7 @@ async function stopDocsWriter() {
   D.stopping = live.id;
   renderDocs();
   try { await api("/api/agents/stop", { method: "POST", body: { id: live.id } }); }
-  catch (error) { D.stopping = ""; toast(esc(error.message), "err"); if (D.page === FACTS && !D.writing) renderDocs(); }
+  catch (error) { D.stopping = ""; toast(esc(error.message), "err"); if ((D.page === FACTS || D.page === "code") && !D.writing) renderDocs(); }
 }
 
 /* The live poll brought sessions: when the writer started, ended or wrote something, ask for the pages and facts again.
@@ -231,6 +299,7 @@ async function docsWriterChanged() {
   if (!await loadDocsList(slug)) { D.writerSeen = "?"; return; }
   if (D.writing) return renderDocsNav();
   if (D.page === FACTS) return openDocsPage(FACTS);
+  if (D.page === "code") return renderDocs();  // the writer is started and stopped there too
   const shown = D.written.find((p) => WRITTEN + p.id === D.page);  // the page on screen, written or checked just now
   if (shown && D.doc && (shown.updated_at !== D.doc.updated_at || D.doc.changed.length)) return openDocsPage(D.page);
   renderDocsNav();
@@ -382,6 +451,7 @@ function renderDocs() {
   }
   if (D.page === FACTS) return renderFacts();
   if (D.page.startsWith(WRITTEN)) return renderWritten();
+  if (D.page.startsWith(REPO)) return renderRepository();
   $("docsTools").hidden = true;
   const about = D.pages.find((p) => p.id === D.page) || { title: "", about: "" }, doc = D.doc;
   $("docsTitle").textContent = about.title;
@@ -389,7 +459,7 @@ function renderDocs() {
   $("docsSearch").hidden = !doc || !!doc.unavailable;
   $("docsBody").innerHTML = !doc ? `<p class="muted small">Putting this page together…</p>`
     : doc.unavailable ? `<p class="notice">${esc(doc.unavailable)}${doc.tab ? ` <a href="#/p/${esc(S.slug)}/${esc(doc.tab)}">Open ${esc(DOC_TABS[doc.tab] || doc.tab)}</a>` : ""}</p>`
-    : doc.sections.map(docSection).join("");
+    : (D.page === "code" ? writerBox() : "") + doc.sections.map(docSection).join("");
 }
 const DOC_TABS = { rom: "ROM Explorer", settings: "Settings" };
 
@@ -430,7 +500,7 @@ $("docsBody").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (b?.dataset.docPage) return openDocsPage(b.dataset.docPage);
   if (b?.dataset.factAct) return decideFact(b);
-  if (b?.dataset.writer) return b.dataset.writer === "start" ? startDocsWriter() : stopDocsWriter();
+  if (b?.dataset.writer) return b.dataset.writer === "stop" ? stopDocsWriter() : startDocsWriter(b.dataset.writer === "draft");
   if (b?.dataset.factsMore !== undefined) { D.limits[FACTS] = (D.limits[FACTS] || DOC_ROWS) + DOC_ROWS; return renderDocs(); }
   if (b?.dataset.fn) return openFn(b.dataset.fn);
   if (!b || !D.doc) return;

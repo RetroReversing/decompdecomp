@@ -2099,7 +2099,7 @@ def register(app: App) -> None:
         return globals_list(net, slug)
 
     def p_docs(slug, request, data):
-        from .. import doc_facts, docs_view, written_docs
+        from .. import doc_facts, docs_view, repository_docs, written_docs
         if request.method == 'POST':
             page, revision = str(data.get('page') or ''), int(data.get('revision') or 0)
             if data.get('fact'):
@@ -2117,6 +2117,8 @@ def register(app: App) -> None:
             return {'facts': doc_facts.listing(net, slug)}
         if q.get('doc'):
             return (written_docs.history if q.get('history') else written_docs.read)(net, slug, q['doc'])
+        if 'repository' in q:
+            return repository_docs.read(net, slug, q['repository']) if q['repository'] else repository_docs.index(net, slug)
         if q.get('function'):
             return docs_view.documented_in(net, slug, q['function'])
         return docs_view.page(net, slug, q['page'], bool(q.get('cached'))) if q.get('page') else docs_view.listing(net, slug)
