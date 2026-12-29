@@ -311,3 +311,8 @@ through a unique already-matched body and an independent linked check. Every inc
 still verify, and a profile change remains function-only and subject to the usual approval policy.
 Check differing branches against the retail game before broad permutation: source from another
 revision can add or omit conditions that no layout permutation will fix.
+
+## Which stage decided a difference
+
+guide(topic="ido-stages") maps a symptom to the compiler stage that caused it (front end, uopt, ugen, as1) and lists
+statements that emit no code but change register choice.
