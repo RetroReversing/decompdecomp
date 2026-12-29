@@ -1052,6 +1052,13 @@ It imports by repository address and sets up from your Earthworm Jim 3D (USA) RO
 binutils instead of the repository's Docker image (`forks/kmcsplatkit.py`), once the built ROM is identical to yours.
 Run on macOS.
 
+## Donald Duck: Goin' Quackers from TK22-26/donald-duck-goin-quackers-decomp
+
+It imports by repository address and sets up from your USA ROM with the app's KMC GCC 2.7.2 and IDO 5.3 and 7.1
+(`forks/ddgqkit.py`). Each function's file is a unit when it matches the ROM compiled alone. Run on macOS. What's left:
+- The 56 functions that match only when compiled with their neighbours in one file have no unit.
+- The European release is not set up.
+
 ## Decompkit public imports
 
 A public N64 decomp checked by Decompkit manifests (`config/decompkit.toml`, a verifier instead of a per-file build)
