@@ -34,14 +34,16 @@ class Op:
     plain: bool = False              # only computes registers from registers, constants and memory
     padding: bool = False            # alignment the assembler put after a jump
     listing: str = ""                # as the original's listing shows it
+    word: bytes = b""                # its bytes, where they are linked ones
 
 
 _NUMBER = re.compile(r"(?<![\w$%])[-+]?#?[-+]?(?:0x[0-9a-fA-F]+|\d+)\b")
 _SYMBOL = re.compile(r"<[^>]*>|%(?:hi|lo|gp_rel|got|call16)\([^)]*\)")
 
 
-def read(fn) -> list[Op]:
-    """The instructions of an object's function, by its processor's disassembly (scoring.disassemble)."""
+def read(fn, linked=False) -> list[Op]:
+    """The instructions of an object's function, by its processor's disassembly (scoring.disassemble).
+    `linked`: its code is linked (a ROM game's), so each instruction keeps its bytes too."""
     from .. import scoring
 
     out = []
@@ -52,7 +54,8 @@ def read(fn) -> list[Op]:
             where, start = target
             goes, operands = (where,), f"{operands[:start]}@"
         out.append(Op(ins.offset, max(1, len(ins.encoding)), ins.mnemonic, ins.operands,
-                      f"{ins.mnemonic} {operands}".strip(), goes, listing=ins.text))
+                      f"{ins.mnemonic} {operands}".strip(), goes, listing=ins.text,
+                      word=bytes(fn.code[ins.offset:ins.offset + len(ins.encoding)]) if linked else b""))
     return out
 
 
