@@ -1823,3 +1823,16 @@ def test_a_near_exact_function_on_another_compiler_gets_repairs_under_the_projec
     assert probed[-1] == ('REPAIRED', 'sn')
     assert profile_probe.stuck_abroad(default, {'toolchain': 'sn'}, 20) is None
     assert profile_probe.stuck_abroad(default, {'toolchain': 'ido'}, 400) is None
+
+
+def test_an_address_argument_built_again_after_its_call_probes_without_expensive_optimisations():
+    from decompnet.arch.mips_profile_evidence import reloads_call_argument_address
+
+    lui_a2, addiu_a2 = 0x3C068010, 0x24C61234  # lui $a2; addiu $a2, $a2
+    lui_v0, addiu_v0 = 0x3C028010, 0x24421234  # the same address in $v0
+    words = [lui_a2, addiu_a2, 0x0C000100, NOP, NOP, lui_v0, addiu_v0]
+    assert reloads_call_argument_address(words)
+    assert not reloads_call_argument_address(words[:-2])
+    assert not reloads_call_argument_address([lui_v0, addiu_v0, 0x0C000100, NOP, NOP, lui_v0, addiu_v0])
+    got = profile_probe.mips_gcc(facts(own=KMC, words=words))
+    assert [p['flags'][-1] for p in got if p['family'] == 'reload_address'] == ['-fno-expensive-optimizations']

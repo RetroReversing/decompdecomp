@@ -51,6 +51,35 @@ def has_call(words) -> bool:
                for word in words)
 
 
+def _addresses_built(words):
+    """[(index of the `addiu`, register, (hi, lo))] of each `lui r; addiu r, r, lo` pair, the two at most three apart."""
+    out = []
+    for index, word in enumerate(words):
+        if word >> 26 != 0x0F:
+            continue
+        register = (word >> 16) & 31
+        for at in range(index + 1, min(index + 4, len(words))):
+            add = words[at]
+            if add >> 26 == 0x09 and (add >> 21) & 31 == register == (add >> 16) & 31:
+                out.append((at, register, (word & 0xFFFF, add & 0xFFFF)))
+                break
+    return out
+
+
+def reloads_call_argument_address(words) -> bool:
+    """An address built in `$a0`-`$a3` for a call and built again after it. KMC GCC 2.7.2 at `-O2` keeps such a symbol in a
+    saved register across the call (`-fexpensive-optimizations` copies it to a pseudo CSE then reuses), so a target that
+    reloads it was built without them: a 113-instruction function was 2325 with them and exact from C without."""
+    built = _addresses_built(words)
+    for index, word in enumerate(words):
+        if word >> 26 != 3:
+            continue
+        passed = {address for at, register, address in built if 4 <= register <= 7 and index - 6 <= at <= index + 1}
+        if any(at > index + 1 and address in passed for at, _, address in built):
+            return True
+    return False
+
+
 def word_load_through_at(words) -> bool:
     """An integer load from a symbol plus a register written by the assembler with `$at`, though the loaded register was
     free for it: `lui $at, %hi(X); addu $at, $at, $rB; lbu $rT, %lo(X)($at)` with `$rT` neither `$at` nor `$rB`. GNU as
