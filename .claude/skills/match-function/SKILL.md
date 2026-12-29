@@ -73,6 +73,9 @@ Rules for the trials:
 
 One line each. Detail is in `docs/learnings/` (`python tools/learnings.py search "<symptom>"`) and in section 3 below.
 
+- **KMC GCC, a row loop bounded by a word at `0x114` of the first argument, over sample rows (`* 3 + 1 >> 2`, colour tables, a Huffman state):** libjpeg.
+  Write the published routine first; do not tune the draft (`h2v1_fancy_upsample`: 10 -> 0 at the first compile, no pad; decomp-repair
+  `tripled_byte_shares_word_local`, docs/learnings/function/kmc272-libjpeg-h2v1-fancy-upsample-invalue.md).
 - **The draft has an extra or missing call argument.** Drop arguments the target never sets up. Add one the callee's
   matched C reads: a register still holding a value at the call is an argument; a float in an integer register is a
   missing argument; a `bnel` where you wrote `bnez` hints an argument already in `$a0`, and so does a compare temporary
