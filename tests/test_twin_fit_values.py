@@ -53,3 +53,12 @@ def test_values_after_a_likely_branch_or_a_call_through_a_register():
     jalr = 0x0320f809  # jalr $t9
     assert mips_values.read([li(V0, 3), jalr, 0, sh(V0, 0)], {})[0][3][1] is None
     assert mips_values.written(sh(V0, 0)) is None and mips_values.written(li(V0, 1)) == V0 and mips_values.written(3 << 26) == 31
+
+
+def test_a_sign_shift_lined_up_with_a_quotient_s_shift_is_left_alone():
+    def sra(amount):
+        return V0 << 16 | V0 << 11 | amount << 6 | 3
+
+    source = 'void f(void) {\nq = (h >> 1) - (x >> 0x1F);\n}'
+    seen = twin_evidence.Statements(body(source, [sra(31)], {0: 0}), body('', [sra(1)]), {0: 2}, str)
+    assert seen.shifts() == []
