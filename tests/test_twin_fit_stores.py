@@ -41,3 +41,12 @@ def test_calls_are_kept_by_callee_and_an_extra_one_can_go():
     assert held.lost(calls('play', 'play'), calls('play', 'stop'))
     assert not held.lost(calls('play', 'stop'), calls('play', 'play', 'stop'))  # (the second play was never the target's)
     assert not held.lost(calls('play'), calls('play'))  # (the one before lacked stop too)
+
+
+def test_a_source_that_dropped_an_if_the_target_makes_is_not_taken():
+    """Removing `if (x <= limit)` around two writes keeps every store and was closer by the score."""
+    bc1f, b = 0x45000002, 0x10000002
+    held = fit(body(bc1f, NOP, LUI, SW, refs={2: (5, NAMES['D'], 0), 3: (6, NAMES['D'], 0)}))
+    guarded = body(bc1f, NOP, LUI, SW, refs={2: (5, 'D', 0), 3: (6, 'D', 0)})
+    held.floor = held._effects(guarded)
+    assert held._keeps(guarded) and not held._keeps(body(b, NOP, LUI, SW, refs={2: (5, 'D', 0), 3: (6, 'D', 0)}))
