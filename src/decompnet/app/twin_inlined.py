@@ -9,6 +9,7 @@ missing from the run. The judge decides, as for every source of the look-alike f
 """
 from __future__ import annotations
 
+import json
 import re
 import struct
 import threading
@@ -19,7 +20,7 @@ from difflib import SequenceMatcher
 from ..arch.mips_flow import Flow, add
 from ..forks import csource
 from . import lookalike_profiles as literal_text
-from . import regional_adapt, twin_evidence
+from . import regional_adapt, twin_evidence, twins
 from .twin_arms import _kind
 from .twin_statements import Unwritten, partly, places
 from .twin_statements import signature as signed
@@ -244,6 +245,24 @@ def constants(source, donor, target, found, read, symbols, big):
     return twin_evidence.replace(source, edits)
 
 
+def globals_renamed(source, donor, fn, found, symbols):
+    """The donor's C with the globals its inlined code reads by one address written as the ones the target reads at the
+    same instruction: a copy kept the donor's own function pointer, `D_8023C890()` where the target calls `D_8023C770`."""
+    def addresses(row):
+        return {int(offset) // 4: int(address) for offset, _, address in json.loads(row['relocs'] or '[]')}
+    theirs, ours = addresses(donor), addresses(fn)
+    words, new = set(re.findall(r'\b[A-Za-z_]\w*\b', source)), defaultdict(set)
+    for _, _, pairs in found:
+        for i, j in pairs.items():
+            if i in theirs and j in ours:
+                name, offset = symbols.name_at(ours[j])
+                for word in words:
+                    if symbols.resolve(word) == theirs[i]:
+                        new[word].add(name if not offset else None)
+    return twins.apply(source, {word: next(iter(to)) for word, to in new.items()
+                                if len(to) == 1 and None not in to and word not in to})
+
+
 def helper(source, name, taken):
     """(the donor's file with the function a `static inline` of another name, that name), its types renamed where the caller's C has theirs."""
     span, code = csource.find(source, name), regional_adapt._code_only(source)
@@ -356,6 +375,7 @@ def sources(net, proj, fn, fit, source, inside=None):
         # (one the last round already called is there; its other places can still become calls)
         there = re.search(rf'\b{re.escape(copy)}\b', body.source)
         text = constants(donor['matched_source'], flow, fit.flow, found, fit.read, symbols, big) if edits else ''
+        text = globals_renamed(text, donor, fn, found, symbols) if edits else text
         made = None if there or not edits else helper(text, donor['name'], set(re.findall(r'[A-Za-z_]\w*', writer.code + fit.header)))
         if edits and (there or made):
             each.append((copy, made and made[0], edits))
