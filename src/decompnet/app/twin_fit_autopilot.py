@@ -17,6 +17,7 @@ ROM mode, MIPS, as twin_drafts (ROADMAP).
 """
 import hashlib
 import logging
+from collections import Counter
 
 from .. import scoring, toolchains
 from ..network import NetworkError
@@ -92,7 +93,7 @@ def _saved(net, agent, proj, fn, context, stop) -> bool:
             if body is None or body.exact:
                 break
             again = twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
-            again.floor = getattr(fit, 'floor', {})  # (a step's sources keep the stores the saved C made)
+            again.floor = fit._effects(body) if hasattr(fit, '_effects') else Counter()  # (a step's sources keep the stores the saved C made)
             try:
                 starts = step(again)
                 made = again.run(starts, of=source) if starts else None
@@ -152,7 +153,7 @@ def _look_alikes(net, agent, proj, fn, context, stop) -> bool:
             body = fit.run(starts, twin_evidence.undescribed(raw, fn['name']))
             if body is not None and not body.exact and twin_packets.wanted(fit):  # (the look-alike sets other modes before it draws)
                 again = twin_adapt.Fit(net, proj, fn, context['header'], settings, stop=stop)
-                again.floor = getattr(fit, 'floor', {})
+                again.floor = fit._effects(body) if hasattr(fit, '_effects') else Counter()
                 made = again.run(lists) if (lists := twin_packets.sources(again, starts[0])) else None
                 if made is not None and (made.exact, -made.score) > (body.exact, -body.score):
                     fit, body = again, made
@@ -176,6 +177,15 @@ def _look_alikes(net, agent, proj, fn, context, stop) -> bool:
     return False
 
 
+def _loses(net, proj, fn, context, source, result, best) -> bool:
+    """Whether the fitted source makes fewer of the target's calls and stores than the saved best (one compile of it)."""
+    if proj['arch'] != 'mips':
+        return False
+    fit = twin_adapt.Fit(net, proj, fn, context['header'])
+    made, had = fit._read(source, result.obj), fit.probe(best)
+    return made is not None and had is not None and fit.lost(made, had)
+
+
 def _save(net, agent, proj, fn, context, source, settings) -> bool:
     """Judged again and recorded: an exact result with its settings, another only when it is this function's best."""
     if settings:
@@ -191,8 +201,13 @@ def _save(net, agent, proj, fn, context, source, settings) -> bool:
     diff = scoring.diff(net._target_obj(fn, proj), candidate)
     exact = bool(verdict if verdict is not None else diff.bytes_match)
     score = 0 if exact else max(1, diff.score)
-    now = net.project_store(proj['id']).one('SELECT status, best_score FROM functions WHERE id=?', fn['id'])
+    now = net.project_store(proj['id']).one('SELECT status, best_score, best_source FROM functions WHERE id=?', fn['id'])
     if now is None or now['status'] != 'open' or now['best_score'] is not None and score >= now['best_score']:
+        return False
+    # A look-alike may lack a call the saved best makes, and score a little closer for it: that is another program. Only a
+    # fit less than half as far replaces the best with less of what the target does.
+    if not exact and now['best_source'] and now['best_score'] is not None and score * 2 > now['best_score'] \
+            and _loses(net, proj, fn, context, source, result, now['best_source']):
         return False
     with repair_trial({'kind': 'machine draft', 'family': 'twin_fit'}):
         net._record(fn, agent, score, source, context['version'], matched=exact,

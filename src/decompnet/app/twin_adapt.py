@@ -21,7 +21,6 @@ from dataclasses import replace
 from .. import arch as processors
 from .. import elfobj, scoring, source_lines, toolchains
 from ..arch.mips_flow import Flow
-from ..arch.mips_values import STORES
 from ..network import NetworkError
 from . import (
     regional_adapt,
@@ -303,19 +302,49 @@ class Fit:
         return regional_edits.edits(body.source, body.rows, rows, self.hint)[:PER_ROUND]
 
     computed, closest_settings, unset = False, None, frozenset()
-    floor: Counter = Counter()  # {size: stores to memory a source must keep}, from the sources the fit goes on from
+    floor: Counter = Counter()  # calls and stores a source must keep, of those of the C this fit goes on from
+    flow = None
 
-    def _stores(self, words):
-        """{size: how many instructions store that much, outside the frame}."""
-        return Counter(STORES[w >> 26] for w in words if w >> 26 in STORES and w >> 21 & 31 != 29)
+    def _effects(self, body):
+        """Its calls by callee and its stores (by address where one is known, else by size), frame stores left out."""
+        flow = self.flow if body is self.target and self.flow else Flow(body.words, body.refs, self.fn['name'])
+        out = Counter()
+
+        def address(name):
+            return name if isinstance(name, int) else self.syms.resolve(name)
+        for i, word in enumerate(body.words):
+            if word >> 26 == 3:
+                name = body.refs[i][1] if i in body.refs else word & 0x3ffffff
+                found = address(name)
+                out['call', name if found is None else found] += 1
+            elif word >> 26 == 0 and word & 63 == 9:
+                out['call', None] += 1
+        for (size, _), base, offset, _ in flow.stores.values():
+            if base[0] == 'frame':
+                continue
+            at = address(base[1]) if base[0] == 'address' else None
+            if at is not None:
+                out['store', size, at + base[2] + offset & 0xffffffff] += 1
+            elif base[0] == 'int':
+                out['store', size, base[1] + offset & 0xffffffff] += 1
+            else:
+                out['store', size] += 1  # (offsets are what the fit may still be putting right)
+        return out
+
+    def lost(self, body, before):
+        """Whether `body` lacks a call or a store the target makes and `before` made."""
+        made, had, wanted = self._effects(body), self._effects(before), self._effects(self.target)
+        return any(made[kind] < min(count, wanted[kind]) for kind, count in had.items())
 
     def _keeps(self, body):
-        """Whether a source still makes the stores the target makes too. A closer score has come from deleting one (the line
-        whose instructions lined up with none: the store sat in a call's delay slot), which is a wrong program."""
-        made, wanted = self._stores(body.words), self._stores(self.target.words)
-        if not body.exact and any(made[size] < min(count, wanted[size]) for size, count in self.floor.items()):
-            return False
-        return True
+        """Whether what the fit returns still makes the calls and stores the target makes too, of those the C it began from
+        made (`floor`). A closer score has come from deleting a store (the line whose instructions lined up with none: the
+        store sat in a call's delay slot), which is a wrong program. The climb may pass through such a source: a statement
+        goes before it is written back elsewhere."""
+        if body.exact or not self.floor:
+            return True
+        made, wanted = self._effects(body), self._effects(self.target)
+        return not any(made[kind] < min(count, wanted[kind]) for kind, count in self.floor.items())
 
     def run(self, starts, fallback='', of='') -> Body | None:
         """The closest source found from the closest of `starts` (`fallback` when none of them builds), or None.
@@ -373,11 +402,11 @@ class Fit:
         keep, was = self.proj, self.best
         self.proj = self.debug
         body = self.build(was.source)
-        if body is None or body.score >= was.score or not self._keeps(body):
+        if body is None or body.score >= was.score:
             self.proj = keep
             return False
         self.best, self.debug, self.settings, self.with_g = body, None, self.with_g, None
-        if body.score < self.closest.score:
+        if body.score < self.closest.score and self._keeps(body):
             self.closest, self.closest_settings = body, self.settings
         self.seen = {was.source}
         self.log.append(('-g', body.score))
@@ -391,14 +420,15 @@ class Fit:
         if twin_unset.unset(source, self.fn['name']) - self.unset:  # (closer, maybe, but it reads a local whose value it dropped)
             return False
         body = self.build(source)
-        if body is None or not self._keeps(body):
+        if body is None:
             return False
-        if self.closest is None or body.score < self.closest.score:
+        if not self.floor:
+            self.floor = self._effects(body)  # (the first source that builds: the C the fit began from)
+        if (self.closest is None or body.score < self.closest.score) and self._keeps(body):
             self.closest, self.closest_settings = body, self.settings
         if self.best is not None and (self._shape(body), body.score) >= (self._shape(self.best), self.best.score + sideways):
             return False
         self.best = body
-        self.floor = Counter(self.floor) | self._stores(body.words)
         self.log.append((step, body.score))
         return True
 

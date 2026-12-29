@@ -1,20 +1,43 @@
-"""The look-alike fit (app/twin_adapt.py) keeps the stores the target makes."""
+"""The look-alike fit (app/twin_adapt.py) keeps the calls and stores the target makes."""
 from types import SimpleNamespace
 
 from decompnet.app import twin_adapt
 
+PLAY, STOP = 0x80001000, 0x80002000
+NAMES = {'play': PLAY, 'stop': STOP, 'D': 0x80010000}
+JAL, NOP = 0x0c000000, 0
+LUI, SW, SW_V1 = 0x3c010000, 0xac200000, 0xac620000  # lui $at; sw $zero,lo($at); sw $v0,($v1)
+
+
+def fit(target):
+    out = twin_adapt.Fit.__new__(twin_adapt.Fit)
+    out.fn, out.syms = {'name': 'f'}, SimpleNamespace(resolve=NAMES.get)
+    out.target = target
+    return out
+
+
+def body(*words, refs=None, exact=False):
+    return SimpleNamespace(words=list(words), refs=refs or {}, exact=exact)
+
+
+def calls(*names):
+    """A body that calls these, a name as a compiled object has it and an address as the target does."""
+    return body(*[w for _ in names for w in (JAL, NOP)], refs={2 * i: (4, name, 0) for i, name in enumerate(names)})
+
+
+STORED = body(LUI, SW, refs={0: (5, 'D', 0), 1: (6, 'D', 0)})
+
 
 def test_a_source_that_lost_a_store_the_target_makes_is_not_taken():
     """The line's instructions lined up with none (the store sat in a call's delay slot) and dropping it scored closer."""
-    store_word, store_frame, nop = 0xac620000, 0xafbf0014, 0  # sw $v0,($v1); sw $ra,0x14($sp)
-    fit = twin_adapt.Fit.__new__(twin_adapt.Fit)
-    fit.target = SimpleNamespace(words=[store_frame, store_word, store_word])
+    held = fit(body(LUI, SW, refs={0: (5, NAMES['D'], 0), 1: (6, NAMES['D'], 0)}))
+    assert held._keeps(body(NOP))  # (nothing to keep yet)
+    held.floor = held._effects(STORED)
+    assert held._keeps(STORED) and not held._keeps(body(NOP)) and held._keeps(body(NOP, exact=True))
 
-    def body(*words, exact=False):
-        return SimpleNamespace(words=list(words), exact=exact)
-    assert fit._keeps(body(nop))  # (nothing to keep yet)
-    fit.floor = fit._stores([store_frame, store_word])
-    assert fit._keeps(body(store_word)) and not fit._keeps(body(store_frame, nop))
-    assert fit._keeps(body(nop, exact=True))
-    fit.floor = fit.floor | fit._stores([store_word] * 3)
-    assert not fit._keeps(body(store_word)) and fit._keeps(body(store_word, store_word))  # (no more than the target's)
+
+def test_calls_are_kept_by_callee_and_an_extra_one_can_go():
+    held = fit(calls(PLAY, STOP))
+    assert held.lost(calls('play', 'play'), calls('play', 'stop'))
+    assert not held.lost(calls('play', 'stop'), calls('play', 'play', 'stop'))  # (the second play was never the target's)
+    assert not held.lost(calls('play'), calls('play'))  # (the one before lacked stop too)
