@@ -1059,6 +1059,12 @@ It imports by repository address and sets up from your USA ROM with the app's KM
 - The 56 functions that match only when compiled with their neighbours in one file have no unit.
 - The European release is not set up.
 
+## Hercules from harvestwhisperer/hercules-n64-decomp
+
+It imports by repository address and sets up from your USA ROM with the app's SN GCC 2.7.2, KMC GCC and binutils
+(`forks/herculeskit.py`), once the built ROM is identical to yours. Its sound library (libmus) is taken from another of
+your projects that has it. Run on macOS. The European release and prototypes are not set up.
+
 ## Decompkit public imports
 
 A public N64 decomp checked by Decompkit manifests (`config/decompkit.toml`, a verifier instead of a per-file build)
