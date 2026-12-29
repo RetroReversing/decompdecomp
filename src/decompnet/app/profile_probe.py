@@ -1240,13 +1240,19 @@ def near_profile(scores, own_score) -> dict | None:
     return min(near, key=lambda e: e['score'], default=None)
 
 
+def near_child_order(label: str) -> bool:
+    """Frame and declaration families first: a text a few operands short of exact mostly differs in stack slots. The
+    family that closed a draft at 1 was 69th of 341 children in the list's own order, 8th of these."""
+    return not any(word in label for word in ('frame', 'declar'))
+
+
 def judge_near(search, agent, proj, fn, source, draft, near, facts) -> bool:
     """The repair families' children of the text a profile came within a few instructions' operands of exact with,
     judged under that profile: a saved draft scored 1 under `-g3 -O2` for a week and one library family made it exact
     there, which only the Deep Permuter's climb would have tried."""
     from . import ido_compat
     text = near.get('source') or (draft if near.get('draft') else source)
-    item = {**near, 'children': NEAR_CHILDREN}
+    item = {**near, 'children': NEAR_CHILDREN, 'near': True}
     return judge_children(search, agent, proj, fn, (ido_compat.adapted(near['toolchain'], text),), facts, [item])
 
 
@@ -1300,6 +1306,8 @@ def judge_children(search, agent, proj, fn, texts, facts, planned, scores=None) 
                                                   header=facts.header, labels=labels, limit=None, callees=callees)
                 if cxx:
                     children = sorted(children, key=lambda child: cpp_first(child, labels))
+                elif item.get('near'):
+                    children = sorted(children, key=lambda child: near_child_order(labels.get(child, '')))
                 elif sibling:
                     children = sorted(children, key=lambda child: sibling_child_order(labels.get(child, ''), staged_address, has_calls))
                 else:
