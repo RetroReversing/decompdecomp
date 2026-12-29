@@ -426,6 +426,10 @@ class Settings:
         self.data["endpoints"] = [e for e in self.endpoints() if e["id"] != eid]
 
     @property
+    def compiler_ramdisk(self) -> bool:
+        return bool(self.data.get("compiler_ramdisk", sys.platform == "darwin" or sys.platform.startswith("linux")))
+
+    @property
     def auto_compiler(self) -> bool:
         return bool(self.data.get("auto_compiler", True))
 
@@ -466,7 +470,7 @@ class Settings:
                 "iterative_attempts": self.data.get("iterative_attempts", 128),
                 "iterative_threads": self.data.get("iterative_threads", 0),
                 "autopilot": self.data.get("autopilot", True), "budget_usd": self.data.get("budget_usd") or 0,
-                "compiler_ramdisk": bool(self.data.get("compiler_ramdisk")),
+                "compiler_ramdisk": self.compiler_ramdisk,
                 "compiler_ramdisk_path": getattr(self, "compiler_ramdisk_path", ""),
                 "compiler_ramdisk_error": getattr(self, "compiler_ramdisk_error", ""),
                 "auto_update": bool(self.data.get("auto_update")),

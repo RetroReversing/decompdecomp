@@ -263,6 +263,25 @@ def globals_renamed(source, donor, fn, found, symbols):
                                 if len(to) == 1 and None not in to and word not in to})
 
 
+POINTER = re.compile(r'\bextern[ \t]+[A-Za-z_][\w \t*]*\(\s*\*\s*([A-Za-z_]\w*)\s*\)\s*\(([^()]*)\)\s*;[ \t]*\n?')
+
+
+def any_arguments(source):
+    """The C with a function pointer that is called with another number of arguments than it is declared with declared to
+    take any: the copy of a donor calls `D_8023C770()` where the caller declares `M2C_UNK (*D_8023C770)(M2C_UNK)`, which
+    does not compile."""
+    code, edits = regional_adapt._code_only(source), []
+    for m in POINTER.finditer(code):
+        declared = 0 if m[2].strip() in ('', 'void') else m[2].count(',') + 1
+        if not m[2].strip() or '...' in m[2]:
+            continue
+        counts = {len(found) for call in re.finditer(rf'(?<![\w.>]){m[1]}\s*\(', code)
+                  if (found := twin_evidence._arguments(code, call.end() - 1)) is not None}
+        if counts - {declared}:
+            edits.append((*m.span(2), ''))
+    return twin_evidence.replace(source, edits)
+
+
 def helper(source, name, taken):
     """(the donor's file with the function a `static inline` of another name, that name), its types renamed where the caller's C has theirs."""
     span, code = csource.find(source, name), regional_adapt._code_only(source)
@@ -391,6 +410,7 @@ def sources(net, proj, fn, fit, source, inside=None):
                 copied, source = once(each[k][1], source, fn['name'], fit.header)
                 at = (signed(source, fn['name']) or (0,))[0]
                 source = source[:at] + copied + source[at:]
+                source = any_arguments(source)
         # (a type the copy had to rename: the caller has another of its name)
         def typed(kind, source=source):
             return f'{kind}_inline' if re.search(rf'\}}\s*{re.escape(kind)}_inline\s*;', source) else kind
@@ -477,6 +497,9 @@ def once(copied, caller, function, header):
     names = re.compile(r'\btypedef\s+[^;{}()]*?\b(\w+)\s*;[ \t]*\n?')  # (a plain name for a type; a record's is renamed in `helper`)
     held = {m[1] for m in names.finditer(code, 0, ends[0] if ends else len(code))}
     drop_copied += [(*m.span(), '') for m in names.finditer(regional_adapt._code_only(copied)) if m[1] in held]
+    # (a function pointer is declared once too: the caller's, or the header's, with its own return type)
+    pointers = {m[1] for text in (code[:ends[0]] if ends else code, header) for m in POINTER.finditer(text)}
+    drop_copied += [(*m.span(), '') for m in POINTER.finditer(regional_adapt._code_only(copied)) if m[1] in pointers]
     return twin_evidence.replace(copied, sorted(drop_copied)), twin_evidence.replace(caller, drop_own)
 
 

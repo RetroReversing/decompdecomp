@@ -129,3 +129,19 @@ def test_unwatched_marks_journal_and_spotlight(tmp_path):
     compiler_ramdisk.Workspace.unwatched(tmp_path)
     assert (tmp_path / '.fseventsd' / 'no_log').is_file()
     assert (tmp_path / '.metadata_never_index').is_file()
+
+
+@pytest.mark.parametrize('platform,default', [('darwin', True), ('linux', True), ('win32', False)])
+def test_settings_ramdisk_default_preserves_saved_choice(tmp_path, monkeypatch, platform, default):
+    from decompnet.app import support
+
+    monkeypatch.setattr(support.sys, 'platform', platform)
+    settings = support.Settings(tmp_path / 'settings.json')
+    assert settings.compiler_ramdisk is default
+    assert settings.public()['compiler_ramdisk'] is default
+    for enabled in (False, True):
+        settings.data['compiler_ramdisk'] = enabled
+        settings.save()
+        restored = support.Settings(settings.path)
+        assert restored.compiler_ramdisk is enabled
+        assert restored.public()['compiler_ramdisk'] is enabled

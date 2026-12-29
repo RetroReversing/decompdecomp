@@ -322,3 +322,14 @@ def test_an_inlined_copy_reads_the_globals_the_target_reads():
     assert out == 'extern void (*D_8023C770)(void);\nvoid f(void) { D_8023C770(); }\n'
     # read at the same place by both, nothing changes
     assert twin_inlined.globals_renamed(source, donor, donor, [(0, 1, {0: 0, 1: 1})], syms) == source
+
+
+def test_a_function_pointer_the_copy_calls_otherwise_is_declared_once_and_takes_any_arguments():
+    caller = 'extern s32 (*handler)(s32);\nvoid f(void) {\n    g_inline();\n}\n'
+    copied = 'extern void (*handler)(void);\nstatic __inline__ void g_inline(void) {\n    handler();\n}\n'
+    copied, caller = twin_inlined.once(copied, caller, 'f', '')
+    assert copied.startswith('static __inline__')
+    made = twin_inlined.any_arguments(caller.replace('void f', copied + 'void f'))
+    assert made.startswith('extern s32 (*handler)();\n')
+    kept = 'extern s32 (*handler)(s32);\nvoid f(void) {\n    handler(1);\n}\n'
+    assert twin_inlined.any_arguments(kept) == kept

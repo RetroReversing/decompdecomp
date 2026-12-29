@@ -12,7 +12,7 @@ left (that function's 71 was 0 after 12 compiles; by single steps it takes 2,469
 sources come out, each judged like any other child: the group says what belongs together, the judge whether it helped."""
 from typing import NamedTuple
 
-LIMIT = 24
+LIMIT = 64  # sources a call makes at most: each is one judge compile, about 0.1 s
 APPLICATIONS = 14
 NEAR = 200
 
@@ -45,6 +45,9 @@ GROUPS = (
     # two statement swaps later
     Group(('padding_int_params_between_doubles', 'double_literal_global', 'zero_word_pair_double_member'), ('one_shot_unwrap',),
           when=('zero_word_pair_double_member',)),
+    # a table read through a pool constant, then a statement moved past several: the first step alone scores worse (382 ->
+    # 544), and its children go 184, 84, 24. The moves are two for every statement, so LIMIT leaves room for them all
+    Group(('const_extern_read_table',), ('far_statement_moves',), when=('const_extern_read_table',)),
 )
 
 

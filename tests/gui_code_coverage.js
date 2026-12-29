@@ -33,7 +33,12 @@ async function run(fail=false, limited=false) {
   ctx.renderCodeCoverage({slug:'game',code_coverage:{...c,completion_audit_required:false,supported:false,audit_state:'unsupported'}});
   assert.equal(get('coverageAuditBtn').hidden,true);
   assert.equal(get('coverageReviewBtn').hidden,true);
-  assert.match(get('codeCoverageSummary').html,/not supported for this project format/);
+  assert.match(get('codeCoverageSummary').html,/No missing-code search for this console yet/);
+  assert.doesNotMatch(get('codeCoverageSummary').html,/Unresolved candidates|Unclassified bytes/,'no counts from a scan that cannot run');
+  ctx.renderCodeCoverage({slug:'game',missed_functions:true,code_coverage:{...c,completion_audit_required:false,supported:false,audit_state:'unsupported'}});
+  assert.match(get('codeCoverageSummary').html,/Add missed functions can search this game/);
+  assert.equal(get('coverageReviewContext').textContent,'Add missed functions can search this game');
+  assert.doesNotMatch(get('coverageIntro').textContent,/run the game/);
   ctx.renderCodeCoverage({slug:'other',code_coverage:{...c,completion_audit_required:false}});
   assert.equal(get('coverageAuditStatus').hidden,true,'old job status must not leak to another project');
   ctx.renderCodeCoverage({slug:'game',code_coverage:null});assert.equal(get('codeCoveragePanel').hidden,true);
