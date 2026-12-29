@@ -29,6 +29,8 @@ What moves the output
   assigned before the call.
 - A byte mask derived from the constant stored just before (`movs r0, #0xf` ... `subs r0, #0x12`) can be a bit-field
   clear after a store through a struct member; a plain `*p &= -3` narrows the mask to `movs r0, #0xfd`.
+- A several-bit field tested as `ldrb; lsls; lsrs; cmp` is a `u32 f:2` member of a record of eight bytes or more (as the SDK
+  declares sprite attributes): `u8`/`u16` units test with a mask, and a four-byte record loads the whole word.
 - Casts like `(u16)`/`(s32)` on subexpressions change when truncation happens.
 - Don't write `register u32 x asm("r4")`: the judge refuses any `asm`, though pret projects use it.
 - Three `mov r8, r8` in a row (a DMA delay), a push/pop of r12 around one call, and
