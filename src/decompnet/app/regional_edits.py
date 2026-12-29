@@ -89,6 +89,11 @@ def _shape(part: str) -> str:
     return NUMBER.sub('N', part)
 
 
+# A function or a global by its address name, or anything's address: which one an arm takes is the arm's own value,
+# like a number
+_SYMBOL = re.compile(r'&\s*[A-Za-z_]\w*|\b(?:D|func|jtbl)_[0-9A-Fa-f]{8}\w*')
+
+
 def _statements(arm: str) -> Counter:
     return Counter(part for part in re.split(r'[;{}]|\belse\b', arm) if part)
 
@@ -96,14 +101,21 @@ def _statements(arm: str) -> Counter:
 def _turned(had, has) -> bool:
     """An `if` with the opposite test whose arms still hold what they held, on the sides they held it. The test's numbers
     aside (`x * 4 != 0` became `x * 2 == 0` in one step and passed for another condition), and whatever was added to an
-    arm (the same store written again above the first one)."""
+    arm (the same store written again above the first one). The symbols aside too: the fit turned a switch's tests and
+    rotated the callbacks its arms store (1085 against the right draft's 1335), and three of the four ran for the wrong
+    case."""
+    def plain(arm):
+        return _statements(_SYMBOL.sub('S', arm))
+
     kept = set(had)
     for left, op, right, then, other in has:
         if op not in OPPOSITE or (left, op, right, then, other) in kept:
             continue
         for was in had:
+            if _statements(was[3]) <= _statements(other) and _statements(was[4]) <= _statements(then) and was[4]:
+                continue  # (the arms went with the test: the same program)
             if was[1] == OPPOSITE[op] and was[3] != was[4] and (_shape(left), _shape(right)) == (_shape(was[0]), _shape(was[2])) \
-                    and _statements(was[3]) <= _statements(then) and _statements(was[4]) <= _statements(other):
+                    and plain(was[3]) <= plain(then) and plain(was[4]) <= plain(other):
                 return True
     return False
 
@@ -112,7 +124,7 @@ def _exchanged(had, has) -> bool:
     """Whether the arms of an `if` with the same test traded what they held, whole or their numbers alone: the other way
     to turn the test round (two constants in each other's arms came 20 points closer, 940 to 920)."""
     def numbers(arm):
-        return sorted(NUMBER.findall(arm))
+        return sorted(NUMBER.findall(arm) + _SYMBOL.findall(arm))
     for left, op, right, then, other in had:
         if then == other or not other:
             continue
