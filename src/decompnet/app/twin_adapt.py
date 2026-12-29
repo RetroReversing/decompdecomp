@@ -28,6 +28,7 @@ from . import (
     twin_arms,
     twin_bases,
     twin_evidence,
+    twin_frame,
     twin_packets,
     twin_records,
     twin_statements,
@@ -253,6 +254,11 @@ class Fit:
     def strides(self, body):
         return twin_records.strides(body, self.flow, self.struct_sizes) if body.flow else []
 
+    def elements(self, body):
+        """Sources setting the element of a local array the target stores and this doesn't (twin_frame.py)."""
+        if not body.flow:
+            return []
+        return twin_frame.sources(body, self.target, self.flow, self.lines(body), self.fn['name'], twin_evidence._text)
     def bases(self, body):
         """Sources reaching memory through another pointer where the target's base holds another value (twin_bases.py)."""
         if not body.flow:
@@ -458,7 +464,7 @@ class Fit:
         """Every evidence step once, then the first single edit that helps. False when nothing did."""
         moved = False
         for step in (self.symbols, self.strings, self.records, self.stepped, self.strides, self.vectors, self.exchanged, self.layouts, self.numbers,
-                     self.pooled, self.parameters, self.bases, self.surplus):
+                     self.pooled, self.parameters, self.elements, self.bases, self.surplus):
             before = self.best
             for source in step(before):
                 if self._try(step.__name__, source, sideways=self.best is before):
