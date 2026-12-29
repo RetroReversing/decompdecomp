@@ -532,6 +532,7 @@ def _compilable(source: str | None, name='', asm='', header='', toolchain=None, 
         source = void_pointer_arithmetic.externs(source, name) or source
         source = denormal_floats_as_words(source)
         source = ido_pointer_steps(source)
+        source = ido_address_comparisons(source)
     source = pointer_bits_as_float(source, name)
     source = declare_written_arguments(source, name)
     source = own_call_arguments(source, name, asm)
@@ -593,6 +594,23 @@ def ido_pointer_steps(source: str) -> str:
                     if re.search(rf"\bvoid[ \t]*\*\*[ \t]*{m[2]}\b", source) else m[0], source)
     numbers = set(re.findall(r"^[ \t]*(?:s8|u8|s16|u16|s32|u32|s64|u64|f32|f64|int|float|double)[ \t]+(\w+)[ \t]*[;,=]", source, flags=re.M))
     return re.sub(r"(\b\w+)([ \t]*=[ \t]*)NULL[ \t]*;", lambda m: f"{m[1]}{m[2]}0;" if m[1] in numbers else m[0], source)
+
+
+def ido_address_comparisons(source: str) -> str:
+    """IDO refuses to compare pointers to two different types ("Unacceptable operand of == or !="), which GCC only
+    warns about. m2c ends a walk at the address of the next symbol (`while (var_a1 != &D_801626D0)`), and that symbol
+    is rarely declared with the cursor's type: both sides become byte pointers, which compare the same addresses."""
+    pointers = dict((m[2], m[1]) for m in re.finditer(r"(?m)^[ \t]+([A-Za-z_]\w*)[ \t]*\*[ \t]*(\w+)[ \t]*;", source))
+    if not pointers:
+        return source
+
+    def cast(m):
+        local, operator, symbol = m[1], m[2], m[3]
+        declared = re.search(rf"(?m)^extern[ \t]+([A-Za-z_]\w*)[ \t]+{symbol}[ \t]*;", source)
+        if local not in pointers or (declared and declared[1] == pointers[local]):
+            return m[0]
+        return f"(u8 *) {local} {operator} (u8 *) &{symbol}"
+    return re.sub(r"(?<![\w.>\]\)*&])(\w+)[ \t]*([!=<>]=|<(?!<)|(?<![->])>(?!>))[ \t]*&(\w+)(?![\w\[.]|->)", cast, source)
 
 
 def declare_written_arguments(source: str, name: str) -> str:
