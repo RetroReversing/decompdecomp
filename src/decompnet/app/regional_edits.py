@@ -82,8 +82,27 @@ def inverted(before: str, after: str) -> bool:
     turning the test alone brought the instructions closer (60, 370) with each arm run when the other should."""
     had, has = _ifs(before), _ifs(after)
     kept = set(had)
-    return any((left, OPPOSITE[op], right, then, other) in kept and (left, op, right, then, other) not in kept
-               for left, op, right, then, other in has if op in OPPOSITE)
+    if any((left, OPPOSITE[op], right, then, other) in kept and (left, op, right, then, other) not in kept
+           for left, op, right, then, other in has if op in OPPOSITE):
+        return True
+    return _exchanged(had, has)
+
+
+def _exchanged(had, has) -> bool:
+    """Whether the arms of an `if` with the same test traded what they held, whole or their numbers alone: the other way
+    to turn the test round (two constants in each other's arms came 20 points closer, 940 to 920)."""
+    def numbers(arm):
+        return sorted(NUMBER.findall(arm))
+    for left, op, right, then, other in had:
+        if then == other or not other:
+            continue
+        for now in has:
+            if now[:3] != (left, op, right) or now[3:] == (then, other):
+                continue
+            if now[3:] == (other, then) or (numbers(then) != numbers(other)
+                                            and (numbers(now[3]), numbers(now[4])) == (numbers(other), numbers(then))):
+                return True
+    return False
 
 
 def judge(net, proj, header, source, fn):
