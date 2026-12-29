@@ -374,3 +374,25 @@ def test_an_address_the_banks_disagree_about_is_read_with_the_codes_own_image():
 
     net.reader = reader
     assert float_literal_words.read(net, PROJ, FN) == {'D_8000930C': 0x3F666666}
+
+
+def test_pool_reads_by_address_are_written_as_literals():
+    """An overlay linked without its KSEG0 bit: m2c reads its pool as `*(f64 *) 0x13B108`."""
+    from decompnet.app.float_literal_words import at_addresses
+    words = {'D_0013B108': 0x4000000000000000, 'D_0013B110': 0x3F800000}
+    source = 'if (*(f64 *) 0x13B108 < v) { *(f32 *)0x13B110 = *(f32 *)0x13B110 + *(f32 *) 0x13B114; }'
+    out = at_addresses(source, words)
+    assert out == 'if (2.0 < v) { *(f32 *)0x13B110 = 1.0f + *(f32 *) 0x13B114; }'  # (a store and an unread word stay)
+    assert at_addresses('x = *(f32 *) 0x13B108;', words) == 'x = *(f32 *) 0x13B108;'  # (the word is a double's)
+
+
+def test_a_search_offers_each_child_with_the_literals_too():
+    from decompnet.app import draft_repairs
+    words = {'D_0013B108': 0x3F800000}
+    source, child = 'a = *(f32 *) 0x13B108;', 'b = *(f32 *) 0x13B108;'
+    labels = {child: 'some_family'}
+    out = draft_repairs._with_address_literals(source, [child], words, labels, None)
+    assert out == ['a = 1.0f;', child, 'b = 1.0f;']
+    assert labels['a = 1.0f;'] == 'address_literal' and labels['b = 1.0f;'] == 'some_family'
+    assert draft_repairs._with_address_literals(source, [child], words, {}, 2) == ['a = 1.0f;', child]
+    assert draft_repairs._with_address_literals('a = 1;', [child], words, {}, None) == [child]

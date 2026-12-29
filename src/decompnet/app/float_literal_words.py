@@ -114,6 +114,34 @@ def loads(asm: str) -> dict[str, int]:
     return {name: size for name, size in list(out.items())[:LIMIT] if size}
 
 
+ADDRESS_FAMILY = 'address_literal'
+_AT_ADDRESS = re.compile(r'\*\s*\(\s*(f32|f64)\s*\*\s*\)\s*(0x[0-9A-Fa-f]+)\b(?!\s*(?:=(?!=)|[-+*/]=))')
+
+
+def at_addresses(source: str, words: dict) -> str:
+    """`source` with each read m2c wrote by address, `*(f64 *) 0x13B108`, as the literal `words` holds for it (an overlay
+    linked without its KSEG0 bit names no symbol, `raw_loads`, so the families that write literals never saw these).
+    A store, a width the words don't have and an address with no word stay as they are."""
+    if not words or '0x' not in source:
+        return source
+
+    def literal(match):
+        word = words.get(f'D_{int(match[2], 16) & 0xFFFFFFFF:08X}')
+        if word is None or (match[1] == 'f32') != (word < 1 << 32) and word:
+            return match[0]
+        if not word:
+            return '0.0f' if match[1] == 'f32' else '0.0'
+        try:
+            if match[1] == 'f64':
+                from decomprepair.double_literal_global import literal as written_out
+            else:
+                from decomprepair.float_literal_global import literal as written_out
+        except ImportError:
+            return match[0]
+        return written_out(word) or match[0]
+    return _AT_ADDRESS.sub(literal, source)
+
+
 def candidates(asm: str) -> list[str]:
     """The symbols `asm` loads as floats or doubles the way a literal is loaded, in order of first use."""
     return list(loads(asm))
