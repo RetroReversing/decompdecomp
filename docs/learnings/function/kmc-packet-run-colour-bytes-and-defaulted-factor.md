@@ -8,7 +8,7 @@ date: 2026-12-29
 
 Two neighbours of the drawer in `kmc-sprite-drawer-argument-words-and-narrow-member-compare.md`, called through the same
 table with a block of argument words (`s32 *args`). Written with `{ Gfx *g = CURSOR++; g->w0 = A; g->w1 = B; }` for each
-display-list packet, both were exact under the app's judge after one change each to the first draft.
+display-list packet, both were exact under the app's judge after one change each to a first draft.
 
 **128 instructions, 3880 -> 0.** The target loads the primitive colour's three bytes (`lbu $a0; lbu $a1; .. lbu $a2`)
 before the first packet's `sw`, and the packets' constants start at `$a3`. Read inside their own packet the loads stay
@@ -27,12 +27,14 @@ two calls there, where one call through a local puts the work first.
 
 **84 instructions, 2435 -> 0.** The call's sixth argument is `height * n`, with `n` an argument word that defaults to 1.
 The target stores the fifth argument (`sw $v0, 0x10($sp)`) before it loads the word, loads the record's pointer again
-for the height, and tests with `beql $a1, $zero; li $a1, 1` before one `mult`. What each spelling of the factor gave
-with everything else exact (compiler output for the failed ones, the judge for the exact one):
+for the height, and tests with `beql $a1, $zero; li $a1, 1` before one `mult`. Each
+spelling of the factor, with everything else exact:
 
-- `height * (n ? n : 1)`: the product goes into both arms, one of them with no `mult`.
-- `n` set and tested in statements above the call: the test comes before the fifth argument.
-- the test inside the argument, `height * ({ s32 v = n; if (v == 0) { v = 1; } v; })`: exact.
+- `height * (n ? n : 1)`: 490, the product goes into both arms, one of them with no `mult`.
+- `n` set and tested in statements above the call: 1125, the test comes before the fifth argument. With the width in a
+  local too 1375, with width and height 1265.
+- a `static inline` helper that defaults its parameter: 1575.
+- the test inside the argument, `height * ({ s32 v = n; if (v == 0) { v = 1; } v; })`: 0.
 
 From the saved best, which wrote the packets at `t + 0x0`, `t + 0x8`, .. and published `CURSOR = t + 0x8; ..` in a batch
 below:
@@ -52,4 +54,4 @@ decomp-repair #8155 has the four missing steps as rules: `packed_colour_bytes_ab
 `prove_chain` over every family stopped at its cap of 400 judged variants, at 3685 and 1970.
 
 Why the statement expression keeps the order is read from the output, not from a compiler dump; the source may have had
-an inline helper or a macro there.
+a macro there.
