@@ -1,5 +1,5 @@
 ---
-title: A record duplicator whose "unexplained" frame hole and -O1 near-miss were a struct assignment and a row index (KMC GCC 2.7.2)
+title: A record duplicator whose "unexplained" frame hole and -O1 near-miss were a struct assignment and a for loop (KMC GCC 2.7.2)
 kind: function
 compiler: gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2
 evidence: verified
@@ -29,8 +29,9 @@ Written once from the target with typed records, it was exact at its first judge
 What it shows:
 
 - A copy loop of four `lw`, four `sw` and a step of 0x10 up to `source + K`, with one to three words after it, is GCC's block move: write `*d = *s;`.
-- The 8 bytes of frame that nothing reads came with the subscripted `for`, not from a local: with `off` stepped by hand cc1 reported no
-  such bytes, with the row index it did (`vars= 8`). No pad was needed, and the saved registers fell into place with it.
+- The 8 bytes of frame that nothing reads came with the `for`, not from a local: cc1 reports `vars= 0` for the guarded `do`/`while` and `vars= 8`
+  for the `for`, whether the offset is stepped by hand or is the row index. No pad was needed, and the saved registers fell into place with it.
+- The row index only decides the order in which the counter and the offset are set to zero before the loop.
 
 What failed on the way, so nobody repeats it: under `-O1`, declaration orders, `s16` for the count, block-scoped cursors and `for` loops
 over the hand-written copy (312 at best). With the record copies in place, byte pointers `(p + i * 2)[2]` in the `for` and the constant
