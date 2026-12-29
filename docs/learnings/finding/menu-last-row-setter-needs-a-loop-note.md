@@ -18,7 +18,7 @@ Library rule: `menu_last_row_style_fence` (RetroReversing/decomp-repair#8299).
 Did not help:
 
 - the setter/draw pair as a `do { .. } while (0)` macro on every row: 606, and 175 with the locals cleared by a chained
-  assignment. The weighted references then swap `$s0` and `$s1`. Any other set of rows wrapped is 145 or worse;
+  assignment. The weighted references then swap `$s0` and `$s1`. No set of wrapped rows went below 120;
 - other prototypes for the setter, static inline setter or draw helpers, other types and orders for the three locals.
 
 Two earlier steps on the same function: a store to one member of an array element placed before scalar global reads

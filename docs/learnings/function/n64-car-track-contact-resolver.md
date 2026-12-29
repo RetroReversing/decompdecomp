@@ -14,8 +14,8 @@ answers the nearest hit. Written once from the target with typed records: 2997 a
 2. A vertical step with no contact-normal term in the sum (the draft had one by symmetry with the other axes).
 3. Two similar tails, each filling `from`, `to` and flags before a `break`. In the first the target stores `from`
    before `to`, in the second `to` before `from`. Written alike, GCC cross-jumps them: 2741 -> 528 with both turned
-   round, and 280 with only the first turned round.
-4. A `u16` and an `s16` member stored before two float members, not after them.
+   round, and 400 with only the first turned round.
+4. A `u16` and an `s16` member stored before two float members, not after them: 400 -> 280.
 5. The two small tables of wheel signs declared `const` (`extern const s32 T[];`): 280 -> 0. A plain table read through
    a varying index must stay below the earlier halfword store to a record; a read-only one may not conflict with any
    store (`true_dependence`, `RTX_UNCHANGING_P`). The library's `const_extern_read_table` offers this step.
