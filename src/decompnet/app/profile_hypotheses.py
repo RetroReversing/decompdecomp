@@ -182,6 +182,25 @@ def second_cse_probe(own, rows):
     return [*flags, SECOND_CSE] if copies[0] > copies[1] and shapes[0] == shapes[1] else None
 
 
+_FPU = re.compile(r'\b(?:[a-z]+\.[sd]|lwc1|swc1|ldc1|sdc1|mtc1|mfc1|bc1[tf]l?)\b')
+_CONSTANT = re.compile(r'(?:lui\s+\$\w+,(?!\s*%)|li\s|ori\s+\$\w+,\s*\$\w+,(?!\s*%))')
+
+
+def kmc_soft_float_probe(own, assembly, rows):
+    """Try `-msoft-float` for a function without float instructions whose constants are loaded in other places than the
+    draft's. It marks the 32 float registers fixed, which lowers loop.c's threshold (61 to 29): constants GCC hoists out
+    of a loop with them stay inside it. A 193-instruction KMC GCC 2.7.2 display-list loop stood at 1710 and was exact
+    with the flag alone."""
+    flags = list(own['flags'])
+    option = '-msoft-float'
+    if (own['toolchain'] != 'gcc-2.7.2-kmc' or option in flags or '-mhard-float' in flags
+            or not any(flag in flags for flag in ('-O2', '-O3')) or not assembly or _FPU.search(assembly)):
+        return None
+    moved = any(marker.strip() not in ('', 'r', 's') and _CONSTANT.match(side.strip())
+                for marker, *sides in rows for side in sides)
+    return [*flags, option] if moved else None
+
+
 def kmc_priorities(own, assembly, rows):
     from .allocation_evidence import diagnose
 
@@ -201,6 +220,8 @@ def kmc_priorities(own, assembly, rows):
         variants.append(expensive)
     if reduce := kmc_strength_reduce_probe(own, rows):
         variants.append(reduce)
+    if soft := kmc_soft_float_probe(own, assembly, rows):
+        variants.append(soft)
     if diagnosis['delay_slot'] and any(right.strip() == 'nop' for right in changed):
         variants.append([flag for flag in flags if not re.fullmatch(r'-g[0-3]?', flag)])
     scheduling = kmc_variants(own['toolchain'], flags, single_pass=prologue)

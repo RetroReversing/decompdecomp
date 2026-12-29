@@ -465,3 +465,18 @@ def test_kmc_strength_reduce_probe_adds_the_flag_for_a_split_loop_pointer():
     assert kmc_strength_reduce_probe(own, [row for row in REDUCED if row[2] != 'addiu $a0, $a0, 0x1c']) is None
     other_stride = [(m, t, c.replace('0x1c', '0x20') if m == '>' else c) for m, t, c in REDUCED]
     assert kmc_strength_reduce_probe(own, other_stride) is None
+
+
+def test_soft_float_is_tried_for_a_floatless_function_with_moved_constants():
+    from decompnet.app.profile_hypotheses import kmc_soft_float_probe
+    own = {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-G0', '-mips3', '-O2']}
+    rows = [('>', '', 'lui $t0, 0xda38'), (' ', 'jr $ra', 'jr $ra')]
+    assert kmc_soft_float_probe(own, 'lw $v0, 0($a0)', rows) == [*own['flags'], '-msoft-float']
+    assert kmc_soft_float_probe(own, 'lwc1 $f0, 0($a0)', rows) is None
+    assert kmc_soft_float_probe(own, 'lw $v0, 0($a0)', [('r', 'li $v0, 1', 'li $v1, 1')]) is None
+
+
+def test_a_symbol_half_is_no_moved_constant():
+    from decompnet.app.profile_hypotheses import kmc_soft_float_probe
+    own = {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-O2']}
+    assert kmc_soft_float_probe(own, 'jr $ra', [('<', 'lui $a1, %hi(table)', '')]) is None
