@@ -74,6 +74,22 @@ def _wrapper(path: Path, tool: Path, swap: tuple[str, str] | None = None, first:
     path.chmod(0o755)
 
 
+def cross_tools(links: Path, wibo: Path, binutils: Path) -> None:
+    """wibo and the Linux names the makefiles call, in `links`."""
+    cross = links / "cross"
+    cross.mkdir(parents=True)
+    (links / "wibo").symlink_to(wibo)
+    for tool in _BINUTILS:
+        (cross / f"mips-linux-gnu-{tool}").symlink_to(binutils / f"mips-ps2-decompals-{tool}")
+    # What differs from Linux's binutils: the 32-bit ABI is the default there, and the format's name.
+    _wrapper(cross / "mips-linux-gnu-as", binutils / "mips-ps2-decompals-as", first="-mabi=32 ")
+    _wrapper(cross / "mips-linux-gnu-objcopy", binutils / "mips-ps2-decompals-objcopy",
+             swap=("elf32-tradbigmips", "elf32-bigmips"))
+    cpp = cross / "mips-linux-gnu-cpp"
+    cpp.write_text("#!/bin/sh\nexec /usr/bin/clang -E -x c -Wno-everything \"$@\"\n", encoding="utf-8")
+    cpp.chmod(0o755)
+
+
 def prepare(root: Path, log=print, install=None, folder=None) -> bool:
     if not detect(root):
         return False
@@ -90,19 +106,7 @@ def prepare(root: Path, log=print, install=None, folder=None) -> bool:
         install(tid)
     links = root / LINKS
     shutil.rmtree(links, ignore_errors=True)  # (links and our own wrappers only)
-    cross = links / "cross"
-    cross.mkdir(parents=True)
-    (links / "wibo").symlink_to(folder("wibo"))
-    binutils = folder("binutils-mips")
-    for tool in _BINUTILS:
-        (cross / f"mips-linux-gnu-{tool}").symlink_to(binutils / f"mips-ps2-decompals-{tool}")
-    # What differs from Linux's binutils: the 32-bit ABI is the default there, and the format's name.
-    _wrapper(cross / "mips-linux-gnu-as", binutils / "mips-ps2-decompals-as", first="-mabi=32 ")
-    _wrapper(cross / "mips-linux-gnu-objcopy", binutils / "mips-ps2-decompals-objcopy",
-             swap=("elf32-tradbigmips", "elf32-bigmips"))
-    cpp = cross / "mips-linux-gnu-cpp"
-    cpp.write_text("#!/bin/sh\nexec /usr/bin/clang -E -x c -Wno-everything \"$@\"\n", encoding="utf-8")
-    cpp.chmod(0o755)
+    cross_tools(links, folder("wibo"), folder("binutils-mips"))
     sn = root / "tools" / "sn" / "gcc-2.7.2-sn0001"
     sn.parent.mkdir(parents=True, exist_ok=True)
     if sn.is_symlink():
