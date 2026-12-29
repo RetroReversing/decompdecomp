@@ -1220,6 +1220,16 @@ def test_rising_words_inside_a_validated_asset_are_its_fields_not_a_file_table()
     assert not any(e.get('label','').startswith('Offset table') for r in rows for e in r['evidence'])
 
 
+def test_counts_beside_their_running_total_are_no_offset_table():
+    # A GBA shooter's level data keeps (count, first index) pairs. As words they rise in steps of 64 KiB or more,
+    # and read as offsets they claimed 2 MB of the game as eight files.
+    image=bytearray(0x300000)
+    for i in range(12):
+        struct.pack_into('<HH',image,TABLE_AT+4*i,4,4*i+4)  # four each: aligned words, past the table, as offsets are
+    rows=analyse(bytes(image),[],[],[],big_endian=False)['regions']
+    assert not any(r['archive_path'] for r in rows)
+
+
 def test_rising_numbers_that_are_not_files_stay_unknown():
     # Coordinates and counters rise too: odd values, a file inside code, a small span, files past the image's end
     # and a loader base the padding doesn't single out are refused.
