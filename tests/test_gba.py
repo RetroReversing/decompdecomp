@@ -154,6 +154,23 @@ def test_gba_candidates_keep_leaf_callbacks_in_a_table_known_code_loads():
     assert header.BASE + 0x4000 in found
 
 
+def test_gba_candidates_do_not_take_picture_words_for_callbacks():
+    """A game of 16-bit pictures has thousands of odd words that look like addresses of code. Three landed on a
+    chance `push` in a picture and grew into 102 functions of pixels, so a word nothing but data holds must point at
+    aligned code that reads as a whole function."""
+    rom = bytearray(0x8000)
+    rom[0xC0:0xC4] = bytes.fromhex("00b500bd")  # the known function: push {lr}; pop {pc}
+    for at, code in ((0x4002, "10b510bd"),  # reads as a function, but no compiler aligns one like this
+                     (0x5000, "10b500e410bd"),  # aligned, and it branches away into nothing
+                     (0x6000, "10b510bd")):  # a real callback
+        rom[at:at + len(bytes.fromhex(code))] = bytes.fromhex(code)
+    for n, at in enumerate((0x4002, 0x5000, 0x6000)):
+        rom[0x7000 + 4 * n:0x7004 + 4 * n] = (header.BASE + at + 1).to_bytes(4, "little")
+    found = candidates.candidates(bytes(rom), [header.BASE + 0xC0])
+    assert header.BASE + 0x6000 in found
+    assert header.BASE + 0x4002 not in found and header.BASE + 0x5000 not in found
+
+
 def test_gba_split_leaves_out_a_start_in_another_functions_literal_pool(tmp_path, monkeypatch):
     """#297: luvdis named a literal-pool word (here the halfword after the word) as a function. bodies() steps over
     literal words, so the start had no code, and split() stored a size-0 function that could not be saved or claimed."""

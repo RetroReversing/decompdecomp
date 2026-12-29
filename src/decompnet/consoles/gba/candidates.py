@@ -21,6 +21,8 @@ import re
 
 import capstone
 
+from . import discover
+
 BASE = 0x08000000
 # How far from a known function, or from code it refers to, a start may be and still count as its region. Real
 # functions in a gap between two known ones begin within a few hundred bytes of one (the demo's leaf Thumb helpers
@@ -289,8 +291,10 @@ def candidates(rom: bytes, known: list[int]) -> list[int]:
         target = (word & ~1) - BASE
         if word & 1 and 0xC0 <= target < len(rom) and BASE + target not in known_set and target not in literals \
                 and not inside_known(target) and plausible_function(rom, target):
-            # A pointer found in data only proves code when what it points at has a real prologue; otherwise a
-            # random word in graphics that lands on a return-like pattern would add a function.
-            if target in pointed or opens(rom, target):
+            # A word found only in data proves code when what it points at is aligned as compiled functions are, opens
+            # with a prologue and reads as a whole function. A game of 16-bit pictures has thousands of odd words that
+            # look like addresses, and three landing on a chance `push` grew into 102 functions of pixels.
+            if target in pointed or (not target % 4 and opens(rom, target)
+                                     and discover.extent(rom, BASE + target, True, BASE + len(rom))):
                 out.add(BASE + target)
     return sorted(out)

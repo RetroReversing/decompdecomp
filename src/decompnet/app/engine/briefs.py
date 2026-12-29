@@ -16,12 +16,12 @@ import struct
 import threading
 import time
 
-from ... import arch, classes, kits, m2c_shared_hi, m2c_types, seeds, similarity, toolchains
+from ... import arch, classes, consoles, kits, m2c_shared_hi, m2c_types, seeds, similarity, toolchains
 from ...arch import arm_frames
 from ...network import NetworkError, state_text
 from ...project import compiler_for
 from ...read_cache import ReadPending, patiently
-from ...rom import match, split
+from ...rom import gp_data, match, split
 from .. import inlined_drafts
 from ..lost_labels import lost_labels
 from .common import _ADDRESS, _AUTO_TOKEN
@@ -113,6 +113,8 @@ class BriefMixin:
         # (the console reads the split's own names, and may write one for a call: renamed after)
         asm = self.rename_tokens(proj, self.console(proj).draft_call_names(
             fn["asm"], lambda address: self.symbols(proj["id"]).name_at(address), fn))
+        if gp := consoles.small_gp(self.cfg(proj)):
+            asm = gp_data.named(asm, gp, self.symbols(proj["id"]).name_at)
         return split.draft_asm(asm, fn["name"], fn["vram"])
 
     def _header_index(self, project_id: int, ctx, for_m2c: bool = True) -> seeds.HeaderIndex:
@@ -176,6 +178,8 @@ class BriefMixin:
             inputs.append('unaligned words of globals')  # (these had no draft)
         if target.startswith('mips-') and seeds.fence_guests_lost(fn['asm'] or ''):
             inputs.append('float-to-unsigned fences with other instructions inside')
+        if consoles.small_gp(self.cfg(proj)) and gp_data.raw(fn['asm'] or ''):
+            inputs.append('globals reached through $gp named')  # (these drafts read a local nothing set)
         if own["toolchain"] == 'ido-7.1':
             from decomprepair import (
                 ido_buffer_drafts,
@@ -983,6 +987,18 @@ class BriefMixin:
         debug = json.loads(fn["meta"] or "{}").get("debug") if "meta" in fn.keys() else None
         return self.console(proj).debug_brief(debug) if debug else []
 
+    def _small_data_brief(self, fn, proj) -> list[str]:
+        """How to reach a global the function reads through $gp (rom/gp_data.py)."""
+        cfg = self.cfg(proj)
+        if not consoles.small_gp(cfg) or not gp_data.used(self._asm_text(fn, proj)):
+            return []
+        own = compiler_for(cfg, fn["vram"], fn).get("flags") or []
+        if "-G0" not in own:
+            return []
+        return ["", "### Small data", "This function reaches globals through $gp (`%gp_rel(name)` in the listing). Under `-G0` no C "
+                "matches that: try `compiler_experiments` with `-G8` in place of `-G0`, and define each such global in your "
+                "source without `extern` (`s32 D_80001234;`), at most 8 bytes. With `extern` the compiler builds the whole address."]
+
     def _extra_brief(self, fn, proj) -> list[str]:
         if not self.is_rom(proj):
             return []
@@ -1025,7 +1041,7 @@ class BriefMixin:
                 lines.append(f"- {syms.label(a)} (0x{a:08X}; {desc})")
         # the brief's sections after those: one method each, (fn, proj) -> its lines (none when it has nothing to say);
         # _struct_brief (layouts.py): its pointer arguments' likely structs
-        for section in (self._debug_brief, self._class_brief, self._types_brief, self._compiler_brief, self._struct_brief,
+        for section in (self._small_data_brief, self._debug_brief, self._class_brief, self._types_brief, self._compiler_brief, self._struct_brief,
                         self._call_hints_brief, self._neighbour_level_brief, self._trace_brief):
             lines += section(fn, proj)
         twin = self._twin_lines(proj, fn) if fn["status"] != "matched" else []

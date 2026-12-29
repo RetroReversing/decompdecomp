@@ -40,7 +40,7 @@ FLOOR = .7      # below this the donors measured shared a compiler's habits, not
 RATIO = .6      # sizes at most this far apart
 DONORS = 2      # a third added one match in 200 for a fifth more compiles
 ELSEWHERE = 2   # and this many more from the user's other games (twin_elsewhere.py)
-REVISION = 15   # bump when the fit learns something: functions tried before get it too
+REVISION = 17   # bump when the fit learns something: functions tried before get it too
 RECORD = 'twin-fit:'
 OWN = 'twin-own:'
 
@@ -94,6 +94,7 @@ def _saved(net, agent, proj, fn, context, stop) -> bool:
                 break
             again = twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
             again.floor = fit._effects(body) if hasattr(fit, '_effects') else Counter()  # (a step's sources keep the stores the saved C made)
+            again.steps = fit.steps if hasattr(fit, 'steps') else frozenset()
             try:
                 starts = step(again)
                 made = again.run(starts, of=source) if starts else None
@@ -154,6 +155,7 @@ def _look_alikes(net, agent, proj, fn, context, stop) -> bool:
             if body is not None and not body.exact and twin_packets.wanted(fit):  # (the look-alike sets other modes before it draws)
                 again = twin_adapt.Fit(net, proj, fn, context['header'], settings, stop=stop)
                 again.floor = fit._effects(body) if hasattr(fit, '_effects') else Counter()
+                again.steps = fit.steps if hasattr(fit, 'steps') else frozenset()
                 made = again.run(lists) if (lists := twin_packets.sources(again, starts[0])) else None
                 if made is not None and (made.exact, -made.score) > (body.exact, -body.score):
                     fit, body = again, made

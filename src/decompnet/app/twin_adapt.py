@@ -26,11 +26,16 @@ from . import (
     regional_adapt,
     regional_edits,
     twin_arms,
+    twin_bases,
     twin_evidence,
+    twin_frame,
     twin_packets,
+    twin_reads,
     twin_records,
     twin_statements,
+    twin_surplus,
     twin_unset,
+    twin_void,
 )
 from .twin_evidence import Body
 
@@ -251,6 +256,39 @@ class Fit:
     def strides(self, body):
         return twin_records.strides(body, self.flow, self.struct_sizes) if body.flow else []
 
+    def result(self, body):
+        """The source returning nothing, where the target hands nothing back (twin_void.py)."""
+        made = twin_void.source(body.source, self.fn['name']) if twin_void.returns_nothing(self.flow) else None
+        return [made] if made else []
+
+    def elements(self, body):
+        """Sources setting the element of a local array the target stores and this doesn't (twin_frame.py)."""
+        if not body.flow:
+            return []
+        return twin_frame.sources(body, self.target, self.flow, self.lines(body), self.fn['name'], twin_evidence._text)
+
+    def bases(self, body):
+        """Sources reaching memory through another pointer where the target's base holds another value (twin_bases.py)."""
+        if not body.flow:
+            return []
+        lines = self.lines(body)
+        return twin_bases.exchanges(body.source, self.fn['name'], twin_bases.differing(body, self.target, self.flow, lines, self.syms.resolve))
+
+    def surplus(self, body):
+        """Sources without a condition that calls what the target calls less often (twin_surplus.py)."""
+        made, wanted = self._effects(body), self._effects(self.target)
+        more = {kind[1] for kind, count in made.items() if kind[0] == 'call' and count > wanted[kind]}
+        names = {symbol for i, (_, symbol, _) in body.refs.items()
+                 if body.words[i] >> 26 == 3 and (symbol if (found := self.syms.resolve(symbol)) is None else found) in more}
+        return twin_surplus.sources(body.source, self.fn['name'], names)
+
+    def reads(self, body):
+        """Sources reading through a global the member the target reads, or testing the other way (twin_reads.py)."""
+        if not body.flow:
+            return []
+        return [*twin_reads.members(body, self.target, self.flow, self.fn['name'], self.name_at, self.syms.resolve),
+                *twin_reads.negated(body, self.target, self.lines(body))]
+
     def statements(self, body):
         """Sources with the constants the target stores and passes, without what it lacks, with what only it does."""
         self.at = self.lines(body)
@@ -303,6 +341,7 @@ class Fit:
 
     computed, closest_settings, unset = False, None, frozenset()
     floor: Counter = Counter()  # calls and stores a source must keep, of those of the C this fit goes on from
+    steps: frozenset | set = frozenset()  # and the names its loops step (twin_unset.stepped)
     flow = None
 
     def _effects(self, body):
@@ -341,7 +380,11 @@ class Fit:
         made (`floor`). A closer score has come from deleting a store (the line whose instructions lined up with none: the
         store sat in a call's delay slot), which is a wrong program. The climb may pass through such a source: a statement
         goes before it is written back elsewhere."""
-        if body.exact or not self.floor:
+        if body.exact:
+            return True
+        if self.steps and twin_unset.unstepped(body.source, self.fn['name'], self.steps):
+            return False
+        if not self.floor:
             return True
         made, wanted = self._effects(body), self._effects(self.target)
         return not any(made[kind] < min(count, wanted[kind]) for kind, count in self.floor.items())
@@ -424,6 +467,7 @@ class Fit:
             return False
         if not self.floor:
             self.floor = self._effects(body)  # (the first source that builds: the C the fit began from)
+            self.steps = self.steps or twin_unset.stepped(source, self.fn['name'])
         if (self.closest is None or body.score < self.closest.score) and self._keeps(body):
             self.closest, self.closest_settings = body, self.settings
         if self.best is not None and (self._shape(body), body.score) >= (self._shape(self.best), self.best.score + sideways):
@@ -442,12 +486,13 @@ class Fit:
         """Every evidence step once, then the first single edit that helps. False when nothing did."""
         moved = False
         for step in (self.symbols, self.strings, self.records, self.stepped, self.strides, self.vectors, self.exchanged, self.layouts, self.numbers,
-                     self.pooled, self.parameters):
+                     self.pooled, self.parameters, self.result, self.elements, self.bases, self.surplus,
+                     self.reads):
             before = self.best
             for source in step(before):
                 if self._try(step.__name__, source, sideways=self.best is before):
                     moved = True
-                    if step != self.parameters:  # (every place of a new parameter builds: the closest is the one)
+                    if step not in (self.parameters, self.bases):  # (several build and come closer: the closest is the one)
                         break
             if self.best.exact:
                 return True

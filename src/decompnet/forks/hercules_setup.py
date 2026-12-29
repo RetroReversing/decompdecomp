@@ -1,22 +1,28 @@
-"""Ready Hercules' build (forks/herculeskit.py runs this in the project folder): the compilers ultralib's makefile
+"""Ready the build of Hercules or Paperboy (forks/herculeskit.py and paperboykit.py run this in the project folder): the compilers ultralib's makefile
 reads, and libmus, which the repository may not include, from another project that has it."""
 
 import shutil
 import sys
 from pathlib import Path
 
-PLACES = ("src/libmus/{}", "src/*/libmus/{}", "lib/libmus/src/{}", "lib/*/{}", "src/lib/*/{}")
+PLACES = ("src/*/{}", "src/*/*/{}", "lib/*/src/{}", "lib/*/{}", "lib/*/*/{}", "lib/*/*/*/{}", "src/lib/*/{}")
 
 
 def libmus(root: Path) -> None:
-    out = root / "lib/libmus/src"
-    if (out / "player.c").is_file():
-        return
+    """Each library the repository's setup_libmus.py names (libmus, and Paperboy's n_audio), checked by its digests."""
     sys.path.insert(0, str(root / "tools/setup"))
     import setup_libmus as repo
 
+    for key, lib in repo.LIBS.items():
+        _library(root, repo, key, lib["files"])
+
+
+def _library(root: Path, repo, key: str, files: dict) -> None:
+    out = root / "lib" / key / "src"
+    if all((out / name).is_file() for name in files):
+        return
     found = {}
-    for name, wanted in repo.LIBS["libmus"]["files"].items():
+    for name, wanted in files.items():
         included = f"{name[:-2]}.inc{name[-2:]}"  # (how some projects name a file another one includes)
         candidates = [p for place in PLACES for file in (name, included)
                       for p in root.parent.glob(f"*/{place.format(file)}")]
@@ -32,15 +38,15 @@ def libmus(root: Path) -> None:
                     break
             if name in found:
                 break
-    missing = [n for n in repo.LIBS["libmus"]["files"] if n not in found]
+    missing = [n for n in files if n not in found]
     if missing:
-        raise SystemExit(f"libmus is not in the repository and no project of yours has {missing[0]} "
-                         f"({len(missing)} files missing): put libmus 3.14 in {out} with the repository's "
-                         "tools/setup/setup_libmus.py, then set up again.")
+        raise SystemExit(f"{key} is not in the repository and no project of yours has {missing[0]} "
+                         f"({len(missing)} files missing): run the repository's tools/setup/setup_libmus.py in "
+                         f"{root}, then set up again.")
     out.mkdir(parents=True, exist_ok=True)
     for name, text in found.items():
         (out / name).write_bytes(text)
-    print(f"libmus: {len(found)} files from your other projects")
+    print(f"{key}: {len(found)} files from your other projects")
 
 
 def ultralib(root: Path) -> None:

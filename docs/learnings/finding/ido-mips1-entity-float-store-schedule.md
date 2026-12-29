@@ -23,3 +23,17 @@ The target and compiler output show why machine store order alone is
 insufficient to recover C statement order. This observation covers
 one function and the two measured profiles. The repair used the
 same field accesses and added no scaffolding.
+
+A second entity initializer copies three coordinates and computes
+its float time from a double sum. Its draft scored 1070 under
+MIPS II and 680 under MIPS I. Calculating into a float local before
+the callback and halfword stores scored 10. The compiler scheduled
+all instructions correctly but used `$f0` for the conversion and
+store where the target used `$f6`. Staging the double instead
+scored 15. IDO 5.3 and IDO 7.1 `-O3` both scored 10 with the
+staged float.
+
+Writing the float field assignment directly before both other
+stores scored 0. The existing `store_pair_move` family independently
+emitted that exact C. The app verified the second function with the
+same IDO 7.1 MIPS I profile.
