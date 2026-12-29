@@ -1374,7 +1374,7 @@ def apply_entry_fixes(net, slug, log=print, *, preferred_entries=None):
 
 def _undo_key(fix):
     """What an undone automatic fix is remembered by (_declined): its history's start and entry."""
-    if fix.kind=='join_previous':return (fix.at,None)  # the joined function starts where the one before did
+    if fix.kind in ('join_previous','extend_start'):return (fix.at,None)  # the function starts at `at` afterwards
     return (fix.vram,fix.at if fix.kind in ('trim_start','split_end') else None)
 
 
@@ -1411,7 +1411,8 @@ def _apply_entry_fixes(net, slug, proj, log, *, preferred_entries=None):
             try:
                 with _lookups(net):
                     if net._function(fix.name,slug)['gone_mark'] is not None:continue
-                    plan=preview(net,slug,fix.name,action,fix.at if action in ('trim_start','split_end','adjust') else None)
+                    plan=preview(net,slug,fix.name,action,fix.at if action in ('trim_start','split_end','adjust') else None,
+                                 entry=fix.at if action=='extend_start' else None)
                     result=_commit(net,proj,plan,fix.name,action,plan['revision'],plan['image'],note,automatic=True,preferred_entries=preferred_entries)
             except NetworkError as error:
                 # Claimed meanwhile or the layout moved: it stays a suggestion, tried again next time.

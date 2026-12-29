@@ -184,6 +184,41 @@ def dead_epilogue(layout, row, after):
             'Nothing branches to, calls or points at them.']
 
 
+def orphan_saves(layout, row):
+    """(the real start, why) when the words that save $a0-$a3 for a variadic function sit just before `row`, in no
+    function, or None.
+
+    GCC 2.x stores a `...` function's argument registers in the caller's home area before it opens its own frame. A
+    split that started at the `addiu $sp` left those stores outside every function, and each draft of it missed them
+    (an assert printer stayed at the same score under every compiler)."""
+    segment = layout.segment(row)
+    rom, vram = row['rom_offset'], row['vram']
+    words = fixes._words(row['target'], layout.big_endian)
+    if segment is None or not words or (step := fixes._sp_step(words[0])) is None or step >= 0:
+        return None
+    count, register = 0, 7
+    while register >= 4 and rom - 4 * (count + 1) >= segment.rom_start and (
+            layout.word(rom - 4 * (count + 1)) == 0xAFA00000 | register << 16 | 4 * (register - 4)):
+        count, register = count + 1, register - 1
+    if not count:
+        return None
+    start, entry = rom - 4 * count, vram - 4 * count
+    index = bisect_left(layout.starts, rom)
+    if any(other['rom_offset'] + other['size'] > start for other in layout.live[max(0, index - 4):index]):
+        return None
+    if not any(start - gap - 8 >= segment.rom_start and layout.word(start - gap - 8) == fixes.JR_RA
+               for gap in range(0, FILL_BYTES + 4, 4)):
+        return None
+    # the body takes the address of the home area (va_start)
+    if not any(w >> 21 == (9 << 5 | 29) and w >> 16 & 31 != 29 and -step <= w & 0xFFFF <= 16 - step for w in words):
+        return None
+    if layout.called(vram, vram, vram + row['size']):
+        return None  # something calls it where it starts now
+    return entry, [f'The {count} word{"s" if count > 1 else ""} before 0x{vram:08X} store{"" if count > 1 else "s"} the '
+                   'argument registers where a variadic function keeps them, and no function holds them.',
+                   'This one takes the address of that area, so its code starts there.']
+
+
 def filler(layout, row):
     """Why the whole of `row` is alignment between two functions, or None."""
     segment = layout.segment(row)
@@ -362,7 +397,9 @@ def add_fixes(net, proj, live, relocs, found, image, segments, stored=frozenset(
         name = row['name']
         if row['status'] == 'matched' or name in taken or name in found and found[name].confidence == 'auto' or decided(row):
             continue
-        if why := filler(layout, row):
+        if got := orphan_saves(layout, row):
+            found[name] = fixes.Fix(name, row['vram'], 'extend_start', got[0], 'auto', got[1])
+        elif why := filler(layout, row):
             found[name] = fixes.Fix(name, row['vram'], 'padding', row['vram'], 'auto', why)
         elif got := glued(layout, row, _reader(net, proj, row)):
             found[name] = fixes.Fix(name, row['vram'], 'trim_start', got[0], 'auto', got[1])

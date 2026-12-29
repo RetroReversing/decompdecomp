@@ -212,3 +212,18 @@ def test_a_function_behind_a_stray_word_whose_body_no_entry_holds(tmp_path, monk
         db.execute('UPDATE projects SET config=?', (json.dumps(config),))
     fixed(net)
     assert pieces(net) == [('prev', 16), (f'func_{AT + 8:08X}', 28), ('user', 28)]
+
+
+@pytest.mark.parametrize('takes_address', [True, False])
+def test_a_variadic_functions_argument_saves_are_given_to_it(tmp_path, monkeypatch, takes_address):
+    # the stores of $a2 and $a3 sit before the frame, in no function
+    body = [addiu(SP, SP, -0x20), sw(RA, SP, 0x18), addiu(6, SP, 0x2C) if takes_address else NOP, jal(0x80023D58), NOP,
+            lw(RA, SP, 0x18), JR_RA, addiu(SP, SP, 0x20)]
+    net, _ = project(tmp_path, monkeypatch, [PREV, ('saves', [sw(6, SP, 8), sw(7, SP, 12)], 'open', []),
+                                             ('printer', body, 'open', []), ('user', calling(0x80023D58), 'open', [])])
+    with net.store.tx() as db:
+        db.execute("DELETE FROM functions WHERE name='saves'")
+        db.execute("DELETE FROM symbols WHERE name='saves'")
+    fixed(net)
+    start = AT if takes_address else AT + 8
+    assert extent(net, 'printer') == (start, AT + 8 + 4 * len(body) - start, True)
