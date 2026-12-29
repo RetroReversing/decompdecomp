@@ -1,3 +1,12 @@
+---
+kind: function
+date: 2026-12-29
+compiler: gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2
+evidence: single-function
+families:
+  - volatile_ptr_pair_offset_load_first
+---
+
 # KMC GCC 2.7.2: volatile pointer pair offset load ordered before base load
 
 - Compiler: `gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2`
