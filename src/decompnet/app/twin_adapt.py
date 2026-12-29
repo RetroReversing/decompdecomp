@@ -27,6 +27,7 @@ from . import (
     regional_edits,
     twin_arms,
     twin_evidence,
+    twin_frame,
     twin_packets,
     twin_records,
     twin_statements,
@@ -251,6 +252,12 @@ class Fit:
     def strides(self, body):
         return twin_records.strides(body, self.flow, self.struct_sizes) if body.flow else []
 
+    def elements(self, body):
+        """Sources setting the element of a local array the target stores and this doesn't (twin_frame.py)."""
+        if not body.flow:
+            return []
+        return twin_frame.sources(body, self.target, self.flow, self.lines(body), self.fn['name'], twin_evidence._text)
+
     def statements(self, body):
         """Sources with the constants the target stores and passes, without what it lacks, with what only it does."""
         self.at = self.lines(body)
@@ -442,7 +449,7 @@ class Fit:
         """Every evidence step once, then the first single edit that helps. False when nothing did."""
         moved = False
         for step in (self.symbols, self.strings, self.records, self.stepped, self.strides, self.vectors, self.exchanged, self.layouts, self.numbers,
-                     self.pooled, self.parameters):
+                     self.pooled, self.parameters, self.elements):
             before = self.best
             for source in step(before):
                 if self._try(step.__name__, source, sideways=self.best is before):
