@@ -1038,6 +1038,14 @@ Its N64 decompilation (`src/tgrally/`) imports by repository address and sets up
 the app's IDO 5.3 (`forks/tgrkit.py`), once the repository's own grader finds every function identical to the ROM. The
 repository's Boss Rally (PC) decompilation is not set up: it needs the game's disc and Visual C++ 5.0. Run on macOS.
 
+## Off Road Challenge from Banshee64/offroad-decomp
+
+It imports by repository address and sets up from your Off Road Challenge (USA) ROM with the app's KMC GCC 2.7.2, IDO
+5.3 and libultra headers (`forks/offroadkit.py`), once every C file's code is identical to the ROM's. Code is
+compared, not jump tables or float pools (the repository audits those itself). Run on macOS. What's left:
+- The 13 front-end functions the repository has only as drafts (`src/nonmatching/frontend/fe_main.c`) and its two
+  remaining assembly ranges have no unit to match against.
+
 ## Decompkit public imports
 
 A public N64 decomp checked by Decompkit manifests (`config/decompkit.toml`, a verifier instead of a per-file build)
