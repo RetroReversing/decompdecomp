@@ -309,6 +309,10 @@ if ($("portPanel")) {
   $("portDrafts").onclick = draftPortData;
   $("portCompile").onclick = () => compileForPc();
   $("portCompileStop").onclick = stopCompileForPc;
+  $("portNativePictures").onclick = () => runNativeJob("pictures");
+  $("portNativePicturesStop").onclick = () => stopNativeJob("pictures");
+  $("portNativeExport").onclick = () => runNativeJob("export");
+  $("portNativeExportStop").onclick = () => stopNativeJob("export");
   $("portReload").onclick = loadPortReadiness;
   $("hardwareSave").onclick = () => saveHardwareValues();
   $("hardwareReset").onclick = () => saveHardwareValues(true);

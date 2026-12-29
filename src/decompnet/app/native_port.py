@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import platform
 import subprocess
 import threading
 from pathlib import Path
@@ -269,6 +270,50 @@ def play(net, slug: str, log=print) -> dict:
     return {"native": True, "message": " ".join(x for x in (message, _running(link)) if x)}
 
 
+def check_pictures(net, slug: str, inputs: str, frames: int, log=print) -> dict:
+    """Build what changed, then compare the program's pictures with the console's emulator's (consoles/.../pictures.py)."""
+    proj = net.project_row(slug, sync=False)
+    kit, console, root = _kit(net, proj), net.console(proj), Path(proj["root"])
+    folder, cancel, turn = _turn(net, slug, log)
+    with turn:
+        result = _build(net, slug, log, cancel.is_set, window=False, tried=False)
+        if not result["linked"]:
+            raise NetworkError(f"The game can't be linked for this computer yet: {_missing(result['link'])}. Compile for PC lists each.")
+        try:
+            report = kit.pictures.check(folder, root / net.cfg(proj)["rom"]["file"], inputs, frames=frames,
+                                        reference=console.emulator, log=log, stop=cancel.is_set)
+        except (kit.BuildError, console.emulator.EmulatorError) as error:
+            raise NetworkError(str(error)) from None
+    log(report["sentence"])
+    return report
+
+
+def export(net, slug: str, log=print) -> dict:
+    """Build what changed and pack the program as a Mac app in build/gba-export/native (replaced)."""
+    proj = net.project_row(slug, sync=False)
+    kit, root, cfg = _kit(net, proj), Path(proj["root"]), net.cfg(proj)
+    if why := kit.refusal():
+        raise NetworkError(why)
+    folder, cancel, turn = _turn(net, slug, log)
+    with turn:
+        result = _build(net, slug, log, cancel.is_set, window=True, tried=False)
+        if not result["linked"]:
+            raise NetworkError(f"The game can't be linked for this computer yet: {_missing(result['link'])}. Compile for PC lists each.")
+        log("Packing the app")
+        image = (root / cfg["rom"]["file"]).read_bytes()
+        dest = kit.export.folder(root)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        (dest.parent / ".gitignore").write_text("*\n", encoding="utf-8")  # built from the game: never committed
+        try:
+            app = kit.export.package(dest, folder, title=cfg["rom"].get("title") or slug, sha1=hashlib.sha1(image).hexdigest(),
+                                     image=image, sdl=toolchains.ensure("sdl3", log=log), machine=platform.machine())
+        except (kit.BuildError, toolchains.ToolchainError) as error:
+            raise NetworkError(str(error)) from None
+    message = f"Made {app}. Open it to play: it asks for your ROM the first time. Keep it to yourself: part of it is made from the game's code."
+    log(message)
+    return {"path": str(app), "message": message}
+
+
 def summary(net, proj) -> dict | None:
     """The last check's report for Port readiness (it never builds): None before the first. `stopped`: where the game last
     played stopped, from what it printed."""
@@ -284,4 +329,5 @@ def summary(net, proj) -> dict | None:
         saved["link"]["stopped"] = next((line[6:] for line in reversed(said.splitlines()) if line.startswith("error ")), "")
         saved["link"]["linked"] = saved.get("linked", False)
         saved["link"]["trial"] = saved.get("trial")
+        saved["link"]["pictures"] = kit.pictures.load(kit.folder(Path(proj["root"])))
     return saved

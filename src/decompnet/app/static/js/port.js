@@ -437,6 +437,7 @@ function portSteps(report) {
       buttons: ["portAssets", "portExtract", ...(romStale ? ["portOpenRomExplorer"] : [])], logs: ["portAssetsLog", "portExtractLog"] }]),
   ];
 
+  if (report.native_port) steps.push(nativeCheckStep(report));
   if (report.mode === "project") {
     const limits = report.limitations;
     const byTitle = (t) => steps.find((x) => x.title === t);
@@ -559,6 +560,18 @@ function openPortFailures(failures) {
       {label: "Function", get: (f) => f.name},
       {label: "Kind", get: (f) => f.kinds.join(", ") || "error"},
       {label: "First error", get: (f) => f.message ? `${f.file || "line"}${f.file ? ":" : " "}${f.line}: ${f.message}` : ""}]);
+}
+
+// A native port of its own (GBA): its pictures against the console's, and the port as a Mac app.
+function nativeCheckStep(report) {
+  const pictures = report.link && report.link.pictures, linked = report.link && report.link.linked;
+  return { title: "Check the native port and keep it", stage: "direct",
+    pct: pictures ? Math.round(100 * pictures.same / pictures.compared) : linked ? 0 : null,
+    detail: pictures ? `${pictures.same} of ${pictures.compared} pictures match the console's` : linked ? "pictures not checked yet" : "after the game links",
+    drawer: pictures?.differing?.length ? { label: `${pictures.differ} differ`, title: "Show the pictures that differ",
+      open: () => openPortPictures(pictures, "/api/pc-pictures/image", { reference: report.accuracy?.reference || "the console", ours: "the native port" }) } : null,
+    buttons: ["portNativePictures", "portNativePicturesStop", "portNativePicturesSettings", "portNativeExport", "portNativeExportStop"],
+    logs: ["portNativeLog"] };
 }
 
 // Which C a native port of its own (GBA) runs, what stands in for the libraries, and how far the game gets.
@@ -768,11 +781,11 @@ function renderPortSteps(report, steps = portSteps(report)) {
   if (report.recomp_available) $("portRecompile").textContent = `Run ${recompilerOf(report).name}`;
   if (report.native_port) $("portCompile").title = "Compile the game's C for this 64-bit computer, list what doesn't compile and what is still "
     + "missing, and link the game when nothing is. The game's own build doesn't change. Local CPU, no AI tokens.";
-  for (const id of ["portDrafts", "portCompile", "portCompileStop", "portRenameCalls", "portFixCalls", "portAssets", "portExtract", "portOpenRomExplorer", "portPlay", "portBeside", "portStop",
+  for (const id of ["portDrafts", "portCompile", "portCompileStop", "portNativePictures", "portNativePicturesStop", "portNativePicturesSettings", "portNativeExport", "portNativeExportStop", "portRenameCalls", "portFixCalls", "portAssets", "portExtract", "portOpenRomExplorer", "portPlay", "portBeside", "portStop",
     "portBehaviour", "portBehaviourStop", "portBehaviourSettings", "portScan", "portScanStop", "portScanSettings", "portPictures", "portPicturesStop", "portPicturesSettings", "portByteOrder", "portByteOrderStop", "portByteOrderSettings", "portState", "portStateStop", "portStateSettings", "portSound", "portSoundStop", "portSoundSettings", "portShiftability", "portShiftabilityStop", "portShiftabilitySettings", "portRecompile", "portRecompileStop"]) {
     if (parked && $(id)) parked.append($(id));  // back where they wait, then into their step
   }
-  for (const id of ["portDraftLog", "portCompileLog", "portRenameLog", "portFixCallsLog", "portAssetsLog", "portExtractLog", "portPlayLog",
+  for (const id of ["portDraftLog", "portCompileLog", "portNativeLog", "portRenameLog", "portFixCallsLog", "portAssetsLog", "portExtractLog", "portPlayLog",
     "portBehaviourLog", "portScanLog", "portPicturesLog", "portByteOrderLog", "portStateLog", "portSoundLog", "portShiftabilityLog", "portRecompileLog", "portDiscoveries"]) {
     if (parked && $(id)) parked.append(...withWork($(id)));
   }
@@ -1110,6 +1123,43 @@ async function draftPortData() {
     showJobError(log, error.message);
   } finally { finish(); }
   if (S.slug === slug) loadPortReadiness();
+}
+
+// The native port's picture check and Mac app: one at a time, sharing a log. "starting", then the job's id.
+let nativeJob = null;
+const NATIVE_JOBS = {
+  pictures: { path: "/api/pc-pictures", button: "portNativePictures", stop: "portNativePicturesStop", idle: "Stop checking",
+              doing: "Comparing the native port's pictures", done: "Compared." },
+  export: { path: "/api/pc-export", button: "portNativeExport", stop: "portNativeExportStop", idle: "Stop making the app",
+            doing: "Making the Mac app", done: "Made." },
+};
+
+async function runNativeJob(kind, existing = null) {
+  if (nativeJob) return;
+  const slug = S.slug, job = NATIVE_JOBS[kind], log = $("portNativeLog"), stop = $(job.stop);
+  nativeJob = existing?.id || "starting";
+  log.hidden = false; log._showJobProgress = true;
+  showJobError(log, "");
+  const finish = beginWork(log, job.doing, [$("portNativePictures"), $("portNativeExport"), $("portCompile"), $("portReload")], job.done);
+  if (existing?.progress) updateWorkProgress(log, existing.progress);
+  stop.textContent = job.idle; stop.disabled = !existing; stop.hidden = false;
+  try {
+    const body = kind === "pictures" ? { slug, frames: Number($("portNativePicturesFrames").value) || 5400, input: $("portNativePicturesInput").value || "" } : { slug };
+    if (!existing) nativeJob = (await api(job.path, { method: "POST", body })).job;
+    stop.disabled = false;
+    await followJob(nativeJob, log, null, () => S.slug === slug);
+  } catch (error) {
+    showJobError(log, error.message);
+  } finally { nativeJob = null; stop.hidden = true; finish(); }
+  if (S.slug === slug) loadPortReadiness();
+}
+
+async function stopNativeJob(kind) {
+  const job = NATIVE_JOBS[kind], stop = $(job.stop);
+  if (!nativeJob || nativeJob === "starting" || stop.disabled) return;
+  stop.disabled = true; stop.textContent = "Stopping…";
+  try { await api("/api/job/cancel", { method: "POST", body: { id: nativeJob } }); }
+  catch (error) { showJobError($("portNativeLog"), error.message); stop.disabled = false; stop.textContent = job.idle; }
 }
 
 let compileJob = null;  // Compile for PC's: "starting", then the job's id

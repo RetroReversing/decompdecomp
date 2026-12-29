@@ -200,8 +200,8 @@ function checkSides() {
 }
 
 /* The pictures that differ in the side drawer: each row opens its console | port | difference image. */
-function openPortPictures(pictures) {
-  const sides = checkSides();
+function openPortPictures(pictures, imagePath = "/api/picture-check/image", names = null) {
+  const sides = names || checkSides();
   const traced = pictures.differing.some((p) => p.function);
   const rows = pictures.differing.map((p) => `<tr><td>${p.task}</td><td>${p.differ_pct.toFixed(2)}%</td>`
     + `<td>${p.near_pct == null ? "—" : p.near_pct.toFixed(2) + "%"}</td>`
@@ -216,7 +216,7 @@ function openPortPictures(pictures) {
   root.querySelectorAll("[data-picture]").forEach((button) => { button.onclick = async () => {
     button.disabled = true;
     try {
-      const got = await api(`/api/picture-check/image?slug=${encodeURIComponent(S.slug)}&file=${encodeURIComponent(button.dataset.picture)}`);
+      const got = await api(`${imagePath}?slug=${encodeURIComponent(S.slug)}&file=${encodeURIComponent(button.dataset.picture)}`);
       const view = root.querySelector("#portPictureView");
       view.innerHTML = `<img alt="${sides.reference}'s picture, ${sides.ours}'s and their difference" style="max-width:100%;image-rendering:pixelated" src="${got.url}">`;
     } catch (error) { toast(error.message); } finally { button.disabled = false; }

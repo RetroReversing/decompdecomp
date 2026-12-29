@@ -483,7 +483,20 @@ const report={console:'Nintendo 64',recompiler:{name:'N64Recomp',about:'Looks fo
    await t.run('loadPortReadiness()');for(let i=0;i<9;i++)await Promise.resolve();
    assert.deepEqual([...t.c.followed],['c2'],'a check still running is followed, not started again');
    gba.link={...link,undefined:0,missing:[]};t.run('portBuild.mode="direct"');
-   assert.equal(t.c.recommendedPortAction(gba).button,gba.pc?'portPlay':'portCompile');assert.equal(step('Links for a PC').detail,'everything the game reaches is there');}
+   assert.equal(t.c.recommendedPortAction(gba).button,gba.pc?'portPlay':'portCompile');assert.equal(step('Links for a PC').detail,'everything the game reaches is there');
+   // the native port's picture check and Mac app: one at a time, stoppable, and followed again after leaving
+   const native=()=>step('Check the native port and keep it');gba.link={...gba.link,linked:true,pictures:{compared:27,same:24,differ:3,differing:[{task:200}]}};
+   assert.equal(native().detail,"24 of 27 pictures match the console's");assert.equal(native().drawer.label,'3 differ');
+   t.c.reply=async(url,opts)=>{if(url==='/api/pc-export')return {job:'e1'};if(url==='/api/job/cancel'){cancels.push(opts.body.id);return {};}return gba;};
+   const made=deferred();t.c.followJob=()=>made.promise;
+   const making=t.run("runNativeJob('export')");for(let i=0;i<6;i++)await Promise.resolve();
+   assert.equal(t.c.$('portNativeExport').disabled,true);assert.equal(t.c.$('portNativePictures').disabled,true);
+   await t.run("runNativeJob('export')");assert.equal(t.calls.filter(u=>u==='/api/pc-export').length,1,'one at a time');
+   await t.run("stopNativeJob('export')");assert.equal(cancels.at(-1),'e1');
+   made.resolve({});await making;assert.equal(t.c.$('portNativeExportStop').hidden,true);
+   gba.play={native_pictures_job:{id:'p2'}};t.c.followed=[];t.c.followJob=async(id)=>{t.c.followed.push(id);gba.play=null;return {};};
+   await t.run('loadPortReadiness()');for(let i=0;i<9;i++)await Promise.resolve();
+   assert.deepEqual([...t.c.followed],['p2']);assert.equal(t.calls.filter(u=>u==='/api/pc-pictures').length,0);}
   {const t=setup();t.c.S.tab='porting';const follow=deferred(),cancels=[];t.c.followJob=()=>follow.promise;t.c.updateWorkProgress=()=>{};
    const sheetReport={...report,screenshot_sheet_available:true,
      screenshot_sheet:{at:42,tiles:6,cols:3,rows:2,width:984,height:504,settings:{count:6,interval:3,cols:3,input:'120:A'}}};
