@@ -111,3 +111,30 @@ def unset(source, function) -> set[tuple]:
         else:
             reads.add(whole)
     return {one for one in reads if not any(one[:len(s)] == s or s[:len(one)] == one for s in sets if s[0] == one[0])}
+
+
+STEPPED = re.compile(rf'(?<![\w.>])({NAME})\s*(?:\+\+|--|[+-]=\s*{NUMBER.pattern}\s*[;)])|(?:\+\+|--)\s*({NAME})(?![\w\[.]|->)'
+                     rf'|(?<![\w.>])({NAME})\s*=[^;=]*?(?<![\w.>])\3\s*[+-]\s*{NUMBER.pattern}\)*\s*;')
+
+
+def stepped(source, function):
+    """The names a loop of `function` steps by a constant."""
+    body, out = _body(source, function), set()
+    for loop in re.finditer(r'\b(?:do|while|for)\b', body):
+        opening = body.find('{', loop.end())
+        if opening < 0 or ';' in body[loop.end():opening] and not loop[0] == 'for':
+            continue
+        depth = 0
+        for end in range(opening, len(body)):
+            depth += (body[end] == '{') - (body[end] == '}')
+            if not depth:
+                break
+        for found in STEPPED.finditer(body, loop.end(), end + 1):
+            out.add(found[1] or found[2] or found[3])
+    return out
+
+
+def unstepped(source, function, steps):
+    """Those of `steps` that `source` still reads and no loop steps: without its step a loop reads one element for ever."""
+    body = _body(source, function)
+    return {name for name in set(steps) - stepped(source, function) if len(re.findall(rf'(?<![\w.>]){name}\b', body)) > 1}

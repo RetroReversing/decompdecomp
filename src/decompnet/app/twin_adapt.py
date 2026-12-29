@@ -259,17 +259,20 @@ class Fit:
         """The source returning nothing, where the target hands nothing back (twin_void.py)."""
         made = twin_void.source(body.source, self.fn['name']) if twin_void.returns_nothing(self.flow) else None
         return [made] if made else []
+
     def elements(self, body):
         """Sources setting the element of a local array the target stores and this doesn't (twin_frame.py)."""
         if not body.flow:
             return []
         return twin_frame.sources(body, self.target, self.flow, self.lines(body), self.fn['name'], twin_evidence._text)
+
     def bases(self, body):
         """Sources reaching memory through another pointer where the target's base holds another value (twin_bases.py)."""
         if not body.flow:
             return []
         lines = self.lines(body)
         return twin_bases.exchanges(body.source, self.fn['name'], twin_bases.differing(body, self.target, self.flow, lines, self.syms.resolve))
+
     def surplus(self, body):
         """Sources without a condition that calls what the target calls less often (twin_surplus.py)."""
         made, wanted = self._effects(body), self._effects(self.target)
@@ -330,6 +333,7 @@ class Fit:
 
     computed, closest_settings, unset = False, None, frozenset()
     floor: Counter = Counter()  # calls and stores a source must keep, of those of the C this fit goes on from
+    steps: frozenset | set = frozenset()  # and the names its loops step (twin_unset.stepped)
     flow = None
 
     def _effects(self, body):
@@ -368,7 +372,11 @@ class Fit:
         made (`floor`). A closer score has come from deleting a store (the line whose instructions lined up with none: the
         store sat in a call's delay slot), which is a wrong program. The climb may pass through such a source: a statement
         goes before it is written back elsewhere."""
-        if body.exact or not self.floor:
+        if body.exact:
+            return True
+        if self.steps and twin_unset.unstepped(body.source, self.fn['name'], self.steps):
+            return False
+        if not self.floor:
             return True
         made, wanted = self._effects(body), self._effects(self.target)
         return not any(made[kind] < min(count, wanted[kind]) for kind, count in self.floor.items())
@@ -451,6 +459,7 @@ class Fit:
             return False
         if not self.floor:
             self.floor = self._effects(body)  # (the first source that builds: the C the fit began from)
+            self.steps = self.steps or twin_unset.stepped(source, self.fn['name'])
         if (self.closest is None or body.score < self.closest.score) and self._keeps(body):
             self.closest, self.closest_settings = body, self.settings
         if self.best is not None and (self._shape(body), body.score) >= (self._shape(self.best), self.best.score + sideways):
