@@ -373,6 +373,13 @@ class Function:
             return self.intrinsic(name, args, line)
         if name in self.defined:
             return [self.pin(line, self.defined)]
+        if name == "abs" and len(args) == 1 and self.address(name) is None:
+            # agbcc writes abs() as instructions of its own, so no function of the game has the name: the same here
+            if not result:
+                return []
+            value, less, negative = self.pin(args[0]["value"]), self.tmp(), self.tmp()
+            return [f"  {negative} = sub i32 0, {value}", f"  {less} = icmp slt i32 {value}, 0",
+                    f"  {result} = select i1 {less}, i32 {negative}, i32 {value}"]
         out, words, buffer = [], [], None
         for p in args:
             p["value"] = self.pin(p["value"])

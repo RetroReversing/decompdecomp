@@ -34,7 +34,9 @@ IR_FLAGS = [*CLANG, "-x", "c", "-std=gnu89", "-O0", "-g0", "-fno-sanitize=all", 
             "-fno-strict-aliasing", "-fwrapv", "-fno-delete-null-pointer-checks", "-ftrivial-auto-var-init=zero", "-Wno-everything",
             "-Wno-error=implicit-function-declaration", "-Wno-error=int-conversion", "-Wno-error=incompatible-pointer-types",
             "-fdiagnostics-print-source-range-info", "-Xclang", "-disable-O0-optnone", "-S", "-emit-llvm"]
-OBJECT_FLAGS = [*CLANG, "-mcpu=mvp+nontrapping_fptoint+sign_ext", "-O2", "-Wno-everything", "-c"]
+# (no switch lookup tables: they are data of the module's own, which would be written into a memory the machine doesn't
+# give it, so a game whose C has such a switch crashed as its library was loaded)
+OBJECT_FLAGS = [*CLANG, "-mcpu=mvp+nontrapping_fptoint+sign_ext", "-O2", "-mllvm", "-switch-to-lookup=false", "-Wno-everything", "-c"]
 LINK_FLAGS = ["--no-check-features", "--no-entry", "--allow-undefined", "--import-memory", "--export=__stack_pointer",
               "-z", "stack-size=65536"]
 
@@ -322,7 +324,7 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
     exe = ".exe" if os.name == "nt" else ""
     tools = {"zig": zig, "agbcc": toolchains.path("agbcc"),
              "cpp": toolchains.path("arm-gnu") / "bin" / f"arm-none-eabi-cpp{exe}",
-             "key": wasm_build._digest(*(toolchains.fingerprint(toolchains.get(t)) for t in TOOLS), (HERE / "lower.py").read_bytes(),
+             "key": wasm_build._digest(*(toolchains.fingerprint(toolchains.get(t)) for t in TOOLS), (HERE / "lower.py").read_bytes(), json.dumps(OBJECT_FLAGS),
                             (HERE / "source.py").read_bytes(), Path(__file__).read_bytes(),
                             (HERE / "abi.py").read_bytes(), (HERE / "placed.py").read_bytes(),
                             Path(lower.beir.__file__).read_bytes())}
@@ -341,6 +343,7 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
                 future.cancel()
             raise
     why = {name: r["why"] for name, r in results.items() if "why" in r}
+    why.update(short_calls(functions, results))
     built = sorted((f for f in functions if f["name"] not in why), key=lambda f: f["vram"])
     if not built:
         raise BuildError("None of the matched functions can run from C yet, so there is nothing to play this way."
@@ -448,6 +451,13 @@ def _disagreements(caller: str, call: dict, callee: dict) -> list[dict]:
         elif _WIDTH.get(mine, mine) != _WIDTH.get(theirs, theirs):
             out.append({**base, "kind": "argument-type", "argument": n, "passed": mine, "declared": theirs})
     return out
+
+
+def short_calls(functions: list[dict], results: dict) -> dict[str, str]:
+    """{caller: why} for the functions that pass a callee fewer arguments than it takes: the others are whatever the
+    registers hold on the console, which the C doesn't say, so these run as the ROM's own code."""
+    return {name: f"it calls {r['callee']} with fewer arguments than it takes, which only its instructions say"
+            for name, records in disagreements(functions, results).items() for r in records if r["kind"] == "missing-arguments"}
 
 
 def disagreements(functions: list[dict], results: dict) -> dict[str, list[dict]]:

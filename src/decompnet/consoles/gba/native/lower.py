@@ -157,6 +157,16 @@ class Module:
                 value = None if "external" in words else beir.split_list(rest)[0]
                 yield _bare(m[1]), words, m[3], kind.strip(), value
 
+    def sites(self) -> list[list]:
+        """[[callee, how many arguments it is passed]] of every call by name."""
+        found = set()
+        for line in self.lines:
+            if (m := shared._CALL.match(line)) and (called := re.search(rf"({shared._NAME})\(", m[2])):
+                inside, _ = shared._arguments(m[2][called.end() - 1:])
+                if not (name := _bare(called[1])).startswith("llvm."):
+                    found.add((name, len(beir.split_list(inside))))
+        return sorted(map(list, found))
+
     def facts(self) -> dict:
         """What the placement and the link need to know, as plain values."""
         data = {}
@@ -174,7 +184,7 @@ class Module:
                 used |= {_bare(r) for r in _REF.findall(line[1:] if line.startswith("@") else line)}
         signatures = {name: signature_of(self.defined[name]) for name in self.own}
         return {"data": {n: d for n, d in data.items() if d["how"] != "needs" or n in used}, "defines": sorted(self.own),
-                "signatures": signatures,
+                "signatures": signatures, "sites": self.sites(),
                 "calls": sorted(n for n in used if n in self.functions and n not in self.defined and not n.startswith("llvm."))}
 
     # ---- lowering ----
