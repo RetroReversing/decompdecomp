@@ -23,3 +23,12 @@ The new site requires the same callee and exact displacement in
 the target delay slot. It emitted the verified C, and a source
 whose offset disagreed with the target produced no candidate.
 This measures one function with no additional scaffolding.
+
+A second Quake N64 transition passes the same member as the second
+argument of a helper with a constant first argument. MIPS I brought
+its saved score from 1130 to 150. The same byte-pointer cast took
+the score to 0, which the app verified over all 43 instructions.
+[The second-argument extension](https://github.com/RetroReversing/decomp-repair/pull/8199)
+checks the load and delay-slot add in `$a1`, the intervening
+constant in `$a0`, and the named call. It reproduced the exact C
+and refused a different target displacement.
