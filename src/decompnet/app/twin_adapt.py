@@ -26,6 +26,7 @@ from . import (
     regional_adapt,
     regional_edits,
     twin_arms,
+    twin_bases,
     twin_evidence,
     twin_packets,
     twin_records,
@@ -252,6 +253,12 @@ class Fit:
     def strides(self, body):
         return twin_records.strides(body, self.flow, self.struct_sizes) if body.flow else []
 
+    def bases(self, body):
+        """Sources reaching memory through another pointer where the target's base holds another value (twin_bases.py)."""
+        if not body.flow:
+            return []
+        lines = self.lines(body)
+        return twin_bases.exchanges(body.source, self.fn['name'], twin_bases.differing(body, self.target, self.flow, lines, self.syms.resolve))
     def surplus(self, body):
         """Sources without a condition that calls what the target calls less often (twin_surplus.py)."""
         made, wanted = self._effects(body), self._effects(self.target)
@@ -451,12 +458,12 @@ class Fit:
         """Every evidence step once, then the first single edit that helps. False when nothing did."""
         moved = False
         for step in (self.symbols, self.strings, self.records, self.stepped, self.strides, self.vectors, self.exchanged, self.layouts, self.numbers,
-                     self.pooled, self.parameters, self.surplus):
+                     self.pooled, self.parameters, self.bases, self.surplus):
             before = self.best
             for source in step(before):
                 if self._try(step.__name__, source, sideways=self.best is before):
                     moved = True
-                    if step != self.parameters:  # (every place of a new parameter builds: the closest is the one)
+                    if step not in (self.parameters, self.bases):  # (several build and come closer: the closest is the one)
                         break
             if self.best.exact:
                 return True
