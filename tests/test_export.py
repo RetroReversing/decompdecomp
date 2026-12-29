@@ -1131,3 +1131,46 @@ def test_generated_resplit_cleanup_stays_cancellable(tmp_path, monkeypatch):
     monkeypatch.setattr(export.time, 'sleep', lambda _: None)
     with pytest.raises(RuntimeError, match='cancelled'):
         export.clear_generated(tmp_path / 'asm', Log())
+
+
+def test_an_export_tells_the_next_person_how_to_carry_on(tmp_path):
+    """The close attempts, the compiler's guide and the hashes go out with the tree (a three-line AGENTS.md was all
+    it said before)."""
+    if not _ready("n64"):
+        pytest.skip("needs the n64 toolchain and binutils-mips")
+    net, slug = _decompile(tmp_path, "n64", skip=("abs_s32",))
+    agent, _ = net.local_agent("agent")
+    near = csource.get((GAME / "game.c").read_text(), "abs_s32").replace("-v : v", "-v : v + 1")
+    assert not net.attempt(agent, "abs_s32", near, slug)["matched"]
+    out = net.export_rom(slug, log=lambda *_: None)
+    assert out["identical"], out["log"]
+    tree = Path(out["path"])
+    attempt = next((tree / "nonmatching").glob("*/abs_s32.c")).read_text()
+    assert "does NOT match" in attempt and "#ifdef NON_MATCHING" in attempt and "-v : v + 1" in attempt
+    build = json.loads((tree / "build.json").read_text())
+    agents = (tree / "AGENTS.md").read_text()
+    assert build["compiler"]["toolchain"] in agents and "nonmatching/" in agents
+    assert (tree / "MATCHING.md").read_text().count("\n## ") > 3
+    assert build["sha1"] in (tree / "README.md").read_text()
+    assert yaml.safe_load((tree / "decomp.yaml").read_text())["versions"][0]["sha1"] == build["sha1"]
+    assert "AGPL-3.0" in (tree / "NOTICE.md").read_text()
+
+
+def test_a_repository_keeps_its_own_documents_and_takes_the_new_ones(tmp_path):
+    from decompnet.app import rebuildable_repository
+    from decompnet.rom import export_docs
+
+    agents = tmp_path / "AGENTS.md"
+    agents.write_text("# Working on this decompilation\n\n- Goal: C that the original compiler turns into...\n")
+    assert export_docs.generated(agents)  # the earlier three lines: replaced
+    agents.write_text(export_docs.MARK + "\nold\n")
+    assert export_docs.generated(agents)
+    agents.write_text("# Our rules\n")
+    assert not export_docs.generated(agents)
+    ignore = tmp_path / ".gitignore"
+    ignore.write_bytes(b"/*\r\n!/.gitignore\r\n")
+    rebuildable_repository._allow(ignore, rebuildable_repository.ADDED_DOCS)
+    rebuildable_repository._allow(ignore, rebuildable_repository.ADDED_DOCS)
+    assert ignore.read_bytes() == b"/*\r\n!/.gitignore\r\n!/MATCHING.md\r\n!/decomp.yaml\r\n"
+    assert all(rebuildable_repository.public(name) for name in ("MATCHING.md", "decomp.yaml", "NOTICE.md"))
+    assert not rebuildable_repository.public("nonmatching/seg/f.c")
