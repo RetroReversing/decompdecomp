@@ -261,3 +261,15 @@ def test_no_lane_gives_the_library_the_stored_text():
     for path in root.rglob('*.py'):
         for call in re.findall(r"repair_asm\.(?:current|canonical)\(.*", path.read_text()):
             assert "['asm'] or ''" not in call and ".get('asm')" not in call, f'{path.name}: {call[:120]}'
+
+
+def test_a_split_label_inside_a_symbol_is_read_as_the_symbol_and_an_offset():
+    """The split names data inside another symbol by its own address (`%lo(D_80238618)`) and the C writes
+    `&frame + 0x8C`: a guard on `%lo(frame + 0x8C)` found nothing."""
+    net = SimpleNamespace(rename_tokens=lambda proj, token: {'D_80238618': 'frame+0x8C'}.get(token, token))
+    asm = 'lui        $a0, %hi(D_80238618)\n lw         $a0, %lo(D_80238618)($a0)\n'
+    out = repair_asm.current(net, {}, {'asm': asm}, 'x = M2C_FIELD(&frame, s32 *, 0x8C);')
+    assert out == 'lui        $a0, %hi(frame + 0x8C)\n lw         $a0, %lo(frame + 0x8C)($a0)\n'
+    # a source that spells the label, or neither, keeps the listing as it is
+    assert repair_asm.current(net, {}, {'asm': asm}, 'x = D_80238618; y = &frame;') == asm
+    assert repair_asm.current(net, {}, {'asm': asm}, 'frame(x);') == asm
