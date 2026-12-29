@@ -31,7 +31,7 @@ TOOLS = ("arm-gnu", "agbcc", "zig", "wabt")
 JOBS = 4  # compiles at once: the user's helpers go on working
 CLANG = ["-target", "wasm32-freestanding"]
 IR_FLAGS = [*CLANG, "-x", "c", "-std=gnu89", "-O0", "-g0", "-fno-sanitize=all", "-ffreestanding", "-fno-builtin", "-funsigned-char", "-fbracket-depth=2048",
-            "-fno-strict-aliasing", "-fwrapv", "-fno-delete-null-pointer-checks", "-ftrivial-auto-var-init=zero", "-Wno-everything",
+            "-fno-strict-aliasing", "-fwrapv", "-fno-delete-null-pointer-checks", "-ftrivial-auto-var-init=zero", "-Wno-everything", "-Wreturn-type",
             "-Wno-error=implicit-function-declaration", "-Wno-error=int-conversion", "-Wno-error=incompatible-pointer-types",
             "-fdiagnostics-print-source-range-info", "-Xclang", "-disable-O0-optnone", "-S", "-emit-llvm"]
 # (no switch lookup tables: they are data of the module's own, which would be written into a memory the machine doesn't
@@ -188,12 +188,23 @@ def clang_error(done) -> str:
     return error
 
 
-def _ir(src: Path, ir: Path, folder: Path, tools: dict, env: dict, extra=()) -> str:
-    """clang's IR of a function's prepared source; returns what it printed."""
+FALLS_OFF = ("it can end without returning a value: the original hands its caller whatever the register holds, which only "
+             "its instructions say")
+
+
+def falls_off(done) -> bool:
+    """Whether `clang` saw a way out of a function that returns a value without one. agbcc leaves r0 as it was, and a
+    caller may read it; a current compiler hands back anything. (A game's `objHandleTrigger` told its caller to go on
+    that way: run from C, the first level broke at the first trigger the player touched.)"""
+    return bool(re.search(r"\[-W(?:[\w-]+,)*return-(?:type|mismatch)\]", done.stderr))
+
+
+def _ir(src: Path, ir: Path, folder: Path, tools: dict, env: dict, extra=()):
+    """clang's IR of a function's prepared source; returns the run."""
     done = clang([tools["zig"], "cc", *IR_FLAGS, *extra, src, "-o", ir], src, folder, env)
     if done.returncode:
         raise lower.Refused("a current compiler refuses its C: " + clang_error(done))
-    return done.stdout
+    return done
 
 
 def _records(src: Path, folder: Path, tools: dict, env: dict) -> dict:
@@ -202,7 +213,7 @@ def _records(src: Path, folder: Path, tools: dict, env: dict) -> dict:
     try:
         # an unused name of its own each time: Zig's cache answers a compile it has done with no output
         return abi.records(_ir(src, spare, folder, tools, env,
-                               ["-Xclang", "-fdump-record-layouts", f"-DDECOMP_LAYOUTS_{time.time_ns()}"]))
+                               ["-Xclang", "-fdump-record-layouts", f"-DDECOMP_LAYOUTS_{time.time_ns()}"]).stdout)
     finally:
         spare.unlink(missing_ok=True)
 
@@ -247,7 +258,8 @@ def compile_function(fn: dict, folder: Path, tools: dict, address, thumb, rom: R
         ir = folder / f"{stem}.ll"
 
         def lowered(extra=()):
-            _ir(src, ir, folder, tools, env, extra)
+            if falls_off(_ir(src, ir, folder, tools, env, extra)):
+                out["falls_off"] = True
             work = lower.Function(ir.read_text(encoding="utf-8"), fn["name"], fn["vram"],
                                   original_cost(fn["code"], fn["thumb"]), known, thumb, rom.finder(fn["code"]),
                                   placed=where if fn.get("matched") else None,
@@ -344,6 +356,7 @@ def build(functions: list[dict], address, thumb, image: bytes, out: Path, librar
             raise
     why = {name: r["why"] for name, r in results.items() if "why" in r}
     why.update(short_calls(functions, results))
+    why.update({name: FALLS_OFF for name, r in results.items() if r.get("falls_off") and name not in why})
     built = sorted((f for f in functions if f["name"] not in why), key=lambda f: f["vram"])
     if not built:
         raise BuildError("None of the matched functions can run from C yet, so there is nothing to play this way."

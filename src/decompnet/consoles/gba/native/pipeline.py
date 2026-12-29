@@ -111,6 +111,8 @@ def compile_file(file: dict, folder: Path, use: dict, env: dict) -> dict:
         if file["own"] and set(file["own"]) - module.own:
             raise lower.Refused("its C doesn't define it under its own name")
         out["facts"] = module.facts()
+        if shared.falls_off(done):
+            out["facts"]["falls_off"] = True
     except lower.Refused as why:
         out = {"kind": out.get("kind", "other"), "why": str(why)}
     except (ValueError, KeyError, IndexError, AttributeError, TypeError) as error:
@@ -176,12 +178,16 @@ def guessable(code: bytes) -> bool:
 
 
 def short_calls(facts: dict, place: Placement, stems) -> dict[str, str]:
-    """{file: why} for the files among `stems` that call a function with C passing fewer arguments than it takes. On the
-    console the others are whatever the registers hold there, which no C states, so such a function runs as C made from its
+    """{file: why} for the files among `stems` whose C doesn't say all their instructions do: one that can end without
+    returning a value (matched/pipeline.py, `falls_off`), or calls a function with C passing fewer arguments than it takes.
+    On the console the others are whatever the registers hold there, which no C states, so such a function runs as C made from its
     own instructions. (A game's `updateScrollingLayer(layer)` took its scroll step from r1 and r2; run from C the
     background drifted from the first frame it moved.)"""
     found = {}
     for stem in stems:
+        if facts.get(stem, {}).get("falls_off"):
+            found[stem] = shared.FALLS_OFF
+            continue
         for name, passed in facts.get(stem, {}).get("sites", ()):
             takes = place.signatures.get(place.canonical(name), {}).get("params", ())
             if "..." not in takes and passed < len(takes):

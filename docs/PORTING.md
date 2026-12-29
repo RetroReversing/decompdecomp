@@ -1621,6 +1621,9 @@ window to say which of them the game reaches, in order.
 - **Short calls.** A matched function that passes a callee fewer arguments than it takes is translated from its instructions too
   (on one game 10 functions; one of them took a background's scroll step from r1 and r2, so run from C the background drifted).
   `abs`, which agbcc writes in line and no function of the game is called, is the port's own in both builds.
+- **No value returned.** A function that returns a value and can reach its end without one runs from its instructions as
+  well, in both builds: agbcc leaves whatever r0 holds, and callers read it (one game's first level broke on its first
+  trigger).
 - **Stubs.** Everything else the game could need is a stub: `the game reached X, which has no C in this port (called by Y, frame
   N)`. A crash in the game's C names the function too (unproven C can be wrong).
 - **The run with no window** goes on past each stub (returning 0) for a minute, to list what else is reached. Only its first stop
