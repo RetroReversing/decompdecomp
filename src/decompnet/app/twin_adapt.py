@@ -34,6 +34,7 @@ from . import (
     twin_statements,
     twin_surplus,
     twin_unset,
+    twin_void,
 )
 from .twin_evidence import Body
 
@@ -254,6 +255,10 @@ class Fit:
     def strides(self, body):
         return twin_records.strides(body, self.flow, self.struct_sizes) if body.flow else []
 
+    def result(self, body):
+        """The source returning nothing, where the target hands nothing back (twin_void.py)."""
+        made = twin_void.source(body.source, self.fn['name']) if twin_void.returns_nothing(self.flow) else None
+        return [made] if made else []
     def elements(self, body):
         """Sources setting the element of a local array the target stores and this doesn't (twin_frame.py)."""
         if not body.flow:
@@ -464,7 +469,7 @@ class Fit:
         """Every evidence step once, then the first single edit that helps. False when nothing did."""
         moved = False
         for step in (self.symbols, self.strings, self.records, self.stepped, self.strides, self.vectors, self.exchanged, self.layouts, self.numbers,
-                     self.pooled, self.parameters, self.elements, self.bases, self.surplus):
+                     self.pooled, self.parameters, self.result, self.elements, self.bases, self.surplus):
             before = self.best
             for source in step(before):
                 if self._try(step.__name__, source, sideways=self.best is before):
