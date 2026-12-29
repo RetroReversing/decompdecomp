@@ -1,0 +1,55 @@
+"""What the look-alike fit (app/twin_evidence.py) reads from a listing to write into a source."""
+from types import SimpleNamespace
+
+from decompnet.app import twin_evidence
+from decompnet.arch import mips_values
+
+A2, V0 = 6, 2
+
+
+def li(rt, value):
+    return 9 << 26 | rt << 16 | value & 0xffff
+
+
+def sh(rt, offset, base=A2):
+    return 41 << 26 | base << 21 | rt << 16 | offset
+
+
+def body(source, words, pairs=None, refs=None):
+    return SimpleNamespace(source=source, words=words, refs=refs or {}, pairs=pairs or {})
+
+
+def test_a_store_lined_up_with_another_member_does_not_take_its_value():
+    """`sh $zero, 0xC($a2)` paired with the target's `sh $v0, 8($a2)` was rewritten to store its 78."""
+    source = 'void f(u8 *p) {\n*(s16 *) (p + 0xC) = 0;\n}'
+    ours = body(source, [sh(0, 0xC)], {0: 1})
+    target = body('', [li(V0, 78), sh(V0, 8), sh(0, 0xC)])
+    assert twin_evidence.Statements(ours, target, {0: 2}, str).values() == []
+    ours.pairs = {0: 2}
+    assert twin_evidence.Statements(body(source.replace('= 0;', '= 5;'), [li(V0, 5), sh(V0, 0xC)], {1: 2}), target, {1: 2}, str).values()
+
+
+def test_a_call_lined_up_with_another_callee_keeps_its_arguments():
+    source = 'void f(void) {\ng(1);\n}'
+    words = [3 << 26, li(4, 1)]
+    ours = body(source, words, {0: 0}, {0: (4, 'g', 0)})
+    other = body('', [3 << 26, li(4, 9)], refs={0: (4, 0x80001000, 0)})
+    names = {0x80001000: 'h'}.get
+    assert twin_evidence.Statements(ours, other, {0: 2}, lambda a, call=False: names(a)).values() == []
+    assert twin_evidence.Statements(ours, other, {0: 2}, lambda a, call=False: 'g').values()
+
+
+def test_a_register_set_again_no_longer_holds_the_pointer():
+    seen = twin_evidence.Statements(body('', []), body('', [sh(0, 0), 32 << 26 | A2 << 16, sh(0, 4), 3 << 26, 0]), {}, str)
+    exprs = {A2: [(0, 'obj')]}
+    assert seen._held(exprs, A2, 1) == 'obj'
+    assert seen._held(exprs, A2, 2) is None
+
+
+def test_values_after_a_likely_branch_or_a_call_through_a_register():
+    """A likely branch's delay slot does not run on the way through, and `jalr` changes what `jal` does."""
+    beql = 20 << 26 | V0 << 21 | 8
+    assert mips_values.read([li(V0, 3), beql, li(V0, 7), sh(V0, 0)], {})[0][3][1] == ('int', 3)
+    jalr = 0x0320f809  # jalr $t9
+    assert mips_values.read([li(V0, 3), jalr, 0, sh(V0, 0)], {})[0][3][1] is None
+    assert mips_values.written(sh(V0, 0)) is None and mips_values.written(li(V0, 1)) == V0 and mips_values.written(3 << 26) == 31
