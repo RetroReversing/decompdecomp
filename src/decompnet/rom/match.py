@@ -40,7 +40,13 @@ from ..elfobj import (
     unmangle,
 )
 from ..network import NetworkError
-from .link import DataMismatch, LinkResult, significant  # (re-exported: callers still ask match.LinkResult)
+from .link import (
+    CONSTANT_SECTIONS,
+    DataMismatch,
+    LinkResult,
+    layout_problems,
+    significant,
+)  # (re-exported: callers still ask match.LinkResult)
 from .split import RomFunction
 from .symbols import AUTO_NAME, SymbolTable
 
@@ -64,7 +70,6 @@ _ADDS = {0x20, 0x21, 0x22, 0x23, 0x2C, 0x2D, 0x2E, 0x2F}  # SPECIAL's add/addu/s
 _ADDI = {0x08, 0x09, 0x18, 0x19}  # addi/addiu/daddi/daddiu
 _LUI = 0x0F
 # Sections a compiler or assembler keeps constants in (literal pools, strings, const data, switch tables)
-_CONSTANT_SECTIONS = (".rodata", ".rdata", ".lit")
 
 ReadFn = Callable[[int, int], "bytes | None"]
 # Only the hosted worker's per-request protocol can install this routine; ordinary attempts stay in-process.
@@ -746,7 +751,7 @@ class _Linker:
         functions were saved as matched with invented constants. A compiler's constants are loaded with the code, so
         those are also read at its ROM-to-RAM offset (`own_image`, on readers made for one function)."""
         data = self.required_read(addr, size)
-        if data is None and self.elf.get_section(shndx).name.startswith(_CONSTANT_SECTIONS):
+        if data is None and self.elf.get_section(shndx).name.startswith(CONSTANT_SECTIONS):
             own_image = getattr(self.read, "own_image", None)
             if own_image is not None:
                 return own_image(addr, size)
@@ -875,6 +880,8 @@ class _Linker:
             linked, instructions_exact = link_instructions(code, self.target, patches)
         for (dshndx, off), addr in sorted(self.data.items()):
             self.verify_data(dshndx, off, addr, instructions_exact=instructions_exact)
+        for text in layout_problems(self.elf, self.local_map, self._hi_placed):
+            self.problem(text)
         exact = not self.problems and instructions_exact
         placements: dict[str, dict[int, int]] = {}
         for (dshndx, off), addr in self.local_map.items():

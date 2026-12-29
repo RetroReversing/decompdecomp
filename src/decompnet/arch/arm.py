@@ -13,7 +13,7 @@ import capstone
 from elftools.elf.elffile import ELFFile
 from elftools.elf.relocation import RelocationSection
 
-from ..rom.link import LinkResult, significant
+from ..rom.link import LinkResult, layout_problems, significant
 
 RELOC_MASKS = {  # relocation type -> (byte offset from r_offset, length, little-endian bitmask to clear)
     28: (0, 4, 0x00FFFFFF),  # R_ARM_CALL
@@ -421,6 +421,8 @@ def link(obj: bytes, name: str, target: ArmTarget, symbols, read) -> LinkResult:
                 problem(f"relocation type {rtype} isn't supported yet")
 
     _verify_own(elf, symtab_all, name, shndx, start, target, symbols, read, own, problem)
+    for text in layout_problems(elf, own):
+        problem(text)
     placements: dict[str, dict[int, int]] = {}
     for (sec_idx, offset), original in own.items():
         placements.setdefault(elf.get_section(sec_idx).name, {})[offset] = original

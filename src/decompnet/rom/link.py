@@ -36,6 +36,39 @@ class LinkResult:
     inferred_library_calls: dict[str, int] = field(default_factory=dict)
 
 
+# Sections of the compiler's constants, read-only data a function loads (a section's name starts with one of these).
+CONSTANT_SECTIONS = (".rodata", ".rdata", ".lit")
+
+
+def layout_problems(elf, placed: dict[tuple[int, int], int], upper_only: set | frozenset = frozenset()) -> list[str]:
+    """A writable section of a candidate's object is linked at one address: every datum in `placed` ((section index, offset)
+    -> the game's address) must agree where its section starts. Placed one by one, statics named after the game's
+    globals in another order each got the address their instruction wanted, and a program that read two of them in
+    exchanged roles scored 0. `upper_only`: data whose address is known only to its upper half (a MIPS `%hi`).
+
+    Constant sections are not held to one base: the original file keeps other functions' strings and constants in
+    between, and pads them by where this function's start in it, so one function alone can't reproduce the gaps.
+    Each of their data is compared with the ROM where the code reads it, and nothing writes it."""
+    sections: dict[int, list[tuple[int, int]]] = {}
+    for (shndx, off), addr in placed.items():
+        sections.setdefault(shndx, []).append((off, addr))
+    problems = []
+    for shndx, rows in sorted(sections.items()):
+        section = elf.get_section(shndx)
+        if section.name.startswith(CONSTANT_SECTIONS):
+            continue
+        bases = {(addr - off) & 0xFFFFFFFF for off, addr in rows if (shndx, off) not in upper_only}
+        if not bases or len(bases) == 1 and all(
+                (next(iter(bases)) + off + 0x8000) >> 16 & 0xFFFF == (addr + 0x8000) >> 16 & 0xFFFF
+                for off, addr in rows):
+            continue
+        at = ", ".join(f"+0x{off:X} at 0x{addr & 0xFFFFFFFF:08X}" for off, addr in sorted(rows)[:4])
+        problems.append(f"no one address for {section.name} puts your data where the game's code reads it ({at}"
+                        f"{', …' if len(rows) > 4 else ''}): declare the game's globals `extern` and keep your own "
+                        f"data in the game's order")
+    return problems
+
+
 def _text(data: bytes) -> bool:
     return bool(data) and all(32 <= c < 127 or c in (9, 10, 13, 27) or c >= 0x80 for c in data)
 
