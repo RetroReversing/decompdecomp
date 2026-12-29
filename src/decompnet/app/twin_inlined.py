@@ -16,6 +16,7 @@ import threading
 from array import array
 from collections import Counter, OrderedDict, defaultdict
 from difflib import SequenceMatcher
+from itertools import zip_longest
 
 from ..arch.mips_flow import Flow, add
 from ..forks import csource
@@ -361,18 +362,31 @@ def _caller_s(writer, start, end, result):
 def sources(net, proj, fn, fit, source, inside=None):
     """[the saved C with the lines of an inlined matched function a call of a copy of it]"""
     inside = donors(net, proj, fn, fit.target.words) if inside is None else inside
+    out, skipped = _sources(net, proj, fn, fit, source, inside)
+    if skipped:  # (lines an earlier one took: two that are alike, and the second is the one inlined. It goes first once)
+        other = _sources(net, proj, fn, fit, source, sorted(inside, key=lambda one: one['name'] not in skipped))[0]
+        out = [made for pair in zip_longest(out, other) for made in pair if made is not None]
+    return list(dict.fromkeys(out))[:STARTS]
+
+
+def _sources(net, proj, fn, fit, source, inside):
+    """(the sources in one order of the donors, the names of those that found their lines taken)."""
     read = fit.described(source) if inside else None
     if read is None:
-        return []
+        return [], set()
     (body, writer), big, taken = read, bool(proj['big_endian']), []
     held, symbols, each, records = _locals(writer), net.symbols(proj['id']), [], []
+    skipped = set()
     for donor in inside:
         words, copy = twin_evidence.words(donor['target'], big), f'{donor["name"]}_inline'
         signature, flow, edits = signed(donor['matched_source'], donor['name']), Flow(words, {}, donor['name']), []
         found = regions(words, fit.target.words) if signature else []
         for first, last, pairs in found:
             lines = _lines(writer, first, last, set(pairs.values()))
-            if not lines or any(lines[0] <= end and start <= lines[1] for start, end in taken):
+            if not lines:
+                continue
+            if any(lines[0] <= end and start <= lines[1] for start, end in taken):
+                skipped.add(donor['name'])
                 continue
             given = arguments(flow, fit.flow, pairs, signature[2])
             writer.members, writer.declared = {}, {}
@@ -426,7 +440,7 @@ def sources(net, proj, fn, fit, source, inside=None):
         for copy in dict.fromkeys(k[0] for k in each):
             source = narrowed(source, fn['name'], copy) or source
         out.append(source)
-    return list(dict.fromkeys(out))[:STARTS]
+    return list(dict.fromkeys(out))[:STARTS], skipped
 
 
 def direct(source, function, called):

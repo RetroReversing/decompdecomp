@@ -333,3 +333,15 @@ def test_a_function_pointer_the_copy_calls_otherwise_is_declared_once_and_takes_
     assert made.startswith('extern s32 (*handler)();\n')
     kept = 'extern s32 (*handler)(s32);\nvoid f(void) {\n    handler(1);\n}\n'
     assert twin_inlined.any_arguments(kept) == kept
+
+
+def test_a_donor_whose_lines_were_taken_goes_first_once(monkeypatch):
+    tried = []
+
+    def one_order(net, proj, fn, fit, source, inside):
+        tried.append([d['name'] for d in inside])
+        first = inside[0]['name']
+        return [f'{first} {n}' for n in range(12)], {'b'} if first == 'a' else set()
+    monkeypatch.setattr(twin_inlined, '_sources', one_order)
+    made = twin_inlined.sources(None, {}, {}, None, '', [{'name': 'a'}, {'name': 'b'}])
+    assert tried == [['a', 'b'], ['b', 'a']] and made[:4] == ['a 0', 'b 0', 'a 1', 'b 1'] and len(made) == twin_inlined.STARTS
