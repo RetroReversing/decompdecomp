@@ -123,7 +123,7 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
 - `sites` (at most 10, each with at most 4 `where` guards): `match` is a Python regular expression (multi-line) run
   with comments and strings blanked, on the part `"in"` names: the function's `body` (the default), its `signature` (the parameter list), the `declarations` before its
   definition (externs, prototypes), its `return_type` (the definition up to its name), or `helpers` (the bodies of the
-  `static` or `inline` functions of the file that it calls). Library releases before a place refuse a rule that names it.
+  `static` or `inline` functions of the file that it calls), or `macros` (the replacement text of the file's function-like macros that the function uses, at most 8). Library releases before a place refuse a rule that names it.
   In `match`, `@IDENT@` is a C identifier, `@INTEGER@` an integer type, `@PARENS@`
   one balanced parenthesised group (without `;{}`) and `@BODY@` what stands between a block's braces, its own blocks
   included (`\\{(?P<body>@BODY@)\\}`), both up to ten deep. `@PARAM0@` to `@PARAM9@`, in `match` and in `replace`, is the
