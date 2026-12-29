@@ -85,6 +85,8 @@ NEIGHBOUR_SHARE = 2 / 3
 NOTE_AT = 0.9  # a non-exact profile is told to the next agent when it scores at most this share of the saved C's own score
 COMMON_MIN = 5  # functions of the project on one per-function profile before it is worth judging under an unrelated one
 CHILD_PROBES = 64  # compiles the autopilot's pass allows for repair children (judge_children)
+NEAR_EXACT = 30  # a profile that scores the text this low, and clearly closer, is worth its repair children there
+NEAR_CHILDREN = 32  # ... at most this many of them, within CHILD_PROBES
 CXX_CHILDREN = 8  # repair children of each text judged under a C++ profile (target_signs)
 IDO_ISA_CHILDREN = 8  # children per text for one close sibling ISA, within CHILD_PROBES
 COMMON_PROBES = 2  # ... at most this many of them, the most used first
@@ -552,7 +554,9 @@ def with_levels(planned, levels) -> list[dict]:
 
 
 # (a closer neighbours profile is adopted outright: adopt_neighbours)
-CLIMB_FAMILIES = ('project', 'project_default', 'ido_release')
+# (`fp` and `small_data`: a float leaf scored 35 under its own register file and 20 under -mfp32, two repairs from
+# exact there, and only ever got a note)
+CLIMB_FAMILIES = ('project', 'project_default', 'ido_release', 'fp', 'small_data', 'small_data_fp')
 
 
 def climb_keys(planned, levels) -> set:
@@ -813,7 +817,15 @@ def _lacks_newer_leads(record) -> bool:
     """Whether a pass recorded before them would now go on: a floating-point flip that was closer (second_cse_after_fp),
     or the project's own compiler closer by less than NOTE_AT (closer_level)."""
     own_score = record.get('own_score')
-    if record.get('second_cse') or not isinstance(own_score, int):
+    if not isinstance(own_score, int):
+        return False
+    probes = record.get('probes') or ()
+    # (a near-exact profile now gets its repair children, and a closer register file or small-data threshold is searched)
+    if not record.get('near') and near_profile(probes, own_score) \
+            or not record.get('lead') and any(e.get('family') in ('fp', 'small_data', 'small_data_fp') and e.get('score') is not None
+                                              and e['score'] <= own_score * NOTE_AT for e in probes):
+        return True
+    if record.get('second_cse'):
         return False
     return any(entry.get('family') == 'fp' and entry.get('score') is not None and entry['score'] < own_score
                or not record.get('lead') and _closer_default(entry, own_score) for entry in record.get('probes') or ())
@@ -1059,7 +1071,7 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
     search.log(f'Profile probe: {len(planned)} per-function profile(s): '
                + '; '.join(f"{p['toolchain']} {' '.join(p['flags'])} ({p['family']})" for p in planned) + '.')
     scores, complete, matched = [], False, False  # (finished only when the loop below ends: a Stop or a spent allowance raises past it)
-    draft_own, record = None, {}
+    draft_own, record, record_near = None, {}, False
     try:
         from . import ido_compat, native_profile_judge
         # the saved C (and the machine draft, and the attempt kept under a profile) under every planned profile, judged at once by the gateway
@@ -1145,6 +1157,11 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
                     matched = True
                     return True
                 scores.append({**item, 'score': score})
+            if near := near_profile(scores, fn['best_score']):
+                record_near = True
+                if judge_near(search, agent, proj, fn, source, draft, near, facts):
+                    matched = True
+                    return True
             others = other_compiler_levels(facts, planned, scores, fn['best_score'])
             if others and judge_other_levels(search, agent, proj, fn, source, draft, others, scores):
                 matched = True
@@ -1162,6 +1179,10 @@ def run(search, agent, proj, fn, source, *, climb=True) -> bool:
             lead = refuted_lead(scores) or closer_level(scores, level_keys, fn['best_score'], draft_own)
             record = diagnose(search, agent, proj, fn, source, facts.own, scores, complete, lead=lead,
                               draft_own=draft_own, said=before is not None)
+            if record_near:
+                record['near'] = True
+                if complete:
+                    keep(net, proj, fn, source, facts.own, record)
             if not lead and complete and not record.get('adopted'):
                 lead = neighbour_lead_unadopted(scores, fn['best_score'], draft_own)
                 if lead:
@@ -1208,6 +1229,25 @@ def judge_other_levels(search, agent, proj, fn, source, draft, items, scores) ->
             if score is not None:
                 scores.append({**item, 'score': score, **which})
     return False
+
+
+def near_profile(scores, own_score) -> dict | None:
+    """The closest profile that scores a text at most NEAR_EXACT and clearly under the saved best, or None."""
+    if own_score is None:
+        return None
+    near = [e for e in scores if e['score'] is not None and 0 < e['score'] <= min(NEAR_EXACT, own_score * NOTE_AT)
+            and not e.get('children')]
+    return min(near, key=lambda e: e['score'], default=None)
+
+
+def judge_near(search, agent, proj, fn, source, draft, near, facts) -> bool:
+    """The repair families' children of the text a profile came within a few instructions' operands of exact with,
+    judged under that profile: a saved draft scored 1 under `-g3 -O2` for a week and one library family made it exact
+    there, which only the Deep Permuter's climb would have tried."""
+    from . import ido_compat
+    text = near.get('source') or (draft if near.get('draft') else source)
+    item = {**near, 'children': NEAR_CHILDREN}
+    return judge_children(search, agent, proj, fn, (ido_compat.adapted(near['toolchain'], text),), facts, [item])
 
 
 def cpp_first(child, labels) -> tuple:

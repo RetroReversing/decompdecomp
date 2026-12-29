@@ -264,7 +264,7 @@ PROJ = {'slug': 'p', 'id': 1}
 
 def arrange(monkeypatch, scores, plan=None, limit=20):
     seen = []
-    items = plan or [{'toolchain': 't', 'flags': ['-a'], 'family': 'fp', 'why': 'w'},
+    items = plan or [{'toolchain': 't', 'flags': ['-a'], 'family': 'kmc', 'why': 'w'},
                      {'toolchain': 't', 'flags': ['-b'], 'family': 'sn272', 'why': 'w'}]
     search = FakeSearch(limit)
     monkeypatch.setattr(profile_probe, 'supported', lambda net, proj: True)
@@ -276,7 +276,8 @@ def arrange(monkeypatch, scores, plan=None, limit=20):
     monkeypatch.setattr(profile_probe, 'marker_key', lambda *a: 'marker')
     monkeypatch.setattr(consoles, 'of', lambda cfg: N64)
     search.net.cfg = lambda proj: {}
-    from decompnet.app import deep_profiles, project_activity
+    from decompnet.app import deep_profiles, profile_climb, project_activity
+    monkeypatch.setattr(profile_climb, 'explore_level', lambda *a: False)  # (the search under a closer profile: its own tests)
     monkeypatch.setattr(project_activity, 'active', lambda net, slug: True)
 
     def probe(search_, agent, proj, fn, source, profile, **kw):
@@ -529,7 +530,7 @@ def test_the_machine_draft_is_judged_under_each_planned_profile_too(monkeypatch)
     assert sources == ['C', 'DRAFT', 'C', 'DRAFT']
     assert len(search.notes) == 1 and 'machine draft' in search.notes[0][0] and 'scores 40' in search.notes[0][0]
     assert 'saved C scores 380' in search.notes[0][0]
-    assert json.loads(search.stored[-1][4])['best'] == {'toolchain': 't', 'flags': ['-a'], 'family': 'fp', 'score': 40,
+    assert json.loads(search.stored[-1][4])['best'] == {'toolchain': 't', 'flags': ['-a'], 'family': 'kmc', 'score': 40,
                                                          'draft': True}
 
 
@@ -666,7 +667,7 @@ def test_an_ido_function_is_judged_with_g3_too(toolchain):
     """Four N64 games have about 2,200 matches at `-O2 -g3`; nothing tried -g3 in a fifth whose near-misses needed it."""
     at_o1 = opt_levels.variants(toolchain, ['-O1', '-mips1'])
     assert at_o1 == [['-g3', '-O1', '-mips1'], ['-O0', '-mips1'], ['-O2', '-mips1'], ['-O3', '-mips1'],
-                     ['-g', '-mips1'], ['-g3', '-O2', '-mips1']]
+                     ['-g', '-mips1'], ['-g3', '-O2', '-mips1'], ['-g3', '-O3', '-mips1']]
     at_o3 = opt_levels.variants(toolchain, ['-O3'])
     assert at_o3[0] == ['-g3', '-O3'] and at_o3[-2:] == [['-g3', '-O2'], ['-g3', '-O1']]
     assert len(at_o3) <= opt_levels.LEVELS_MAX
@@ -691,7 +692,8 @@ def test_a_function_moved_off_ido_is_judged_under_the_projects_g3_too():
     twins = [p for p in got if p['family'] == 'project_default']
     assert [(p['toolchain'], p['flags']) for p in twins] == [('ido-7.1', IDO_PROJECT['flags']),
                                                              ('ido-7.1', ['-g3', '-O2', '-mips2']),
-                                                             ('ido-7.1', ['-g3', '-O1', '-mips2'])]
+                                                             ('ido-7.1', ['-g3', '-O1', '-mips2']),
+                                                             ('ido-7.1', ['-g3', '-O3', '-mips2'])]
     # an IDO function has them among its own levels, and only an IDO project has any
     for own, default in ((IDO_PROJECT, IDO_PROJECT), ({'toolchain': 'ido-5.3', 'flags': ['-O1']}, IDO_PROJECT),
                          (SN, KMC), (KMC, None), (KMC, {'cmd': ['cc']})):
@@ -835,7 +837,7 @@ def test_an_ido_function_is_judged_under_the_instruction_set_its_loads_show():
     assert opt_levels.ido_isa('ido-7.1', ['-O2', '-mips3'], [LW_T0, NOP, USE_T0]) is None
     # a function moved to another compiler: the project's flags get it too
     moved = profile_probe.project_default(N64, facts(own=KMC, default=IDO_PROJECT, words=[LW_T0, NOP, USE_T0]))
-    assert [p['flags'] for p in moved] == [['-O2', '-mips1'], ['-g3', '-O2', '-mips1'], ['-g3', '-O1', '-mips1']]
+    assert [p['flags'] for p in moved] == [['-O2', '-mips1'], ['-g3', '-O2', '-mips1'], ['-g3', '-O1', '-mips1'], ['-g3', '-O3', '-mips1']]
 
 
 def test_only_a_function_with_the_other_instruction_set_is_probed_again_and_may_be_searched(monkeypatch):
@@ -1510,7 +1512,7 @@ def test_a_closer_project_profile_is_searched_under_like_a_level(monkeypatch):
 
 
 def test_a_closer_profile_of_an_unsearched_family_is_only_noted():
-    planned = [{'toolchain': 'gcc', 'flags': ['-mfp32'], 'family': 'fp'},
+    planned = [{'toolchain': 'gcc', 'flags': ['-mfp32'], 'family': 'second_cse'},
                {'toolchain': 'ido-5.3', 'flags': ['-O2'], 'family': 'project'}]
     assert profile_probe.climb_keys(planned, []) == {profile_probe.key(planned[1])}
 
@@ -1768,3 +1770,29 @@ def test_the_projects_own_compiler_is_searched_under_when_it_is_closer_at_all():
     assert profile_probe._lacks_newer_leads(old) and not profile_probe._lacks_newer_leads({**old, 'second_cse': True})
     assert not profile_probe._lacks_newer_leads({**old, 'lead': True})
     assert profile_probe._lacks_newer_leads({**old, 'lead': True, 'probes': [{**default, 'family': 'fp'}]})
+
+
+def test_a_near_exact_profile_gets_the_repairs_children_there(monkeypatch):
+    """A saved draft scored 1 under `-g3 -O2` and one library family made it exact, which the probe never ran."""
+    from decompnet.app import deep_profiles, draft_repairs
+
+    search, _ = arrange(monkeypatch, {'-a': 1, '-b': 200})
+    probed = []
+
+    def probe(search_, agent, proj, fn, source, profile, **kw):
+        probed.append((source, profile['flags'][0]))
+        search_.tested += 1
+        return 0 if source == 'REPAIRED' else {'-a': 1, '-b': 200}[profile['flags'][0]]
+
+    monkeypatch.setattr(deep_profiles, 'probe', probe)
+    monkeypatch.setattr(draft_repairs, 'variants', lambda source, *a, **k: ['REPAIRED'])
+    assert profile_probe.run(search, None, PROJ, FN, 'C', climb=False) is True
+    assert probed[-1] == ('REPAIRED', '-a')
+
+
+def test_a_clearly_closer_register_file_is_searched_and_old_passes_are_redone():
+    closer = [{'toolchain': 't', 'flags': ['-mfp32'], 'family': 'fp', 'score': 20}]
+    assert profile_probe.closer_level(closer, profile_probe.climb_keys(closer, []), 35, None) == closer
+    old = {'own_score': 35, 'second_cse': True, 'other_levels': True, 'lead': False, 'probes': closer}
+    assert profile_probe._lacks_newer_leads(old)
+    assert not profile_probe._lacks_newer_leads({**old, 'lead': True, 'near': True})
