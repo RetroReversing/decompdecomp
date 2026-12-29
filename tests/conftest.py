@@ -38,6 +38,8 @@ os.environ["DECOMP_REPAIR_ANALYSIS"] = "off"
 # installed on this computer, and Antigravity's settings once started the user's real app through the old
 # `decomp mcp` bridge, with this test environment, while it was restarting into an update
 os.environ["DECOMP_HOME"] = tempfile.mkdtemp(prefix="decomp-tests-")
+# App startup defaults to RAM scratch; tests use their own folder instead of mounting host disks.
+os.environ["DECOMP_COMPILER_TMPDIR"] = str(Path(os.environ["DECOMP_HOME"]) / "compiler-tmp")
 # and the app looks for installed agents in the background as it starts: here it only looks where they are, and
 # never runs one (agents.detect)
 # the match-function skill's machine-wide matcher slots (slots.py): never the user's own queue and limit

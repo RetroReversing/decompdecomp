@@ -1006,7 +1006,8 @@ keeping work running is reported explicitly; it does not mean the app has quit.
 
 For development: `uv sync`, `uv run decomp` (separate `~/Decomp-RetroReversing-dev` state), and `uv run python tools/affected_tests.py --run`.
 
-Enable **Settings → About → Use RAM for compiler scratch** once, then restart. Normal
+**Settings → About → Use RAM for compiler scratch** is enabled by default on macOS
+and Linux. An explicitly saved choice to turn it off is preserved. Normal
 startup (`uv run decomp` from a checkout) creates compiler scratch in RAM automatically
 and releases it on quit or restart. This supports macOS and Linux; Windows keeps normal
 compiler scratch. If creation fails, Settings shows the error and normal scratch is used.
