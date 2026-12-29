@@ -1,3 +1,11 @@
+---
+title: "KMC GCC 2.7.2: s16 for-step biv width, masked halfword assign-in-compare, and indirect-call fence"
+kind: function
+compiler: gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2
+evidence: verified
+date: 2026-12-29
+---
+
 # KMC GCC 2.7.2: s16 for-step biv width, masked halfword assign-in-compare, and indirect-call fence
 
 - Kind: function
