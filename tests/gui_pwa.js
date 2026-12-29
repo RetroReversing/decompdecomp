@@ -86,5 +86,14 @@ const request = path => new Request(origin+path);
   for(const timer of timers.filter(timer=>timer.ms<=4000)) timer.fn();
   assert.equal(signal.aborted,false);
   finish(Response.json({rows:[],keys:[]}));assert.equal((await slow).status,200);
+  // A script saved from an older version never answers for the new page's: it would declare the same names twice.
+  context.setTimeout=setTimeout;context.clearTimeout=clearTimeout;
+  const asked=[];
+  context.fetch=async request=>{asked.push(typeof request==='string'?request:request.url);return new Response('old script');};
+  await context.shell(new Response('<body data-server-mode="1"><script src="/assets/js/home.js?v=old"></script></body>'));
+  assert.ok(asked.includes('/assets/js/home.js?v=old'));
+  context.fetch=async()=>{throw new Error('offline');};
+  assert.equal(await (await context.handle(request('/assets/js/home.js?v=old'))).text(),'old script');
+  assert.equal((await context.handle(request('/assets/js/home.js?v=new'))).status,503);
   console.log('Offline snapshots, secret exclusion, rejected writes, expiry, sign-out and offline launch passed.');
 })().catch(error=>{ console.error(error);process.exitCode=1; });

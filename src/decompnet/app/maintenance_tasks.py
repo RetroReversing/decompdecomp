@@ -77,7 +77,9 @@ def apply_fields(job, fields: dict) -> None:
         try:
             callback(fields["progress"])
         except Exception:
-            log.exception("A cross-game progress callback failed")
+            stop = getattr(job, "stop", None)
+            if stop is None or not stop.is_set():  # (a stopped job's callback raises to end it: not a failure)
+                log.exception("A cross-game progress callback failed")
 
 
 # ------------------------------------------------------------------------------------------------- the app's side

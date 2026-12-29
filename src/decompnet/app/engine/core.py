@@ -213,6 +213,16 @@ class Core(Network):
         return (f"Its folder is missing{where}. Put it back where it was (with the game in it), or remove the project "
                 "from decompdecomp: its matches and notes go with its database records.")
 
+    def game_missing(self, proj) -> str | None:
+        """Why the project's game can't be read, in a sentence: its folder is gone, or a ROM project's game file is."""
+        if why := self.project_missing(proj):
+            return why
+        proj = self.project_row(proj["slug"])  # (its folder may just have been found somewhere else)
+        name = (self.cfg(proj).get("rom") or {}).get("file") if self.is_rom(proj) else None
+        if not name or (path := Path(proj["root"]) / name).is_file():
+            return None
+        return f"Its game file is missing: {hostenv.shown_path(str(path))}. Put it back where it was."
+
     def is_rom(self, proj) -> bool:
         return self.cfg(proj).get("kind") == "rom"
 

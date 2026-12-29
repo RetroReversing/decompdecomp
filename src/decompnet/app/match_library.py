@@ -18,7 +18,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from ..network import NetworkError
-from ..read_cache import patiently
+from ..read_cache import ReadPending, patiently
 from . import twin_addresses
 from .maintenance import Cancelled
 
@@ -269,6 +269,8 @@ class Library:
             # would undo the verdict inside the enclosing judge. The match stays pending: it changed the project's
             # matched-evidence revision, so the next startup's "Archive verified matches" scan archives it.
             log.info('Verified match left for the next library scan: its maintenance task was stopped')
+        except ReadPending:  # (a busy app: another thread is still building the fingerprints; the same scan archives it)
+            log.info('Verified match left for the next library scan: shared metadata is still being prepared')
         except Exception:  # archiving must never turn a committed exact verdict into a judge failure
             log.exception('Could not snapshot verified match for the local library')
 

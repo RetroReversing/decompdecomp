@@ -231,3 +231,87 @@ def test_a_page_closed_while_it_sends_a_request_is_no_application_error():
              "query_string": b"", "root_path": "", "scheme": "http", "server": ("127.0.0.1", 1), "http_version": "1.1"}
     asyncio.run(app(scope, receive, send))
     assert sent[0]["status"] == 499
+
+
+def test_a_reuse_check_without_a_time_limit_still_gets_its_native_answers():
+    """A search the user starts has no deadline: waiting for an infinite time raised OverflowError."""
+    import threading
+
+    from decompnet.app import rust_permuter
+    server = object.__new__(rust_permuter.LaneServer)
+    server.lock, server.ident, server.judge_batches, server.judge_scores = threading.Lock(), 0, {}, {}
+    def answer(request):
+        waiting = (server.judge_batches if request['cmd'] == 'judge_batch' else server.judge_scores)[request['ident']]
+        waiting[1] = {'results': [{'id': 0, 'score': 4}]}
+        threading.Timer(.05, waiting[0].set).start()
+    server.send = answer
+    assert server.judge_batch([{'id': 0}], timeout=float('inf')) == [{'id': 0, 'score': 4}]
+    assert server.judge_score('plan', 'int f;', timeout=float('inf'))
+
+
+def test_a_manual_connection_is_revoked_after_the_last_project_is_gone(tmp_path):
+    from decompnet.app import manual_mcp
+    from decompnet.app.support import Settings
+    net = Network(upgraded(tmp_path), project_databases=True)
+    try:
+        settings = Settings(tmp_path / 'settings.json')
+        connection = manual_mcp.create(net, settings, manual_mcp.ALL)
+        net.project_stores = lambda: [(net.store, [])]  # what it answers without a project
+        manual_mcp.revoke(net, settings, connection['id'])
+        assert not manual_mcp.connections(settings)
+        assert net.store.one('SELECT origin FROM agents WHERE id=?', connection['id'])['origin'] == 'manual-mcp:revoked'
+    finally:
+        close(net)
+
+
+def test_a_stopped_cross_game_check_is_not_logged_as_a_failure(caplog):
+    from decompnet.app import maintenance_tasks, twins
+    job = twins.Job()
+    def stopped(progress):
+        raise RuntimeError('Cross-game check stopped.')
+    job.cross_report = stopped
+    maintenance_tasks.apply_fields(job, {'progress': {'phase': 'one'}})
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR]  # a callback that fails by itself is still said
+    caplog.clear()
+    job.stop.set()
+    maintenance_tasks.apply_fields(job, {'progress': {'phase': 'two'}})
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def test_startup_tasks_leave_a_project_whose_game_file_is_gone(tmp_path):
+    import json
+
+    from decompnet.app.engine import RomNetwork
+    from decompnet.app.project_activity import with_game
+    net = RomNetwork(tmp_path / 'test.db', tmp_path)
+    folder = tmp_path / 'game'
+    folder.mkdir()
+    with net.store.tx() as db:
+        db.execute('INSERT INTO projects(slug,name,arch,root,config) VALUES(?,?,?,?,?)',
+                   ('game', 'Game', 'arm', str(folder), json.dumps({'kind': 'rom', 'platform': 'gba', 'rom': {'file': 'baserom.gba'}})))
+    ran, said = [], []
+    task = with_game(net, lambda slug, log: ran.append(slug))
+    task('game', said.append)
+    assert not ran and 'game file is missing' in said[0] and 'baserom.gba' in said[0]
+    (folder / 'baserom.gba').write_bytes(b'game')
+    task('game', said.append)
+    assert ran == ['game']
+    (folder / 'baserom.gba').unlink()
+    folder.rmdir()
+    task('game', said.append)
+    assert ran == ['game'] and 'folder is missing' in said[1]
+
+
+def test_the_pages_scripts_are_named_by_what_they_hold(tmp_path):
+    """After an update a browser ran an old script beside the new ones split out of it (`redeclaration of let ...`)."""
+    from decompnet.app import error_reports, frontend_reload
+    (tmp_path / 'a.js').write_text('let one;')
+    first = frontend_reload.asset_version(tmp_path)
+    assert frontend_reload.asset_version(tmp_path) == first
+    (tmp_path / 'a.js').write_text('let one, two;')
+    assert frontend_reload.asset_version(tmp_path) != first
+    page = '<script defer src="/assets/js/a.js"></script><link href="/assets/a.css"><link href="/assets/icon.svg">'
+    assert frontend_reload.versioned(page, 'abc') == ('<script defer src="/assets/js/a.js?v=abc"></script>'
+                                                      '<link href="/assets/a.css?v=abc"><link href="/assets/icon.svg">')
+    report = error_reports.page_report('SyntaxError: x', 'http://127.0.0.1:6464/assets/js/a.js?v=abc:3:1', '')
+    assert report['trace'] == 'a.js:3:1'

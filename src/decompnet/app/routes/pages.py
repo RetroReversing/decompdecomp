@@ -27,7 +27,7 @@ OLD_PAGE_WINDOWS = ("<p><b>This version of decompdecomp doesn't run on Windows.<
 
 
 def register(app: App) -> None:
-    mcp, secret, build_id, allowed_hosts = app.mcp, app.secret, app.build_id, app.allowed_hosts
+    mcp, secret, allowed_hosts = app.mcp, app.secret, app.allowed_hosts
 
     @mcp.custom_route("/", methods=["GET"])
     async def index(request: Request) -> Response:
@@ -46,6 +46,7 @@ def register(app: App) -> None:
             page=page.replace("form-action 'none'", "form-action 'self'").replace('<body>', '<body data-server-mode="1">')
             page=page.replace('</aside>', '<form class="web-session" method="post" action="/logout"><span>Server mode</span><button type="submit">Sign out</button></form></aside>', 1)
             page=page.replace('</head>', '<link rel="stylesheet" href="/assets/server.css"></head>')
+        page = frontend_reload.versioned(page, await app.call(frontend_reload.asset_version))
         return HTMLResponse(page, headers={"Cache-Control": "no-store", 'Referrer-Policy':'same-origin', 'X-Frame-Options':'DENY'})
 
     @mcp.custom_route("/api/frontend-revision", methods=["GET"])
@@ -59,7 +60,7 @@ def register(app: App) -> None:
     async def service_worker(request: Request) -> Response:
         if request.headers.get('host') not in allowed_hosts:
             return Response(status_code=403)
-        script = (await app.call(static_file, 'sw.js')).decode().replace('__BUILD__', build_id or __version__)
+        script = (await app.call(static_file, 'sw.js')).decode().replace('__BUILD__', await app.call(frontend_reload.asset_version))
         return Response(script, media_type='text/javascript', headers={'Cache-Control':'no-cache', 'Service-Worker-Allowed':'/'})
 
     @mcp.custom_route("/assets/{name:path}", methods=["GET"])

@@ -150,7 +150,7 @@ def _report(logger: str, level: str, kind: str, message: str, template: str, fra
 
 
 # `at name (http://host/assets/js/x.js:1:2)` (Chromium) and `name@http://host/assets/js/x.js:1:2` (WebKit).
-_JS_FRAME = re.compile(r"^\s*(?:at (?:async )?)?(?:([\w$.<>\[\] ]{1,80}?)(?:@| \())?\S*?([\w.-]+\.js):(\d+):(\d+)\)?\s*$")
+_JS_FRAME = re.compile(r"^\s*(?:at (?:async )?)?(?:([\w$.<>\[\] ]{1,80}?)(?:@| \())?\S*?([\w.-]+\.js)(?:\?v=\w+)?:(\d+):(\d+)\)?\s*$")
 
 
 def page_report(message: str, where: str, stack: str, commit: str = "") -> dict:

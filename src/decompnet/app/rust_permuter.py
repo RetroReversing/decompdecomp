@@ -20,6 +20,7 @@ A child that cannot be used (no binary, an older gateway, a project kind it does
 to `off` keeps the Python search; `on` skips the check that the gateway has the subcommand; anything else (the default) is automatic."""
 import json
 import logging
+import math
 import os
 import queue
 import shutil
@@ -66,6 +67,15 @@ class Unavailable(Exception):
 def mode():
     value = os.environ.get('DECOMP_RUST_PERMUTER', '').strip().lower()
     return 'off' if value in DISABLED else 'on' if value in FORCED else 'auto'
+
+
+JUDGE_WAIT_SECONDS = 300.0  # the longest a caller without a time limit waits for one native answer
+
+
+def _finite(timeout):
+    """A timeout a lock can wait: a search the user started has no deadline, and its infinite remaining time made
+    Event.wait raise OverflowError, so each of its batches was judged in Python instead."""
+    return timeout if math.isfinite(timeout) else JUDGE_WAIT_SECONDS
 
 
 _PROBED = {}
@@ -1018,6 +1028,7 @@ class LaneServer:
 
     def judge_score(self, plan, source, *, detail=False, timeout=120.0):
         """One native verdict from the shared lane process (`judge_score`), or None when unavailable or timed out."""
+        timeout = _finite(timeout)
         ident = self._next()
         waiting = [threading.Event(), None]
         with self.lock:
@@ -1039,6 +1050,7 @@ class LaneServer:
 
     def judge_batch(self, jobs, *, workers=4, timeout=300.0):
         """List of native verdicts for `jobs` from the shared lane process (`judge_batch`), or None when unavailable/timed out."""
+        timeout = _finite(timeout)
         ident = self._next()
         waiting = [threading.Event(), None]
         with self.lock:

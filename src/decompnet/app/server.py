@@ -256,9 +256,6 @@ def build(net: RomNetwork, home: Path, port: int, secret: str, *, headless: bool
     def console_start(slug, log):
         log("Checking saved project and console compatibility")
         row = net.project_row(slug)
-        if net.project_missing(row):
-            log("Its folder is missing: nothing to set up (#265)")
-            return
         cfg = json.loads(row['config'])
         if cfg.get('kind') == 'fork' and not cfg.get('platform'):
             row = net.forks.get(slug)[0]
@@ -281,12 +278,13 @@ def build(net: RomNetwork, home: Path, port: int, secret: str, *, headless: bool
         from . import stuck_boundaries
         stuck_boundaries.repair(net, slug, log)
 
+    from .project_activity import with_game
     net.project_activity.maintain(startup, [
-        ('Console upgrades', console_start),
-        ('SDK naming', lambda slug, log: (log.check_cancel(), name_functions(net, slug))),
+        ('Console upgrades', with_game(net, console_start)),
+        ('SDK naming', with_game(net, lambda slug, log: (log.check_cancel(), name_functions(net, slug)))),
         ('Archive verified matches', lambda slug, log: net.match_library.backfill(log, only_changed=True, slug=slug)),
-        ('Restore lost compiler profiles', restore_lost_profiles),
-        ('Recreate entries a sync joined back', repair_stuck_boundaries),
+        ('Restore lost compiler profiles', with_game(net, restore_lost_profiles)),
+        ('Recreate entries a sync joined back', with_game(net, repair_stuck_boundaries)),
     ])
     startup.start()
     from . import public_progress as progress_page
