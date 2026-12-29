@@ -289,3 +289,11 @@ def test_lone_return_after_a_complete_return_is_named_as_an_empty_function(tmp_p
     packet = boundary_evidence.read(net, 'game', 'merged')
     assert f'split_function(at="{BASE + 12:#x}")' in packet['diagnosis']
     assert 'split_function' not in boundary_evidence.read(net, 'game', 'next')['diagnosis']
+
+
+def test_a_second_return_the_body_branches_to_is_not_split_off(tmp_path, monkeypatch):
+    """south-park func_80104F38, a labs: `bgez $v0` goes to the last `jr $ra; nop`, and the advice cut it off."""
+    from tests.test_boundary_repairs import layout
+    body = [0x04810003, 0, 0x03E00008, 0x00041023, 0x03E00008, 0]  # bgez a0, +3; nop; jr ra; negu; jr ra; nop
+    net, _ = layout(tmp_path, monkeypatch, [('absolute', body, 'open'), ('next', [0x03E00008, 0], 'open')])
+    assert 'split_function' not in boundary_evidence.read(net, 'game', 'absolute')['diagnosis']
