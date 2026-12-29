@@ -13,7 +13,7 @@ large, and lacked the first `strh` pair. About 30 single edits by earlier agents
 
 The source change and the measured result (isolated app judge, old_agbcc):
 
-- the first two calls passed the loop counter as a third argument. The target only saves it: `str r2, [sp, #0x10];
+- three of the four calls passed the loop counter as a third argument. The target only saves it: `str r2, [sp, #0x10];
   ldr r3, [sp]; bl _call_via_r3; ldr r2, [sp, #0x10]`. Two arguments: 3200 alone.
 - the I/O stores are `volatile`; agbcc drops the first of two plain stores to one register. 3202 alone, 1880 with the
   two-argument calls (1880 under agbcc too).
