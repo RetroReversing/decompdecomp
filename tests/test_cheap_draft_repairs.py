@@ -106,3 +106,34 @@ def test_an_unused_local_is_also_added_to_the_record_view():
     found = dict(cheap_draft_repairs.variants(draft, 'f', 'mips', asm))
     both = found['m2c_field_record_view+unused_frame_local']
     assert 'u8 __repair_frame[8];' in both and 'M2C_FIELD' not in both
+
+
+# A GBA wrapper as m2c drafts it: `void`, with its arguments one register low. The target keeps r0 through its epilogue
+# (`pop {r1}; bx r1`) and reads r1, never r0.
+WRAPPER = """void f(s32 arg1) {
+    sub_08000200(sub_08000100(), arg1);
+}
+"""
+WRAPPER_ASM = """f:
+	push {r4, lr}
+	adds r4, r1, #0
+	bl sub_08000100
+	adds r1, r4, #0
+	bl sub_08000200
+	pop {r4}
+	pop {r1}
+	bx r1
+"""
+
+
+def test_a_wrapper_draft_gets_its_unread_parameter_and_its_returned_call_together():
+    found = dict((source, family) for family, source in cheap_draft_repairs.variants(WRAPPER, 'f', 'arm', WRAPPER_ASM))
+    both = WRAPPER.replace('void f(', 's32 f(s32 unused_parameter, ').replace('    sub_08000200', '    return sub_08000200')
+    assert found[both] == 'unused_parameter_insert+thumb_void_tail_call_returned'
+    assert WRAPPER.replace('(s32 arg1)', '(s32 unused_parameter, s32 arg1)') in found
+    assert WRAPPER.replace('void f', 's32 f').replace('    sub_08000200', '    return sub_08000200') in found
+
+
+def test_a_wrapper_whose_target_drops_the_result_stays_void():
+    found = cheap_draft_repairs.variants(WRAPPER, 'f', 'arm', WRAPPER_ASM.replace('pop {r1}\n\tbx r1', 'pop {r0}\n\tbx r0'))
+    assert [family for family, _ in found] == ['unused_parameter_insert']
