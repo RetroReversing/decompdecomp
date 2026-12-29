@@ -288,6 +288,39 @@ def arrange(monkeypatch, scores, plan=None, limit=20):
     return search, seen
 
 
+# --- a draft that lands near ----------------------------------------------------------------------------------------
+
+QUICK = [{'toolchain': 't', 'flags': ['-a'], 'family': 'sibling_agbcc', 'quick': True, 'why': 'w'},
+         {'toolchain': 't', 'flags': ['-slow'], 'family': 'gcc_296', 'why': 'w'}]
+NEAR_FN = {**FN, 'best_score': 10, 'best_source': 'C'}
+
+
+def arrange_near(monkeypatch, scores, limit=20):
+    search, seen = arrange(monkeypatch, scores, limit=limit)
+    console = SimpleNamespace(profile_probes=lambda f: QUICK)
+    monkeypatch.setattr(consoles, 'of', lambda cfg: console)
+    monkeypatch.setattr(profile_probe, 'gather', lambda *a: facts(own={'toolchain': 'o', 'flags': ['-o']},
+                                                                  ready=lambda toolchain: True))
+    return search, seen
+
+
+def test_a_near_draft_is_judged_under_the_quick_profiles_only(monkeypatch):
+    search, seen = arrange_near(monkeypatch, {'-a': 0})
+    assert profile_probe.run_near_draft(search, None, PROJ, NEAR_FN) is True
+    assert [name for name, _ in seen] == ['-a']
+    search, seen = arrange_near(monkeypatch, {'-a': 5})
+    assert profile_probe.run_near_draft(search, None, PROJ, NEAR_FN) is False
+    assert [name for name, _ in seen] == ['-a'] and not search.stored  # nothing marked: the full probe still runs
+
+
+@pytest.mark.parametrize('change', [{'best_score': profile_probe.DRAFT_NEAR + 1}, {'best_score': 0},
+                                    {'best_score': None}, {'best_source': None}, {'status': 'matched'}])
+def test_a_draft_that_is_not_a_near_miss_costs_no_compile(monkeypatch, change):
+    search, seen = arrange_near(monkeypatch, {'-a': 0})
+    assert profile_probe.run_near_draft(search, None, PROJ, {**NEAR_FN, **change}) is False
+    assert seen == []
+
+
 def test_an_exact_probe_stops_the_pass_and_is_applied_for_the_function_only(monkeypatch):
     search, seen = arrange(monkeypatch, {'-a': 0, '-b': 5})
     assert profile_probe.run(search, None, PROJ, FN, 'C') is True

@@ -652,6 +652,56 @@ def closer_level(scores, level_keys, own_score, draft_own) -> list[dict]:
 
 # --- running it ---------------------------------------------------------------------------------------------------------
 
+DRAFT_NEAR = 100  # a saved text this close (a few register rows, or one instruction) is worth a sibling build at once
+DRAFT_PROBES = 3  # ... and at most this many of them
+DRAFT_FAMILIES = ('adjacent', 'neighbours', 'project')
+
+
+def near_draft_profiles(console, facts) -> list[dict]:
+    """The few profiles worth a compile as soon as a draft lands near: the console's `quick` hints (a game's other
+    builds of its compiler), then those its matched functions were built with."""
+    hints = [hint for hint in console.profile_probes(facts) if hint.get('quick')]
+    seen, out = {key(facts.own)}, []
+    for item in [*hints, *adjacent(facts), *neighbour(facts), *project_common(facts)]:
+        if (item.get('quick') or item.get('family') in DRAFT_FAMILIES) and key(item) not in seen \
+                and facts.ready(item['toolchain']):
+            seen.add(key(item))
+            out.append(item)
+    return out[:DRAFT_PROBES]
+
+
+def run_near_draft(search, agent, proj, fn) -> bool:
+    """Judge a near miss's saved C under the game's other profiles, before anyone works on it. True when one was exact
+    (applied, or waiting on the project page, as `run` does).
+
+    A game mixes compiler builds, and a draft that is exact under another one scores 10 under the project's: the whole
+    probe (`run`) waits for every function's first draft, and agents took such functions before it reached them, to
+    match them with no source change at all. Nothing is marked finished here, so that probe still runs in full; its
+    scores are cached per (text, profile), so these compiles are not made twice."""
+    from .. import consoles
+    from . import deep_profiles, project_activity
+    net = search.net
+    source, score = fn['best_source'], fn['best_score']
+    if not (source and fn['status'] == 'open' and score is not None and 0 < score <= DRAFT_NEAR
+            and supported(net, proj) and project_activity.active(net, proj['slug'])):
+        return False
+    try:
+        facts = gather(net, proj, fn, source)
+        planned = near_draft_profiles(consoles.of(net.cfg(proj)), facts) if facts else []
+    except Exception:  # noqa: BLE001 - a planning fault must never cost a draft its pass
+        import logging
+        logging.getLogger('decompdecomp').exception('near draft profile planning failed for %s', fn['name'])
+        return False
+    for item in planned:
+        search.check()
+        if search.limit - search.tested < RESERVE:
+            break
+        profile = {'toolchain': item['toolchain'], 'flags': item['flags']}
+        if deep_profiles.probe(search, agent, proj, fn, source, profile, review_variants=False) == 0:
+            return True
+    return False
+
+
 def supported(net, proj) -> bool:
     """A local ROM project; the room host owns a room's compiler settings, a project-mode build its files'."""
     from . import profile_detection

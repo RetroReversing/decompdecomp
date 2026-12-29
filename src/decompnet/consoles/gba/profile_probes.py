@@ -29,6 +29,7 @@ the autopilot's saved-source pass and the Deep Permuter).
   read from memory (`ldr r5, [r4, #4]; ..; ldrb r0, [r5, r3]`) where agbcc adds them first: agbcc's reload_combine
   only merges that `adds` when the base is a constant it can move. At -O1 too (465 -> 30, -O2 300).
 - The other of agbcc and old_agbcc, for a near miss: a game mixes them, and C fitted to one can be exact under the other.
+  It is `quick`: judged as soon as a draft lands near, in autopilot's draft stage.
 """
 from __future__ import annotations
 
@@ -289,5 +290,5 @@ def probes(facts) -> list[dict]:
     if facts.score is not None and 0 < facts.score <= NEAR:
         # (old_agbcc refuses agbcc's own -fprologue-bugfix)
         out.append({'toolchain': OTHER[toolchain], 'flags': [f for f in flags if f != '-fprologue-bugfix'],
-                    'family': 'sibling_agbcc', 'why': 'a near miss under one build of agbcc can be exact under the other'})
+                    'family': 'sibling_agbcc', 'quick': True, 'why': 'a near miss under one build of agbcc can be exact under the other'})
     return out
