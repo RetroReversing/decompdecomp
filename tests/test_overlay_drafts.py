@@ -312,3 +312,11 @@ def test_a_stored_draft_with_a_literal_address_call_is_made_again(network, monke
     assert '(*(s32 (**)())0x3000140)();' in net._seed_for(broken, proj)
     assert net.store.one('SELECT seed_key FROM functions WHERE id=?', fn['id'])['seed_key'] == key + '~calls'
     assert not net.stale_drafts(proj)
+
+
+@pytest.mark.parametrize('suffix', ['', '_overlay_001', '_code_80232018_B42F8'])
+def test_a_branch_named_like_another_overlays_function_is_the_functions_own_label(suffix):
+    """Overlays share addresses: the branch target got the name of another overlay's function (hex words in its unit's)."""
+    text = ASSEMBLY.replace('.L80001010_overlay_001', f'func_80001010{suffix}', 1)
+    repaired = split.draft_asm(text, NAME, ADDRESS)
+    assert 'beqz $a0, .L80001010\n' in repaired and '.L80001010:\n/* 10 ' in repaired
