@@ -148,6 +148,15 @@ def _archive_clues(image, check):
     return clues
 
 
+def _indexed_counts(values):
+    """Whether each word is (first index, count) in its halves, each first index following from the one before.
+
+    Such words rise like offsets do, in steps of 64 KiB or more.
+    """
+    values=[v for v in values if v]
+    return len(values)>1 and all(b>>16==(a>>16)+(a&0xFFFF) for a,b in zip(values,values[1:]))
+
+
 def _offset_table_clues(image, functions, big_endian, check, inside=()):
     """Name the files a run of rising offsets divides the image into.
 
@@ -158,6 +167,8 @@ def _offset_table_clues(image, functions, big_endian, check, inside=()):
     least MIN_TABLE_BYTES. Offsets are absolute, or, when the first is 0, counted from the table's start or from a
     base the loader keeps in its code (that game's counts from 0xBDBF0, found by _padded_base). Each entry ends where
     the next begins, so the last word is the end of the last file. Contents are not checked: the files stay tentative.
+    Words that are each a count beside the running total of the counts before them (_indexed_counts) are a table of
+    spans into another list, not offsets: a GBA shooter's sat in its level data and claimed 2 MB of it as files.
     Words inside `inside` (validated assets' spans) are those assets' own fields: a 2-D party game's sound bank lists
     its instruments as rising pointers, which read as one 8 MB file.
     """
@@ -193,6 +204,7 @@ def _offset_table_clues(image, functions, big_endian, check, inside=()):
         """The table's clues, or [] when these words don't describe files."""
         i=bisect.bisect_right(inside_starts,start)-1
         if i>=0 and start<inside_ends[i]:return []
+        if _indexed_counts(values):return []
         # A leading 0 is the first file counted from a base, or a word of padding before an absolute table: of the
         # readings that make files, keep the one whose files most often begin right after padding.
         readings=[(start,values,0)] if values[0] else [(start+4,values[1:],0),(start,values,start)]
