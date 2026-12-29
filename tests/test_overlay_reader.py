@@ -7,6 +7,7 @@ import pytest
 from decompnet.app.engine.core import Core
 from decompnet.app.engine.judging import JudgeMixin
 from decompnet.network import NetworkError
+from decompnet.rom.link import LinkResult
 from decompnet.rom.split import Segment
 
 
@@ -91,6 +92,25 @@ def test_judge_passes_caller_context_and_does_not_accept_foreign_helper(helper):
     assert candidate == helper
     assert exact == (helper == b"CCCC")
     assert bool(problems) == (not exact)
+
+
+def test_an_ambiguous_read_refuses_the_match_but_still_judges_the_candidate():
+    """The reader's error failed the judge, and with it a whole project's compiler comparison."""
+    net = engine()
+    net._roms[1][1].extend([Segment("other-a", 0, 4, 0x3000), Segment("other-b", 8, 12, 0x3000)])
+
+    def link(obj, name, target, symbols, read):
+        assert callable(read.own_image)
+        read(0x3000, 4)  # None, like .bss, would let the linker call it exact
+        return LinkResult(obj, True, [], instructions_exact=True)
+    net.is_rom = lambda proj: True
+    net.console = lambda proj: SimpleNamespace(link_function=link)
+    net._rom_target = lambda fn: None
+    net.symbols = lambda project_id: None
+    candidate, exact, problems = JudgeMixin._evaluate(net, caller(), {"id": 1}, b"code")
+    assert candidate == b"code"
+    assert exact is False
+    assert len(problems) == 1 and "0x3000: multiple ROM overlays" in problems[0]
 
 
 def test_runtime_bank_selects_the_callers_observed_original_bytes(tmp_path):

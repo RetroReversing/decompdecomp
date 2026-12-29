@@ -236,6 +236,10 @@ class NetworkError(Exception):
     """An error meant to be shown to the agent as-is."""
 
 
+class AmbiguousRead(NetworkError):
+    """The game's bytes at an address can't be told: several overlays (or captured banks) hold different ones there."""
+
+
 
 def _no_better(scores: list[int | None], baseline: int | None = None, digests: list[str | None] | None = None) -> int:
     """How many of the last compiles in a row (oldest first in `scores`) didn't beat the best before them. With
