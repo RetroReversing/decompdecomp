@@ -10,7 +10,9 @@ const ctx={$,S:{slug:'game',ov:{save_folder:'/save'}},Date,encodeURIComponent,re
 Object.assign(ctx,{setTimeout,clearTimeout});vm.createContext(ctx);vm.runInContext(source,ctx);
 (async()=>{
  const load=ctx.refreshRepositorySetup();
- resolve({folder:'/save',root:'',repository:false,portable:true,checkpoint:false,linked:true,origin:false});await load;
+ assert.equal($('repositoryGithubVisibility').value,'public');
+ resolve({folder:'/save',root:'',repository:false,portable:true,checkpoint:false,linked:true,origin:false,github_name:'game-gba-decomp'});await load;
+ assert.equal($('repositoryGithubName').value,'game-gba-decomp');
  for(const id of ['repositoryAutoCommitGroup','repositoryScoreCommitGroup','repositoryAutoPushGroup','repositoryPublish'])assert.equal($(id).hidden,true,`${id} stays hidden without Git`);
  assert.equal($('repositoryInit').hidden,false);assert.equal($('repositoryAutoCommit').disabled,false);
  $('saveFolder').value='/new';$('saveFolder').oninput();assert.equal($('repositoryInit').disabled,true);assert.match($('repositorySetupState').textContent,/Save now/);

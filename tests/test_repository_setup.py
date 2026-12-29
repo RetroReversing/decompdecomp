@@ -329,6 +329,17 @@ def test_detected_progress_rejects_bad_manifest_without_replacing_it(project, tm
     assert manifest.read_text() == 'broken JSON'
 
 
+@pytest.mark.parametrize('slug,platform,name', [
+    ('land-before-time', 'gba', 'land-before-time-gba-decomp'),
+    ('jazz-gba-decomp', 'gba', 'jazz-gba-decomp'),
+    ('lsw1-gba', 'gba', 'lsw1-gba-decomp'),
+    ('crash', 'ps', 'crash-ps1-decomp'),
+    ('old-project', '', 'old-project-decomp'),
+])
+def test_suggested_repository_name_has_the_console(slug, platform, name):
+    assert repository_setup.suggested_name(slug, {'platform': platform}) == name
+
+
 def test_github_creation_is_scoped_and_does_not_repeat(project, monkeypatch):
     from decompnet.app import repository_github
     net, folder, _ = project
