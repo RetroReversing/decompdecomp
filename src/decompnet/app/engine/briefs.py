@@ -21,7 +21,7 @@ from ...arch import arm_frames
 from ...network import NetworkError, state_text
 from ...project import compiler_for
 from ...read_cache import ReadPending, patiently
-from ...rom import gp_data, match, split
+from ...rom import gp_data, match, raw_pairs, split
 from .. import function_data, inlined_drafts
 from ..lost_labels import lost_labels
 from .common import _ADDRESS, _AUTO_TOKEN
@@ -116,6 +116,8 @@ class BriefMixin:
         if gp := consoles.small_gp(self.cfg(proj)):
             asm = gp_data.named(asm, gp, self.symbols(proj["id"]).name_at)
         asm = function_data.named(asm, self.symbols(proj["id"]))  # (two overlays' addresses, one name)
+        if str(proj["arch"] or "").startswith("mips") and {"meta", "target"} <= set(fn.keys()):
+            asm = raw_pairs.named(asm, fn, self.symbols(proj["id"]).name_at, big_endian=bool(proj["big_endian"]))
         return split.draft_asm(asm, fn["name"], fn["vram"])
 
     def _header_index(self, project_id: int, ctx, for_m2c: bool = True) -> seeds.HeaderIndex:
