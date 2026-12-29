@@ -5,7 +5,10 @@ import json
 import subprocess
 import types
 
+import pytest
+
 from decompnet.app import public_progress
+from decompnet.network import NetworkError
 from decompnet.store import Store
 
 
@@ -321,7 +324,7 @@ def test_two_projects_of_one_rom_are_one_page(tmp_path, monkeypatch):
     """The second project's matches join the first's page at the addresses it hasn't matched; its own page comes down."""
     sha1 = "cd" * 20
     stores = {}
-    for slug, rows in {"a": [("f1", 0x100), ("f2", 0x200), ("f3", 0x300)],
+    for slug, rows in {"a": [("f0", 0x50), ("f1", 0x100), ("f2", 0x200), ("f3", 0x300)],
                        "b": [("x1", 0x100), ("x3", 0x300), ("x4", 0x400)]}.items():
         store = Store(tmp_path / f"{slug}.db")
         with store.tx() as db:
@@ -368,11 +371,12 @@ def test_two_projects_of_one_rom_are_one_page(tmp_path, monkeypatch):
     assert all(body["game"]["id"] == sha1 for kind, body in sent if kind == "sync")
 
 
-def _rom_and_fork(tmp_path, monkeypatch, sha1):
+def _rom_and_fork(tmp_path, monkeypatch, sha1, rom_only=0):
     """A ROM project "rom" and a fork "fork" (no addresses) of one game, both published."""
     import hashlib
     rows = {"rom": [("func_100", 0x100, "matched"), ("func_200", 0x200, "open"), ("func_300", 0x300, "open")],
             "fork": [("func_100", None, "matched"), ("func_200", None, "matched"), ("elsewhere", None, "matched")]}
+    rows["rom"] += [(f"rom_only{i}", 0x400 + i * 4, "matched") for i in range(rom_only)]
     stores, ids = {}, {"rom": 1, "fork": 2}
     for slug, functions in rows.items():
         store = Store(tmp_path / f"{slug}.db")
@@ -408,11 +412,11 @@ def _rom_and_fork(tmp_path, monkeypatch, sha1):
 def test_a_forks_matches_are_not_counted_twice_and_give_the_page_its_repository(tmp_path, monkeypatch):
     """Dark Rift: 1289 of 839 functions, 100%, and no link to the fork's repository."""
     sha1 = "ef" * 20
-    net, _ = _rom_and_fork(tmp_path, monkeypatch, sha1)
+    net, _ = _rom_and_fork(tmp_path, monkeypatch, sha1, rom_only=3)
     sent = []
     post = lambda url, token, body: sent.append(body) or {}
     public_progress.publish(net, tmp_path, "rom", print, post=post)
-    assert sorted(f["name"] for body in sent for f in body["upsert"]) == ["func_100", "func_200"]
+    assert sorted(f["name"] for body in sent for f in body["upsert"]) == ["func_100", "func_200", "rom_only0", "rom_only1", "rom_only2"]
     assert sent[0]["game"]["repo"] == "https://github.com/me/game"
 
 
@@ -436,6 +440,35 @@ def test_a_deleted_projects_page_passes_to_the_other_of_its_rom(tmp_path, monkey
     bodies = [body for kind, body in sent if kind == "sync"]
     assert bodies and all(body["game"]["id"] == sha1 for body in bodies)
     assert gone_key in [key for body in bodies for key in body["remove"]]
+
+
+def test_the_page_counts_the_project_with_the_most_matches(tmp_path, monkeypatch):
+    """Mischief Makers: the project holding the ROM's page listed nothing, and its partner had every match."""
+    sha1 = "ef" * 20
+    net, _ = _rom_and_fork(tmp_path, monkeypatch, sha1)
+    sent = []
+    post = lambda url, token, body: sent.append((url.rsplit("/", 1)[1], body)) or {}
+    data = public_progress.settings(tmp_path)
+    data["projects"]["rom"]["id"] = sha1  # the ROM project (one match) took the address before the fork (three)
+    public_progress._write(tmp_path / "public-progress.json", data)
+    public_progress.publish(net, tmp_path, "rom", print, post=post)
+    projects = public_progress.settings(tmp_path)["projects"]
+    assert projects["fork"]["id"] == sha1 and projects["rom"]["id"] != sha1
+    names = {f["name"] for kind, body in sent if kind == "sync" for f in body["upsert"]}
+    assert names == {"func_100", "func_200", "elsewhere"}
+
+
+def test_a_project_with_no_functions_leaves_its_page_alone(tmp_path, monkeypatch):
+    net, _ = _net(tmp_path)
+    monkeypatch.setattr(public_progress, "collect", lambda *a: ({"title": "G", "functions": 0, "bytes": 0}, {}))
+    monkeypatch.setattr(public_progress, "repository", lambda *a: {"kind": "none"})
+    monkeypatch.setattr(public_progress, "_folders", lambda *a: [])
+    public_progress.configure(tmp_path, "g", published=True)
+    _signed_in(tmp_path)
+    sent = []
+    with pytest.raises(NetworkError, match="no functions"):
+        public_progress.publish(net, tmp_path, "g", lambda line: None, post=lambda *a: sent.append(a))
+    assert not sent
 
 
 def _bundle_net(tmp_path, monkeypatch):

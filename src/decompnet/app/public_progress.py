@@ -1063,6 +1063,33 @@ def _rom_id(home: Path, data: dict, slug: str, sha1: str, log, post) -> dict:
     return project
 
 
+def _page_base(net, home: Path, data: dict, group: list[str], slug: str, sha1: str, log, post) -> tuple[str, dict]:
+    """Which of one ROM's projects the page counts: the one with the most matched in C, since the others only fill
+    functions it can be told to have. Whoever took the address first kept it even when it listed no functions (an
+    unbuilt fork of Mischief Makers), so its partner's 2,566 matches would have been taken down."""
+    holder = next((s for s in group if data["projects"][s].get("id") == sha1), slug)
+    if len(group) < 2:
+        return holder if holder in group else slug, data
+
+    def matched(name: str) -> int:
+        try:
+            return sum(done for _, _, done in _places(net, name).values())
+        except (NetworkError, KeyError, OSError, ValueError):
+            return -1
+
+    best = max(group, key=lambda name: (matched(name), name == holder))
+    if best == holder or data["projects"][holder].get("id") != sha1:
+        return best, data
+    if data["projects"][best]["id"] != sha1:
+        _retire(home, data, best, data["projects"][best], post, log)  # its own page, if it had one
+    with _lock:
+        data = settings(home)
+        data["projects"][holder]["id"] = uuid.uuid4().hex
+        data["projects"][best]["id"] = sha1
+        _write(Path(home) / "public-progress.json", data)
+    return best, data
+
+
 def publish(net, home: Path, slug: str, log, *, post=_post, is_public=_is_public) -> dict:
     """Bring the page up to date with the project. Stopping keeps what was sent; the next run goes on."""
     data = settings(home)
@@ -1075,7 +1102,8 @@ def publish(net, home: Path, slug: str, log, *, post=_post, is_public=_is_public
     data = _forget_deleted(net, home, data, slug, sha1, log, post)
     project = data["projects"][slug]
     group = sorted(s for s, p in data["projects"].items() if sha1 and p.get("rom") == sha1)
-    primary = next((s for s in group if data["projects"][s].get("id") == sha1), slug)
+    primary, data = _page_base(net, home, data, group, slug, sha1, log, post)
+    project = data["projects"][slug]
     if primary != slug:
         # Two projects of one ROM are one page: the first to take the ROM's address publishes both.
         _retire(home, data, slug, project, post, log)
@@ -1086,6 +1114,8 @@ def publish(net, home: Path, slug: str, log, *, post=_post, is_public=_is_public
     log("Checking the project's repository…")
     repo = repository(_folders(net, proj, net.cfg(proj)), is_public)
     game, functions = collect(net, slug, project.get("names", True), repo)
+    if not game.get("functions", 1):  # (an unbuilt fork: publishing it would take every match off the page)
+        raise NetworkError("This project lists no functions yet, so its page is left as it is. Set the project up first.")
     pages = docs_pages(net, slug, project.get("names", True), repo, log)
     if pages:
         game["about"]["docs"] = len(pages)  # the tab's count, and what shows the tab
