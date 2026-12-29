@@ -144,6 +144,43 @@ def whole(layout, row, read):
     return finish, pieces
 
 
+def dead_epilogue(layout, row, after):
+    """Why `after` is the epilogue of `row`, a function that never returns, or None.
+
+    GCC still writes the epilogue after an endless loop. Nothing reaches it, so following the code stops at the loop's
+    jump and the split made it a function of its own (libultra's thread loops, filed as assembly while the loop's C
+    scored the eight missing rows for days). It is this function's when it only restores what that one saved, from the
+    same slots, returns and gives the same frame back."""
+    segment = layout.segment(row)
+    end = row['vram'] + row['size']
+    if (segment is None or layout.segment(after) != segment or after['vram'] != end
+            or after['rom_offset'] != row['rom_offset'] + row['size'] or after['status'] == 'matched'):
+        return None
+    first, rest = fixes._words(row['target'], layout.big_endian), fixes._words(after['target'], layout.big_endian)
+    if len(first) < 3 or len(rest) < 2 or fixes.JR_RA in first or rest[-2] != fixes.JR_RA:
+        return None
+    frame = fixes._sp_step(first[0])
+    loop = fixes._target(first[-2], end - 8)
+    if (frame is None or frame >= 0 or not fixes._unconditional(first[-2]) or loop is None
+            or not row['vram'] <= loop < end or rest[-1] != 0x27BD0000 | -frame & 0xFFFF):
+        return None
+    kept = (*range(16, 24), 30, 31)
+
+    def moved(words, whole, double):
+        return {(w >> 26 == double, w >> 16 & 31, w & 0xFFFF) for w in words if w >> 21 & 31 == 29
+                and (w >> 26 == whole and w >> 16 & 31 in kept or w >> 26 == double and w >> 16 & 31 >= 20)}
+    saved, restored = moved(first, 43, 61), moved(rest[:-2], 35, 53)  # sw / sdc1, lw / ldc1
+    if saved != restored or len(restored) != len(rest) - 2 or not restored:
+        return None
+    if layout.entered(end, end + after['size'], 0, 0) or any(
+            layout.stored(address) or layout.stored(0x0C000000 | address >> 2 & 0x3FFFFFF)
+            for address in range(end, end + after['size'], 4)):
+        return None
+    return [f'{row["name"]} never returns (it ends on a jump back into itself), and these words only restore the '
+            f'registers it saved, return and give back its {-frame}-byte frame: its epilogue.',
+            'Nothing branches to, calls or points at them.']
+
+
 def filler(layout, row):
     """Why the whole of `row` is alignment between two functions, or None."""
     segment = layout.segment(row)
@@ -304,6 +341,17 @@ def add_fixes(net, proj, live, relocs, found, image, segments, stored=frozenset(
             f'Nothing outside 0x{row["vram"]:08X}-0x{finish:08X} enters {"those pieces" if len(names) > 1 else names[0]}.',
             *([f'(`{asm}`: hand-written or library code, whose extent is this all the same.)'] if asm else [])],
             f'{", ".join(held)}: a decision on it is a person\'s.' if held else '')
+    for row, after in zip(layout.live, layout.live[1:]):
+        check()
+        if row['status'] == 'matched' or row['name'] in taken or after['name'] in taken:
+            continue
+        if why := dead_epilogue(layout, row, after):
+            held = [piece['name'] for piece in (row, after) if decided(piece)]
+            taken.add(after['name'])
+            found.pop(row['name'], None)
+            found[after['name']] = fixes.Fix(after['name'], after['vram'], 'join_previous', row['vram'],
+                                             'suggest' if held else 'auto', why,
+                                             f'{", ".join(held)}: a decision on it is a person\'s.' if held else '')
     for row in layout.live:
         check()
         name = row['name']
