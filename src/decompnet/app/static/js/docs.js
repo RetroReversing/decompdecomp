@@ -192,7 +192,7 @@ function repositoryMarkdown(doc) {
     return doc.url && !/^[a-z][a-z0-9+.-]*:/i.test(path) ? `<a href="${esc(`${doc.url}/blob/HEAD/${file.split("/").map(encodeURIComponent).join("/")}`)}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
   };
   // (whole code blocks first, then links, then a name in `code`: each is taken once, so nothing inside code is a link)
-  return transcriptMarkdown(doc.body).replace(/<pre>[\s\S]*?<\/pre>|!?\[((?:<code>[^<]*<\/code>|[^\]<])+)\]\(([^\s()]+)\)|<code>([A-Za-z_]\w*)(?:\(\))?<\/code>|<code>([\w./-]+\.(?:md|markdown))<\/code>/g, (whole, label, to, name, file) => {
+  return transcriptMarkdown(doc.body).replace(/<pre[^>]*>[\s\S]*?<\/pre>|!?\[((?:<code>[^<]*<\/code>|[^\]<])+)\]\(([^\s()]+)\)|<code>([A-Za-z_]\w*)(?:\(\))?<\/code>|<code>([\w./-]+\.(?:md|markdown))<\/code>/g, (whole, label, to, name, file) => {
     if (to) return link(label, to);
     // a file named in `code`, from the repository's top or from this one's folder
     const named = file && [file, resolve(file)].find((path) => files.has(path));
@@ -219,7 +219,9 @@ function renderRepository() {
 /* A written page's Markdown (escaped by transcriptMarkdown), its [[links]] made buttons. A name the project no longer
    has stays as text: it says what the writer meant. */
 function docMarkdown(text, cites) {
-  return transcriptMarkdown(text).replace(/\[\[((?:page:)?[\w.$@?:~-]+)\]\]/g, (_, name) => {
+  // (a diagram first, whole: [[name]] is a box's shape in one)
+  return transcriptMarkdown(text).replace(/<pre class="diagram-source">[\s\S]*?<\/pre>|\[\[((?:page:)?[\w.$@?:~-]+)\]\]/g, (whole, name) => {
+    if (!name) return whole;
     const to = cites[name];
     if (to?.kind === "page") return `<button type="button" class="link" data-doc-page="${esc(WRITTEN + name.slice(5))}">${esc(to.title)}</button>`;
     const made = name.startsWith("page:") && D.pages.find((p) => p.id === name.slice(5));
@@ -359,7 +361,7 @@ function renderWritten() {
 function renderDocEditor() {
   const draft = D.drafts[S.slug];
   $("docsTitle").textContent = draft.page ? "Edit page" : "New page";
-  $("docsAbout").textContent = "Markdown. Link code with [[function_name]] and other pages with [[page:name]]: the links follow a rename.";
+  $("docsAbout").textContent = "Markdown. Link code with [[function_name]] and other pages with [[page:name]]: the links follow a rename. A ```mermaid block is drawn as a diagram.";
   $("docsSearch").hidden = $("docsTools").hidden = true;
   if ($("docsBody").querySelector(".docs-editor")?._draft === draft) return;
   $("docsBody").innerHTML = `<form class="docs-editor">
@@ -442,6 +444,11 @@ async function docHistory(button, page) {
 function renderDocs() {
   if (S.tab !== "docs") return;
   renderDocsNav();
+  renderDocsPage();
+  if (!D.writing) drawDiagrams($("docsBody"));
+}
+
+function renderDocsPage() {
   if (D.writing) return renderDocEditor();
   if (D.gone) {
     $("docsTitle").textContent = D.gone.title; $("docsAbout").textContent = "";

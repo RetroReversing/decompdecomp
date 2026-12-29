@@ -18,7 +18,8 @@ function transcriptMarkdown(text) {
       const code = []; i++;
       while (i < lines.length && !lines[i].trim().startsWith(fence[1])) code.push(lines[i++]);
       if (i < lines.length) i++;
-      blocks.push(`<pre><code>${escape(code.join("\n"))}</code></pre>`); continue;
+      // (js/diagrams.js draws it where a page asks; elsewhere it reads as the code block it is)
+      blocks.push(`<pre${fence[2].toLowerCase() === "mermaid" ? ' class="diagram-source"' : ""}><code>${escape(code.join("\n"))}</code></pre>`); continue;
     }
     const heading = line.match(/^(#{1,6})\s+(.+)$/);
     if (heading) { const level = Math.min(6, heading[1].length + 1); blocks.push(`<h${level}>${inline(heading[2])}</h${level}>`); i++; continue; }

@@ -2527,7 +2527,8 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
         """Write a Docs page on how a part of the game works, for people and agents: a mechanic, a file format, how a
         system fits together. Not for one function (its description) or matching tips (share_knowledge). Read the code
         first and say only what it shows; mark a guess as one. text is Markdown; link what it rests on as
-        [[function_or_global]] (at least one) and other pages as [[page:name]].
+        [[function_or_global]] (at least one) and other pages as [[page:name]]. A ```mermaid block is drawn as a
+        diagram: quote its labels, and put links in the text, not in it.
 
         Args:
             title: what the page explains

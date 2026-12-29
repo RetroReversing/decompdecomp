@@ -59,6 +59,7 @@ const request = path => new Request(origin+path);
   // Navigation uses only an authenticated shell previously saved on this device.
   online=true;
   await context.remember(origin+'/',new Response('<body data-server-mode="1">app</body>',{headers:{'Content-Type':'text/html'}}));
+  await context.handle({url:origin+'/assets/diagram.html',method:'GET',mode:'navigate'});  // a frame, never the saved page
   online=false;
   response=await context.handle({url:origin+'/',method:'GET',mode:'navigate'});
   assert.equal(response.status,200); assert.match(await response.text(),/app/);

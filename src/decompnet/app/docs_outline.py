@@ -201,7 +201,9 @@ def next_part(net, slug: str) -> str:
         drivers = sorted((row for row in rows if reach.get(row["name"], 0) > 2), key=lambda row: -reach[row["name"]])[:15]
         lines += [f'Next, and last: the overview. write_doc(title="{OVERVIEW_TITLE}", topic="mechanics", ...): what the game '
                   "does from power-on to a running level, what one frame does and in which order, the states it moves "
-                  "between, and what each part is for, linking the parts' pages.",
+                  "between, and what each part is for, linking the parts' pages. Give it diagrams: a flowchart from "
+                  "power-on to the main loop and through one frame, a stateDiagram-v2 of the game's states, and a "
+                  "flowchart of the parts and what they pass each other.",
                   *(["Functions that call into the most parts, a good place to find the main loop:",
                      *(f"{_line(row, calls)} [{reach[row['name']]} parts]" for row in drivers)] if drivers else
                     ["Find the entry point and the main loop first: list_functions, search_code and read_file."]),

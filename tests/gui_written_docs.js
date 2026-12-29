@@ -9,7 +9,7 @@ function element(){return {hidden:false,textContent:'',innerHTML:'',value:'',dat
 function setup(answer){
   const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);},posts=[],toasts=[];
   const ctx={$,esc,S:{slug:'game',tab:'docs',map:[],byName:new Map()},location:{hash:''},hex8:n=>'0x'+n.toString(16),plural:(n,w)=>`${n} ${w}${n===1?"":"s"}`,
-    LIVE:['starting','working','waiting'],LZ:{count:4},showLaunch(){ctx.launched=true;},closeAll(){},closeDialog(){},openFn(n){ctx.opened=n;},setTimeout:f=>f(),dialog(){return element();},toast:t=>toasts.push(t),
+    LIVE:['starting','working','waiting'],LZ:{count:4},showLaunch(){ctx.launched=true;},closeAll(){},closeDialog(){},openFn(n){ctx.opened=n;},drawDiagrams(){},setTimeout:f=>f(),dialog(){return element();},toast:t=>toasts.push(t),
     api(url,o={}){if(o.method==='POST'){posts.push(o.body);return answer.post(o.body);}return Promise.resolve(url.includes('&doc=')?answer.doc():
       url.includes('page=')?{id:'code',sections:[],unavailable:'',tab:''}:{pages:[{id:'code',title:'Code',about:'A'}],topics:[{id:'mechanics',title:'Game mechanics'}],written:answer.written});}};
   vm.createContext(ctx);vm.runInContext(markdown+js('docs.js')+';globalThis.D=D;',ctx);

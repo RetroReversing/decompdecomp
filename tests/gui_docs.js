@@ -11,7 +11,7 @@ const row=(name,size,users=[])=>({name,size,users});
 function setup(answer){
   const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id);};
   const ctx={$,esc,S:{slug:'game',tab:'docs',fn:'f',map:[{status:'matched',insns:9}],byName:new Map([['a',0]])},location:{hash:''},
-    hex8:n=>'0x'+n.toString(16),plural:(n,w)=>`${n} ${w}s`,closeAll(){},openFn(n){ctx.opened=n;},setTimeout:f=>{ctx.waited=(ctx.waited||0)+1;f();},
+    hex8:n=>'0x'+n.toString(16),plural:(n,w)=>`${n} ${w}s`,closeAll(){},drawDiagrams(){},openFn(n){ctx.opened=n;},setTimeout:f=>{ctx.waited=(ctx.waited||0)+1;f();},
     closeDialog(){ctx.closed=true;},
     dialog(t,html){ctx.shown={t,html};const link={dataset:{fn:'a'}},el=element();ctx.link=link;el.querySelectorAll=q=>q==='[data-fn]'?[link]:[];return el;},calls:[],api(url){ctx.calls.push(url);return answer(url);}};
   vm.createContext(ctx);vm.runInContext(source,ctx);
