@@ -8,6 +8,7 @@ import pytest
 from elftools.elf.elffile import ELFFile
 
 from decompnet.app import twin_adapt, twin_evidence, twin_inlined
+from decompnet.repairs.owned.symbols import Symbol, SymbolTable
 from tests.test_twin_fit import ADDRESSES, HEAD, Net, fitted  # noqa: F401
 
 TYPES = 'typedef struct { char pad0[0x20]; s32 step; s32 rate[2]; u8 kind; u8 low; u8 high; } Tone;\n'
@@ -309,3 +310,15 @@ def test_a_matrix_the_function_fills_is_one_local_of_the_caller_s(fitted, tmp_pa
     made = twin_inlined.sources(net, net.proj, net.fn, fit, saved, [donor])
     assert made and 'f32 inlinedRecord[4][4];' in made[0] and 'scaleF_inline(inlinedRecord, arg1, arg2, arg3);' in made[0], made and made[0]
     assert fit.run(made).exact
+
+
+def test_an_inlined_copy_reads_the_globals_the_target_reads():
+    """The copy kept the donor's function pointer, `D_8023C890()`, where the target calls `D_8023C770`."""
+    syms = SymbolTable([Symbol('D_8023C890', 0x8023C890), Symbol('D_8023C770', 0x8023C770)])
+    donor = {'relocs': json.dumps([[0, 5, 0x8023C890], [4, 6, 0x8023C890]])}
+    target = {'relocs': json.dumps([[40, 5, 0x8023C770], [44, 6, 0x8023C770]])}
+    source = 'extern void (*D_8023C890)(void);\nvoid f(void) { D_8023C890(); }\n'
+    out = twin_inlined.globals_renamed(source, donor, target, [(10, 11, {0: 10, 1: 11})], syms)
+    assert out == 'extern void (*D_8023C770)(void);\nvoid f(void) { D_8023C770(); }\n'
+    # read at the same place by both, nothing changes
+    assert twin_inlined.globals_renamed(source, donor, donor, [(0, 1, {0: 0, 1: 1})], syms) == source
