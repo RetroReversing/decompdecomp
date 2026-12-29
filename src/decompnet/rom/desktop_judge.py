@@ -149,7 +149,9 @@ class RustJudge:
                     [str(program.resolve()), "desktop-judge"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     creationflags=NO_WINDOW, encoding="utf-8",
                 )
-                if self._request("ping", {}) != 4:  # 4: a voted base places a datum only where the ROM can hold it
+                # 5: every datum of a writable section agrees on one address. An older gateway (a published release
+                # behind the checkout) would call an impossible layout exact, so Python judges instead.
+                if self._request("ping", {}) != 5:
                     self.available = False
                     self.close()
                     return None

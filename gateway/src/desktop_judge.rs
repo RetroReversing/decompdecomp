@@ -161,7 +161,7 @@ impl Judge {
         let action = message["action"].take();
         let request = &mut message["request"];
         match action.as_str() {
-            Some("ping") => Ok(json!(4)),
+            Some("ping") => Ok(json!(5)),
             Some("compare_mips") => mips_diff::evidence(request),
             // the batch judge's score of an already linked candidate (the test that both scorers agree)
             Some("compare_linked") => {

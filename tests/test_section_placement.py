@@ -4,9 +4,13 @@ The judge used to place each `section+offset` on its own. A search repair turned
 statics of the same names, declared in another order than the game keeps them: each name resolved to its own global,
 so a program that read two of them in exchanged roles scored 0, although no placement of `.sbss` gives the addresses
 the game reads (an N64 SN GCC function). These objects are assembled here word by word, so no compiler is needed."""
+import os
+import sys
+
 import pytest
 
 from decompnet.rom import match
+from decompnet.rom.desktop_judge import RustJudge
 from decompnet.rom.symbols import Symbol, SymbolTable
 from tests.test_rom_jump_table import (  # noqa: F401 (`judge` runs every case through both linkers)
     NAME,
@@ -101,3 +105,18 @@ def test_constants_are_placed_one_by_one(section):
     """The original file keeps other functions' constants between this one's, so no one base need exist."""
     result = _link((SECOND, FIRST), section=section, kind=SHT_PROGBITS, flags=SHF_ALLOC)
     assert result.exact, result.problems
+
+
+def test_a_gateway_from_before_the_layout_rule_does_not_judge(tmp_path):
+    """A source install without its own build runs the published gateway, which can be older than this rule."""
+    if os.name == "nt":
+        pytest.skip("the stand-in gateway is a script")
+    stale = tmp_path / "gateway"
+    stale.write_text(f"#!{sys.executable}\nimport sys\nfor line in sys.stdin:\n    print('{{\"result\": 4}}', flush=True)\n")
+    stale.chmod(0o755)
+    old = RustJudge(stale)
+    try:
+        assert old._exchange("ping", {}) is None
+        assert not old.available
+    finally:
+        old.close()
