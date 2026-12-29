@@ -92,6 +92,7 @@ def _saved(net, agent, proj, fn, context, stop) -> bool:
             if body is None or body.exact:
                 break
             again = twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
+            again.floor = getattr(fit, 'floor', {})  # (a step's sources keep the stores the saved C made)
             try:
                 starts = step(again)
                 made = again.run(starts, of=source) if starts else None
@@ -151,6 +152,7 @@ def _look_alikes(net, agent, proj, fn, context, stop) -> bool:
             body = fit.run(starts, twin_evidence.undescribed(raw, fn['name']))
             if body is not None and not body.exact and twin_packets.wanted(fit):  # (the look-alike sets other modes before it draws)
                 again = twin_adapt.Fit(net, proj, fn, context['header'], settings, stop=stop)
+                again.floor = getattr(fit, 'floor', {})
                 made = again.run(lists) if (lists := twin_packets.sources(again, starts[0])) else None
                 if made is not None and (made.exact, -made.score) > (body.exact, -body.score):
                     fit, body = again, made

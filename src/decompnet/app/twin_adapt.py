@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import json
 import time
+from collections import Counter
 from dataclasses import replace
 
 from .. import arch as processors
 from .. import elfobj, scoring, source_lines, toolchains
 from ..arch.mips_flow import Flow
+from ..arch.mips_values import STORES
 from ..network import NetworkError
 from . import (
     regional_adapt,
@@ -300,6 +302,19 @@ class Fit:
         return regional_edits.edits(body.source, body.rows, rows, self.hint)[:PER_ROUND]
 
     computed, closest_settings, unset = False, None, frozenset()
+    floor: Counter = Counter()  # {size: stores to memory a source must keep}, from the sources the fit goes on from
+
+    def _stores(self, words):
+        """{size: how many instructions store that much, outside the frame}."""
+        return Counter(STORES[w >> 26] for w in words if w >> 26 in STORES and w >> 21 & 31 != 29)
+
+    def _keeps(self, body):
+        """Whether a source still makes the stores the target makes too. A closer score has come from deleting one (the line
+        whose instructions lined up with none: the store sat in a call's delay slot), which is a wrong program."""
+        made, wanted = self._stores(body.words), self._stores(self.target.words)
+        if not body.exact and any(made[size] < min(count, wanted[size]) for size, count in self.floor.items()):
+            return False
+        return True
 
     def run(self, starts, fallback='', of='') -> Body | None:
         """The closest source found from the closest of `starts` (`fallback` when none of them builds), or None.
@@ -357,7 +372,7 @@ class Fit:
         keep, was = self.proj, self.best
         self.proj = self.debug
         body = self.build(was.source)
-        if body is None or body.score >= was.score:
+        if body is None or body.score >= was.score or not self._keeps(body):
             self.proj = keep
             return False
         self.best, self.debug, self.settings, self.with_g = body, None, self.with_g, None
@@ -375,13 +390,14 @@ class Fit:
         if twin_unset.unset(source, self.fn['name']) - self.unset:  # (closer, maybe, but it reads a local whose value it dropped)
             return False
         body = self.build(source)
-        if body is None:
+        if body is None or not self._keeps(body):
             return False
         if self.closest is None or body.score < self.closest.score:
             self.closest, self.closest_settings = body, self.settings
         if self.best is not None and (self._shape(body), body.score) >= (self._shape(self.best), self.best.score + sideways):
             return False
         self.best = body
+        self.floor = Counter(self.floor) | self._stores(body.words)
         self.log.append((step, body.score))
         return True
 
