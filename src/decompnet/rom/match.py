@@ -720,7 +720,7 @@ class _Linker:
         return significant(mine, addr, width, lambda lo: min(
             [a for a in (self.symbols.next_after(lo - 1), *starts) if a is not None and a >= lo], default=None))
 
-    def switch_extent(self, address, offsets):
+    def switch_extent(self, address, offsets, *, own_image=None):
         if not 2 <= len(offsets) <= 256 or offsets != set(range(0,len(offsets)*4,4)):
             return None
         from ..arch.mips_indirect import jump_table
@@ -731,7 +731,8 @@ class _Linker:
             instruction = int.from_bytes(code[at:at+4],order)
             if instruction & 0xfc1fffff != 8 or instruction >> 21 & 31 == 31:
                 continue
-            witness = jump_table(code,0,len(code),self.target.vram,at,order,reader=self.required_read)
+            witness = jump_table(code,0,len(code),self.target.vram,at,order,
+                                 reader=lambda addr, size: self.required_read(addr, size, own_image=own_image))
             if (witness and witness['state']=='validated' and witness['table_address']==address
                     and witness['entry_count']==len(offsets)):
                 return witness['entry_count']*4
@@ -751,8 +752,10 @@ class _Linker:
                 return own_image(addr, size)
         return data
 
-    def required_read(self, addr: int, size: int) -> bytes | None:
+    def required_read(self, addr: int, size: int, *, own_image=None) -> bytes | None:
         data = self.read(addr, size)
+        if data is None and own_image is not None:
+            data = own_image(addr, size)
         self.required_data_reads.append((addr, size, data))
         if data is None:
             self.missing_data_reads.append((addr, size))
@@ -791,7 +794,7 @@ class _Linker:
         if instructions_exact and n < 4*len(code_pointers):
             # Indexed LW resembles a scalar word load in the relocation
             # stream. Prove the dispatch extent before checking the rest.
-            if extent := self.switch_extent(addr, code_pointers):
+            if extent := self.switch_extent(addr, code_pointers, own_image=getattr(self.read, "own_image", None)):
                 n = extent
         rom = self.data_read(shndx, addr, n)
         if rom is None:

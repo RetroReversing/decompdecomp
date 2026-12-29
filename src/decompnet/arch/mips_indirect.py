@@ -314,6 +314,7 @@ def jump_table(image,start,end,vram,at,order,ranges=(),mappings=(),*,reader=None
     uses_ido_guard = False
     stack_guard = False
     early_returns = False
+    address_pair = None
     # Some compilers leave an explicit nop between the load and indirect jump.
     gap = 4 if allow_load_delay and image[at-4:at] == bytes(4) else 0
     for scheduled in (False,True):
@@ -354,6 +355,7 @@ def jump_table(image,start,end,vram,at,order,ranges=(),mappings=(),*,reader=None
         if add>>26 or add&63!=33 or (add>>11)&31!=base or {(add>>21)&31,(add>>16)&31}!={base,scaled}:continue
         if load>>26!=35 or (load>>21)&31!=base or (load>>16)&31!=dest or jump&0xfc1fffff!=8 or not dest or slot:continue
         address=(((hi&0xffff)<<16)+signed(load))&0xffffffff
+        address_pair = (at - gap - 12 - start, at - gap - 4 - start)
         break
     else:
         prescaled = (_prechecked_guard(image, start, end, at, order, vram)
@@ -385,6 +387,8 @@ def jump_table(image,start,end,vram,at,order,ranges=(),mappings=(),*,reader=None
     default=branch_pc+4+signed(branch)*4
     if not start<=default<end or guard<default<=at+4:return None
     result={'guard_address':vram+guard-start,'address':vram+at-start,'table_address':address,'entry_count':count,'state':'unresolved'}
+    if address_pair is not None:
+        result['address_pair'] = address_pair
     for p in range(start,end-3,4):
         w=int.from_bytes(image[p:p+4],order);op=w>>26
         if op in (1,4,5,6,7,20,21,22,23) or (op==17 and (w>>21)&31==8):target=p+4+signed(w)*4

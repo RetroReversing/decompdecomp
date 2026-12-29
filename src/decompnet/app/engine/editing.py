@@ -226,6 +226,10 @@ class EditMixin:
         if not unit and not source_scope.private(prev["unit"]):
             unit = prev["unit"]  # (nothing maps the address)
         self._map_gap(proj, new)
+        if console.arch == 'mips':
+            from ..switch_relocations import recover
+            mapped = self.project_row(proj['slug'], sync=False)
+            target = recover(self, mapped, {'rom_offset': new.rom}, target)
         meta = console.function_meta(new)
         if ranges := console.initial_compiler_ranges([new], compiler_for(self.cfg(proj), new.vram)):
             self._update_cfg(proj["slug"], lambda cfg: cfg.__setitem__("compiler_ranges", sorted(

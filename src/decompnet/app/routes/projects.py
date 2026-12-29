@@ -1290,6 +1290,10 @@ def register(app: App) -> None:
             return {'job': job, 'kind': kind}
 
     def p_recover_code(slug, request, data):
+        if data.get('action') == 'switch_relocations':
+            from ..switch_relocations import repair_open
+
+            return repair_open(net, slug, str(data.get('function', '')))
         from ..reviewed_code import run
         return {"job":jobs.start('reviewed-code-recovery',lambda log:run(net,slug,data.get('changes'),log))}
 
