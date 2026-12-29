@@ -16,3 +16,9 @@ runs at 0x8009E368 and starts 0x5148 bytes later. Calls into the range point at 
 Branches are relative and hide the mistake, so functions without a `j` match at the wrong address and only those with one can't. Before working on
 such a row, check whether `j`/`jal` targets less one constant land on this segment's own code. The fix is the segment's address, not the C.
 Not confirmed by a match yet: the project's segment has to be moved first.
+
+The whole project was then checked: seven of its segments have only `j`s that leave their function, and no matched function in any of them has a `j`.
+For four of the seven every `j` agrees with one shift. The ROM gives the same shifts: segments that follow each other in the ROM follow each other
+in memory, so a segment's base is the next good segment's address less the distance between their ROM offsets. In one, 0x800E9CE4 should be 0x800BF4C4
+by its `j L800C2D74` (the join at 0x800ED594), and by the ROM distance from the segments before and after it as well. Do this check once when a
+project is set up: count the `j`s inside and outside their own function, segment by segment.
