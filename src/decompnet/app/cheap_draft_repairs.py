@@ -56,7 +56,13 @@ MAX_CANDIDATES = 8  # extra compiles per function for the families, the most the
 FRAME_RECORDS = 5  # and for the frame's records, joined one after another (module docstring)
 _RECORD = re.compile(r'\bSp([0-9A-F]+)Record\b')
 # Declared (registry) repairs that belong here, by module name.
-DECLARED = ('rule:abs_idiom', 'loop_argument_inline')  # a JSON rule's module is named `rule:<id>`
+DECLARED = ('rule:abs_idiom', 'loop_argument_inline',  # a JSON rule's module is named `rule:<id>`
+            # GBA (agbcc) drafts one child from exact, each gated on the target's instructions: a table at a literal
+            # address, a stack halfword store, a literal argument after the first, a u16 callee in a product, and a
+            # stored call result read back. A simple game's small functions sat at 20-265 until agents took them.
+            'rule:thumb_literal_table_address_as_extern_element', 'rule:thumb_stack_halfword_literal_store_through_cast',
+            'rule:thumb_literal_arguments_through_inline_wrapper',
+            'rule:thumb_halfword_product_callee_returns_halfword', 'rule:stored_local_read_from_its_place')
 # Thumb rules that turn a `void` draft into one returning what the target leaves in r0 (each gated on `pop {r1}; bx r1`)
 RETURNS = ('rule:thumb_void_tail_call_returned', 'rule:thumb_void_returns_call_result',
            'rule:thumb_void_returns_last_calls', 'rule:thumb_void_pops_r1_returns_word')
