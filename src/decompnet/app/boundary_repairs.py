@@ -106,9 +106,13 @@ def _revision(net, proj, affected=()):
     from .metadata_rows import rows as metadata
     store=net.project_store(proj['id']);ids=set(affected)
     fields=('id','name','vram','rom_offset','size','target','relocs','unit','status','matched_source','meta')
-    # hex(NULL) is empty text: preserve NULL separately from an empty target.
-    query='SELECT '+','.join('CASE WHEN target IS NULL THEN NULL ELSE hex(target) END AS target' if k=='target' else k for k in fields)
-    rows=metadata(store,fields,query+' FROM functions WHERE project_id=? ORDER BY id',proj['id'])
+    # Resolve packed source before JSON aggregation, just as the previous
+    # full-row query did. Keep target blobs separate from NULL and empty text.
+    query = 'SELECT ' + ','.join(
+        'CASE WHEN target IS NULL THEN NULL ELSE hex(target) END AS target' if k == 'target' else k
+        for k in fields
+    )
+    rows = metadata(store, fields, query + ' FROM packed_functions WHERE project_id=? ORDER BY id', proj['id'])
     edited={r['id']:{k:r[k] for k in r.keys() if k not in WORK_COLUMNS} for r in store.all(
         'SELECT * FROM functions WHERE project_id=? AND id IN (SELECT value FROM json_each(?))',proj['id'],json.dumps(sorted(ids)))} if ids else {}
     for index,row in enumerate(rows):
