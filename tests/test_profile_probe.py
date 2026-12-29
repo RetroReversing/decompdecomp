@@ -1796,3 +1796,8 @@ def test_a_clearly_closer_register_file_is_searched_and_old_passes_are_redone():
     old = {'own_score': 35, 'second_cse': True, 'other_levels': True, 'lead': False, 'probes': closer}
     assert profile_probe._lacks_newer_leads(old)
     assert not profile_probe._lacks_newer_leads({**old, 'lead': True, 'near': True})
+
+
+def test_a_near_exact_text_tries_frame_and_declaration_families_first():
+    labels = ['record_view_merge', 'ido_sp_frame_gaps', 'declaration_order', 'typed_draft']
+    assert sorted(labels, key=profile_probe.near_child_order)[:2] == ['ido_sp_frame_gaps', 'declaration_order']
