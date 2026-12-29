@@ -804,19 +804,23 @@ def split_concatenated(image, found, check=lambda: None, *, taken=()):
                 candidates.append((end, boundary, target))
         if len(candidates) != 1:
             separate = _separated_banks(image, lo, hi, targets, entries, check) if not candidates else None
+            callers = (*taken, *found)
+            if separate is None and not candidates:
+                separate = _jump_clustered_banks(image, lo, hi, check)
+                callers = (*taken, *(separate or ()))
             if separate:
-                left, right = separate
-                gap_start, gap_end = left[1], right[0]
-                shifts = (left[2]-left[0], right[2]-right[0])
-                for start, end, base in (*taken, *found):
+                gaps = [(a[1], b[0]) for a, b in zip(separate, separate[1:])]
+                shifts = tuple(row[2] - row[0] for row in separate)
+                for start, end, base in callers:
                     check()
                     if start < 0 or end > len(image) or start >= end or (start | end) % 4:
                         continue
                     words = struct.unpack_from(f'>{(end-start)//4}I', image, start)
                     calls = (0x80000000 | ((word & 0x3ffffff) << 2) for word in words if word >> 26 == 3)
                     if any(not (base <= target < base+end-start
-                                and not gap_start <= start+target-base < gap_end)
-                           and any(gap_start <= target-shift < gap_end for shift in shifts) for target in calls):
+                                and not any(gap_start <= start+target-base < gap_end for gap_start, gap_end in gaps))
+                           and any(gap_start <= target-shift < gap_end
+                                   for gap_start, gap_end in gaps for shift in shifts) for target in calls):
                         separate = None
                         break
             if separate is None:
@@ -829,6 +833,99 @@ def split_concatenated(image, found, check=lambda: None, *, taken=()):
         result.extend(((lo, end, target), (boundary, hi, vram + boundary-lo)))
         changed.update((lo, boundary))
     return sorted(result), changed
+
+
+def _jump_clustered_banks(image, lo, hi, check):
+    """Split concatenated banks whose internal `j` targets cluster around distinct shifts.
+
+    Overlays that call only resident code lack the internal `jal` targets used by
+    `_shared_entry_banks` and `_separated_banks`, yet their internal `j` (opcode 2)
+    instructions stay near each bank's own `vram - rom_start` shift. When consecutive
+    `j` clusters are separated by a pointer/zero data gap and each cluster uniquely
+    pins a 16-byte-aligned mapping, split them into separate banks.
+    """
+    words = struct.unpack_from(f'>{(hi-lo)//4}I', image, lo)
+    j_sites = [(lo + i * 4, 0x80000000 | ((word & 0x03ffffff) << 2))
+               for i, word in enumerate(words) if word >> 26 == 2]
+    if len(j_sites) < 2 * _MIN_SELF_JUMPS:
+        return None
+    clusters = []
+    for at, target in j_sites:
+        delta = target - at
+        if not clusters or abs(delta - clusters[-1][2]) > 0x1000:
+            clusters.append([[(at, target)], [delta], delta])
+        else:
+            cluster = clusters[-1]
+            cluster[0].append((at, target))
+            cluster[1].append(delta)
+            deltas = sorted(cluster[1])
+            cluster[2] = deltas[len(deltas) // 2]
+    if len(clusters) < 2 or any(len(c[0]) < _MIN_SELF_JUMPS for c in clusters):
+        return None
+
+    def is_data_word(word):
+        return word == 0 or 0x80000000 <= word < 0x80800000
+
+    starts, ends = [lo], []
+    for ci in range(len(clusters) - 1):
+        check()
+        last_j = clusters[ci][0][-1][0]
+        next_j = clusters[ci + 1][0][0][0]
+        boundary = None
+        for at in range(next_j - 4, last_j, -4):
+            if is_data_word(words[(at - lo) >> 2]) and all(
+                at - k * 4 >= last_j and is_data_word(words[(at - k * 4 - lo) >> 2])
+                for k in range(4)
+            ):
+                boundary = (at + 4 + 15) & ~15
+                break
+        if boundary is None or not last_j < boundary <= next_j:
+            return None
+        prev_ret = image.rfind(b'\x03\xe0\x00\x08', last_j, boundary)
+        prev_end = prev_ret + 8
+        if prev_ret < last_j or prev_ret % 4 or boundary - prev_end < 64:
+            return None
+        ends.append(prev_end)
+        starts.append(boundary)
+    ends.append(hi)
+
+    banks = []
+    for start, end, cluster in zip(starts, ends, clusters):
+        check()
+        if end - start < 4096:
+            return None
+        sites, _, median = cluster
+        bank_words = words[(start - lo) >> 2:(end - lo) >> 2]
+        min_shift = max(target - (end - 4) for _, target in sites)
+        max_shift = min(target - start for _, target in sites)
+        lo_shift = max((median - 0x1000) & ~15, (min_shift + 15) & ~15)
+        hi_shift = min(median + 0x1000, max_shift)
+        if lo_shift > hi_shift:
+            return None
+        matches = []
+        for shift in range(lo_shift, hi_shift + 1, 16):
+            check()
+            address = start + shift
+            if not 0x80000400 <= address < end + shift <= 0x80800000:
+                continue
+            ok = True
+            for _, target in sites:
+                offset = target - shift - start
+                if offset < 0 or offset >= end - start or offset & 3:
+                    ok = False
+                    break
+                ti = offset >> 2
+                if ti > 0 and _is_branch_or_jump(bank_words[ti - 1]):
+                    ok = False
+                    break
+            if ok:
+                matches.append(address)
+                if len(matches) > 1:
+                    return None
+        if len(matches) != 1:
+            return None
+        banks.append((start, end, matches[0]))
+    return banks
 
 
 def _separated_banks(image, lo, hi, targets, entries, check):
