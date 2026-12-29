@@ -604,7 +604,18 @@ class AutopilotMixin:
                                                    resolve=lambda symbol: self.symbols(proj['id']).resolve(symbol))
                     if kept and kept != draft:
                         candidates.append(('m2c_stack_arguments', f"{note}{seeds.with_m2c_macros(kept)}\n"))
-                from .. import draft_return_type, twin_drafts
+                from .. import callee_prototypes, draft_return_type, twin_drafts
+                # unmatched callees m2c passed leftover floats to, declared from the registers their code reads
+                # (app/callee_prototypes.py: one more m2c run and one compile, only where there are such calls)
+                if pointers := callee_prototypes.from_registers(self, proj, fn, draft, context):
+                    try:
+                        kept = seeds.generate_from_asm(target_asm, fn['name'], toolchain, '\n'.join([context, *pointers]), data_asm,
+                                                       valid=True, strict=True, timeout=20,
+                                                       resolve=lambda symbol: self.symbols(proj['id']).resolve(symbol))
+                    except seeds.DraftError:
+                        kept = None
+                    if kept and kept != draft:
+                        candidates.append(('callee_register_args', f"{note}{seeds.with_m2c_macros(kept)}\n"))
                 if matched_types.enabled(self.cfg(proj)):
                     # the same assembly read with the types matched functions give its globals, callees and parameters
                     # (app/matched_types.py: one more m2c run, at most two compiles)
