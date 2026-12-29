@@ -80,6 +80,7 @@ from ..arch.mips_profile_evidence import (
     words_of,
 )
 
+ADJACENT_GAP = 8  # bytes of padding that still leaves two functions side by side
 MAX_PROBES = 10  # profiles the evidence names, judged per function and saved C (the -O levels come on top)
 NEIGHBOUR_MIN = 3  # matched neighbours on one other profile that make it the first profile to judge
 NEIGHBOUR_SHARE = 2 / 3
@@ -145,6 +146,7 @@ class Facts:
     score: int | None = None  # the saved C's score under `own`
     code: bytes = b''  # the target's bytes
     class_table: tuple | None = None  # the C++ profile of a matched function in its class table (class_table_profiles)
+    adjacent: tuple = ()  # [(name, toolchain, flags)] of the matched functions right before and after it
 
 
 def key(profile) -> tuple:
@@ -505,7 +507,7 @@ def plan(console, facts) -> list[dict]:
     hints = console.profile_probes(facts)
     # a console's `lead` hint is a tell that settles the compiler's build outright (an `ldc1` and the assembler that
     # writes it): judged before the flag variants of the function's own compiler, which cannot fix a missing build
-    ordered = [*target_signs(facts), *neighbour(facts), *searched_flags_dropped(facts), *project_default(console, facts), *(h for h in hints if h.get('lead')), *mips_gcc(facts), *(h for h in hints if not h.get('lead')),
+    ordered = [*target_signs(facts), *adjacent(facts), *neighbour(facts), *searched_flags_dropped(facts), *project_default(console, facts), *(h for h in hints if h.get('lead')), *mips_gcc(facts), *(h for h in hints if not h.get('lead')),
                *project_common(facts)]
     for item in ordered:
         k = key(item)
@@ -561,7 +563,7 @@ def with_levels(planned, levels) -> list[dict]:
 # (a closer neighbours profile is adopted outright: adopt_neighbours)
 # (`fp` and `small_data`: a float leaf scored 35 under its own register file and 20 under -mfp32, two repairs from
 # exact there, and only ever got a note)
-CLIMB_FAMILIES = ('project', 'project_default', 'ido_release', 'fp', 'small_data', 'small_data_fp', 'reload_address')
+CLIMB_FAMILIES = ('project', 'project_default', 'ido_release', 'fp', 'small_data', 'small_data_fp', 'reload_address', 'adjacent')
 
 
 def climb_keys(planned, levels) -> set:
@@ -695,7 +697,36 @@ def gather(net, proj, fn, source, own=None) -> Facts | None:
                  name=row['name'], vram=row['vram'] or 0, sdk=sdk, votes=votes, read=read, common=common, ready=_ready,
                  asm=repair_asm.listing(net, proj, row), source=source, header=context['header'] if context else '',
                  default=cfg.get('compiler'), score=row.get('best_score'), code=bytes(row.get('target') or b''),
-                 class_table=class_table(net, proj, fn, own))
+                 class_table=class_table(net, proj, fn, own),
+                 adjacent=adjacent_profiles(net, proj, cfg, row))
+
+
+def adjacent_profiles(net, proj, cfg, fn) -> tuple:
+    """((name, toolchain, flags), ...) of the matched functions that stand right before and after `fn` in its unit: a
+    wrapper built `-g3 -O3` on its own sat at 10 for 80 hours beside a sibling already matched under exactly that, while
+    the neighbours' majority said `-g3 -O2`."""
+    from ..project import compiler_for
+    start, size = fn.get('vram'), fn.get('size')
+    if not start or not size:
+        return ()
+    try:
+        rows = net.project_store(proj['id']).all(
+            "SELECT * FROM functions WHERE project_id=? AND unit=? AND status='matched' AND id!=? "
+            "AND (vram+size BETWEEN ? AND ? OR vram BETWEEN ? AND ?) ORDER BY vram",
+            proj['id'], fn['unit'], fn['id'], start - ADJACENT_GAP, start, start + size, start + size + ADJACENT_GAP)
+    except Exception:  # noqa: BLE001 - it only adds trials
+        return ()
+    out = []
+    for row in rows:
+        profile = compiler_for(cfg, row['vram'], dict(row))
+        if not profile.get('cmd') and profile.get('toolchain'):
+            out.append((row['name'], profile['toolchain'], tuple(key(profile)[1])))
+    return tuple(out)
+
+
+def adjacent(facts) -> list[dict]:
+    return [probe({'toolchain': toolchain, 'flags': list(flags)}, 'adjacent', f'{name}, right beside it, matched under it')
+            for name, toolchain, flags in facts.adjacent]
 
 
 def class_table(net, proj, fn, own) -> tuple | None:
@@ -777,6 +808,9 @@ def marker_lead(net, proj, fn, own):
     lead = ((lead, 'gba siblings 3') if own.get('toolchain') in ('agbcc', 'old_agbcc', 'camelot-gcc', 'gcc-3.0-gba')
             else lead)
     # (a method whose class-table neighbour matched as C++ since, or that was probed before tables were read)
+    mine = key(own)
+    if others := [(t, f) for _, t, f in adjacent_profiles(net, proj, net.cfg(proj), dict(fn)) if (t, f) != mine]:
+        lead = (lead, 'adjacent', *others)
     lead = (lead, 'class table', *key(beside[0])) if (beside := class_table(net, proj, fn, own)) else lead
     return (lead, 'kept isa') if switched else lead
 
@@ -829,7 +863,7 @@ def _lacks_newer_leads(record) -> bool:
     probes = record.get('probes') or ()
     # (a near-exact profile now gets its repair children, and a closer register file or small-data threshold is searched)
     if not record.get('near') and near_profile(probes, own_score) \
-            or not record.get('lead') and any(e.get('family') in ('fp', 'small_data', 'small_data_fp', 'reload_address') and e.get('score') is not None
+            or not record.get('lead') and any(e.get('family') in ('fp', 'small_data', 'small_data_fp', 'reload_address', 'adjacent') and e.get('score') is not None
                                               and e['score'] <= own_score * NOTE_AT for e in probes):
         return True
     if record.get('second_cse'):
