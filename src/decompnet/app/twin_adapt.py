@@ -353,6 +353,7 @@ class Fit:
     floor: Counter = Counter()  # calls and stores a source must keep, of those of the C this fit goes on from
     steps: frozenset | set = frozenset()  # and the names its loops step (twin_unset.stepped)
     flow = None
+    floor_source = ''  # that C, whose conditions what the fit returns may not turn round (regional_edits.inverted)
 
     def _effects(self, body):
         """Its calls by callee, its stores (by address where one is known, else by size; frame stores left out) and how many
@@ -395,6 +396,8 @@ class Fit:
         pass through such a source: a statement goes before it is written back elsewhere."""
         if body.exact:
             return True
+        if self.floor_source and regional_edits.inverted(self.floor_source, body.source):
+            return False
         if self.steps and twin_unset.unstepped(body.source, self.fn['name'], self.steps):
             return False
         if not self.floor:
@@ -480,6 +483,7 @@ class Fit:
             return False
         if not self.floor:
             self.floor = self._effects(body)  # (the first source that builds: the C the fit began from)
+            self.floor_source = source
             self.steps = self.steps or twin_unset.stepped(source, self.fn['name'])
         if (self.closest is None or body.score < self.closest.score) and self._keeps(body):
             self.closest, self.closest_settings = body, self.settings

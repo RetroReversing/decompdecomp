@@ -50,3 +50,19 @@ def test_a_source_that_dropped_an_if_the_target_makes_is_not_taken():
     guarded = body(bc1f, NOP, LUI, SW, refs={2: (5, 'D', 0), 3: (6, 'D', 0)})
     held.floor = held._effects(guarded)
     assert held._keeps(guarded) and not held._keeps(body(b, NOP, LUI, SW, refs={2: (5, 'D', 0), 3: (6, 'D', 0)}))
+
+
+def test_a_turned_test_with_the_arms_left_in_place_is_not_taken():
+    """The target's `bnel` lays the arms out the other way round: turning the test alone came closer."""
+    from decompnet.app.regional_edits import inverted
+    before = 'if (D != 0) {\n    v = a - b;\n} else {\n    v = a + b;\n}'
+    assert inverted(before, before.replace('!=', '=='))
+    assert inverted(before, before.replace('(D != 0)', '(!(D != 0))'))
+    assert not inverted(before, 'if (D == 0) {\n    v = a + b;\n} else {\n    v = a - b;\n}')  # (the arms went with it)
+    assert not inverted(before, before.replace('a - b', 'a - c'))
+    held = fit(body(NOP))
+    held.floor = held._effects(body(NOP))
+    held.floor_source = before
+    other = body(NOP)
+    other.source = before.replace('!=', '==')
+    assert not held._keeps(other)

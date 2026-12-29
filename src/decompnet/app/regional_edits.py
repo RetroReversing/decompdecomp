@@ -36,6 +36,56 @@ OPERATOR = {
 SIGN = {'u8': 's8', 's8': 'u8', 'u16': 's16', 's16': 'u16', 'u32': 's32', 's32': 'u32'}
 
 
+OPPOSITE = {'==': '!=', '!=': '==', '<': '>=', '>=': '<', '>': '<=', '<=': '>'}
+_IF = re.compile(r'\bif\s*\(')
+_ELSE = re.compile(r'\s*else\s*\{')
+
+
+def _closing(text: str, at: int) -> int:
+    """The index of the bracket that closes the one at `at`, or -1."""
+    open_, close = text[at], {'(': ')', '{': '}'}[text[at]]
+    depth = 0
+    for i in range(at, len(text)):
+        depth += (text[i] == open_) - (text[i] == close)
+        if not depth:
+            return i
+    return -1
+
+
+def _ifs(source: str) -> list[tuple[str, str, str, str, str]]:
+    """(left, operator, right, then, else) of each braced `if` whose condition is one comparison, spaces removed."""
+    text, out = _code_only(source), []
+    for m in _IF.finditer(text):
+        end = _closing(text, m.end() - 1)
+        start = text.find('{', end) if end > 0 else -1
+        if start < 0 or text[end + 1:start].strip():
+            continue
+        condition, turned = text[m.end():end].strip(), False
+        while condition.startswith('!(') and _closing(condition, 1) == len(condition) - 1:
+            condition, turned = condition[2:-1].strip(), not turned
+        found = list(COMPARE.finditer(condition))
+        stop = _closing(text, start)
+        if len(found) != 1 or stop < 0:
+            continue
+        other = ''
+        if tail := _ELSE.match(text, stop + 1):
+            other = text[tail.end() - 1:_closing(text, tail.end() - 1) + 1]
+        op = OPPOSITE[found[0].group()] if turned else found[0].group()
+        out.append(tuple(''.join(part.split()) for part in (
+            condition[:found[0].start()], op, condition[found[0].end():], text[start:stop + 1], other)))
+    return out
+
+
+def inverted(before: str, after: str) -> bool:
+    """Whether an `if` of `before` stands in `after` with the opposite test and the same arms in the same order: another
+    program, unless the bytes prove it. A target's `bnel` makes the arms come out in the other order than the C's, and
+    turning the test alone brought the instructions closer (60, 370) with each arm run when the other should."""
+    had, has = _ifs(before), _ifs(after)
+    kept = set(had)
+    return any((left, OPPOSITE[op], right, then, other) in kept and (left, op, right, then, other) not in kept
+               for left, op, right, then, other in has if op in OPPOSITE)
+
+
 def judge(net, proj, header, source, fn):
     """(score, diff rows, compiled object) for one candidate, or None when it doesn't build or lacks the function."""
     try:
@@ -282,6 +332,8 @@ def search(net, proj, header, starts: list[str], fn, *, stop=None) -> tuple[str,
         candidates = whole_edits(net, proj, header, source, fn, rows) + edits(source, rows, at, hint)
         for candidate in list(dict.fromkeys(candidates))[:PER_ROUND]:
             judged = judge(net, proj, header, candidate, fn)
+            if judged and judged[0] and inverted(source, candidate):
+                continue  # (an opposite test is taken only when the bytes prove it)
             if judged and judged[0] < (better[1] if better else score):
                 better = (candidate, *judged)
                 if judged[0] == 0:
