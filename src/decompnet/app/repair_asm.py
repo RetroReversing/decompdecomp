@@ -24,6 +24,10 @@ _RESPELLED = 'call '  # before a call's stored name in `renames`, when the conso
 # data the split filed as another symbol plus an offset: `%lo(D_80022B20 + 0x204)` is what the C calls D_80022D24
 _OFFSET = re.compile(r'%(hi|lo)\((?:func|D)_([0-9A-F]{8}) \+ (0x[0-9A-Fa-f]+|\d+)\)')
 _CALL = re.compile(r'^(\s*bl\s+)(\w+)', re.M)
+# the other way round: a split's own label inside a symbol (`%lo(D_80238618)`), which the C writes as that symbol plus
+# an offset
+_OPERAND = re.compile(r'%(hi|lo|gp_rel)\((D_[0-9A-F]{8})\)')
+_LABEL = re.compile(r'(\w+)\+(0x[0-9A-F]+)')
 
 
 def _address_name(match) -> str:
@@ -94,6 +98,11 @@ def apply(asm: str, names: dict, source: str) -> str:
         asm = _CALL.sub(lambda m: m[1] + calls.get(m[2], m[2]), asm)
     if spelled:
         asm = _WORD.sub(lambda m: spelled.get(m[0], m[0]), asm)
+    inside = {token: f'{m[1]} + {m[2]}' for token, now in names.items()
+              if token not in words and (m := _LABEL.fullmatch(now)) and m[1] in words
+              and re.search(rf'\b{m[1]}\b(?!\s*\()', source)}  # read as data: not only a function it calls
+    if inside:  # written as the split writes an offset, which rules' `%lo\(sym[ \t]*\+[ \t]*K\)` guards read
+        asm = _OPERAND.sub(lambda m: f'%{m[1]}({inside.get(m[2], m[2])})', asm)
 
     def named(match):
         # only when the source declares or reads that address by name: a rule's `%lo\(name\)` guard then fires
