@@ -26,7 +26,7 @@ from . import regional_adapt
 
 STACK = {28, 29, 30}
 MEMORY = {32, 33, 34, 35, 36, 37, 38, 40, 41, 42, 43, 46, 49, 53, 55, 57, 61, 63}
-LO16, HI16, JUMP = 6, 5, 4
+LO16, HI16, JUMP, GPREL16 = 6, 5, 4, 7
 RAM = 0x80000000, 0x80800000
 SHIFTS = (0x400, 0x800, 0x1000, 0x2000)  # one per struct; a sum says a struct inside another
 STRINGS = re.compile(r'"(?:\\.|[^"\\\n])*"')
@@ -477,6 +477,7 @@ def numbers(body: Body, target, compile_, shared=False):
         return None
     near = {(w * scale + step) & mask for w in wrong for step in (0, 1, -1) for scale in (1,)}
     near |= {w // s for w in wrong for s in (2, 4, 8) if w % s == 0 and w < 0x8000}
+    near |= {-w & mask for w in wrong}  # (`p - 0x554` builds -0x554)
     skip = _skipped(body.source)
     chosen, edits, marks, repeated = [], [], {}, False
     for literal in literal_text.literals(body.source):
@@ -538,7 +539,14 @@ def numbers(body: Body, target, compile_, shared=False):
             if text is not None and text.startswith('-') and body.source[:literal[0]].endswith('-'):
                 text = ' ' + text
         else:
-            text = literal_text._written(literal, goal & mask if goal < 0 else goal) if goal != literal[5] else None
+            # `p - 0x554` where the target adds 0x88: the operator turns (its number alone can't say a change of sign)
+            signed = goal - (1 << 32) if goal > 0x7fffffff else goal
+            turned = (signed < 0) != literal[4] and re.compile(r'(?<=[\w)\]])\s*([-+])\s*$').search(body.source, max(0, literal[0] - 80), literal[0])
+            if turned and turned[1] == ('-' if literal[4] else '+'):
+                text = literal_text._written((*literal[:4], False, abs(literal[5])), abs(signed))
+                edits.append((turned.start(1), turned.end(1), '+' if literal[4] else '-'))
+            else:
+                text = literal_text._written(literal, goal & mask if goal < 0 else goal) if goal != literal[5] else None
         if text is not None and text != body.source[literal[0]:literal[1]]:
             edits.append((literal[0], literal[1], text))
     return replace(body.source, edits) if edits else None

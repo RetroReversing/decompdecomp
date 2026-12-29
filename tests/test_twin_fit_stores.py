@@ -82,3 +82,61 @@ def test_a_number_is_taken_only_from_an_instruction_used_the_same_way():
     assert _same_use(0x24020001, 0x24030002)  # li $v0 and li $v1: allocation's pick
     assert _used('addiu $a1, $v0, 0x104') != _used('li $a0, 0x233')
     assert _used('addiu $a1, $v0, 0x104') == _used('addiu $a1, $v1, 0x108')
+
+
+def test_a_turned_test_is_seen_through_other_numbers_and_added_statements():
+    from decompnet.app.regional_edits import inverted
+    before = 'if (f(x * 4) != 0) {\n    p->a = 0;\n} else {\n    p->a = 1;\n}'
+    turned = before.replace('!= 0', '== 0')
+    assert inverted(before, turned.replace('x * 4', 'x * 2'))
+    assert inverted(before, turned.replace('{\n    p->a = 0;', '{\n    p->b = 0;\n    p->a = 0;'))
+    assert not inverted(before, 'if (f(x * 2) == 0) {\n    p->a = 1;\n} else {\n    p->a = 0;\n}')  # (the arms went with it)
+
+
+def test_numbers_exchanged_between_arms_that_hold_more_than_them():
+    from decompnet.app.regional_edits import inverted
+    before = 'if (a != 1) {\n    if (a < 2) {\n        v = *(p + 0);\n    } else {\n        v = *(p + 8);\n    }\n} else {\n    v = *(p + 4);\n}'
+    assert inverted(before, before.replace('p + 8', 'p + Z').replace('p + 4', 'p + 8').replace('p + Z', 'p + 4'))
+    assert not inverted(before, before.replace('p + 8', 'p + 12'))
+
+
+def _lui(rt, value):
+    return 15 << 26 | rt << 16 | value
+
+
+def test_what_neither_the_target_nor_the_first_source_has_is_refused():
+    """A shift amount, a number, an operation, a global or a stored constant that nothing read from the function."""
+    from collections import Counter
+
+    from decompnet.app import twin_adapt, twin_evidence
+    sll = lambda sa: 2 << 16 | 2 << 11 | sa << 6  # noqa: E731
+    li = lambda rt, v: 9 << 26 | rt << 16 | v  # noqa: E731
+    sw = 43 << 26 | 6 << 21 | 2 << 16 | 8
+    fit = twin_adapt.Fit.__new__(twin_adapt.Fit)
+    fit.fn, fit.flow = {'name': 'f', 'vram': 0x80000000}, None
+    fit.syms = type('S', (), {'resolve': staticmethod({'D': 0x80010000, 'E': 0x80020000}.get)})()
+    load = lambda name: {0: (twin_evidence.LO16, name, 0)}  # noqa: E731
+    fit.target = twin_evidence.Body('', [35 << 26 | 2 << 16, sll(2), li(2, 5), sw], load(0x80010000))
+    body = lambda words, name='D': twin_evidence.Body('', words, load(name))  # noqa: E731
+    same = fit.target.words
+    fit.had = Counter()
+    assert not fit.invents(body(same))
+    assert fit.invents(body([same[0], sll(1), *same[2:]]))
+    assert fit.invents(body([*same[:2], li(2, 7), sw]))
+    assert fit.invents(body(same, 'E'))
+    assert fit.invents(body([*same, 2 << 21 | 2 << 16 | 2 << 11 | 38]))  # xor
+    fit.had = fit._written(body([same[0], sll(1), *same[2:]]))  # (the C the fit began from may keep what it had)
+    assert not fit.invents(body([same[0], sll(1), *same[2:]]))
+
+
+def test_a_number_of_the_other_sign_turns_the_operator():
+    from decompnet.app import twin_evidence
+    addiu = lambda v: 9 << 26 | 16 << 21 | 4 << 16 | v & 0xffff  # noqa: E731
+    target = twin_evidence.Body('', [addiu(0x88)], {})
+    body = twin_evidence.Body('void f(char *p) {\n    g(p - 0x554);\n}', [addiu(-0x554)], {}, pairs={0: 0})
+
+    def compile_(source):
+        value = int(source.split('p - ')[1].split(')')[0], 0)
+        return twin_evidence.Body(source, [addiu(-value)], {})
+
+    assert 'g(p + 0x88)' in twin_evidence.numbers(body, target, compile_)

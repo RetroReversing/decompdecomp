@@ -13,6 +13,7 @@ doesn't help costs a compile and nothing else. The register and order shuffling 
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from .. import arch as processors
 from .. import scoring
@@ -81,11 +82,30 @@ def inverted(before: str, after: str) -> bool:
     program, unless the bytes prove it. A target's `bnel` makes the arms come out in the other order than the C's, and
     turning the test alone brought the instructions closer (60, 370) with each arm run when the other should."""
     had, has = _ifs(before), _ifs(after)
+    return _turned(had, has) or _exchanged(had, has)
+
+
+def _shape(part: str) -> str:
+    return NUMBER.sub('N', part)
+
+
+def _statements(arm: str) -> Counter:
+    return Counter(part for part in re.split(r'[;{}]|\belse\b', arm) if part)
+
+
+def _turned(had, has) -> bool:
+    """An `if` with the opposite test whose arms still hold what they held, on the sides they held it. The test's numbers
+    aside (`x * 4 != 0` became `x * 2 == 0` in one step and passed for another condition), and whatever was added to an
+    arm (the same store written again above the first one)."""
     kept = set(had)
-    if any((left, OPPOSITE[op], right, then, other) in kept and (left, op, right, then, other) not in kept
-           for left, op, right, then, other in has if op in OPPOSITE):
-        return True
-    return _exchanged(had, has)
+    for left, op, right, then, other in has:
+        if op not in OPPOSITE or (left, op, right, then, other) in kept:
+            continue
+        for was in had:
+            if was[1] == OPPOSITE[op] and was[3] != was[4] and (_shape(left), _shape(right)) == (_shape(was[0]), _shape(was[2])) \
+                    and _statements(was[3]) <= _statements(then) and _statements(was[4]) <= _statements(other):
+                return True
+    return False
 
 
 def _exchanged(had, has) -> bool:
@@ -99,10 +119,16 @@ def _exchanged(had, has) -> bool:
         for now in has:
             if now[:3] != (left, op, right) or now[3:] == (then, other):
                 continue
-            if now[3:] == (other, then) or (numbers(then) != numbers(other)
-                                            and (numbers(now[3]), numbers(now[4])) == (numbers(other), numbers(then))):
+            if now[3:] == (other, then) or (numbers(then) != numbers(other) and _traded(numbers, then, other, *now[3:])):
                 return True
     return False
+
+
+def _traded(numbers, then, other, now_then, now_other) -> bool:
+    """The two arms hold the same numbers as before between them, divided otherwise: one went each way (a nested arm's
+    `*8` and the `else`'s `*4`, exchanged)."""
+    return sorted(numbers(now_then) + numbers(now_other)) == sorted(numbers(then) + numbers(other)) \
+        and numbers(now_then) != numbers(then)
 
 
 def judge(net, proj, header, source, fn):
