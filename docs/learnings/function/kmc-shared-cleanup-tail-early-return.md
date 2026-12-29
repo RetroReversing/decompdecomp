@@ -3,9 +3,9 @@ title: KMC 2.7.2 shared cleanup call cross-jumped from early returns
 kind: function
 compiler: gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2
 status: matched
-families:
-  - early_return_shared_cleanup_call
-evidence: single-function
+families: [early_return_shared_cleanup_call]
+evidence: verified
+date: 2026-12-29
 ---
 
 ## Symptom

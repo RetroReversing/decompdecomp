@@ -3,6 +3,7 @@ title: Indirect self-call rules miss .L/renamed symbols in asm_matches
 kind: finding
 compiler: gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2
 evidence: controlled
+date: 2026-12-29
 families: [extern_indirect_self_call_void, m2c_global_fn_ptr_own_address_arg_dropped]
 ---
 

@@ -5,8 +5,9 @@ compiler: "gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2"
 project: tarzan
 function: func_801BB2B8
 score: "21338 -> 25 -> 0"
-repairs:
-  - member_load_after_deref_load
+repairs: [member_load_after_deref_load]
+evidence: verified
+date: 2026-12-29
 ---
 
 # KMC 2.7.2 overlay jump table from ROM and dereferenced load before member load (`tarzan` `func_801BB2B8`)
