@@ -248,6 +248,11 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   (`\\(u16 \\*\\*(?P<s>\\w+)\\) \\{ return \\*(?P=s); \\}`). So a site can write a helper's body out at its call, or treat
   the call as what the helper does (`rules/thumb_resolve_helper_opened_in_result.json`). A helper whose body has a
   string or character literal matches nothing, and `{type_of:name}` writes a named group of the pattern.
+- The guard `{"helper_parameter": {"group": "n", "type": "s32|int"}}`, for a site `"in": "helpers"`, takes it only when
+  the group names a by-value parameter of that type of the helper the site stands in, which the helper's body names
+  nowhere outside the site: the site may then compute into it (`rules/helper_shifted_parameter_in_place.json`). The
+  site's pattern captures the rest of the body and checks it with `group_lacks`. (Library releases before this guard
+  refuse a rule that has it.)
 - The guard `{"only_holds": {"group": "f", "values": [0, 1]}}` takes a site only when the local the group names can never
   hold anything but those literals, so a test such as `if (f > 1)` is proven never true
   (`rules/flag_guarded_constant_second_set.json`). The local is declared once in the body with an integer type, set in its
