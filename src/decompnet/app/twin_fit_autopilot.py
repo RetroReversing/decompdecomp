@@ -95,6 +95,7 @@ def _saved(net, agent, proj, fn, context, stop) -> bool:
             again = twin_adapt.Fit(net, proj, fn, context['header'], stop=stop)
             again.floor = fit._effects(body) if hasattr(fit, '_effects') else Counter()  # (a step's sources keep the stores the saved C made)
             again.floor_source = body.source
+            again.had = fit.had if hasattr(fit, 'had') else Counter()
             again.steps = fit.steps if hasattr(fit, 'steps') else frozenset()
             try:
                 starts = step(again)
@@ -157,6 +158,7 @@ def _look_alikes(net, agent, proj, fn, context, stop) -> bool:
                 again = twin_adapt.Fit(net, proj, fn, context['header'], settings, stop=stop)
                 again.floor = fit._effects(body) if hasattr(fit, '_effects') else Counter()
                 again.floor_source = body.source
+                again.had = fit.had if hasattr(fit, 'had') else Counter()
                 again.steps = fit.steps if hasattr(fit, 'steps') else frozenset()
                 made = again.run(lists) if (lists := twin_packets.sources(again, starts[0])) else None
                 if made is not None and (made.exact, -made.score) > (body.exact, -body.score):

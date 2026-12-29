@@ -20,6 +20,7 @@ from dataclasses import replace
 
 from .. import arch as processors
 from .. import elfobj, scoring, source_lines, toolchains
+from ..arch import mips_values
 from ..arch.mips_flow import Flow
 from ..network import NetworkError
 from . import (
@@ -47,6 +48,7 @@ PER_ROUND = 16   # single edits tried a round
 LINES = {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-G0', '-mips3', '-mgp32', '-mfp32', '-O2', '-g']}
 AFTER = 16       # proposals still tried in a round once one of them helped: the rest are made for a source left behind
 SINGLE = 6       # renames tried one by one when all of them together don't build
+ARITHMETIC = {24, 25, 26, 27, 34, 35, 36, 37, 38, 39, 42, 43}  # mult, div, sub, and, or, xor, nor, slt (addu builds addresses too)
 
 
 def _conditional(word):
@@ -354,6 +356,7 @@ class Fit:
     steps: frozenset | set = frozenset()  # and the names its loops step (twin_unset.stepped)
     flow = None
     floor_source = ''  # that C, whose conditions what the fit returns may not turn round (regional_edits.inverted)
+    had: Counter = Counter()  # and what its code held (_written)
 
     def _effects(self, body):
         """Its calls by callee, its stores (by address where one is known, else by size; frame stores left out) and how many
@@ -384,6 +387,47 @@ class Fit:
                 out['store', size] += 1  # (offsets are what the fit may still be putting right)
         return out
 
+    def _written(self, body):
+        """Everything a source can put into its code that has to come from the target: each constant, member offset and shift
+        amount with the instruction using it, each arithmetic operation, each global by its address, each callee and store, and
+        each constant stored or passed with where it goes."""
+        refs = body.refs
+        out = Counter({kind: count for kind, count in self._effects(body).items() if kind[0] != 'branch'})
+        for i, value in twin_evidence.values(body.words, set(refs)).items():
+            out['number', body.words[i] >> 26, value & 0xffffffff] += 1
+        for word in body.words:
+            op, funct = word >> 26, word & 63
+            if word and op == 0 and funct in (0, 2, 3):
+                out['shift', funct, word >> 6 & 31] += 1
+            elif op == 0 and funct in ARITHMETIC and (funct != 37 or word >> 16 & 31):  # (`or` with $zero is a move)
+                out['operation', funct] += 1
+            elif op == 17 and word >> 21 & 31 in (16, 17, 20) and funct not in (6, 50, 60, 62):  # (moves and compares aside)
+                out['float operation', word >> 21 & 31, funct] += 1
+        stores, calls = mips_values.read(body.words, refs)
+        for i, arguments in calls.items():
+            callee = refs.get(i, (0, None, 0))[1]
+            found = callee if isinstance(callee, int) or callee is None else self.syms.resolve(callee)
+            for n, value in arguments.items():
+                if value and value[0] == 'int':
+                    out['argument', callee if found is None else found, n, value[1]] += 1
+        for size, value, base, offset, _ in stores.values():
+            if value and value[0] == 'int' and value[1] and base != 29:
+                out['stored', size, offset, value[1]] += 1
+        for kind, symbol, addend in refs.values():
+            if kind not in (twin_evidence.LO16, twin_evidence.GPREL16):
+                continue
+            base = symbol if isinstance(symbol, int) else self.syms.resolve(symbol)
+            if base is not None:
+                out['address', base + addend & 0xffffffff] += 1
+        return out
+
+    def invents(self, body):
+        """Whether `body` holds more of something than the target does and than the C the fit began from did: nothing read
+        it from the function, so it is another program however close it scores. A `* 4` went to `* 2` for a shift the target
+        has nowhere, `+ 0x104` to another call's 0x233, and a self-update read a global the target loads once."""
+        wanted = self._written(self.target)
+        return any(count > max(wanted[kind], self.had[kind]) for kind, count in self._written(body).items())
+
     def lost(self, body, before):
         """Whether `body` lacks a call, a store or a condition the target makes and `before` made."""
         made, had, wanted = self._effects(body), self._effects(before), self._effects(self.target)
@@ -399,6 +443,8 @@ class Fit:
         if self.floor_source and regional_edits.inverted(self.floor_source, body.source):
             return False
         if self.steps and twin_unset.unstepped(body.source, self.fn['name'], self.steps):
+            return False
+        if self.had and self.invents(body):
             return False
         if not self.floor:
             return True
@@ -484,6 +530,7 @@ class Fit:
         if not self.floor:
             self.floor = self._effects(body)  # (the first source that builds: the C the fit began from)
             self.floor_source = source
+            self.had = self._written(body)
             self.steps = self.steps or twin_unset.stepped(source, self.fn['name'])
         if (self.closest is None or body.score < self.closest.score) and self._keeps(body):
             self.closest, self.closest_settings = body, self.settings
