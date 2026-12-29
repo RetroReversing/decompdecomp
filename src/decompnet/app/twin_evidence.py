@@ -755,13 +755,16 @@ class Statements:
 
     def switched(self):
         """[[edit, edit]]: a call on the line before a `switch` written as what it switches on. m2c's twin stored the result in
-        a field after the switch, so the fit's donor switches on the field and the call stands before it, its result lost."""
+        a field after the switch, so the fit's donor switches on the field and the call stands before it, its result lost.
+        Only for a callee whose result the target tests straight after the call: the rewrite switches on another value."""
+        tested = {self.name_at(self.target.refs[i][1], True) for i, word in enumerate(self.target.words)
+                  if word >> 26 == 3 and i in self.target.refs and _tests_result(self.target.words[i + 2:i + 8])}
         out = []
         for n in range(2, len(self.text) + 1):
             lo, above = self.starts[n - 1], self.starts[n - 2]
             head = re.match(r'(\s*switch\s*\()(.*)\)\s*\{?\s*$', self.code[lo:self.starts[n] - 1])
             call = head and re.match(r'\s*([A-Za-z_]\w*\s*\(.*\))\s*;\s*$', self.code[above:lo - 1])
-            if call and call[1].split('(')[0].strip() not in ('if', 'while', 'for', 'switch') and _runs_here(self.code[:above]):
+            if call and call[1].split('(')[0].strip() in tested and _runs_here(self.code[:above]):
                 made = self.body.source[above + call.start(1):above + call.end(1)]
                 out.append([(above, lo, ''), (lo + head.start(2), lo + head.end(2), made)])
         return out
@@ -795,6 +798,25 @@ def _runs_here(before):
     if before[-1] == '{':
         return not re.search(r'\bswitch\s*\([^{};]*\)\s*\{$', before)
     return not re.search(r'(?:^|[;{}:])\s*(?:break|continue|return\b[^;{}]*|goto\s+\w+)\s*;$', before)
+
+
+def _tests_result(words):
+    """Whether the code after a call branches on or range-checks what it returned ($v0, or a plain copy of it) before storing
+    or working on it."""
+    held = {2}
+    for word in words:
+        op, rs, rt, rd, funct = word >> 26, word >> 21 & 31, word >> 16 & 31, word >> 11 & 31, word & 63
+        if op in (1, 4, 5, 6, 7, 20, 21, 22, 23) and (rs in held or op in (4, 5, 20, 21) and rt in held):
+            return True
+        if op in (10, 11) and rs in held or op == 0 and funct in (42, 43) and (rs in held or rt in held):
+            return True
+        if op == 0 and funct in (33, 37, 45) and 0 in (rs, rt) and (rs or rt) in held and rd:
+            held.add(rd)
+            continue
+        if word and (rs in held or op in (0, 40, 41, 43) and rt in held):
+            return False  # (stored, or worked on: kept, not switched on)
+        held -= {rd if op == 0 else rt if 8 <= op <= 15 or 32 <= op <= 38 else 0}
+    return False
 
 
 def _closed(code, opening):
