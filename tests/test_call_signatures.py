@@ -356,3 +356,14 @@ def test_a_float_parameter_declared_as_a_word_is_named_when_the_target_moves_a_f
     # a value that never was in a float register: callers are exact with either type
     assert not cs.check("f", source, "", callees, {}, asm.replace("mfc1       $a1, $f0", "lw         $a1, 0x4($v0)"))
     assert not cs.check("f", source.replace("s32, s32", "s32, f32"), "", callees, {}, asm)
+
+
+def test_an_unmatched_leaf_that_reads_one_register_is_not_passed_three():
+    """m2c read an IDO function's register copies as arguments; the list unlink it calls reads $a0 alone."""
+    leaf = '\n'.join(['lw $t6, 0x0($a0)', 'lw $t7, 0x4($a0)', 'sw $t6, 0x0($t7)', 'jr $ra', 'nop'])
+    source = 'void unlink(void *, s32, s32);\nvoid f(void *a) {\n    unlink(a, 1, 2);\n}\n'
+    found = cs.check('f', source, callee_asm={'unlink': leaf})
+    assert [(x['kind'], x['callee']) for x in found] == [('unread-argument', 'unlink')]
+    # a callee that calls on may forward them
+    wrapper = 'jal other\nnop\njr $ra\nnop'
+    assert 'unread-argument' not in [x['kind'] for x in cs.check('f', source, callee_asm={'unlink': wrapper})]
