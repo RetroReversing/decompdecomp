@@ -277,6 +277,7 @@ def call_sites(asm, aliases=None):
         if mnemonic != 'jal' or not ops:
             continue
         written, stacked = set(), set()
+        window = [insns[i + 1][:2]] if i + 1 < len(insns) else []  # before the call, the delay slot last
         if i + 1 < len(insns):
             written |= _writes(*insns[i + 1][:2])  # the delay slot
             stacked |= _stack_arguments(*insns[i + 1][:2])
@@ -286,8 +287,12 @@ def call_sites(asm, aliases=None):
                 break
             written |= _writes(m, o)
             stacked |= _stack_arguments(m, o)
+            window.insert(0, (m, o))
             if label:
                 break
+        unread, spent = _argument_uses(written & set(ARG_REGS), window)
+        if insns[i][2]:  # a branch lands on the call itself: the other way in may set the registers differently
+            unread = set()
         arg_regs = max((ARG_REGS.index(r) + 1 for r in written if r in ARG_REGS), default=0)
         result = None
         window = insns[i + 2:i + 2 + MAX_FORWARD]
@@ -315,8 +320,36 @@ def call_sites(asm, aliases=None):
             if low or _jumps(m) or '$v1' in _writes(m, o):
                 break
         out.append({'callee': aliases.get(ops[0], ops[0]), 'arg_regs': arg_regs, 'result': result, 'low_result': low,
-                    'set_args': sorted({ARG_REGS.index(r) for r in written if r in ARG_REGS} | stacked)})
+                    'set_args': sorted({ARG_REGS.index(r) for r in written if r in ARG_REGS} | stacked),
+                    'unread_args': sorted(ARG_REGS.index(r) for r in unread),
+                    'spent_args': sorted(ARG_REGS.index(r) for r in spent)})
     return out
+
+
+ARITHMETIC = re.compile(r'^(?:and|or|xor|nor|addu|subu|slt|sltu|sllv|srlv|srav|mult|multu|div|divu)i?u?$')
+
+
+def _one_register(kind, scalars):
+    """Whether a parameter of this type takes one general register, so that position and register number agree."""
+    word = scalars.get(kind, kind)
+    return bool(word) and (word.endswith('*') or bool(re.fullmatch(r'[su](?:8|16|32)|(?:(?:un)?signed )?(?:char|short|int|long)', word)))
+
+
+def _argument_uses(registers, window):
+    """Of the argument registers a call's block writes: (those nothing reads before the call, those that only feed the
+    computing of another register). No compiler writes a register for nothing, so the first are arguments; the second may
+    be a constant the block needed (`lui $a3; ori $a3; ... and $a1, $a1, $a3`), not a fourth argument."""
+    unread, spent = set(), set()
+    for register in registers:
+        last = max((k for k, one in enumerate(window) if register in _writes(*one)), default=None)
+        if last is None:
+            continue
+        readers = [one for one in window[last + 1:] if register in _reads(*one)]
+        if not readers:
+            unread.add(register)
+        elif all(ARITHMETIC.match(m) and register not in _writes(m, o) for m, o in readers):
+            spent.add(register)
+    return unread, spent
 
 
 STACK_STORE = re.compile(r'^(?:sw|sh|sb|swc1)$')
@@ -334,6 +367,11 @@ def _stack_arguments(mnemonic, ops):
         return set()
     offset = int(hit[1], 0)
     return {4 + (offset - 0x10) // 4} if offset >= 0x10 else set()
+
+
+def _spent_text(params, n, spent):
+    fed = [_argument_place(p) for p in range(params, n) if p in spent]
+    return f" {', '.join(fed)} only fed the computing of another argument: drop it." if fed else ''
 
 
 def _argument_place(position):
@@ -497,6 +535,7 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
                       'text': _unpassed_text(entry), 'registers': entry['registers'], 'held': entry['held']})
     told = {(entry['callee'], entry['line']) for entry in unpassed}  # the weaker call-site hint adds nothing there
     loaded = {}  # id(call) -> the argument positions the target sets for it
+    temporaries, only_passed = {}, {}  # id(call) -> positions that only fed another, and that nothing but the call reads
     target_results = {}  # id(call) -> result evidence from a paired machine call
     for callee in {c['callee'] for c in c_calls}:
         mine = [c for c in c_calls if c['callee'] == callee]
@@ -509,6 +548,8 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
             else:
                 paired = theirs
             loaded[id(call)] = {position for site in paired for position in site['set_args']}
+            temporaries[id(call)] = {position for site in paired for position in site['spent_args']}
+            only_passed[id(call)] = set.intersection(*(set(site['unread_args']) for site in paired)) if paired else set()
     unread = set()
     for call in c_calls:
         callee, n = call['callee'], len(call['args'])
@@ -539,7 +580,8 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
                     + ", and declare the prototype.")
             elif n > definition['params']:
                 extra = call['args'][definition['params']:]
-                kept = [_argument_place(p) for p in range(definition['params'], n) if p in loaded[id(call)]]
+                kept = [_argument_place(p) for p in range(definition['params'], n)
+                        if p in loaded[id(call)] and p not in temporaries[id(call)]]
                 if kept:
                     # The matched callee ignores the argument, but this caller's code loads it: dropping it loses
                     # those instructions, so the exact source passes it.
@@ -547,7 +589,8 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
                         f"{where} passes {n} argument{'s' if n != 1 else ''}; {callee}'s matched C takes "
                         f"{definition['params']}, but the target sets {', '.join(kept)} just before the call: keep the "
                         f"argument unless it only still held a temporary there (declare {callee} with the extra "
-                        f"parameter, or with `()`, for this caller).")
+                        f"parameter, or with `()`, for this caller)."
+                        + _spent_text(definition['params'], n, temporaries[id(call)]))
                 else:
                     add('extra-argument', callee, call['line'],
                         f"{where} passes {n} argument{'s' if n != 1 else ''}; {callee}'s matched C takes "
@@ -557,6 +600,12 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
                 add('missing-argument', callee, call['line'],
                     f"{where} passes {n}; {callee}'s matched C takes {definition['params']}: add the missing "
                     f"argument{'s' if definition['params'] - n != 1 else ''} (the target sets them before the call).")
+        elif definition and definition['params'] == n and not definition['varargs'] and n in only_passed.get(id(call), ()) \
+                and all(_one_register(kind, scalars) for kind in definition['types']):
+            add('forwarded-argument', callee, call['line'],
+                f"{where} passes {n}, as {callee}'s matched C takes, but the target sets {_argument_place(n)} for this call "
+                f"and nothing else reads it: {callee} may hand it on (its own C then lacks the parameter). Pass it, with "
+                f"{callee} declared with `()` or the extra parameter for this caller.")
         if definition and definition['ret'] == 'void' and call['used']:
             result = target_results.get(id(call))
             if result is True:
