@@ -33,6 +33,7 @@ class PlayStation(Console):
     aliases = ("psx",)  # splat's, and decompdecomp's before 1.0.3
     name = "PlayStation"
     short = "PS1"
+    repo_tag = "ps1"
     status = BETA  # its demo matches and rebuilds; no real game has been rebuilt byte for byte whole yet
     arch = "mips"
     big_endian = False

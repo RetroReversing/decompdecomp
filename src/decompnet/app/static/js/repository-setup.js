@@ -48,6 +48,8 @@ function renderRepositoryInit() {
 function renderRepositorySetup(state) {
   if (state.slug && state.slug !== S.slug) return;
   repositorySetupState = state;
+  // A name the user typed stays; an older running backend sends no suggestion.
+  if (!$("repositoryGithubName").value) $("repositoryGithubName").value = state.github_name || S.slug + "-decomp";
   if (!repositorySaveEdited) $("saveFolder").value = repositorySavedFolder(state);
   const unsaved = state.portable && $("saveFolder").value.trim() !== state.folder;
   repositorySaveRoot = unsaved ? "" : state.root || "";
@@ -97,8 +99,8 @@ async function refreshRepositorySetup(shown = false) {
     $("repositoryGithubOwner").value = "";
     $("repositoryGithubOwners").replaceChildren();
     $("repositoryGithubOwnersState").textContent = "";
-    $("repositoryGithubName").value = slug + "-decomp";
-    $("repositoryGithubVisibility").value = "private";
+    $("repositoryGithubName").value = "";  // the status names it, with the console
+    $("repositoryGithubVisibility").value = "public";
     $("repositorySetupStop").hidden = true;
     $("saveFolder").value = S.ov?.save_folder || "";
     $("repositoryInit").hidden = true; $("repositoryCheckpoint").hidden = true;

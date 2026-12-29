@@ -1065,6 +1065,18 @@ It imports by repository address and sets up from your USA ROM with the app's SN
 (`forks/herculeskit.py`), once the built ROM is identical to yours. Its sound library (libmus) is taken from another of
 your projects that has it. Run on macOS. The European release and prototypes are not set up.
 
+## Paperboy from harvestwhisperer/paperboy-n64-decomp
+
+It imports by repository address and sets up from your USA ROM with the app's SN GCC 2.8.1, KMC GCC and binutils
+(`forks/paperboykit.py`), once the built ROM is identical to yours. Its sound libraries (libmus, n_audio) are taken
+from your other projects that have them. Run on macOS. The European release is not set up.
+
+## Jet Force Gemini from TK22-26/jet-force-gemini-decomp
+
+It imports by repository address and sets up from your USA ROM with the app's IDO 5.3 and binutils (`forks/jfgkit.py`),
+once the built ROM is identical to yours. The SDK sources are not in the repository: its `tools/import_sdk.py` installs
+them from a checkout you have. Run on macOS. The European and Japanese releases are not set up.
+
 ## Decompkit public imports
 
 A public N64 decomp checked by Decompkit manifests (`config/decompkit.toml`, a verifier instead of a per-file build)

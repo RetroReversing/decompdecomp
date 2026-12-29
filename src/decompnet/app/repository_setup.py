@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+from .. import consoles
 from ..network import NetworkError
 from ..rom.export import ExportError
 from . import repository_git, repository_operations, repository_progress, repository_sync, saves
@@ -46,10 +47,21 @@ def status(net, slug):
         checkpoint = manifest in git(root, 'ls-tree', '-r', '--name-only', 'HEAD', '--', manifest).splitlines()
     return {'slug':slug, 'folder': str(path), 'save_folder':str(saves.save_folder(net, slug).expanduser().resolve()),
             'root': str(root) if root else '', 'repository': bool(root),
-            'github_create': True, 'origin': origin, 'checkpoint': checkpoint, 'portable': net.is_rom(proj),
+            'github_create': True, 'github_name': suggested_name(slug, net.cfg(proj)), 'origin': origin, 'checkpoint': checkpoint, 'portable': net.is_rom(proj),
             'linked': path == saves.default_folder(net, slug).resolve(),
             'build_folder': str(build or ''), 'rebuildable': bool(build and (build/'progress'/saves.MANIFEST).is_file()),
             'fork_upgrade': bool(root and not net.is_rom(proj) and fork_upgrade(root, net.cfg(proj)))}
+
+
+def suggested_name(slug, cfg):
+    """A new GitHub repository's name, with its console: "<game>-gba-decomp". A slug that already ends in either
+    part (an imported "jazz-gba-decomp") doesn't get it twice."""
+    console = consoles.of(cfg)
+    tag = console.repo_tag or console.id
+    name = slug.removesuffix('-decomp')
+    if tag:
+        name = name.removesuffix('-' + tag).removesuffix('-' + console.id) + '-' + tag
+    return name + '-decomp'
 
 
 OLD_FORK_BRANCH = 'decomp-wtf'
