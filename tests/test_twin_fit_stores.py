@@ -140,3 +140,17 @@ def test_a_number_of_the_other_sign_turns_the_operator():
         return twin_evidence.Body(source, [addiu(-value)], {})
 
     assert 'g(p + 0x88)' in twin_evidence.numbers(body, target, compile_)
+
+
+def test_a_subscript_after_a_members_offset_is_read_from_the_address():
+    """`tc[1]` of a `u16` at offset 8 builds 0xA, the target 8: the subscript is 0, though the numbers differ by 2."""
+    from decompnet.app import twin_evidence
+    addiu = lambda v: 9 << 26 | 8 << 21 | 3 << 16 | v  # noqa: E731
+    target = twin_evidence.Body('', [addiu(8)], {})
+    body = twin_evidence.Body('void f(V *v) {\n    g(&v->tc[1]);\n}', [addiu(10)], {}, pairs={0: 0})
+
+    def compile_(source):
+        index = int(source.split('tc[')[1].split(']')[0], 0)
+        return twin_evidence.Body(source, [addiu(8 + 2 * index)], {})
+
+    assert 'g(&v->tc[0])' in twin_evidence.numbers(body, target, compile_)

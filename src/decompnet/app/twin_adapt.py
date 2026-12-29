@@ -304,7 +304,7 @@ class Fit:
         if not body.flow:
             return []
         return [*twin_reads.members(body, self.target, self.flow, self.fn['name'], self.name_at, self.syms.resolve),
-                *twin_reads.negated(body, self.target, self.lines(body))]
+                *twin_reads.direct(body, self.flow, self.fn['name']), *twin_reads.negated(body, self.target, self.lines(body))]
 
     def statements(self, body):
         """Sources with the constants the target stores and passes, without what it lacks, with what only it does."""

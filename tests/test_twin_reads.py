@@ -31,3 +31,12 @@ def test_a_branch_taken_the_other_way_negates_its_if():
     assert 'if (!(node & 0x20)) {' in made
     assert twin_reads.negated(body, SimpleNamespace(words=[LW, beqz, 0, lui]), {1: 3}) == []
     assert twin_reads.negated(body, SimpleNamespace(words=[LW, bnez, 0, LW]), {1: 3}) == []  # (other code follows)
+
+
+def test_a_load_the_target_does_not_make_is_taken_out_of_the_source():
+    """The donor tests `orig->next`, the function `orig` itself."""
+    source = 'int f(Obj *a) {\n    return a->m == (*(struct Node * *)((char *)orig + 0x38));\n}\n'
+    loads = lambda n: {i: ((4, True, False), ('param', 0), 0x38) for i in range(n)}  # noqa: E731
+    body = SimpleNamespace(source=source, flow=SimpleNamespace(loads=loads(2)))
+    assert twin_reads.direct(body, SimpleNamespace(loads=loads(1)), 'f') == [source.replace('(*(struct Node * *)((char *)orig + 0x38))', 'orig')]
+    assert twin_reads.direct(body, SimpleNamespace(loads=loads(2)), 'f') == []

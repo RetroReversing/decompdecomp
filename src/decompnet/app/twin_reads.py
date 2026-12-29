@@ -9,6 +9,7 @@ which this C doesn't make, and a branch of the opposite sense before the same in
 from __future__ import annotations
 
 import re
+from collections import Counter
 
 from ..forks import csource
 from . import regional_adapt
@@ -40,6 +41,27 @@ def members(body, target, flow, name, name_at, resolve):
             lo, hi = start + found.start(), start + found.end()
             out.append(f'{body.source[:lo]}*({kind} *) ((s8 *) {symbol} + {offset:#x}){body.source[hi:]}')
     return list(dict.fromkeys(out))[:LIMIT]
+
+
+def direct(body, flow, name):
+    """`body.source` comparing or passing a pointer itself where it reads through it: for each offset this C loads more often
+    than the target does (the donor tests `orig->next`, the function `orig`), one place at a time."""
+    span = csource.find(body.source, name)
+    if not span:
+        return []
+    ours = Counter(offset for _, base, offset in body.flow.loads.values() if base[0] != 'frame')
+    wanted = Counter(offset for _, base, offset in flow.loads.values() if base[0] != 'frame')
+    code = regional_adapt._code_only(body.source)
+    start = code.find('{', span[0])
+    out = []
+    for offset in sorted(offset for offset, count in ours.items() if offset > 0 and count > wanted[offset]):
+        number = rf'(?:0x0*{offset:x}|{offset})'
+        # `(*(T *)((char *)p + 0x38))`, its `p` a name or one cast of a name's member
+        for found in re.finditer(rf'\(\*\([\w ]+[\s*]*\*\s*\)\s*\(\(\s*(?:char|s8|u8)\s*\*\s*\)\s*(\w+|\(\w+(?:->\w+)*\))\s*\+\s*(?i:{number})\)\)',
+                                 code[start:span[1]]):
+            lo, hi = start + found.start(), start + found.end()
+            out.append(body.source[:lo] + body.source[start + found.start(1):start + found.end(1)] + body.source[hi:])
+    return out[:LIMIT]
 
 
 def negated(body, target, lines):
