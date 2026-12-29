@@ -654,6 +654,11 @@ class AutopilotMixin:
                     refined = m2cfix.refine_draft(draft, fn["name"], target_asm)
                     if refined:
                         candidates.append(('refined_m2c', f"{note}{seeds.with_m2c_macros(refined)}\n"))
+                from .. import float_literal_words
+                # pool constants m2c read by address, as the literals they are (one compile, only where there are some)
+                literal = float_literal_words.at_addresses(draft, float_literal_words.read(self, proj, fn))
+                if literal != draft:
+                    candidates.append((float_literal_words.ADDRESS_FAMILY, f"{note}{seeds.with_m2c_macros(literal)}\n"))
                 from .. import draft_cleanup
                 if draft_cleanup.enabled(self.cfg(proj)):
                     # judged beside the raw draft, which stays the stored seed (app/draft_cleanup.py)

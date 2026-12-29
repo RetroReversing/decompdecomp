@@ -785,7 +785,7 @@ def _variants(source: str, name: str, arch: str, asm: str = '', flags=(), labels
         except Exception:  # noqa: BLE001 - a draft the expansion can't read keeps its own proposals
             written = source
     if written == source:
-        return raw
+        return _with_address_literals(source, raw, words, labels, limit)
     plain_labels = Labels()
     plain = buildable(source, _spelled(written, name, arch, asm, flags, plain_labels, limit=limit, **kwargs), flags)
     merged = list(raw)
@@ -801,7 +801,33 @@ def _variants(source: str, name: str, arch: str, asm: str = '', flags=(), labels
             if isinstance(labels, Labels):
                 for family in plain_labels.names(text) if text in plain_labels else ():
                     labels.note(text, family)
-    return merged if limit is None else merged[:limit]
+    return _with_address_literals(source, merged if limit is None else merged[:limit], words, labels, limit)
+
+
+def _with_address_literals(source: str, children: list[str], words, labels, limit) -> list[str]:
+    """For C that reads pool constants by address (float_literal_words.at_addresses): first the literals in their place,
+    and in an unlimited search every other child with them too. The literals alone often score worse than the address
+    reads (a South Park reverb step: 60 -> 720) and match only with a second rewrite (-> 0), which no search takes in
+    two steps through the worse one. Text only: nothing is compiled here, and a source with no such read is untouched."""
+    from . import float_literal_words
+    family = float_literal_words.ADDRESS_FAMILY
+    alone = float_literal_words.at_addresses(source, words)
+    if alone == source:
+        return children
+    out = [alone, *(child for child in children if child != alone)]
+    labels[alone] = family
+    if limit is not None:
+        return out[:limit]
+    for child in children:
+        both = float_literal_words.at_addresses(child, words)
+        if both not in (child, alone, source) and both not in labels:
+            out.append(both)
+            labels[both] = labels.get(child, family)
+            if isinstance(labels, Labels):
+                for one in labels.names(child) if child in labels else ():
+                    labels.note(both, one)
+                labels.note(both, family)
+    return out
 
 
 def _spelled(source: str, name: str, arch: str, asm: str = '', flags=(), labels=None, *, limit=LIMIT, header='', tables=(), callees='', entry_scope=None, words=None) -> list[str]:
