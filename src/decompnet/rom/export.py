@@ -26,7 +26,7 @@ from ..candidate_work import elf as candidate_elf
 from ..hostenv import console_python
 from ..project import compiler_for
 from ..readme_links import DECOMPDECOMP, START_YOUR_OWN
-from . import export_workers, split
+from . import export_docs, export_workers, split
 from .generated_cleanup import clear_generated as _clear_generated
 from .symbols import AUTO_NAME
 
@@ -1041,7 +1041,10 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
     matched = sum(1 for f in functions if f["kind"] == "c") + len(overlays)
     total_functions = len(functions) + len(analysis_only)
     with_asm = sum(1 for f in functions if f["kind"] == "c" and f.get("inline_asm"))
-    _write_docs(out, proj["name"], console.name, base, matched - with_asm, total_functions, as_fallback, with_asm)
+    near = export_docs.write_near_misses(net, proj, out, functions, rows, headers, units, cfg, compiler_for)
+    _write_docs(out, proj["name"], console.name, base, matched - with_asm, total_functions, as_fallback, with_asm,
+                build["sha1"] if "cartridge" not in build else build["cartridge"]["sha1"])
+    export_docs.write(net, proj, out, console, build, near)
     if overlays:
         with (out / 'README.md').open('a', encoding='utf-8') as readme:
             readme.write("\nMatched USO text is compiled and checked against the original relocation bindings. "
@@ -1168,7 +1171,8 @@ OLD_BUILD_STEP = ("2. `python3 build.py` (it uses decompdecomp's period compiler
                   "so decompdecomp must be installed).")
 
 
-def _write_docs(out: Path, title: str, console_name: str, base: str, matched: int, total: int, fallback, with_asm: int = 0) -> None:
+def _write_docs(out: Path, title: str, console_name: str, base: str, matched: int, total: int, fallback, with_asm: int = 0,
+                sha1: str = "") -> None:
     asm = f"{with_asm} more are C with a few instructions of inline assembly; " if with_asm else ""
     notes = "".join(f"\n- `{n}`: kept as assembly, {why}" for n, why in fallback)
     (out / "README.md").write_text(f"""# {title} (decompilation)
@@ -1176,6 +1180,7 @@ def _write_docs(out: Path, title: str, console_name: str, base: str, matched: in
 A matching decompilation of {title} for the {console_name}, started with {DECOMPDECOMP}.
 {matched} of {total} functions are C that compiles to exactly the original code; {asm}the rest are still assembly.
 `build.py` rebuilds the game from this tree and checks it against your original, byte for byte.
+The original it was made from has SHA-1 `{sha1}`.
 
 {START_YOUR_OWN}
 
@@ -1194,6 +1199,9 @@ A matching decompilation of {title} for the {console_name}, started with {DECOMP
 | `include/common.h` | Types, structs and prototypes worked out so far. |
 | `game.ld` | Places every function and data block at its original address. |
 | `build.json`, `build.py` | How each file is built, and the build. |
+| `nonmatching/` | The closest C for functions not matched yet, under `#ifdef NON_MATCHING` (`progress/best/` in a published repository). |
+| `AGENTS.md`, `MATCHING.md` | How to carry on, and how this game's compilers behave. |
+| `NOTICE.md`, `decomp.yaml` | Who owns what, and the game's versions for community tools. |
 | `objdiff.json` | Per-function units for [objdiff](https://github.com/encounter/objdiff) (`python3 build.py targets` makes their targets). |
 
 Keep going with any tool: write a function in C under `src/`, add it to `build.json` (see the existing entries),
@@ -1202,14 +1210,4 @@ everything is C, the game can be rebuilt, changed and moved to other platforms.
 
 The game's code and data belong to their rights holder: keep this tree to yourself unless you have the right to
 share it.{chr(10) + chr(10) + '## Notes' + notes if notes else ''}
-""", encoding="utf-8")
-    (out / "AGENTS.md").write_text("""# Working on this decompilation
-
-- Goal: C that the original compiler turns into exactly the original bytes. `python3 build.py` must end with
-  "identical".
-- Pick a function from `asm/nonmatchings/`, write it as `src/<segment>/<name>.c` (one function, `#include
-  "common.h"` first), add an entry `{"kind": "c", "src": ..., "obj": ...}` to `build.json` objects and point the
-  function's line in `game.ld` at the new object.
-- Shared types and prototypes go in `include/common.h`. Never edit `baserom*`, `asm/` or the addresses in
-  `game.ld` to force a match.
 """, encoding="utf-8")

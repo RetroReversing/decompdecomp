@@ -22,6 +22,6 @@ gives the target's bytes (standalone judge 0); without it 117665, with the saved
 alone leaves 2 rows, `hasMenu` alone 21, `hasPanels` or `exitMode` alone 23, so the two that matter can be read off the
 target and `hasPanels` is only there because the block at the top resets it too.
 
-Those assignments are never read. The task did not allow assignments that do nothing, so the function was left open and
-nothing was submitted. A function with this symptom most likely repeated its reset block. The same
+Those assignments are never read. The task did not allow assignments that do nothing, so it was left open at first; the
+user then approved them, and the app judged the exact source byte-identical. A function with this symptom most likely repeated its reset block. The same
 function also has a 4-byte frame slot (`[sp, #0x24]`) nothing uses, which an unused local reproduces.

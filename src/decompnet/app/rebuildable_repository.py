@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..network import NetworkError
+from ..rom import export_docs
 from ..rom.export import BUILD_STEPS, OLD_BUILD_STEP, ExportError
 from ..rom.export_process import progress_step
 from ..rom.generated_cleanup import clear_generated
@@ -20,10 +21,29 @@ MARKER = 'decompdecomp-repository.json'
 KEPT_DOCS = ('AGENTS.md', 'NOTICE.md', 'CONTRIBUTING.md', 'LICENSE', 'LICENSE.md', 'LICENSE.txt')
 BUILD_FILES = frozenset({'build.py', 'build.json', 'export_entry.py', 'splat.yaml', 'symbol_addrs.txt',
                          'reloc_addrs.txt', 'objdiff.json', 'functions.cfg', 'README.md', 'requirements.txt',
+                         'MATCHING.md', 'decomp.yaml',
                          repository_sync.STATE, MARKER})
 # Splat writes these alongside the extraction, outside the Git allowlist.
 EXTRACTED_SYMBOLS = frozenset({'undefined_funcs_auto.txt', 'undefined_syms_auto.txt'})
 ROOT_FILES = BUILD_FILES | frozenset({'.gitignore', *KEPT_DOCS})
+# Root documents exports write that older repositories' .gitignore doesn't list yet.
+ADDED_DOCS = ('MATCHING.md', 'decomp.yaml')
+
+
+def _allow(gitignore, names):
+    """Add `names` to a repository's allowlist .gitignore, which is kept from the earlier export."""
+    if not gitignore.is_file():return
+    text = gitignore.read_bytes().decode('utf-8')
+    lines = text.splitlines()
+    missing = ['!/'+name for name in names if '/*' in lines and '!/'+name not in lines]
+    if missing:
+        newline = '\r\n' if '\r\n' in text else '\n'
+        gitignore.write_bytes((text.rstrip('\r\n')+newline+newline.join(missing)+newline).encode('utf-8'))
+
+
+def _drop_near_misses(stage):
+    """A repository keeps each closest attempt in progress/best/, which follows the work; a second copy would not."""
+    shutil.rmtree(stage/'nonmatching', ignore_errors=True)
 
 
 @contextmanager
@@ -182,9 +202,14 @@ def _export_again(net, slug, root, record, hashes, log, carry=None):
         bytematch.write_workflow(stage, json.loads((stage/'build.json').read_text(encoding='utf-8')), slug)
         # The repository's own documents stay; only what its README says about the build follows the export.
         count = COUNT.search((stage/'README.md').read_text(encoding='utf-8'))
-        for name in ('README.md', '.gitignore', *KEPT_DOCS):
-            if (root/name).is_file() and not (root/name).is_symlink():
-                shutil.copyfile(root/name, stage/name)
+        for name in ('README.md', '.gitignore', *KEPT_DOCS, *ADDED_DOCS):
+            mine = root/name
+            if not mine.is_file() or mine.is_symlink():continue
+            if name in KEPT_DOCS and export_docs.generated(mine):continue  # ours: follow this export
+            if name in ADDED_DOCS and name in hashes:continue  # (ours, and unchanged: checked above)
+            shutil.copyfile(mine, stage/name)
+        _allow(stage/'.gitignore', ADDED_DOCS)
+        _drop_near_misses(stage)
         readme = (stage/'README.md').read_bytes().decode('utf-8')
         newline = '\r\n' if '\r\n' in readme else '\n'
         if count:readme = COUNT.sub(lambda _: count[0], readme, count=1)
@@ -444,8 +469,9 @@ def prepare(net, slug, path, root, log):
         (stage/'.gitignore').write_text(ignore()+exclusions+'\n', encoding='utf-8')
         for name in KEPT_DOCS:
             mine = destination/name
-            if mine.is_file() and not mine.is_symlink():
+            if mine.is_file() and not mine.is_symlink() and not export_docs.generated(mine):
                 shutil.copyfile(mine, stage/name)
+        _drop_near_misses(stage)
         names = sorted(str(p.relative_to(stage)) for p in stage.rglob('*') if p.is_file() and public(str(p.relative_to(stage))))
         (stage/MARKER).write_text(json.dumps({'format': 1, 'files': sorted(set(names)|{MARKER}), 'hashes': {name:repository_sync.digest(stage/name) for name in names if not name.startswith('progress/')}, 'retired': sorted(set(old)-set(names))}, indent=1)+'\n', encoding='utf-8')
         if any(p.is_symlink() for p in stage.rglob('*')):
