@@ -69,3 +69,16 @@ def test_a_turned_test_with_the_arms_left_in_place_is_not_taken():
     other = body(NOP)
     other.source = before.replace('!=', '==')
     assert not held._keeps(other)
+
+
+def test_a_number_is_taken_only_from_an_instruction_used_the_same_way():
+    """An alignment paired an offset's `addiu` with the `li` of another call's argument, and the offset took its value."""
+    from decompnet.app.regional_edits import _used
+    from decompnet.app.twin_evidence import _same_use
+    offset, argument = 0x24450104, 0x24040233  # addiu $a1, $v0, 0x104; addiu $a0, $zero, 0x233
+    assert not _same_use(offset, argument)
+    assert _same_use(offset, 0x24650108)  # addiu $a1, $v1, 0x108
+    assert not _same_use(0x24040001, 0x24050002)  # li $a0 is not li $a1
+    assert _same_use(0x24020001, 0x24030002)  # li $v0 and li $v1: allocation's pick
+    assert _used('addiu $a1, $v0, 0x104') != _used('li $a0, 0x233')
+    assert _used('addiu $a1, $v0, 0x104') == _used('addiu $a1, $v1, 0x108')
