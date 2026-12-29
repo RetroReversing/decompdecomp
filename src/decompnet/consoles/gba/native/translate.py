@@ -60,6 +60,16 @@ class Untranslated(ValueError):
     """Why a function's instructions can't be written as C."""
 
 
+def _cases(spots: set[tuple[int, bool]]) -> str:
+    """The `case`s of a jump to what a register holds. A word that only looked like a place can have an address read both
+    as ARM and as Thumb, and C takes one `case` an address: bit 0 of where it goes then says which."""
+    modes: dict[int, list[bool]] = {}
+    for address, thumb in sorted(spots):
+        modes.setdefault(address, []).append(thumb)
+    return "".join(f" case 0x{a:08X}u: " + (f"if (t & 1u) goto Lt{a:08X}; goto La{a:08X};" if len(m) > 1
+                                           else f"goto L{'t' if m[0] else 'a'}{a:08X};") for a, m in modes.items())
+
+
 def _signed(value: int, bits: int) -> int:
     return value - (1 << bits) if value >> (bits - 1) & 1 else value
 
@@ -235,7 +245,7 @@ class Translator:
             if "goto" in text or "raw__" in text or "port_swi" in text:
                 flush()
         flush()
-        cases = "".join(f" case 0x{a:08X}u: goto L{'t' if m else 'a'}{a:08X};" for a, m in sorted(self.dynamic) if (a, m) in self.lines)
+        cases = _cases({spot for spot in self.dynamic if spot in self.lines})
         out += ["gone:", "    if (!(t = g->r[15])) return;", "    g->r[15] = 0;", "jump:", f"    if ((t | 1) == 0x{RETURN:08X}u) {{ OUT; return; }}", f"    switch (t & ~1u) {{{cases} default: break; }}",
                 "    { u32 back = r14; OUT; if (!port_jump(t, g)) { g->r[15] = t; return; } IN; if (g->r[15] != 1) goto gone; g->r[15] = 0; t = back; goto jump; }", "}"]
         return "\n".join(out)
@@ -313,12 +323,12 @@ class Translator:
             return 4, f"t = {value}; goto jump;", False
         if kind == 1:
             return 2, self.sum("t", f"r{d}" if d != 15 else f"0x{pc:08X}u", value, True), True
-        if d == 15:
+        if d == 15:  # (a Thumb write to the program counter stays in Thumb whatever bit 0 holds: a switch's table has it clear)
             if kind == 0:
                 self.anywhere()
-                return 4, f"t = 0x{pc:08X}u + {value}; goto jump;", False
+                return 4, f"t = (0x{pc:08X}u + {value}) | 1u; goto jump;", False
             self.computed(s, True)
-            return 4, f"t = {value}; goto jump;", False
+            return 4, f"t = {value} | 1u; goto jump;", False
         if d == 14 and s == 15 and kind == 2:  # the return address of a jump made by hand
             self.label(pc, True, True)
             return 2, f"r14 = 0x{pc:08X}u;", True
