@@ -96,7 +96,8 @@ def _balanced(words):
 
 def whole(layout, row, read):
     """(end address, the pieces after `row` that are the rest of it), or None when `row` is all there is or some of
-    its flow can't be followed. `read(address, size)`: the image's bytes for its switch tables."""
+    its flow can't be followed. No pieces: the rest of it is in no entry at all (a function reached only by pointer
+    behind a stray word, of which the import kept the first instruction). `read(address, size)`: the image's bytes for its switch tables."""
     segment = layout.segment(row)
     if segment is None or not row['size']:
         return None
@@ -117,7 +118,7 @@ def whole(layout, row, read):
             limit = other['rom_offset']  # an entry of its own: this function ends before it
             break
         after.append(other)
-    if not after or limit - rom < 8:
+    if limit - rom < 8:
         return None
     code = layout.image[rom:limit]
     words = fixes._words(code, layout.big_endian)
@@ -130,8 +131,10 @@ def whole(layout, row, read):
         return None
     finish = vram + 4 * stop
     pieces = [other for other in after if other['vram'] < finish]
-    if not pieces or finish <= end or any(other['vram'] + other['size'] > finish for other in pieces):
+    if finish <= end or any(other['vram'] + other['size'] > finish for other in pieces):
         return None
+    if not pieces and (stop < 4 or words[stop - 2] != fixes.JR_RA or (step := fixes._sp_step(words[0])) is None or step >= 0):
+        return None  # words nothing holds are its rest only when they close the frame it opened with a return
     if layout.entered(vram + 4, finish, vram, finish) or not _balanced(words[:stop]):
         return None
     cases = {vram + target for targets in edges.values() for target in targets}
@@ -245,7 +248,7 @@ def glued(layout, row, read):
                     4 * stop != rest['size'] and not trailing(layout, rest, read)):
                 continue
             finish = entry + 4 * stop
-        if vram <= target < finish:
+        if vram <= target < finish and target != entry:  # (a branch to its own delay slot is no compiler's either)
             continue
         return entry, [f'The code before 0x{vram:08X} returns, and nothing enters the {k} word{"s" if k > 1 else ""} '
                        f'before 0x{entry:08X}.',
@@ -327,7 +330,7 @@ def add_fixes(net, proj, live, relocs, found, image, segments, stored=frozenset(
             continue
         finish, pieces = got
         names = [piece['name'] for piece in pieces]
-        said = found.get(names[0])
+        said = found.get(names[0]) if names else None
         if len(names) == 1 and said and (said.kind, said.at, said.confidence) == ('join_previous', row['vram'], 'auto'):
             continue  # the rule for two neighbours says the same
         taken.update(names)
@@ -336,9 +339,11 @@ def add_fixes(net, proj, live, relocs, found, image, segments, stored=frozenset(
         held = [piece['name'] for piece in (row, *pieces) if decided(piece)]
         asm = fixes._handwritten(fixes._words(image[row['rom_offset']:row['rom_offset'] + finish - row['vram']],
                                               layout.big_endian), row['vram'])
+        through = f'through {", ".join(names)} and' if names else 'into words no function holds and'
+        inside = ('those pieces' if len(names) > 1 else names[0]) if names else 'the words after it'
         found[row['name']] = fixes.Fix(row['name'], row['vram'], 'adjust', finish, 'suggest' if held else 'auto', [
-            f'Its branches, jumps and switches lead through {", ".join(names)} and end at 0x{finish:08X}.',
-            f'Nothing outside 0x{row["vram"]:08X}-0x{finish:08X} enters {"those pieces" if len(names) > 1 else names[0]}.',
+            f'Its branches, jumps and switches lead {through} end at 0x{finish:08X}.',
+            f'Nothing outside 0x{row["vram"]:08X}-0x{finish:08X} enters {inside}.',
             *([f'(`{asm}`: hand-written or library code, whose extent is this all the same.)'] if asm else [])],
             f'{", ".join(held)}: a decision on it is a person\'s.' if held else '')
     for row, after in zip(layout.live, layout.live[1:]):
