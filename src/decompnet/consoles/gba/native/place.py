@@ -58,6 +58,11 @@ def bios_call(code: bytes, thumb: bool) -> list[tuple] | None:
     return None
 
 
+# Calls the original compiler writes as instructions of its own, so no function of the game has the name: GCC does
+# `abs` in line, while the port's compiler (which takes no builtins) calls it. A game's own function of the name wins.
+BUILTINS = ("abs",)
+
+
 class Placement:
     """`files`: {file: facts}; `functions`: every function of the project, each {name, vram, size, thumb, code, status, why?};
     `address(name)`, `next_after(address)` and `image` are the project's. `guesses`: the files whose C is a saved attempt
@@ -83,6 +88,10 @@ class Placement:
         for f in functions:
             if f["name"] not in self.home and (how := self._supply(f, f["name"] in assembly)):
                 self.supplied[f["name"]] = how
+        for name in BUILTINS:
+            if (name not in self.byname and name not in self.home and address(name) is None
+                    and any(name in facts["calls"] for facts in files.values())):
+                self.supplied[name] = ("runtime", name)
         self.translation = Translator(functions, image, {n for n, how in self.supplied.items() if how[0] == "assembly"})
         for name in self.translation.refused:
             del self.supplied[name]

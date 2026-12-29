@@ -175,6 +175,21 @@ def guessable(code: bytes) -> bool:
     return not (code and identify(code))
 
 
+def short_calls(facts: dict, place: Placement, stems) -> dict[str, str]:
+    """{file: why} for the files among `stems` that call a function with C passing fewer arguments than it takes. On the
+    console the others are whatever the registers hold there, which no C states, so such a function runs as C made from its
+    own instructions. (A game's `updateScrollingLayer(layer)` took its scroll step from r1 and r2; run from C the
+    background drifted from the first frame it moved.)"""
+    found = {}
+    for stem in stems:
+        for name, passed in facts.get(stem, {}).get("sites", ()):
+            takes = place.signatures.get(place.canonical(name), {}).get("params", ())
+            if "..." not in takes and passed < len(takes):
+                found[stem] = f"it calls {name} with fewer arguments than it takes, which only its instructions say"
+                break
+    return found
+
+
 def check(project: Project, out: Path, *, log=print, stop=lambda: False, step=lambda phase, done=None, total=None: None):
     """Compile all of the C and place what it names: (the report's counts, Placement, the files the game needs, the files)."""
     objects = Path(out) / "o"
@@ -228,11 +243,26 @@ def check(project: Project, out: Path, *, log=print, stop=lambda: False, step=la
         raise BuildError(f"{OWN_C}/{broken[0]} doesn't compile: {failed[broken[0]]['why']}")
     written = {f["stem"] for f in files if f["own"] is None}
     byvram = {f"{f['vram']:08x}": f["name"] for f in functions}
+    kept: set[str] = set()  # files with a short call that keep their C
     while True:  # leave out the attempts that disagree with the matched C, then place again
         functions = [{**f, "guess_why": unusable[f["name"]]} if f["name"] in unusable else f for f in functions]
         place = Placement(facts, functions, project.address, project.next_after, project.image, guesses=set(proven), written=written)
         if not place.rejected:
-            break
+            matched = [f["stem"] for f in files if f["own"] and "choices" not in f and f["stem"] not in kept]
+            if not (short := short_calls(facts, place, matched)):
+                break
+            set_aside = {stem: facts.pop(stem) for stem in short}
+            trial = [{**f, "why": short[stem]} if (stem := f"{f['vram']:08x}") in short and f["name"] == byvram[stem] else f
+                     for f in functions]
+            refused = Placement(facts, trial, project.address, project.next_after, project.image, guesses=set(proven),
+                                written=written).translation.refused
+            for stem in short:
+                if byvram[stem] in refused:  # its instructions can't be translated: its C is what there is
+                    facts[stem] = set_aside[stem]
+                    kept.add(stem)
+                    trial = [f if f["name"] != byvram[stem] else {k: v for k, v in f.items() if k != "why"} for f in trial]
+            functions = trial
+            continue
         for stem, why in place.rejected.items():
             f, n = taken[stem]
             r = made(f, n + 1) if n + 1 < len(f["choices"]) else None
@@ -382,6 +412,9 @@ def tables(place: Placement, linked: set[str], project: Project, start: str, tab
         stubs[name] = f"u64 game__{name}(u64 a, u64 b, u64 c, u64 d) {{ (void)a, (void)b, (void)c, (void)d; port_missing({json.dumps(name)}, __builtin_return_address(0)); return 0; }}"
         raws[name] = raw(name, None)
 
+    for name, how in sorted(place.supplied.items()):
+        if name not in place.byname:  # the compiler's own (place.BUILTINS): no address, so only C calls it
+            supplied.append(f"u64 game__{name}(u64 a, u64 b, u64 c, u64 d) {{ u64 r[4] = {{a, b, c, d}}; return port_rt_{how[1]}(r); }}")
     for f in sorted(project.functions, key=lambda f: f["vram"]):
         name = f["name"]
         if place.at.get(f["vram"]) is not f and place.at[f["vram"]]["name"] != name:
@@ -567,6 +600,14 @@ def trial(out: Path, image: bytes, frames: int = TRIAL, stop=lambda: False) -> d
     return found
 
 
+def placeable(files: dict, needed: set, lacking: set) -> tuple[set, dict]:
+    """(the files that can be linked, {a needed file left out: the names it uses that nothing can place}). A name counts
+    whether the file reads it or calls it: a needed file left out for a call alone had no name to report, and Compile for
+    PC ended in an IndexError."""
+    uses = {f: lacking & {*facts["data"], *facts["calls"]} for f, facts in files.items()}
+    return {f for f, names in uses.items() if not names}, {f: sorted(uses[f]) for f in needed if uses[f]}
+
+
 def build(project: Project, out: Path, *, window: bool = False, log=print, stop=lambda: False,
           step=lambda phase, done=None, total=None: None, tried: bool = True) -> dict:
     """The check and, when this computer can run it, the program with no window (`window`: the window's too): the report, with
@@ -578,9 +619,7 @@ def build(project: Project, out: Path, *, window: bool = False, log=print, stop=
     if refusal() or not found["start"] or emulator.installed() is None:
         return result
     lacking = {n for n, m in place.missing.items() if m["kind"] == "address" and n not in place.byname}
-    linked = {f for f, facts in place.files.items() if not lacking & {*facts["data"], *facts["calls"]}}
-    # a needed file that names data nothing can place is left out too: its functions stop the game like the rest
-    unplaced = {f: sorted(lacking & set(place.files[f]["data"])) for f in needed - linked}
+    linked, unplaced = placeable(place.files, needed, lacking)
     costs = {f["name"]: shared.original_cost(f["code"], f["thumb"]) for f in project.functions if f["name"] in place.home and f["code"]}
     objects = out / "o"
     probe = objects / "computer.c"

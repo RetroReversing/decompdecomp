@@ -33,6 +33,7 @@ void port_swi(int number, u64 *r);
 void port_missing(const char *name, void *from);
 u64 port_rt___divsi3(u64 *r), port_rt___udivsi3(u64 *r), port_rt___modsi3(u64 *r), port_rt___umodsi3(u64 *r);
 u64 port_rt_eeprom_read(u64 *r), port_rt_eeprom_write(u64 *r), port_rt_eeprom_verify(u64 *r);
+u64 port_rt_abs(u64 *r);
 u64 port_rt_memcpy(u64 *r), port_rt_memmove(u64 *r), port_rt_memset(u64 *r), port_rt_memcmp(u64 *r);
 u64 port_rt_strcpy(u64 *r), port_rt_strcmp(u64 *r), port_rt_strlen(u64 *r), port_rt_strcat(u64 *r);
 

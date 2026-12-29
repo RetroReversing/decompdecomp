@@ -505,6 +505,7 @@ void port_dispatch(void) {
     }
 }
 
+u64 port_rt_abs(u64 *r) { u32 a = (u32)r[0]; return (int32_t)a < 0 ? -a : a; }
 u64 port_rt___divsi3(u64 *r) { int32_t a = (int32_t)r[0], b = (int32_t)r[1]; return !b ? 0 : b == -1 ? (u32)-(u32)a : (u32)(a / b); }
 u64 port_rt___modsi3(u64 *r) { int32_t a = (int32_t)r[0], b = (int32_t)r[1]; return !b || b == -1 ? 0 : (u32)(a % b); }
 u64 port_rt___udivsi3(u64 *r) { return (u32)r[1] ? (u32)r[0] / (u32)r[1] : 0; }

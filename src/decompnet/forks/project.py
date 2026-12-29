@@ -1237,6 +1237,7 @@ class ForkProject:
 
     def progress_save(self) -> tuple[Path, dict] | None:
         """A portable save at the root or beside a standalone rebuild, never through links."""
+        from ..app.saves import FORMATS
         for folder in (self.root, self.root / "progress"):
             manifest = folder / "decompdecomp.json"
             if not manifest.exists():
@@ -1245,8 +1246,9 @@ class ForkProject:
                 raise ForkError("Saved progress must be a regular folder and manifest, not symbolic links.")
             try:
                 data = json.loads(manifest.read_text(encoding="utf-8"))
-                # (app/saves.FORMATS: format 2 keeps its notes and verification records in files beside this one)
-                if data.get("format") not in (1, 2) or not re.fullmatch(r"[0-9a-fA-F]{40}", data["game"]["sha1"]):
+                # Every format app/saves.py reads: a list of its own here refused format 3 (saves with recovered
+                # entries), so a game's published repository couldn't be opened again.
+                if data.get("format") not in FORMATS or not re.fullmatch(r"[0-9a-fA-F]{40}", data["game"]["sha1"]):
                     raise ValueError("unsupported progress manifest")
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
                 raise ForkError(f"Fix the saved progress manifest at {manifest}: {e}") from None

@@ -1396,7 +1396,8 @@ What the C needs that the two compilers disagree about is taken from agbcc, neve
 A function runs from the ROM instead, with the reason in the list the step's count opens, when its C has assembly instructions
 in it or is C++ (GCC 2.95 lays out classes, virtual calls and names differently from clang), when it uses a name the project
 has no address for or a static or constant the matched code doesn't place, when it needs one of the cases refused above, or
-when another function has the same code at the same address. The same list switches a function to the ROM's code and back,
+when another function has the same code at the same address. A function also runs from the ROM when it passes a callee **fewer arguments than it takes**: on the console the others are whatever
+the registers hold there, which no C states, and no rewrite of **Make calls agree** can add them. The same list switches a function to the ROM's code and back,
 from the next Play: the way to find the one that misbehaves.
 
 On a real 4 MiB game, all 342 matched functions were built (three of them only since assigned-to casts are read), and
@@ -1617,6 +1618,9 @@ window to say which of them the game reaches, in order.
   assembly**, and matched ones whose C has `asm` statements or doesn't compile here. One that is merely **not matched yet stays a stub**, so the port still
   shows how far the game's C goes. The result (`build/gba-native/o/assembly.c`) is made from the ROM: like the rest of the build it stays on the user's computer. C in
   `port/native` comes before it.
+- **Short calls.** A matched function that passes a callee fewer arguments than it takes is translated from its instructions too
+  (on one game 10 functions; one of them took a background's scroll step from r1 and r2, so run from C the background drifted).
+  `abs`, which agbcc writes in line and no function of the game is called, is the port's own in both builds.
 - **Stubs.** Everything else the game could need is a stub: `the game reached X, which has no C in this port (called by Y, frame
   N)`. A crash in the game's C names the function too (unproven C can be wrong).
 - **The run with no window** goes on past each stub (returning 0) for a minute, to list what else is reached. Only its first stop
