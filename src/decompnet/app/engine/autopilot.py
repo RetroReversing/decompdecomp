@@ -16,6 +16,7 @@ from itertools import chain
 
 from ... import compile_timing, compiler, m2cfix, scoring, seeds, toolchains
 from ...candidate_work import trial
+from ...forks.project import ForkError
 from ...network import Agent, NetworkError
 from ...project import compiler_for, unknown_compiler_message
 from ...repair_feedback import trial as repair_trial
@@ -275,8 +276,12 @@ class AutopilotMixin:
                 job = self.twins.full_pass(slug, Job(autopilot=True), foreground_event=state['_foreground'], cancel=state['stop'])
                 state["twins"] = job.matched
                 state["matched"] += job.matched
-        except Exception as e:
+        except (NetworkError, ForkError) as e:
             logging.getLogger("decompdecomp").info("autopilot twins: %s", e)
+        except Exception as e:
+            logging.getLogger("decompdecomp").warning("autopilot twins: internal error in %s", slug, exc_info=True)
+            state["errors"] = state.get("errors", 0) + 1
+            state["error"] = f"{type(e).__name__}: {e}"[:200]
         state["phase"] = "drafts"
         # One metadata read replaces a database round trip for every function.
         open_ids = {r['id'] for r in self.project_store(proj['id']).all(
@@ -307,8 +312,15 @@ class AutopilotMixin:
                         compiler._SLOTS.capacity(width) if manual else nullcontext(), \
                         compiler.throughput_slots(manual):
                     outcome = try_one(agent, proj, fid)
-            except Exception:  # one odd function must not stop the rest
+            except (NetworkError, ForkError):  # (what the engine says on purpose: claimed, stopped, can't be tried)
                 outcome = "fail"
+            except Exception as error:  # one odd function must not stop the rest
+                outcome = "fail"
+                # A pass that failed for every function looked like one that found nothing: said in the log and the panel.
+                logging.getLogger("decompdecomp").warning("autopilot: internal error on function %s of %s", fid, slug, exc_info=True)
+                with queue_lock:
+                    state["errors"] = state.get("errors", 0) + 1
+                    state["error"] = f"{type(error).__name__}: {error}"[:200]
             finally:
                 if acquired:background.release()
             counter='repair_done' if state['phase']=='repairs' else 'tried'
@@ -370,7 +382,7 @@ class AutopilotMixin:
             with self.project_store(proj['id']).tx() as db:
                 cfg = json.loads(db.execute("SELECT config FROM projects WHERE id=?", (proj["id"],)).fetchone()["config"])
                 cfg["autopilot"] = {k: state.get(k) for k in ("total", "tried", "matched", "near", "twins", "started_at",
-                                                              "finished_at", "no_drafts", "repair_total", "repair_done", "repair_matched", "timings")}
+                                                              "finished_at", "no_drafts", "repair_total", "repair_done", "repair_matched", "timings", "errors", "error")}
                 db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
             drafts = state["matched"] - state.get("twins", 0)
             if drafts:  # (twins announce their own)

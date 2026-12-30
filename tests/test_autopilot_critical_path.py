@@ -145,3 +145,17 @@ def test_stopping_in_repair_phase_keeps_draft_progress_and_stops_new_repairs(tmp
     assert state['state']=='stopped' and state['tried']==len(ids) and state['repair_done']==1
     assert state['repair_matched']==1 and calls==[1]
     assert net.autopilot_status(proj['slug'])['repair_done']==1
+
+
+def test_an_autopilot_pass_that_fails_on_every_function_says_so(tmp_path,monkeypatch,caplog):
+    net=RomNetwork(tmp_path/'app.db',tmp_path);proj=tiny_game(net)
+    ids=[row['id'] for row in net.store.all('SELECT id FROM functions')]
+    monkeypatch.setattr(net.twins,'full_pass',lambda *a,**kw:SimpleNamespace(matched=0))
+    state=dict(state='running',tried=0,matched=0,near=0,twins=0,stop=threading.Event(),_foreground=threading.Event())
+    state['_foreground'].set()
+    def broken(agent,project,fid):
+        raise AttributeError("'Row' object has no attribute 'get'")
+    net._autopilot_work(proj['slug'],ids,state,(1,1),broken)
+    assert state['errors']==len(ids) and "no attribute 'get'" in state['error']
+    assert net.autopilot_status(proj['slug']) is None or net.autopilot_status(proj['slug'])['errors']==len(ids)
+    assert any('internal error' in record.message for record in caplog.records)
