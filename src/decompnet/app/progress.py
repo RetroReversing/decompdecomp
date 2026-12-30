@@ -835,6 +835,25 @@ def _merge_manifest(old, new, current, key: str = ""):
     return new
 
 
+def _keep_deleted(rendered: str, disk: dict[str, str], deleted: set[str]) -> str:
+    """The rendered manifest, still listing the matches in `deleted` that the folder's manifest lists and that have no
+    file there any more, nor a place in the rendered one."""
+    if not deleted or saves.MANIFEST not in disk:
+        return rendered
+    listed = json.loads(disk[saves.MANIFEST]).get("functions") or {}
+    manifest = json.loads(rendered)
+    functions = manifest.get("functions") or {}
+    kept = {name: listed[name] for name in deleted & listed.keys() - functions.keys()
+            if "matched_by" in listed[name] and "build" not in listed[name]
+            and f"src/{saves._source_file(name)}" not in disk}
+    if not kept:
+        return rendered
+    # (in the folder's order: only_stamp_differs compares the text)
+    order = {name: number for number, name in enumerate(listed)}
+    manifest["functions"] = dict(sorted((functions | kept).items(), key=lambda item: order.get(item[0], len(order))))
+    return saves.manifest_text(manifest)
+
+
 def _adopt_build_copies(folder: Path, local: dict, disk: dict[str, str], pending: dict[str, str],
                         removed: dict) -> int:
     """Drop a full repository save's copies of matches its build already holds, as the database renders them.
@@ -3592,8 +3611,12 @@ class Progress:
             moved_headers = {name: text for name, text in rendered.items()
                              if name.startswith("include/") and name in disk and text != disk[name]}
             foreground_files.update(moved_headers)
-            moved_manifest = (saves.MANIFEST in disk and rendered[saves.MANIFEST] != disk[saves.MANIFEST]
-                              and not saves.only_stamp_differs(rendered[saves.MANIFEST], disk[saves.MANIFEST]))
+            # (a match whose file somebody deleted stays listed: its C is nowhere else now, and a listed file that is
+            # missing is what makes a commit refuse and name it, rather than push the loss without a word)
+            final_manifest = _keep_deleted(rendered[saves.MANIFEST], disk, {
+                name for name, (removal, _) in verifying.items() if removal})
+            moved_manifest = (saves.MANIFEST in disk and final_manifest != disk[saves.MANIFEST]
+                              and not saves.only_stamp_differs(final_manifest, disk[saves.MANIFEST]))
             if (promoted or demoted or moved or missing_headers or moved_headers or moved_manifest
                     or (recheck is not None and recheck.foreground)):
                 obsolete = {"best/"+name[4:]: disk["best/"+name[4:]] for name in promoted}
@@ -3602,7 +3625,7 @@ class Progress:
                                  if name.startswith(("src/", "best/")) and name.split("/", 1)[1][:-2] in foreground_names
                                  and name not in rendered})
                 transitions = promoted | demoted | foreground_files
-                transitions[saves.MANIFEST] = rendered[saves.MANIFEST]
+                transitions[saves.MANIFEST] = final_manifest
                 if not saves._publish(folder, transitions, obsolete, expected=disk,
                                       chosen=bool(cfg.get("progress_folder"))):
                     # an editor wrote meanwhile; leave dirty tokens for the retry
