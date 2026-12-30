@@ -82,6 +82,19 @@ def encoded(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'))
 
 
+class _SameTable:
+    """A cache version that holds one symbol table and equals only itself, so a replaced table is never taken for it
+    (its id can't be reused while the entry holds it). Versions aren't size-estimated: cached as part of the value, the
+    whole game's table was counted in the project's cache budget a second time, and read to estimate it."""
+    __slots__ = ('table',)
+
+    def __init__(self, table):
+        self.table = table
+
+    def __eq__(self, other):
+        return isinstance(other, _SameTable) and other.table is self.table
+
+
 class Library:
     def __init__(self, net):
         self.net = net
@@ -149,8 +162,8 @@ class Library:
         # Preserve the existing archive's symbol order without scanning the inventory
         # per function. A changed symbol revision or replacement table rebuilds the index.
         order = self.net.project_store(proj['id']).read_cache.get(('library-symbol-order',proj['id']),
-            (self.net.project_store(proj['id']).read_version('scope_symbols',proj['id']),id(symbols)),
-            lambda:(symbols,{name:index for index,name in enumerate(symbols)}))[1] if not fork else {}
+            (self.net.project_store(proj['id']).read_version('scope_symbols',proj['id']),_SameTable(symbols)),
+            lambda:{name:index for index,name in enumerate(symbols)}) if not fork else {}
         return {'fork':fork, 'cfg':self.net.cfg(proj),
                 'prints':patiently(lambda: self.net.twins.prints(proj), what='the twin fingerprints'), 'machine':machine(self.net, proj),
                 'game':self.game_key(proj), 'headers':{}, 'reserved':{}, 'fork_project':None, 'file_compilers':{},
