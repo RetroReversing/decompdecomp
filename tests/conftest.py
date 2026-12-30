@@ -58,6 +58,7 @@ os.environ["DECOMP_NATIVE_LIBRARY"] = "0"  # nor compiles the shared test enviro
 os.environ["DECOMP_REPAIR_TOKENS"] = tempfile.mkdtemp(prefix="decomp-test-tokens-")  # nor waits for a real compile
 os.environ["DECOMP_RULE_UPDATES"] = "0"    # nor downloads newer repair rules
 os.environ["DECOMP_PROCESS_NAMES"] = "0"  # nor hard-links renamed interpreters into the test environment (test_process_names)
+os.environ.pop("DECOMP_MEMORY_OWNER", None)  # run from the app (an agent does), tests must not wait for its memory
 # nothing a test runs opens a window on the user's screen (app/window.py), a browser tab (webbrowser), or a tray icon
 os.environ["DECOMP_WINDOW"] = "0"
 # helpers connect to the app itself; tests/test_mcp_gateway.py starts the gateway by hand

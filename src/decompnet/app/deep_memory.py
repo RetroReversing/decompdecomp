@@ -15,6 +15,12 @@ stopped (their work is saved as it goes and starts again); when the rest is what
 says so in its log. The same happens below the ceiling when the whole computer is nearly out of memory (`_starved`), and
 `fits` lets another Autopilot start only while there is room for it.
 
+Stopping comes last. It stopped 1,400 processes in one night on a 16 GB Mac, nine in ten of them proposal workers of
+under 300 MB that were asked for again at once, so their work was done over and the total stayed where it was. From
+RELIEF_SHARE on the app closes idle projects and empties its caches, and helpers are replaced at half their usual size
+(`outgrown`); from PAUSE_SHARE on a search waits before it starts another proposal worker (`wait_for_room`). A process
+others are forked from (`spare`) is never the one stopped.
+
 Memory is what the system charges the process: on macOS its footprint, which counts compressed and swapped pages
 (resident size alone shrinks just when a runaway process starts to swap), on Linux resident plus swap. Windows has
 no reader here yet, so no ceiling (ROADMAP.md).
@@ -29,6 +35,7 @@ import struct
 import sys
 import threading
 import time
+import weakref
 from pathlib import Path
 
 from .. import limits
@@ -39,15 +46,22 @@ CHECK_SECONDS = 0.5
 IDLE_CHECK_SECONDS = 5  # with no registered process running: only the app itself can grow
 RELIEF_SHARE = 0.8  # of the ceiling: past it the app empties its caches, before anything has to be stopped
 RELIEF_SECONDS = 60
+PAUSE_SHARE = 0.9  # past it, starting another proposal worker waits (wait_for_room)
+PAUSE_SECONDS = 20  # at most: a search goes on slowly rather than not at all
+OWNER_ENV = "DECOMP_MEMORY_OWNER"  # the app's pid, for the processes it starts: they share its ceiling
 START_SHARE = 0.75  # of the ceiling: new Autopilots start only below it, so those running have room to grow
 STARVED_PERCENT = 4  # of the computer's memory still available: less, and the ceiling is a quarter of it instead of half
 HELPER_CHECK_SECONDS = 30  # how often a long-lived helper's size is looked at
+HELPER_TIGHT_BYTES = 384 << 20  # the least a helper is replaced at while memory is tight: they start at about 240 MB
 HELPER_MIN_SECONDS = 600  # and how long each one runs at least (outgrown)
 AVAILABLE_SECONDS = 5  # how long one reading of the available memory is used (on macOS it starts a process)
 
 _LOCK = threading.Lock()
 _ROOTS: list = []  # the Popen-like handles (`pid`, `poll()`) of the search processes running
 _THREAD: threading.Thread | None = None
+_SPARED: set[int] = set()  # pids never stopped, though what they started may be
+_RELIEVERS: weakref.WeakSet = weakref.WeakSet()  # engines whose release_memory() _relieve calls
+_USED = [float("-inf"), 0]  # when the app's total was last read, and what it was
 _STOPPED: dict[int, str] = {}  # pid -> why the ceiling stopped it, for whoever started it to show
 _RELIEVED = [float("-inf")]
 _AVAILABLE = [float("-inf"), None]
@@ -76,18 +90,27 @@ def _start_locked() -> None:
 
 def start() -> None:
     """Watch the app itself from its start, whether or not it ever starts a registered process."""
+    os.environ[OWNER_ENV] = str(os.getpid())
     with _LOCK:
         _start_locked()
 
 
-def watch(process):
-    """Count `process` and everything it starts against the ceiling until it ends. Returns it."""
+def watch(process, *, spare=False):
+    """Count `process` and everything it starts against the ceiling until it ends. Returns it. `spare`: never stop it
+    itself. The process proposal workers are forked from holds what they share: stopping it freed almost nothing, and
+    every worker until the next one was ready started an interpreter of its own, three times the memory."""
     with _LOCK:
+        (_SPARED.add if spare else _SPARED.discard)(getattr(process, "pid", None))
         _ROOTS[:] = [root for root in _ROOTS if root.poll() is None]
         _ROOTS.append(process)
         _STOPPED.pop(getattr(process, "pid", None), None)  # (a pid used again)
         _start_locked()
     return process
+
+
+def relieves(engine) -> None:
+    """Have `engine.release_memory()` called whenever memory gets tight, for as long as the engine lives."""
+    _RELIEVERS.add(engine)
 
 
 def stopped(pid: int) -> str | None:
@@ -169,8 +192,11 @@ def helper_limit_bytes() -> int:
 
 def outgrown(pid: int, began: float) -> int:
     """The size of a helper (started at monotonic time `began`) that should be replaced, else 0. Never a young one:
-    if a home's ordinary work needs more than the limit, replacing it each time would only keep its caches cold."""
+    if a home's ordinary work needs more than the limit, replacing it each time would only keep its caches cold. While
+    memory is tight the limit is half: a fresh helper costs a few seconds, a stopped search its work."""
     limit = helper_limit_bytes()
+    if limit and tight():
+        limit = max(HELPER_TIGHT_BYTES, limit // 2)
     if not limit or time.monotonic() - began < HELPER_MIN_SECONDS:
         return 0
     size = footprint(pid)
@@ -187,6 +213,37 @@ def headroom(pid: int) -> int | None:
     if pid not in resident:
         return None
     return ceiling - sum(_memory_of(p, resident[p]) for p in _tree([pid], children) if p in resident)
+
+
+def _owner_bytes() -> int:
+    """What the app this process belongs to uses with all it started, read at most once a second."""
+    now = time.monotonic()
+    if now - _USED[0] >= 1:
+        try:
+            owner = int(os.environ.get(OWNER_ENV, ""))
+        except ValueError:
+            owner = os.getpid()
+        children, resident = limits._process_memory_snapshot()
+        if owner not in resident:
+            owner = os.getpid()
+        _USED[:] = [now, sum(_memory_of(pid, resident[pid]) for pid in _tree([owner], children) if pid in resident)]
+    return _USED[1]
+
+
+def tight(share: float = RELIEF_SHARE) -> bool:
+    """Whether the app, with everything it started, uses more than `share` of the ceiling."""
+    ceiling = 0 if os.name == "nt" else ceiling_bytes()
+    return bool(ceiling) and _owner_bytes() > ceiling * share
+
+
+def wait_for_room(check=lambda: None) -> float:
+    """Before starting a process that can wait: hold while the ceiling is close, up to PAUSE_SECONDS. `check` raises
+    when the work is cancelled. Returns how long it waited."""
+    began = time.monotonic()
+    while tight(PAUSE_SHARE) and time.monotonic() - began < PAUSE_SECONDS:
+        check()
+        time.sleep(0.25)
+    return time.monotonic() - began
 
 
 def _available() -> int | None:
@@ -225,11 +282,18 @@ def _relieve(total: int, ceiling: int) -> None:
         return
     _RELIEVED[0] = now
     from .. import memory_release, read_cache
-    dropped = read_cache.trim_all(0)
+    before = _memory_of(os.getpid(), limits._process_memory_snapshot()[1].get(os.getpid(), 0))
+    for engine in list(_RELIEVERS):
+        try:
+            engine.release_memory()
+        except Exception:  # noqa: BLE001 - what else can be released still is
+            log.exception("An engine could not release memory")
+    read_cache.trim_all(0)
     memory_release.release(force=True)
     own = _memory_of(os.getpid(), limits._process_memory_snapshot()[1].get(os.getpid(), 0))
     log.warning("decompdecomp and what it started use %d MB (the app itself %d MB), near or over the ceiling of %d MB: "
-                "dropped %d MB of cached reads.", total >> 20, own >> 20, ceiling >> 20, dropped >> 20)
+                "closed idle projects and emptied caches, %d MB less.", total >> 20, own >> 20, ceiling >> 20,
+                max(0, before - own) >> 20)
 
 
 def check() -> int | None:
@@ -248,7 +312,7 @@ def check() -> int | None:
         ceiling = min(ceiling, limits._total_memory() // 4)
     if total > ceiling * RELIEF_SHARE:
         _relieve(total, ceiling)
-    stoppable = _tree(roots, children) - {os.getpid()}
+    stoppable = _tree(roots, children) - {os.getpid()} - _SPARED
     used = {pid: size for pid, size in memory.items() if pid in stoppable}
     if total <= ceiling or not used:
         return None

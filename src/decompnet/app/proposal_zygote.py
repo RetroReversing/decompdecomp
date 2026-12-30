@@ -63,7 +63,7 @@ def address():
                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                    env={**os.environ, 'DECOMP_PROPOSAL_WORKER': '1'}, start_new_session=True)
         from . import deep_memory
-        deep_memory.watch(process)
+        deep_memory.watch(process, spare=True)
         _owned = (process, path)
         return path
 

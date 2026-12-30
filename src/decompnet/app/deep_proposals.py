@@ -23,6 +23,7 @@ from .purpose_work import Executor
 
 MAX_CACHE = 32*1024*1024
 IDLE_SECONDS = float(os.environ.get('DECOMP_PROPOSAL_IDLE_SECONDS') or 60)  # an idle generator closes after this long
+TIGHT_IDLE_SECONDS = 5  # and after this long while memory is tight (deep_memory.tight)
 RETRIES = 2  # a request whose worker died is asked again of a fresh one this many times before the pass fails
 log = logging.getLogger('decompdecomp')
 
@@ -217,6 +218,8 @@ class Pool:
                             worker = self.idle.pop()
                             if worker.closed.is_set():worker = None
                     if worker is None:
+                        # near the memory ceiling, wait for room rather than start a worker it would stop again
+                        deep_memory.wait_for_room(checkpoint)
                         worker = Worker()
                         with self.lock:
                             self.workers = [w for w in self.workers if not w.closed.is_set()]+[worker]
@@ -253,8 +256,9 @@ class Pool:
     def reap_idle(self, now=None):
         """Close the generators idle for longer than `idle_seconds`; how many are still idle."""
         now = time.monotonic() if now is None else now
+        keep = min(self.idle_seconds, TIGHT_IDLE_SECONDS) if deep_memory.tight() else self.idle_seconds
         with self.lock:
-            expired = [w for w in self.idle if now-getattr(w,'idle_since',now) >= self.idle_seconds]
+            expired = [w for w in self.idle if now-getattr(w,'idle_since',now) >= keep]
             self.idle = [w for w in self.idle if w not in expired]
             self.workers = [w for w in self.workers if w not in expired and not w.closed.is_set()]
             left = len(self.idle)
