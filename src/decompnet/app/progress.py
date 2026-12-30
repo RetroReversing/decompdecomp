@@ -3146,6 +3146,9 @@ class Progress:
             known_names = {row["name"] for row in metadata_rows(store, ("name",),
                 "SELECT name FROM functions WHERE project_id=?", pid)}
             manifest = _manifest(disk, cfg, known_names)
+            # How old the folder's layout is, for boundary decisions made since. Taken before the merge: every
+            # render and restamp below says "now", and a folder saved before a cut then joined the pieces again.
+            folder_saved_at = manifest.get('saved_at')
             def check_cancel():
                 self._check_paused(slug)
                 getattr(destination, "check_cancel", lambda: None)()
@@ -3473,7 +3476,8 @@ class Progress:
                     with compiler.cancellable(report.check_cancel):
                         by_name, _ = saves._apply_context(net, slug, folder, applied_manifest, report,
                                                          files=applied_files, restore_notes=restore_notes, agents=agents,
-                                                         base=planned, base_files=database_files or None)
+                                                         base=planned, base_files=database_files or None,
+                                                         layout_saved_at=folder_saved_at)
                     report.check_cancel()
                     if not saves._publish(folder, pending, removed, expected=disk,
                                           chosen=bool(cfg.get("progress_folder")), guarded=disk.keys() | applied_changed,

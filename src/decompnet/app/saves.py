@@ -1479,13 +1479,17 @@ def _context_agents(net, store, manifest: dict, check_cancel=lambda: None, *, re
 def _apply_context(net, slug: str, folder: Path, manifest: dict, log,
                    files: dict[str, str] | None = None, *, restore_notes: bool = True,
                    agents: dict[str, int] | None = None, base: dict | None = None,
-                   base_files: dict[str, str] | None = None) -> tuple[dict, dict]:
+                   base_files: dict[str, str] | None = None,
+                   layout_saved_at: float | None = None) -> tuple[dict, dict]:
     """Put back everything a save changes before its C is judged: layout, names, settings, notes, set-aside.
 
     `base` and `base_files`: what the database itself rendered when the sync planned this import (its manifest, its
     files). A setting or header the manifest leaves as the database had it is the database's, not the folder's: it
     is left as the database has it *now*, so work committed between that render and this transaction survives. Without
-    them (a restore), the manifest's settings replace the project's."""
+    them (a restore), the manifest's settings replace the project's.
+
+    `layout_saved_at`: when the folder a sync merged into `manifest` was saved. The merge's own `saved_at` is the
+    database render's, or a restamp; without this a restore's manifest says it itself."""
     store = _knowledge_store(net, slug)
     check_cancel = getattr(log, "check_cancel", lambda: None)
     if agents is None:
@@ -1501,7 +1505,8 @@ def _apply_context(net, slug: str, folder: Path, manifest: dict, log,
     if _layout_matches_db(net, pid, layout):
         log("the saved layout already matches this project")
     else:
-        _join_saved_layout(net, proj, layout, log, saved_at=manifest.get('saved_at'))
+        _join_saved_layout(net, proj, layout, log,
+                           saved_at=manifest.get('saved_at') if base is None else layout_saved_at)
         net.apply_remote_layout(slug, layout, symbols)
     # Saved data names are compiler/linker inputs too. Room layout mirroring only
     # renames functions; without these globals, valid saved C links at wrong addresses.
