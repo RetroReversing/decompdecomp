@@ -146,10 +146,6 @@ class Drafter:
     def _instruction_sets(self, proj, st: State) -> int:
         """Before drafting: a function whose code shows the other instruction set is judged under it (isa_profiles.py),
         where automatic matching and automatic compiler changes are on. Never stops the drafting."""
-        automatic = getattr(self.net, "automatic_matching", None)
-        if self.net.fork_slug(proj["slug"]) or proj["slug"] in self.net.links or (
-                automatic is not None and not automatic(proj["slug"])):
-            return 0
         from . import isa_profiles
 
         def progress(line):
@@ -159,8 +155,12 @@ class Drafter:
             if st.stop.is_set():
                 raise NetworkError("stopped")
         progress.check_cancel = check_cancel
-        st.current = "Setting instruction sets from the code"
+        automatic = getattr(self.net, "automatic_matching", None)
         try:
+            if proj["slug"] in self.net.links or self.net.fork_slug(proj["slug"]) or (
+                    automatic is not None and not automatic(proj["slug"])):
+                return 0  # (a room's host judges; project mode builds give each file its flags)
+            st.current = "Setting instruction sets from the code"
             return isa_profiles.apply(self.net, proj, progress)
         except Exception:  # (the drafts are made either way)
             log.warning("instruction sets: %s", proj["slug"], exc_info=True)
