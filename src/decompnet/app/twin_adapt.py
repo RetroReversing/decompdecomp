@@ -438,6 +438,13 @@ class Fit:
         made, had, wanted = self._effects(body), self._effects(before), self._effects(self.target)
         return any(made[kind] < min(count, wanted[kind]) for kind, count in had.items())
 
+    def dropped(self, body):
+        """Whether `body` lacks arithmetic with a number that the target does and the C the fit began from did. A loop's end,
+        `&D + 0x140`, took the 0 of the load lined up with it: one instruction fewer, closer, and a loop that never ends."""
+        made, wanted = self._written(body), self._written(self.target)
+        return any(made[kind] < min(count, wanted[kind]) for kind, count in self.had.items()
+                   if kind[0] == 'number' and kind[1] == 9 and kind[2])  # (addiu; an offset in a load or store may fold)
+
     def _keeps(self, body):
         """Whether what the fit returns still makes the calls, stores and conditional branches the target makes too, of those
         the C it began from made (`floor`). A closer score has come from deleting a store (the line whose instructions lined up
@@ -449,7 +456,7 @@ class Fit:
             return False
         if self.steps and twin_unset.unstepped(body.source, self.fn['name'], self.steps):
             return False
-        if self.had and self.invents(body):
+        if self.had and (self.invents(body) or self.dropped(body)):
             return False
         if not self.floor:
             return True
