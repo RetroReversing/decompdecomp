@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from itertools import product
 
 from .. import arch as processors
 from .. import scoring
@@ -182,15 +183,24 @@ def _exchanged(had, has) -> bool:
     to turn the test round (two constants in each other's arms came 20 points closer, 940 to 920)."""
     def numbers(arm):
         return sorted(NUMBER.findall(arm) + _SYMBOL.findall(arm))
-    for left, op, right, then, other in had:
-        if then == other or not other:
+    for (*_, then, other), now in _pairs(had, has):
+        if then == other or not other or now[3:] == (then, other):
             continue
-        for now in has:
-            if now[:3] != (left, op, right) or now[3:] == (then, other):
-                continue
-            if now[3:] == (other, then) or (numbers(then) != numbers(other) and _traded(numbers, then, other, *now[3:])):
-                return True
+        if now[3:] == (other, then) or (numbers(then) != numbers(other) and _traded(numbers, then, other, *now[3:])):
+            return True
     return False
+
+
+def _pairs(had, has):
+    """Each `if` of `had` with what may be the same `if` in `has`. Several on one test are told apart by their order: compared
+    each with each, one of two nested `if (p != NULL)` read as the other with its arms moved, so a source was "inverted"
+    from itself and the fit could return nothing. Where their number changed, those that no longer stand unchanged."""
+    for test in {one[:3] for one in had}:
+        was, now = [one for one in had if one[:3] == test], [one for one in has if one[:3] == test]
+        if len(was) == len(now):
+            yield from zip(was, now)
+        else:
+            yield from product((Counter(was) - Counter(now)).elements(), (Counter(now) - Counter(was)).elements())
 
 
 def _traded(numbers, then, other, now_then, now_other) -> bool:
