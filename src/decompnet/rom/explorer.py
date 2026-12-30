@@ -300,7 +300,8 @@ def _padded_base(image,values,check):
     byte. It must hold for at least 60% of the files and twice as many as any base more than 16 bytes away; random
     rising numbers often fit several bases about equally, real files fit one. Mostly empty images are refused."""
     size=len(image);starts=values[1:-1]
-    if len(starts)<2*MIN_TABLE_FILES or image.count(0)>size*0.6:return None
+    if len(starts)<2*MIN_TABLE_FILES:return None
+    if image[:].count(0)>size*0.6:return None  # (a scan's image is a memory map, which has no count of its own)
     probe=sorted(starts)[-4:]  # a cheap filter before every file is checked
     scores=[]
     for n,base in enumerate(range(8,size-values[-1]+1,8)):
