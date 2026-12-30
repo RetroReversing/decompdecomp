@@ -276,3 +276,19 @@ def test_routes_are_read_while_helpers_come_and_go(tmp_path):
     net._agent_tool_tasks = {Agent(worker.id): "matching", Agent(worker.id + 1): "matching"}
     routes = tool_reader.routes(net, SimpleNamespace(assignments={}), SimpleNamespace(data={}))
     assert routes["tasks"][str(worker.id)] == "matching"
+
+
+def test_an_outgrown_reader_is_replaced_on_the_same_port(served, monkeypatch):
+    """It held 0.9 GB of a 16 GB Mac after a day: its caches are bounded by projects, not bytes."""
+    _, _, token, _, _, reader = served
+    old, port = reader.process, reader.port
+    monkeypatch.setattr(tool_reader.deep_memory, "HELPER_CHECK_SECONDS", 0)
+    monkeypatch.setattr(tool_reader.deep_memory, "outgrown", lambda pid, began: 700 << 20 if pid == old.pid else 0)
+    deadline = time.time() + 90
+    while (reader.process is old or not reader.loaded_revision) and time.time() < deadline:
+        time.sleep(0.1)
+    assert old.poll() is not None and reader.process.poll() is None
+    assert reader.port == port
+    reader.changed()
+    time.sleep(0.3)
+    assert not call(reader, token, "project_info")[1]

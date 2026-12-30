@@ -41,6 +41,8 @@ RELIEF_SHARE = 0.8  # of the ceiling: past it the app empties its caches, before
 RELIEF_SECONDS = 60
 START_SHARE = 0.75  # of the ceiling: new Autopilots start only below it, so those running have room to grow
 STARVED_PERCENT = 4  # of the computer's memory still available: less, and the ceiling is a quarter of it instead of half
+HELPER_CHECK_SECONDS = 30  # how often a long-lived helper's size is looked at
+HELPER_MIN_SECONDS = 600  # and how long each one runs at least (outgrown)
 AVAILABLE_SECONDS = 5  # how long one reading of the available memory is used (on macOS it starts a process)
 
 _LOCK = threading.Lock()
@@ -141,6 +143,38 @@ def app_bytes() -> int:
     """What this process and everything it started use together."""
     children, resident = limits._process_memory_snapshot()
     return sum(_memory_of(pid, resident[pid]) for pid in _tree([os.getpid()], children) if pid in resident)
+
+
+def footprint(pid: int) -> int:
+    """What one process uses itself, 0 when it can't be told (it ended, or Windows)."""
+    if os.name == "nt":
+        return 0
+    resident = limits._process_memory_snapshot()[1].get(pid)
+    return 0 if resident is None else _memory_of(pid, resident)
+
+
+def helper_limit_bytes() -> int:
+    """How big one of the app's long-lived helpers (a tool worker, the tool reader) may grow before a fresh one takes
+    its place, or 0 for never. DECOMP_HELPER_MAX_MB, else a 24th of the computer's memory, from 512 MB (they start at
+    about 240) to 3 GB: their caches are bounded by projects, not bytes, and after a day on a 16 GB Mac two of them
+    held 2.3 of the 8 GB everything may use, most of it swapped out."""
+    raw = os.environ.get("DECOMP_HELPER_MAX_MB", "").strip()
+    if raw:
+        try:
+            return max(0, int(raw)) << 20
+        except ValueError:
+            pass
+    return max(512 << 20, min(3 << 30, limits._total_memory() // 24))
+
+
+def outgrown(pid: int, began: float) -> int:
+    """The size of a helper (started at monotonic time `began`) that should be replaced, else 0. Never a young one:
+    if a home's ordinary work needs more than the limit, replacing it each time would only keep its caches cold."""
+    limit = helper_limit_bytes()
+    if not limit or time.monotonic() - began < HELPER_MIN_SECONDS:
+        return 0
+    size = footprint(pid)
+    return size if size > limit else 0
 
 
 def headroom(pid: int) -> int | None:
