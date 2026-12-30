@@ -60,6 +60,10 @@ $v0, $a0, 0xFFFF; ...; sh $a0, 0($v1)`, `-O2`): `G = arg0; switch (G) {`, with G
    target's registers to see which value has to move up or down.
 4. **A plateau:** compare frame/spill and call/branch structure, retaining a small useful alternative
    alongside the lowest-score candidate. Check current-input failed history before repeating work.
+   After a profile change, rejudge the canonical source alongside that alternative: a flag-staging edit
+   scored 400 → 10 with IDO 7.1, but under IDO 5.3 the staged form stayed at 10 while the canonical form
+   was exact. This is one observed source/profile interaction, not an allocator rule
+   (docs/learnings/finding/ido-retest-canonical-source-after-profile-change.md).
 5. **Preserve layout:** retain the original line layout; test formatting separately under the
    controlled procedure below. The observed layout-sensitive example does not prove that newlines
    alone changed scheduling, or that KMC GCC shares the behavior.
