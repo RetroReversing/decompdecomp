@@ -435,9 +435,9 @@ class Console:
         return ()
 
     def overlay_images(self, image: bytes, segments: list[dict]) -> list[tuple[int, int, int]]:
-        """(rom_start, vram, vram_end) of each overlay as the game's own table records it, its data included. Only a
-        proven table counts: the judge reads a function's own overlay up to `vram_end` with it. A console whose split
-        gets whole overlays from the disc (PS1, PS2) has their data in the segments already."""
+        """(rom_start, vram, vram_end) of each overlay as the game's own table, or its loader's calls, record it, its
+        data included. Only proven ones count: the judge reads a function's own overlay up to `vram_end` with it. A
+        console whose split gets whole overlays from the disc (PS1, PS2) has their data in the segments already."""
         return []
 
     def loader_images(self, image: bytes, segments: list[dict]) -> list[tuple[int, int, int]]:

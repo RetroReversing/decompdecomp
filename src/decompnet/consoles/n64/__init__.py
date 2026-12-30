@@ -695,9 +695,14 @@ class Nintendo64(Console):
         return preserve(net, project, result, image, rows, log)
 
     def overlay_images(self, image, segments):
+        from .loader_mapping import bounded_copies
         from .overlay_records import read, resident
 
-        return [(row.start, row.vram, row.vram_end) for row in read(image, resident(segments))]
+        if rows := read(image, resident(segments)):
+            return [(row.start, row.vram, row.vram_end) for row in rows]
+        # (no table: the calls that load them, each with its overlay's bounds)
+        mapped = [(s["rom_start"], s["rom_end"], s["vram"]) for s in segments]
+        return [(start, vram, vram + end - start) for start, end, vram in bounded_copies(image, mapped)]
 
     def loader_images(self, image, segments):
         from .indexed_dma_directory import read
