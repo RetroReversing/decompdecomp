@@ -3,6 +3,7 @@ title: KMC GCC 2.7.2 credits screen: -fno-expensive-optimizations, s32 y accumul
 compiler: gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2 -fno-expensive-optimizations
 kind: function
 date: 2026-12-30
+evidence: verified
 ---
 
 ## Function
