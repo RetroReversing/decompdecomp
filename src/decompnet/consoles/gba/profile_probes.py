@@ -28,8 +28,11 @@ the autopilot's saved-source pass and the Deep Permuter).
 - GCC 2.96 without -mthumb-interwork, for a target that loads or stores through two registers whose first was itself
   read from memory (`ldr r5, [r4, #4]; ..; ldrb r0, [r5, r3]`) where agbcc adds them first: agbcc's reload_combine
   only merges that `adds` when the base is a constant it can move. At -O1 too (465 -> 30, -O2 300).
-- The other of agbcc and old_agbcc, for a near miss: a game mixes them, and C fitted to one can be exact under the other.
-  It is `quick`: judged as soon as a draft lands near, in autopilot's draft stage.
+- The other of agbcc and old_agbcc, at the function's own level and at -O1 (-O2 for a -O1 function), whatever its
+  score: a game mixes them, and C fitted to one can be exact or far closer under the other. In a game set to agbcc -O2,
+  saved bests judged under old_agbcc -O1 went from 965 to 250 and from 560 to 105, and 14 functions matched; agbcc -O1
+  (the level probes' own trial) left most where they were. For a near miss they are `quick`: judged as soon as a draft
+  lands near, in autopilot's draft stage.
 """
 from __future__ import annotations
 
@@ -287,8 +290,18 @@ def probes(facts) -> list[dict]:
                     'children': CHILDREN, 'why': 'the game builds with GCC 3.0 elsewhere' if builds_with(facts, GCC_30) else
                     'every instruction is right and only registers or their order differ: GCC 3.0 '
                     'allocates them another way'})
-    if facts.score is not None and 0 < facts.score <= NEAR:
-        # (old_agbcc refuses agbcc's own -fprologue-bugfix)
-        out.append({'toolchain': OTHER[toolchain], 'flags': [f for f in flags if f != '-fprologue-bugfix'],
-                    'family': 'sibling_agbcc', 'quick': True, 'why': 'a near miss under one build of agbcc can be exact under the other'})
-    return out
+    return out + sibling_probes(toolchain, flags, facts.score)
+
+
+def sibling_probes(toolchain, flags, score) -> list[dict]:
+    """The other build of agbcc, at these flags and at the other of -O1 and -O2."""
+    # (old_agbcc refuses agbcc's own -fprologue-bugfix)
+    kept = [f for f in flags if f != '-fprologue-bugfix']
+    level = '-O2' if '-O1' in kept else '-O1'
+    other = [level if f.startswith('-O') else f for f in kept]
+    if level not in other:
+        other.append(level)
+    near = score is not None and 0 < score <= NEAR
+    return [{'toolchain': OTHER[toolchain], 'flags': built, 'family': 'sibling_agbcc', 'quick': near,
+             'why': 'a game mixes the two builds of agbcc: C that is far off under one can be exact or close under the other'}
+            for built in (kept, other)]

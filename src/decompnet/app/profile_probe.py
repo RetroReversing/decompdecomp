@@ -564,7 +564,9 @@ def with_levels(planned, levels) -> list[dict]:
 # (a closer neighbours profile is adopted outright: adopt_neighbours)
 # (`fp` and `small_data`: a float leaf scored 35 under its own register file and 20 under -mfp32, two repairs from
 # exact there, and only ever got a note)
-CLIMB_FAMILIES = ('project', 'project_default', 'ido_release', 'fp', 'small_data', 'small_data_fp', 'reload_address', 'adjacent')
+# (`sibling_agbcc`: saved bests went from 965 to 250 under old_agbcc -O1, a long way from exact and worth repairing there)
+CLIMB_FAMILIES = ('project', 'project_default', 'ido_release', 'fp', 'small_data', 'small_data_fp', 'reload_address', 'adjacent',
+                  'sibling_agbcc')
 
 
 def climb_keys(planned, levels) -> set:
@@ -856,8 +858,10 @@ def marker_lead(net, proj, fn, own):
                 lead = (lead, 'staged load')
     lead = _target_lead(net, proj, own, words, lead) if words else lead
     # (the GBA's sibling compilers, consoles/gba/profile_probes.py: passes finished before they were planned look again)
-    lead = ((lead, 'gba siblings 3') if own.get('toolchain') in ('agbcc', 'old_agbcc', 'camelot-gcc', 'gcc-3.0-gba')
-            else lead)
+    if own.get('toolchain') in ('agbcc', 'old_agbcc'):
+        lead = (lead, 'gba siblings 4')  # (both builds at both levels, whatever the score)
+    elif own.get('toolchain') in ('camelot-gcc', 'gcc-3.0-gba'):
+        lead = (lead, 'gba siblings 3')
     # (a method whose class-table neighbour matched as C++ since, or that was probed before tables were read)
     mine = key(own)
     if others := [(t, f) for _, t, f in adjacent_profiles(net, proj, net.cfg(proj), dict(fn)) if (t, f) != mine]:

@@ -47,14 +47,21 @@ def test_a_different_instruction_is_not_another_register_order(marker):
 
 
 def test_no_rows_no_gcc_296_and_a_near_miss_gets_the_other_agbcc():
-    assert profile_probes.probes(facts([], 305)) == []
-    [other] = profile_probes.probes(facts([], 15))
-    assert (other['toolchain'], other['flags']) == ('old_agbcc', ['-mthumb-interwork', '-O2'])
+    others = profile_probes.probes(facts([], 15))
+    assert [(p['toolchain'], p['flags']) for p in others] == [('old_agbcc', ['-mthumb-interwork', '-O2']),
+                                                             ('old_agbcc', ['-mthumb-interwork', '-O1'])]
     # (quick: judged as soon as a draft lands near, profile_probe.run_near_draft)
     near = profile_probe.near_draft_profiles(consoles.get('gba'), replace(facts(ORDER, 15), ready=lambda toolchain: True))
-    assert [p['toolchain'] for p in near] == ['old_agbcc']
-    [back] = profile_probes.probes(facts([], 15, {'toolchain': 'old_agbcc', 'flags': '-O2 -fprologue-bugfix'}))
-    assert (back['toolchain'], back['flags']) == ('agbcc', ['-O2'])
+    assert [p['toolchain'] for p in near] == ['old_agbcc', 'old_agbcc']
+    back = profile_probes.probes(facts([], 15, {'toolchain': 'old_agbcc', 'flags': '-O1 -fprologue-bugfix'}))
+    assert [(p['toolchain'], p['flags']) for p in back] == [('agbcc', ['-O1']), ('agbcc', ['-O2'])]
+
+
+def test_a_saved_best_far_from_exact_is_judged_under_old_agbcc_and_searched_there():
+    """A saved best of 965 under agbcc -O2 was 250 under old_agbcc -O1: the score says nothing about which build it was."""
+    found = [p for p in planned(facts([('|', 'adds r0, #1', 'adds r0, #2')], 965)) if p['family'] == 'sibling_agbcc']
+    assert [p['flags'][-1] for p in found] == ['-O2', '-O1'] and not any(p['quick'] for p in found)
+    assert {profile_probe.key(p) for p in found} <= profile_probe.climb_keys(found, [])
 
 
 def test_other_compilers_and_custom_commands_are_left_alone():
