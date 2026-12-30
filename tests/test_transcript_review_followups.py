@@ -89,7 +89,7 @@ def test_bundle_retries_symbol_change_once_and_never_bypasses_byte_judge(monkeyp
     def compile(*args):
         calls.append(1)
         if len(calls)==1:
-            with net.store.tx() as db:db.execute("INSERT INTO symbols(project_id,name,address) VALUES(1,'new_symbol',5000)")
+            with net.store.tx() as db:db.execute("INSERT INTO symbols(project_id,name,address) VALUES(1,'new_symbol',4096)")
         return SimpleNamespace(ok=True,obj=b'object',effective_settings={})
     net._compile=compile;net._evaluate=lambda *a:('candidate',True,[])
     monkeypatch.setattr('decompnet.rom.export._single_definition',lambda *a:True)

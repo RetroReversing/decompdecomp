@@ -112,9 +112,9 @@ def test_changed_inputs_or_worse_candidate_never_installs_header():
             elif change == 'source':
                 db.execute("UPDATE functions SET best_source='changed'")
             elif change == 'header':
-                db.execute("UPDATE context_versions SET version=2")
+                db.execute("UPDATE context_versions SET header='new types'")
             elif change == 'symbols':
-                db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(1,'value',8192,4,'data')")
+                db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(1,'value',4096,4,'data')")
             elif change == 'claim':
                 db.execute('DELETE FROM claims')
             elif change == 'matched':
