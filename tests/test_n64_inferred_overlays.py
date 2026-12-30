@@ -650,3 +650,43 @@ def test_split_concatenated_separates_three_jump_clustered_banks():
     result, changed = inferred_overlays.split_concatenated(bytes(image), found)
     assert result == [(start, end, base) for start, end in zip(starts, ends)]
     assert changed == set(starts)
+
+
+def test_recover_unplaced_jump_clustered_finds_missing_overlay_slot_banks():
+    base = 0x80240000
+    gap_start = 0x4000
+    image = bytearray(0xC000)
+    # Build two back-to-back banks at `base` separated by a small pointer gap so
+    # `code_stretches` sees them as a single stretch that `place()` cannot map.
+    first_start = gap_start
+    second_start = gap_start + 0x2000
+    stretch_end = gap_start + 0x4000
+    for at in range(first_start, stretch_end, 4):
+        struct.pack_into('>I', image, at, 0x10000001)
+    first_offsets = sorted(random.Random(41).sample(range(0x10, 0x1d0), 20))
+    for slot in first_offsets:
+        at = first_start + slot * 16
+        jump = 0x08000000 | (((base + slot * 16 + 16) >> 2) & 0x3ffffff)
+        struct.pack_into('>6I', image, at, jump, 0, 0x24020001, 0, 0x03e00008, 0)
+    first_end = first_start + first_offsets[-1] * 16 + 24
+    for at in range(first_end, second_start, 4):
+        struct.pack_into('>I', image, at, base + 0x100)
+    second_offsets = sorted(random.Random(43).sample(range(0x04, 0x1e0), 20))
+    for slot in second_offsets:
+        at = second_start + slot * 16
+        jump = 0x08000000 | (((base + slot * 16 + 16) >> 2) & 0x3ffffff)
+        struct.pack_into('>6I', image, at, jump, 0, 0x24020001, 0, 0x03e00008, 0)
+    second_end = second_start + second_offsets[-1] * 16 + 24
+    for at in range(second_end, stretch_end, 4):
+        struct.pack_into('>I', image, at, base + 0x100)
+    taken = [(0x1000, 0x2000, 0x80000400)]
+    found = [(0x2000, 0x3000, base)]
+    result, changed = inferred_overlays.recover_unplaced_jump_clustered(bytes(image), found, taken)
+    expected = sorted(found + [(first_start, first_end, base), (second_start, second_end, base)])
+    assert result == expected
+    assert changed == {first_start, second_start}
+    other_found = [(0x2000, 0x3000, 0x80180000)]
+    assert inferred_overlays.recover_unplaced_jump_clustered(bytes(image), other_found, taken) == (other_found, set())
+    assert inferred_overlays.recover_unplaced_jump_clustered(
+        bytes(image), found, [(0x1000, 0x2000, base)]
+    ) == (found, set())

@@ -928,6 +928,76 @@ def _jump_clustered_banks(image, lo, hi, check):
     return banks
 
 
+def recover_unplaced_jump_clustered(image, found, taken=(), check=lambda: None):
+    """Recover concatenated overlay banks missed because no single mapping covered their stretch.
+
+    When multiple overlays sharing an existing overlay slot sit back-to-back in an
+    unclaimed ROM gap, `code.place` returns None for the combined stretch so it never
+    reaches `split_concatenated`. Run `_jump_clustered_banks` on each unplaced code
+    stretch and keep the split banks only when none collide with `taken` and every
+    bank lands at the exact base VRAM of an already-discovered overlay slot.
+    """
+    from .code import code_stretches
+
+    size = len(image) & ~3
+    occupied = sorted((s, e) for s, e, _ in (*taken, *found))
+    gaps, pos = [], 0x1000
+    for s, e in occupied:
+        if s > pos:
+            gaps.append((pos, s))
+        pos = max(pos, e)
+    if pos < size:
+        gaps.append((pos, size))
+
+    def is_data_word(word):
+        return word == 0 or 0x80000000 <= word < 0x80800000
+
+    existing_bases = {vram for _, _, vram in found}
+    added = []
+    for g_lo, g_hi in gaps:
+        if g_hi - g_lo < 8192:
+            continue
+        for lo, hi in code_stretches(image, g_lo, g_hi):
+            check()
+            if hi - lo < 8192:
+                continue
+            words = struct.unpack_from(f'>{(hi - lo) // 4}I', image, lo)
+            j_offsets = [i * 4 for i, w in enumerate(words) if w >> 26 == 2]
+            if len(j_offsets) < 2 * _MIN_SELF_JUMPS:
+                continue
+            trim_lo = lo
+            first_j = lo + j_offsets[0]
+            for at in range(first_j - 4, lo + 11, -4):
+                if all(is_data_word(words[(at - k * 4 - lo) >> 2]) for k in range(4)):
+                    trim_lo = (at + 4 + 15) & ~15
+                    break
+            trim_hi = hi
+            last_j = lo + j_offsets[-1]
+            for at in range(last_j + 4, hi - 15, 4):
+                if all(is_data_word(words[(at + k * 4 - lo) >> 2]) for k in range(4)):
+                    prev_ret = image.rfind(b'\x03\xe0\x00\x08', last_j, at)
+                    if prev_ret >= last_j and prev_ret % 4 == 0:
+                        trim_hi = prev_ret + 8
+                    break
+            if trim_hi - trim_lo < 8192:
+                continue
+            banks = _jump_clustered_banks(image, trim_lo, trim_hi, check)
+            if not banks:
+                continue
+            if any(vram not in existing_bases for _, _, vram in banks):
+                continue
+            if any(
+                tv < vram + (end - start) and vram < tv + (te - ts)
+                for start, end, vram in banks
+                for ts, te, tv in taken
+            ):
+                continue
+            added.extend(banks)
+    if not added:
+        return found, set()
+    return sorted((*found, *added)), {start for start, _, _ in added}
+
+
 def _separated_banks(image, lo, hi, targets, entries, check):
     """Separate two independently called banks around a frame-free data gap."""
     from ...arch.mips_code_recovery import called_extent
