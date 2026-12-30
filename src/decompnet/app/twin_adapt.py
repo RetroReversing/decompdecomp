@@ -464,8 +464,11 @@ class Fit:
         out = Counter({kind: count for kind, count in self._effects(body).items() if kind[0] != 'branch'})
         for i, value in twin_evidence.values(body.words, set(refs)).items():
             out['number', body.words[i] >> 26, value & 0xffffffff] += 1
-        for word in body.words:
+        for i, word in enumerate(body.words):
             op, funct = word >> 26, word & 63
+            # `li`, by the 16 bits it loads whichever way: an `s16` local builds with `addiu` what the target builds with `ori`
+            if op in (9, 13) and not word >> 21 & 31 and word & 0xffff and i not in refs:
+                out['li', word & 0xffff] += 1
             if word and op == 0 and funct in (0, 2, 3):
                 out['shift', funct, word >> 6 & 31] += 1
             elif op == 0 and funct in ARITHMETIC and (funct != 37 or word >> 16 & 31):  # (`or` with $zero is a move)
@@ -495,7 +498,7 @@ class Fit:
         it from the function, so it is another program however close it scores. A `* 4` went to `* 2` for a shift the target
         has nowhere, `+ 0x104` to another call's 0x233, and a self-update read a global the target loads once."""
         wanted = self._written(self.target)
-        return any(count > max(wanted[kind], self.had[kind]) for kind, count in self._written(body).items())
+        return any(count > max(wanted[kind], self.had[kind]) for kind, count in self._written(body).items() if kind[0] != 'li')
 
     def lost(self, body, before):
         """Whether `body` lacks a call, a store or a condition the target makes and `before` made."""
@@ -503,11 +506,13 @@ class Fit:
         return any(made[kind] < min(count, wanted[kind]) for kind, count in had.items()) or self.misplaced(body, before)
 
     def dropped(self, body):
-        """Whether `body` lacks arithmetic with a number that the target does and the C the fit began from did. A loop's end,
-        `&D + 0x140`, took the 0 of the load lined up with it: one instruction fewer, closer, and a loop that never ends."""
+        """Whether `body` lacks a number that the target adds or loads and the C the fit began from did. A loop's end,
+        `&D + 0x140`, took the 0 of the load lined up with it: one instruction fewer, closer, and a loop that never ends.
+        The `else` arm's `v = 0x8521;` was dropped from a draft, its local still set by the other arm: closer, and wrong."""
         made, wanted = self._written(body), self._written(self.target)
         return any(made[kind] < min(count, wanted[kind]) for kind, count in self.had.items()
-                   if kind[0] == 'number' and kind[1] == 9 and kind[2])  # (addiu; an offset in a load or store may fold)
+                   # (addiu; an offset in a load or store may fold)
+                   if kind[0] == 'li' or kind[0] == 'number' and kind[1] == 9 and kind[2])
 
     def _keeps(self, body):
         """Whether what the fit returns still makes the calls, stores and conditional branches the target makes too, of those

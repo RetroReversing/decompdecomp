@@ -129,6 +129,22 @@ def test_what_neither_the_target_nor_the_first_source_has_is_refused():
     assert not fit.invents(body([same[0], sll(1), *same[2:]]))
 
 
+def test_a_constant_the_target_loads_is_not_dropped_because_another_path_sets_its_local():
+    """`else { v = 0x8521; }` went from a draft: built as `addiu` for an `s16` local, the target's is `ori`."""
+    from decompnet.app import twin_adapt, twin_evidence
+    addiu = lambda v: 9 << 26 | 2 << 16 | v  # noqa: E731
+    ori = lambda v: 13 << 26 | 2 << 16 | v  # noqa: E731
+    fit = twin_adapt.Fit.__new__(twin_adapt.Fit)
+    fit.fn, fit.flow = {'name': 'f', 'vram': 0x80000000}, None
+    fit.syms = type('S', (), {'resolve': staticmethod({}.get)})()
+    fit.target = twin_evidence.Body('', [ori(0x8100), ori(0x8521)], {})
+    start = twin_evidence.Body('', [addiu(0x8100), addiu(0x8521)], {})
+    fit.had = fit._written(start)
+    assert fit.dropped(twin_evidence.Body('', [addiu(0x8100)], {}))
+    assert not fit.dropped(start)
+    assert not fit.dropped(fit.target) and not fit.invents(fit.target)  # (`ori` where the draft had `addiu`: the retyped local)
+
+
 def test_a_number_of_the_other_sign_turns_the_operator():
     from decompnet.app import twin_evidence
     addiu = lambda v: 9 << 26 | 16 << 21 | 4 << 16 | v & 0xffff  # noqa: E731
