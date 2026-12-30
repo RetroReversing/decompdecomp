@@ -14,6 +14,7 @@ import sys
 import types
 from dataclasses import dataclass
 
+from . import _bounded as bounded
 from . import _library, _rust
 
 CONTEXT = ('source', 'name', 'header', 'arch', 'asm', 'flags', 'words', 'callees', 'tables', 'rows')
@@ -65,10 +66,20 @@ class RunError(RuntimeError):
 
 
 def run_json(module, context):
-    """[(family, source)] from `decomprepair_run_json`; RunError (with the library's `kind`) when it did not answer."""
+    """[(family, source)] from `decomprepair_run_json`; RunError (with the library's `kind`) when it did not answer.
+
+    [] when the repair did not end within `bounded.left()`, or the request's deadline has passed: the caller keeps what
+    the other repairs gave."""
     library = _library.load()
     body = json.dumps({'module': module, 'context': _json_ready(context)}, ensure_ascii=False).encode('utf-8')
-    raw = library.request('decomprepair_run_json', body)
+    seconds = bounded.left()
+    if seconds <= 0:
+        return []
+    finished, raw = bounded.run(lambda: library.request('decomprepair_run_json', body), seconds)
+    if not finished:
+        bounded.late(f"Repair {module} was still running on {context.get('name') or 'a function'} after {seconds:.0f}s; "
+                     'it gives no proposals this time')
+        return []
     if raw is None:
         raise RunError(module, 'request', 'the library rejected the request')
     answer = json.loads(raw.decode('utf-8'))

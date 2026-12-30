@@ -17,9 +17,9 @@
 //! or `DECOMP_REPAIR_ENGINE_LIB`, the file app/native_library.py installs next to the `decomprepair` package.
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 type DispatchFn = unsafe extern "C" fn(*const u8, usize, *const u8, usize, *mut usize) -> *mut u8;
 type RunManyFn = unsafe extern "C" fn(*const u8, usize, usize, *mut usize) -> *mut u8;
@@ -262,20 +262,7 @@ fn run_many(library: &Library, shared_contexts: &[Value], calls: &[(usize, &Valu
     let Some(answers) = answers else {
         return calls.iter().map(|_| json!({"unsupported": "the library did not answer the declared repairs"})).collect();
     };
-    answers.iter().zip(calls).map(|(answer, (_, call))| {
-        if let Some(error) = answer.get("error") {
-            return json!({"unsupported": format!("{}: {} ({})", call["module"].as_str().unwrap_or("?"), error.as_str().unwrap_or("error"),
-                                                 answer["kind"].as_str().unwrap_or(""))});
-        }
-        let Some(children) = answer["children"].as_array() else {
-            return json!({"unsupported": "the library's answer has no children"});
-        };
-        let pairs: Option<Vec<Value>> = children.iter().map(|child| Some(json!([child["family"].as_str()?, child["source"].as_str()?]))).collect();
-        match pairs {
-            Some(pairs) => json!({"value": pairs}),
-            None => json!({"unsupported": "a child without a family or source"}),
-        }
-    }).collect()
+    answers.iter().zip(calls).map(|(answer, (_, call))| children(call["module"].as_str().unwrap_or("?"), answer)).collect()
 }
 
 /// The answer to one `generate` request (without its `type` and `ident`).
@@ -297,6 +284,12 @@ pub fn answer(request: &Value) -> Value {
     let encoded_values: Vec<String> = request["values"].as_array()
         .map(|items| items.iter().map(crate::deep_engine::encode).collect())
         .unwrap_or_default();
+    if let Some(seconds) = request["seconds"].as_f64() {
+        let limit = Duration::from_secs_f64(seconds.clamp(0.0, 86_400.0));
+        let mut reply = answer_within(library, calls, shared_contexts, Arc::new(encoded_values), limit);
+        reply["ms"] = json!(started.elapsed().as_secs_f64() * 1000.0);
+        return reply;
+    }
     let mut results: Vec<Value> = vec![Value::Null; calls.len()];
     let mut runs = Vec::new();
     let mut dispatches = Vec::new();
@@ -350,6 +343,125 @@ pub fn answer(request: &Value) -> Value {
     json!({"results": results, "ms": started.elapsed().as_secs_f64() * 1000.0})
 }
 
+/// One call of a request with a deadline, owning all it reads: its thread may outlive the request.
+enum Job {
+    /// A declared repair: its name and the index of its context's JSON text.
+    Run(String, usize),
+    Dispatch(String, Vec<Value>),
+}
+
+/// A request with `seconds`: its calls one at a time on `THREADS` threads, answered with what finished by then. The library
+/// cannot be interrupted, and one module can run for minutes on a very large function: a single `run_many` for them all lost
+/// every answer to it. A call not answered in time gets an empty `value`, so the caller does not make it again; `late` names
+/// the calls then running (their threads go on until they end) and `unanswered` counts the empty ones.
+fn answer_within(library: Library, calls: &[Value], shared_contexts: &[Value], values: Arc<Vec<String>>, limit: Duration) -> Value {
+    let deadline = Instant::now() + limit;
+    let mut results: Vec<Value> = vec![Value::Null; calls.len()];
+    let mut contexts: Vec<String> = shared_contexts.iter().map(Value::to_string).collect();
+    let mut jobs = Vec::new();
+    for (index, call) in calls.iter().enumerate() {
+        match call["kind"].as_str() {
+            Some("run") if call["module"].is_string() && library.run_many.is_some() => {
+                let at = match call["context"].as_u64() {
+                    Some(at) if shared_contexts.get(at as usize).is_some_and(Value::is_object) => at as usize,
+                    None if call["context"].is_object() => {
+                        contexts.push(call["context"].to_string());
+                        contexts.len() - 1
+                    }
+                    _ => {
+                        results[index] = json!({"unsupported": "not a call this process runs"});
+                        continue;
+                    }
+                };
+                jobs.push((index, Job::Run(call["module"].as_str().unwrap_or("").to_string(), at)));
+            }
+            Some("dispatch") if call["name"].is_string() && call["args"].is_array() => {
+                let name = call["name"].as_str().unwrap_or("").to_string();
+                jobs.push((index, Job::Dispatch(name, call["args"].as_array().cloned().unwrap_or_default())));
+            }
+            _ => results[index] = json!({"unsupported": "not a call this process runs"}),
+        }
+    }
+    let count = jobs.len();
+    let jobs = Arc::new(jobs);
+    let contexts = Arc::new(contexts);
+    let next = Arc::new(AtomicUsize::new(0));
+    let running: Arc<Mutex<HashMap<usize, String>>> = Arc::new(Mutex::new(HashMap::new()));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (send, receive) = mpsc::channel::<(usize, Value)>();
+    for _ in 0..THREADS.min(count) {
+        let (jobs, contexts, values, next, running, stop, send) =
+            (jobs.clone(), contexts.clone(), values.clone(), next.clone(), running.clone(), stop.clone(), send.clone());
+        let worker = std::thread::Builder::new().name("deep-generate".into()).stack_size(STACK).spawn(move || {
+            while !stop.load(Ordering::Relaxed) && Instant::now() < deadline {
+                let Some((index, job)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
+                let name = match job {
+                    Job::Run(module, _) => module.clone(),
+                    Job::Dispatch(name, _) => name.clone(),
+                };
+                running.lock().unwrap().insert(*index, name);
+                let value = match job {
+                    Job::Run(module, context) => run_one(&library, module, &contexts[*context]),
+                    Job::Dispatch(name, args) => dispatch(&library, name, args, &values),
+                };
+                running.lock().unwrap().remove(index);
+                if send.send((*index, value)).is_err() {
+                    break;
+                }
+            }
+        });
+        drop(worker); // (none started: the calls stay unanswered and are reported as late)
+    }
+    drop(send);
+    while let Ok((index, value)) = receive.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        results[index] = value;
+    }
+    stop.store(true, Ordering::Relaxed);
+    let mut late: Vec<String> = running.lock().unwrap().values().cloned().collect();
+    late.sort();
+    let mut unanswered = 0;
+    for (index, _) in jobs.iter() {
+        if results[*index].is_null() {
+            results[*index] = json!({"value": []});
+            unanswered += 1;
+        }
+    }
+    let mut reply = json!({"results": results});
+    if unanswered > 0 {
+        reply["late"] = json!(late);
+        reply["unanswered"] = json!(unanswered);
+    }
+    reply
+}
+
+/// One declared repair as a `run_many` of one, its context spliced in as text: `run_many`'s answer for it.
+fn run_one(library: &Library, module: &str, context: &str) -> Value {
+    let Some(run) = library.run_many else {
+        return json!({"unsupported": "the library has no decomprepair_run_many_json"});
+    };
+    let body = format!(r#"{{"contexts":[{context}],"requests":[{{"module":{},"context":0}}]}}"#, json!(module));
+    match call_run_many(library, run, &body).as_deref() {
+        Some([answer]) => children(module, answer),
+        _ => json!({"unsupported": "the library did not answer the declared repairs"}),
+    }
+}
+
+/// A library answer to a declared repair as the lane reports it: `{"value": [[family, source]]}` or why not.
+fn children(module: &str, answer: &Value) -> Value {
+    if let Some(error) = answer.get("error") {
+        return json!({"unsupported": format!("{module}: {} ({})", error.as_str().unwrap_or("error"),
+                                             answer["kind"].as_str().unwrap_or(""))});
+    }
+    let Some(children) = answer["children"].as_array() else {
+        return json!({"unsupported": "the library's answer has no children"});
+    };
+    let pairs: Option<Vec<Value>> = children.iter().map(|child| Some(json!([child["family"].as_str()?, child["source"].as_str()?]))).collect();
+    match pairs {
+        Some(pairs) => json!({"value": pairs}),
+        None => json!({"unsupported": "a child without a family or source"}),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,4 +489,37 @@ mod tests {
         assert_eq!(wire_arg(&json!("f"), &encoded), crate::deep_engine::encode(&json!("f")));
         assert_eq!(wire_arg(&json!({"$ref": 99}), &encoded), crate::deep_engine::encode(&json!({"$ref": 99})));
     }
+    /// A library whose `run_many` sleeps for a minute on the module `slow` and answers one child for any other.
+    unsafe extern "C" fn fake_run_many(body: *const u8, length: usize, _threads: usize, out: *mut usize) -> *mut u8 {
+        let request: Value = serde_json::from_slice(std::slice::from_raw_parts(body, length)).unwrap();
+        let module = request["requests"][0]["module"].as_str().unwrap().to_string();
+        if module == "slow" {
+            std::thread::sleep(Duration::from_secs(60));
+        }
+        let source = request["contexts"][0]["source"].as_str().unwrap();
+        let answer = json!([{"children": [{"family": module, "source": source}]}]).to_string().into_bytes().into_boxed_slice();
+        *out = answer.len();
+        Box::into_raw(answer) as *mut u8
+    }
+
+    unsafe extern "C" fn fake_free(pointer: *mut u8, length: usize) {
+        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(pointer, length)));
+    }
+
+    unsafe extern "C" fn fake_dispatch(_: *const u8, _: usize, _: *const u8, _: usize, _: *mut usize) -> *mut u8 {
+        std::ptr::null_mut()
+    }
+
+    #[test]
+    fn a_deadline_keeps_the_answers_made_and_names_the_call_still_running() {
+        let library = Library { dispatch: fake_dispatch, run_many: Some(fake_run_many), free: fake_free };
+        let calls: Vec<Value> = ["first", "slow", "third"].iter().map(|name| json!({"kind": "run", "module": name, "context": 0})).collect();
+        let started = Instant::now();
+        let reply = answer_within(library, &calls, &[json!({"source": "int f;"})], Arc::new(Vec::new()), Duration::from_secs(2));
+        assert!(started.elapsed() < Duration::from_secs(30));
+        assert_eq!(reply["results"], json!([{"value": [["first", "int f;"]]}, {"value": []}, {"value": [["third", "int f;"]]}]));
+        assert_eq!(reply["late"], json!(["slow"]));
+        assert_eq!(reply["unanswered"], json!(1));
+    }
+
 }

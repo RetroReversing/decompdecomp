@@ -30,6 +30,7 @@ def main():
     warm()
     from decompnet.app import draft_repairs, proposal_wire
     from decompnet.app.repair_generation import PARTITION, SKIP_STAGES, cut_off, session
+    from decompnet.repairs import _bounded as bounded
     cache_owner = SimpleNamespace()
     background = False
     for line in sys.stdin.buffer:
@@ -61,6 +62,8 @@ def main():
             rust_draft = kwargs.pop('_rust_draft',None)
             context = session(cache_owner, **generation) if generation is not None else nullcontext()
             draft_context = draft_repairs.use_rust_draft(rust_draft) if rust_draft is not None else nullcontext()
+            bounded.clear()
+            by = bounded.BY.set(kwargs.pop('_by', None))
             token=PARTITION.set(partition)
             skipped=SKIP_STAGES.set(frozenset(kwargs.pop('_skip_stages',())))
             try:
@@ -74,6 +77,7 @@ def main():
             finally:
                 PARTITION.reset(token)
                 SKIP_STAGES.reset(skipped)
+                bounded.BY.reset(by)
             thread_cpu.count('calls' if call else 'proposal_requests')
             thread_cpu.count('candidates', len(choices))
             aliases = [(source, labels.names(source)) for source in choices if source in labels]
@@ -82,7 +86,8 @@ def main():
             with thread_cpu.timed('pack'):
                 result = proposal_wire.encode(base, [(source,labels.get(source,'')) for source in choices],
                                               [(source, families) for source, families in aliases if len(families) > 1])
-            result.update(timings=counts.values, cut_off=cut_off())
+            result.update(timings=counts.values, cut_off=cut_off(), late=bounded.taken(),
+                          abandoned=bounded.ABANDONED.is_set())
             if call:
                 result['value'] = value
             if state is not None:

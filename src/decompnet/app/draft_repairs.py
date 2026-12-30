@@ -626,6 +626,9 @@ def buildable(source, texts, flags):
     return [text for text in texts if len(_GNU_ONLY.findall(text)) <= allowed]
 
 
+ANSWER_GRACE_SECONDS = 5  # after a search's deadline, for the worker to send what it has
+
+
 def _worker_batch(request, check, handlers=None):
     import time
 
@@ -665,7 +668,7 @@ def _worker_batch(request, check, handlers=None):
                     worker.epoch = library_skew.EPOCH
             with _IDLE_LOCK:
                 worker.idle_since = time.monotonic()
-                if getattr(worker, 'epoch', 0) == library_skew.EPOCH:
+                if getattr(worker, 'epoch', 0) == library_skew.EPOCH and not worker.closed.is_set():
                     _IDLE_WORKERS.append(worker)
                 else:
                     worker.close()  # started before the library was reloaded
@@ -692,12 +695,16 @@ def _in_worker(source, name, arch, asm, flags, labels, kwargs):
     now = time.monotonic()
     if state and repair_generation.exhausted():
         return []
-    deadline = now + max(30, 2 * repair_generation.FAMILY_SECONDS)
+    budget = max(30, 2 * repair_generation.FAMILY_SECONDS)
+    deadline = now + budget
+    # What the child aims to answer by: before the parent stops it, so that it keeps what it has.
+    kwargs['_by'] = now + .85 * budget
     if state:
         if state.deadline is not None:
             # Give the child time to return partial results after its cooperative
             # deadline. A stuck child can still be stopped by the parent.
-            deadline = min(deadline, state.deadline + 0.25)
+            deadline = min(deadline, state.deadline + ANSWER_GRACE_SECONDS)
+            kwargs['_by'] = min(kwargs['_by'], state.deadline)
         kwargs['_generation'] = {
             'scope': hashlib.sha256(repr(state.scope).encode()).hexdigest(),
             'families': sorted(state.families),

@@ -9,14 +9,18 @@ repair's own module and name, so those checks and the cache key see exactly what
 stage is the library's answer. A repair the library declines (not a Rust twin, handed back, panicked, malformed) is not served: the
 caller runs its Python function as always.
 
-One limit stays: a SIGALRM family cap cannot interrupt a Rust call, as it never could for a Rust twin called one at a time."""
+A Rust call can't be interrupted, so the batch is asked for in small pieces on threads of its own and given up on at the
+deadline (`run_within`): the repairs that finished keep their answers, and the ones running are named in the log. One
+call for the whole batch lost every answer when one module outlasted the worker."""
 import ctypes
 import json
 import logging
 import os
 import threading
+import time
 from contextlib import contextmanager
 
+from ..repairs import _bounded as bounded
 from . import repair_generation
 
 log = logging.getLogger(__name__)
@@ -24,6 +28,11 @@ THREADS = max(1, int(os.environ.get('DECOMP_REPAIR_BATCH_THREADS') or min(4, os.
 # Even one repair is worth the JSON round trip: without it the caller runs the installed package's Python, which stands still
 # while the library goes on, so a search that named one family (float_literal_global) got no child where all families gave two.
 MINIMUM = 1
+# The longest a batch may take with no nearer deadline: far beyond a working one (seconds), for a lane that sets none.
+BATCH_SECONDS = 5 * bounded.SECONDS
+# A piece of the batch holds one repair per this many characters of context: each call parses the context again, so a huge
+# function's goes with several repairs, and a usual one's alone (measured: 4% more CPU at 40,000 characters).
+CHUNK_CHARS = 65536
 
 _LOCK = threading.Lock()
 _STATE = {}
@@ -121,6 +130,55 @@ def run_many(requests, threads=THREADS):
     return answers if isinstance(answers, list) and len(answers) == len(requests) else None
 
 
+def run_within(requests, seconds, threads=THREADS):
+    """(answers, unfinished, running): `run_many` in pieces, stopped after `seconds`. `answers[i]` is None where the
+    library gave none; `unfinished` holds the indexes the deadline left without one, `running` the modules then at work."""
+    size = sum(len(value) for value in requests[0]['context'].values() if isinstance(value, str)) if requests else 0
+    step = 1 + size // CHUNK_CHARS
+    starts = iter(range(0, len(requests), step))
+    answers, running, done = [None] * len(requests), {}, set()
+    lock, stop = threading.Lock(), threading.Event()
+
+    def work():
+        while not stop.is_set():
+            with lock:
+                start = next(starts, None)
+                if start is None:
+                    return
+                piece = requests[start:start + step]
+                running[start] = [request['module'] for request in piece]
+            try:
+                got = run_many(piece, 1)
+            except (OSError, ValueError, TypeError) as error:
+                log.warning('the repair library could not run %s: %s', piece[0]['module'], error)
+                got = None
+            with lock:
+                if stop.is_set():
+                    return
+                running.pop(start)
+                done.update(range(start, start + len(piece)))
+                if got is not None:
+                    answers[start:start + len(piece)] = got
+
+    end = time.monotonic() + seconds
+    workers = [threading.Thread(target=work, daemon=True, name='repair-batch') for _ in range(max(1, threads))]
+    if seconds > 0:
+        for worker in workers:
+            worker.start()
+    try:
+        for worker in workers if seconds > 0 else ():
+            worker.join(max(0, end - time.monotonic()))
+    finally:
+        with lock:
+            stop.set()
+            if running:
+                bounded.ABANDONED.set()
+            found = list(answers)
+            unfinished = set(range(len(requests))) - done
+            still = [module for modules in running.values() for module in modules]
+    return found, unfinished, still
+
+
 def _plain(value):
     return list(value) if isinstance(value, tuple) else value
 
@@ -159,15 +217,22 @@ def serve(repairs, context):
         requests.append({'module': repair.module, 'context': {key: _plain(value) for key, value in arguments.items()}})
     if len(requests) < MINIMUM:
         return {}
-    try:
-        answers = run_many(requests)
-    except (OSError, ValueError, TypeError) as error:
-        log.warning('the repair library could not run the batch: %s', error)
-        return {}
-    if answers is None:
-        return {}
+    state = repair_generation.ACTIVE.get()
+    seconds = bounded.left(BATCH_SECONDS)
+    if state is not None and state.deadline is not None:
+        seconds = min(seconds, state.deadline - time.monotonic())
+    answers, unfinished, running = run_within(requests, seconds)
     served = {}
-    for (repair, function), answer in zip(pending, answers):
+    if unfinished:
+        if state is not None:
+            state.incomplete = True  # (nothing from here on is cached as a repair's whole answer)
+        bounded.late(f"Repair batch on {context.get('name') or 'a function'} stopped at its deadline: "
+                     f"{len(requests) - len(unfinished)} repairs answered, {len(unfinished)} not"
+                     + (f"; still running: {', '.join(running[:16])}" if running else ''))
+    for index, ((repair, function), answer) in enumerate(zip(pending, answers)):
+        if index in unfinished:
+            served[repair.module] = Served(function, [])  # (not run again one at a time)
+            continue
         if not isinstance(answer, dict) or 'error' in answer or not isinstance(answer.get('children'), list):
             continue
         served[repair.module] = Served(function, [(child['family'], child['source']) for child in answer['children']])
