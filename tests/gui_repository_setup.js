@@ -359,3 +359,33 @@ for(const id of ['repositoryAutoCommitGroup','repositoryScoreCommitGroup','repos
   attached = false;
   rejectBuild(new Error("Repository setup stopped."));
 })().catch(e => { console.error(e); process.exitCode = 1; });
+
+// Deleted matches hold the commit: the count opens a list whose buttons name the function and show a refusal beside them.
+(async()=>{
+  const fields={},field=id=>fields[id]??={value:'',textContent:'',hidden:true,disabled:false,replaceChildren(){}};
+  let html='',buttons=[],posted=null,fail='gone';
+  const error={hidden:true,textContent:''};
+  const body={contains:b=>buttons.includes(b),querySelector:()=>error,querySelectorAll(sel){
+    if(sel!=='[data-deleted]')return [];
+    return buttons=[...html.matchAll(/data-deleted="([\w-]+)"(?: data-name="([^"]*)")?>([^<]*)</g)].map(m=>({dataset:{deleted:m[1],name:m[2]},textContent:m[3],disabled:false}));}};
+  const state=(deleted)=>({folder:'/s',root:'/s',repository:true,portable:true,checkpoint:true,linked:true,origin:true,deleted_matches:deleted});
+  const row=name=>({name,file:`src/${name}.c`,by:'<agent>',deleted_at:1});
+  const context={$:field,S:{slug:'game',ov:{save_folder:'/s'}},Date,encodeURIComponent,setTimeout,clearTimeout,refreshRepositoryPush(){},updateWorkProgress(){},
+    esc:t=>String(t).replace(/</g,'&lt;'),fnLink:n=>n,dialog(t,h,k){html=h;context.S.dialogKind=k;return body;},
+    beginWork(){return()=>{};},showJobError(){},
+    api(url,options){if(!options)return Promise.resolve(state([row('g')]));posted=options.body;return fail?Promise.reject(new Error(fail)):Promise.resolve({job:'j'});},
+    followJob:()=>Promise.resolve(state([row('g')]))};
+  vm.createContext(context);vm.runInContext(source,context);
+  field('saveFolder').value='/s';
+  context.renderRepositorySetup(state([]));assert.equal(field('repositoryDeleted').hidden,true);
+  context.renderRepositorySetup(state([row('f'),row('g')]));
+  assert.equal(field('repositoryDeleted').hidden,false);assert.match(field('repositoryDeleted').textContent,/^2 deleted matches hold/);
+  field('repositoryDeleted').onclick();assert.ok(html.includes('&lt;agent>'));
+  const back=buttons.find(b=>b.dataset.name==='f'&&b.dataset.deleted==='restore-deleted');
+  let work=back.onclick();assert.ok(buttons.every(b=>b.disabled));assert.equal(back.textContent,'Putting back…');await work;
+  assert.deepEqual([posted.action,...posted.functions],['restore-deleted','f']);
+  assert.equal(error.textContent,'gone');assert.equal(back.textContent,'Put back');assert.ok(buttons.every(b=>!b.disabled));
+  fail='';await buttons.find(b=>b.textContent==='Confirm all deletions').onclick();
+  assert.deepEqual([posted.action,...posted.functions],['confirm-deleted','f','g']);
+  assert.match(field('repositoryDeleted').textContent,/^1 deleted match holds/);assert.ok(!html.includes('data-name="f"'));
+})().catch(e=>{console.error(e);process.exit(1);});

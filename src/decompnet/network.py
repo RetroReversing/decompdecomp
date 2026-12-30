@@ -2636,7 +2636,7 @@ class Network:
             return result
 
     def _verify_saved_match(self, project_id, name, source, credit, readable, check_cancel, *,
-                            previous_source, removed_status):
+                            previous_source, removed_status, deleted_entry=None):
         """Apply a saved contribution's verdict without making the previous match claimable during compilation."""
         store = self.project_store(project_id)
         with store.tx() as db:
@@ -2678,6 +2678,9 @@ class Network:
             db.execute("UPDATE functions SET status=?,matched_source=NULL,matched_agent_id=NULL,matched_at=NULL,"
                        "readable=0,best_source=?,best_agent_id=?,best_score=? WHERE id=?",
                        ("open" if source is not None else removed_status, *best, fn["id"]))
+            if source is None and deleted_entry is not None and previous_source:
+                from .app import deleted_matches
+                deleted_matches.record(db, project_id, fn["id"], previous_source, deleted_entry)
             why = "saved source did not verify" if source is not None else "saved source was removed"
             self._event(db, project_id, credit.id, "reopen", f"{name}: {why}")
             return False

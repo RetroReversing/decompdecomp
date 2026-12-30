@@ -170,6 +170,14 @@ CREATE TABLE IF NOT EXISTS score_commit_baselines(
  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
  function_id INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
  score INTEGER, PRIMARY KEY(project_id,function_id));
+CREATE TABLE IF NOT EXISTS deleted_matches(
+ function_id INTEGER PRIMARY KEY REFERENCES functions(id) ON DELETE CASCADE,
+ project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ source TEXT NOT NULL, entry TEXT NOT NULL, deleted_at REAL NOT NULL);
+CREATE TRIGGER IF NOT EXISTS deleted_match_is_back AFTER UPDATE OF status ON functions
+WHEN NEW.status='matched' AND OLD.status IS NOT 'matched' BEGIN
+  DELETE FROM deleted_matches WHERE function_id=NEW.id;
+END;
 CREATE TABLE IF NOT EXISTS auto_match_commits(
  id TEXT PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
  function_id INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,

@@ -45,7 +45,8 @@ def register(app):
                     if job := active_setup(slug):return JSONResponse(job)
                     job = app.jobs.start('repository-setup', lambda log: repository_setup.run(
                         app.net, slug, action, str(data.get('origin', '')).strip(), log,
-                        github_name=str(data.get('github_name', '')).strip(), visibility=str(data.get('visibility', 'private'))),
+                        github_name=str(data.get('github_name', '')).strip(), visibility=str(data.get('visibility', 'private')),
+                        functions=[str(name) for name in data.get('functions') or []]),
                         project=slug, cancel_message='Repository setup stopped. A created GitHub repository, Git metadata or completed commit may remain; check the log before retrying.')
                     app.jobs.jobs[job]['scope'] = {'slug':slug, 'action':action}
                     setups[slug] = job

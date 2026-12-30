@@ -217,6 +217,9 @@ def snapshot(net, slug, root, log, *, recover=True, allow_unrelated_edits=False,
         else:
             raise NetworkError(f'Progress kept changing while capturing it ({", ".join(changed[:3])}). '
                                'Retry after its edits finish.')
+        if directories is None:  # (a per-function commit changes only its own function's entry and file)
+            from . import deleted_matches
+            deleted_matches.refuse(net, proj['id'])
         progress({'phase': 'Comparing with Git', 'finished': 2, 'total': 3})
         manifest = json.loads(files[saves.MANIFEST])
         if manifest.get('game', {}).get('sha1') != net.cfg(proj).get('rom', {}).get('sha1'):
