@@ -54,8 +54,10 @@ PROCESS_STARTED = time.time()
 # What a check reads of every function, once per run. Never the assembly: GTA San Andreas's is 73 MB, and reading
 # every column (`SELECT *`) for each of the 62 checks was 14 of the 17 seconds.
 ROW_COLUMNS = "id, name, vram, size, n_insns, status, rom_offset"
-# what the judge needs, read only for the few neighbours a check gives a verdict
-JUDGE_COLUMNS = "id, project_id, name, unit, vram, rom_offset, size, n_insns, status, target, relocs, matched_source, best_source"
+# what the judge needs, read only for the few neighbours a check gives a verdict (`meta`: a PS3 function's TOC, without
+# which every check of a PS3 game failed with "No item with that key", an error report)
+JUDGE_COLUMNS = ("id, project_id, name, unit, vram, rom_offset, size, n_insns, status, target, relocs, meta, "
+                 "matched_source, best_source")
 # why checks were dismissed when the suggested compiler's flags didn't count (RangeChecks.reopen)
 WRONG_QUIRK = "matches the game with today's compiler too"
 log = logging.getLogger("decompdecomp")

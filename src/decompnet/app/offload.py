@@ -90,6 +90,9 @@ def _remote(qual, original, args, kwargs):
     except OSError:
         log.warning('the proposal subprocess could not start; %s runs in the server', qual)
         return original(*args, **kwargs)
+    if not isinstance(line, bytes):
+        # proposal_crashes gave up: every worker it asked ended during the call. Running it here could end the app too.
+        raise NetworkError(f'The repair family {qual} kept stopping its proposal worker and was skipped.')
     answer = pickle.loads(base64.b64decode(line[1:]))
     if answer[0] == 'ok':
         _copy_back(args, answer[2])

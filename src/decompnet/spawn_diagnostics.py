@@ -10,6 +10,13 @@ _failures = {}
 _last = {}
 INTERVAL = 60
 
+# Refusals to start a program that end by themselves, and the pauses (seconds) before it is tried again. EAGAIN: the
+# computer is at its limit of processes (macOS allows a user a few thousand, and other programs count too). ETXTBSY:
+# the program was just written and another thread's new process still holds it open for writing until its own exec.
+# Both failed a compile or a build step on the first refusal (error reports).
+PASSING = {errno.EAGAIN, getattr(errno, 'ETXTBSY', errno.EAGAIN)}
+LAUNCH_PAUSES = (0.2, 0.5, 1.0)
+
 
 def _process_limits():
     try:

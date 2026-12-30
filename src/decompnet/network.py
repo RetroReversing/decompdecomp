@@ -2433,6 +2433,10 @@ class Network:
                 stores = [(store, projects) for store, projects in stores if store is not self.store]
         for store, projects in stores:
             with store.tx() as db:
+                if db.execute("SELECT 1 FROM settings WHERE key='project-storage-removed'").fetchone():
+                    # Removed while the other projects were swept: its database is kept for recovery and refuses
+                    # writes, which failed the whole revocation of a manual connection (an error report).
+                    continue
                 for aid in agent_ids:
                     scope = '' if project is None and store is self.store else ' AND f.project_id IN (SELECT value FROM json_each(?))'
                     args = (aid,) if project is None and store is self.store else (aid, json.dumps(projects))

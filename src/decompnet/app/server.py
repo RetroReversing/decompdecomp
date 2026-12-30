@@ -76,6 +76,16 @@ def answer_disconnects(app) -> None:
     app.add_exception_handler(ClientDisconnect, gone)
 
 
+def answer_refusals(app) -> None:
+    """A job asked for while the app quits or waits to update: the page is told why. Most routes that start one don't
+    catch it, and uvicorn logged it as an application error (a crash report from "Find my ROM")."""
+    from .support import JobRefused
+
+    async def refused(request: Request, error: Exception) -> Response:
+        return JSONResponse({"error": str(error)}, status_code=400)
+    app.add_exception_handler(JobRefused, refused)
+
+
 def build(net: RomNetwork, home: Path, port: int, secret: str, *, headless: bool = False, mcp_url: str | None = None,
           reader=None, gateway=None, on_exit=None, on_stay=None):
     """`on_exit`: run first when the process is about to end or restart (`decomp serve` gives its terminal back from

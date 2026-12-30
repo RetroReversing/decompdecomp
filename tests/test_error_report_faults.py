@@ -315,3 +315,102 @@ def test_the_pages_scripts_are_named_by_what_they_hold(tmp_path):
                                                       '<link href="/assets/a.css?v=abc"><link href="/assets/icon.svg">')
     report = error_reports.page_report('SyntaxError: x', 'http://127.0.0.1:6464/assets/js/a.js?v=abc:3:1', '')
     assert report['trace'] == 'a.js:3:1'
+
+
+def test_a_repair_that_keeps_ending_its_worker_is_a_said_failure(monkeypatch):
+    """An offloaded call whose workers all ended got the crash record's empty answer, a dict, and read it as a line."""
+    from decompnet.app import deep_proposals, draft_repairs, offload
+    from decompnet.network import NetworkError
+    asked = []
+
+    class Ending:
+        closed = SimpleNamespace(is_set=lambda: False)
+
+        def run(self, request, check, handlers=None):
+            asked.append(request)
+            error = deep_proposals.WorkerStopped('Local proposal generator stopped (killed by signal 9).')
+            error.stage = 'left from the request before'
+            raise error
+    monkeypatch.setattr(deep_proposals, 'Worker', Ending)
+    monkeypatch.setattr(draft_repairs, '_IDLE_WORKERS', [])
+    with pytest.raises(NetworkError, match='some_repairs.variants kept stopping'):
+        offload._remote('some_repairs.variants', lambda source: pytest.fail('it must not run in the app'), ('int f;',), {})
+    assert len(asked) == 3 and set(asked) == {asked[0]} and asked[0].startswith(b'P')  # never rewritten as another request
+
+
+def test_an_answer_cut_off_by_its_workers_end_is_a_lost_worker():
+    import io
+    import queue
+    import threading
+
+    from decompnet.app import deep_proposals
+    worker = object.__new__(deep_proposals.Worker)
+    worker.lines, worker.closed = queue.Queue(), threading.Event()
+    worker.process = SimpleNamespace(stdout=io.BytesIO(b'{"candidates": []}\n{"candidates": ["int f'))
+    worker.read()
+    assert [worker.lines.get_nowait() for _ in range(2)] == [b'{"candidates": []}\n', None] and worker.lines.empty()
+
+
+def test_a_manual_connection_is_revoked_while_a_project_is_being_removed(tmp_path):
+    from decompnet.app import manual_mcp
+    from decompnet.app.support import Settings
+    net = Network(upgraded(tmp_path), project_databases=True)
+    try:
+        settings = Settings(tmp_path / 'settings.json')
+        connection = manual_mcp.create(net, settings, manual_mcp.ALL)
+        first = net.store.one('SELECT id FROM projects ORDER BY id')['id']
+        net._project_files._mark_removed(net.project_store(first))  # remove()'s first step: the catalog still lists it
+        manual_mcp.revoke(net, settings, connection['id'])
+        assert net.store.one('SELECT origin FROM agents WHERE id=?', connection['id'])['origin'] == 'manual-mcp:revoked'
+    finally:
+        close(net)
+
+
+def test_a_job_asked_for_while_the_app_quits_is_answered():
+    from starlette.applications import Starlette
+    from starlette.routing import Route
+    from starlette.testclient import TestClient
+
+    from decompnet.app.server import answer_refusals
+    from decompnet.app.support import Jobs
+    jobs = Jobs()
+    jobs.shutdown()
+
+    async def route(request):
+        jobs.start('find-rom', lambda log: None)
+    app = Starlette(routes=[Route('/api/fork/find-rom', route, methods=['POST'])])
+    answer_refusals(app)
+    answer = TestClient(app).post('/api/fork/find-rom')
+    assert answer.status_code == 400 and 'shutting down' in answer.json()['error']
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='runs echo')
+def test_a_build_step_whose_program_was_just_written_is_started_again(tmp_path, monkeypatch):
+    from decompnet.forks import project as forks
+    tries, real = [], subprocess.Popen
+
+    def launch(*args, **kwargs):
+        tries.append(1)
+        if len(tries) < 3:
+            raise OSError(errno.ETXTBSY, 'Text file busy')
+        return real(*args, **kwargs)
+    monkeypatch.setattr(forks, 'LAUNCH_PAUSES', (0, 0, 0))
+    monkeypatch.setattr(forks.subprocess, 'Popen', launch)
+    step = SimpleNamespace(root=tmp_path, build_invocation=lambda cmd, log, platform: (cmd, dict(os.environ)))
+    code, out, _ = forks.ForkProject._execute(step, ['/bin/echo', 'built'], lambda *_: None, 20, None)
+    assert code == 0 and out == ['built'] and len(tries) == 3
+
+
+def test_a_range_check_reads_what_a_ps3_target_needs():
+    import json
+
+    from decompnet import consoles
+    from decompnet.app.rangecheck import JUDGE_COLUMNS
+    db = sqlite3.connect(':memory:')
+    db.row_factory = sqlite3.Row
+    columns = [c.strip() for c in JUDGE_COLUMNS.split(',')]
+    db.execute(f"CREATE TABLE functions({', '.join(columns)})")
+    db.execute('INSERT INTO functions(name,vram,target,relocs,meta) VALUES(?,?,?,?,?)',
+               ('f', 0x10000, bytes(4), '[]', json.dumps({'toc': 0x2000})))
+    row = db.execute(f'SELECT {JUDGE_COLUMNS} FROM functions').fetchone()
+    assert consoles.get('ps3').target_from_row(row, {}).toc == 0x2000

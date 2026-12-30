@@ -43,6 +43,7 @@ from . import (
 from . import inline_asm as asm_reader
 from .compile_admission import Admission
 from .request_timing import span
+from .spawn_diagnostics import LAUNCH_PAUSES, PASSING
 
 # A guard on what agents submit, not a build limit: one real game function is 35 KB of machine code and its machine
 # draft 113 KB compacted (188 KB as m2c writes it), which gcc 2.7.2 compiles in well under a second.
@@ -433,12 +434,6 @@ def _exec(cfg: CompilerConfig, work: Path, argv: list[str], timeout: float, cwd:
         return _exec_driver(cfg, work, argv, timeout, cwd, private_tmp=private_tmp, confine=confine, **stage)
 
 
-# The computer can be at its limit of processes for a moment (macOS allows a user a few thousand, and other programs
-# count too): a compile refused with EAGAIN is started again after these pauses, in seconds, before it fails (an error
-# report: an agent's try_compiler crashed on the first refusal).
-LAUNCH_PAUSES = (0.2, 0.5, 1.0)
-
-
 def _exec_driver(cfg: CompilerConfig, work: Path, argv: list[str], timeout: float, cwd: Path | None = None, *,
                  private_tmp: bool = True, confine: bool = True, **stage):
     """`stage`: in WSL, run on a copy in WSL's own file system (wsl.run's outputs, inputs and stage)."""
@@ -470,7 +465,7 @@ def _exec_driver(cfg: CompilerConfig, work: Path, argv: list[str], timeout: floa
             except OSError as error:
                 from .spawn_diagnostics import record
                 record(error, 'compiler', active_compiles=_SLOTS.active, compile_limit=_SLOTS.limit)
-                if error.errno != errno.EAGAIN or pause is None:
+                if error.errno not in PASSING or pause is None:
                     raise
             if check:
                 check()
