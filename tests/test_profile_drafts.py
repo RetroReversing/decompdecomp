@@ -532,3 +532,21 @@ def test_where_the_target_shows_g_the_draft_is_repaired_with_it_even_when_anothe
     net, store, held, judged, kept = with_g(monkeypatch, scores, children={'D': ['D1'], 'S': []})
     assert profile_drafts.run_one(net, None, PROJ, {**MARKED, 'asm': ''}, []) == 'tried'
     assert ('-g', 'D1') not in judged
+
+
+LOOP = 'void f(void) {\n    do {\n        a += 0x1C;\n        b += 0x1C;\n    } while (a < e);\n}\n'
+
+
+def test_record_loops_are_the_texts_that_step_two_locals_by_one_stride():
+    assert profile_drafts.loop_texts({'best_source': LOOP, 'seed': LOOP}) == [('saved C', LOOP)]
+    one = 'void f(void) { a += 0x1C; i += 1; j += 1; }'  # one pointer, and two counters
+    assert profile_drafts.loop_texts({'best_source': one, 'seed': None}) == []
+
+
+def test_record_rewrites_are_judged_under_the_projects_other_profiles(monkeypatch):
+    net, store, held, judged, kept = arrange(monkeypatch, {('-mfp64', 'R'): 0})
+    monkeypatch.setattr(profile_drafts, 'record_children', lambda *a: [('typed_draft', 'R')])
+    assert profile_drafts.run_one(net, None, PROJ, {**FN, 'best_source': LOOP}, used((SN, 40))) == 'matched'
+    assert judged[-1] == ('-mfp64', 'R')
+    (_, feedback), = store.trials.values()
+    assert feedback['best']['text'] == 'typed_draft of the saved C'

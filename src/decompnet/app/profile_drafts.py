@@ -62,6 +62,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
+from collections import Counter
 
 from ..arch.mips_profile_evidence import words_of
 from . import (
@@ -86,6 +88,9 @@ SIGNATURE = "profile-drafts-v3:"  # v2: a level that beats the best on a plain d
 # attempt under another profile is repaired too, and a newly kept one is worth another pass
 MAX_USED = 4  # the project's most used profiles judged per function (their float-register variants come on top)
 NEIGHBOURS = 2  # the matched functions on each side of a function whose profiles are judged too
+RECORD_FAMILIES = {"typed_draft", "typed_record_loops"}
+RECORD_PROFILES = 3  # the project's most used other profiles the record rewrites are judged under
+RECORD_CHILDREN = 12  # of each text: about 12 are offered, on about one function in twenty
 HOLD_SECONDS = 600  # one function's hold: every pair below compiles in far less
 SEARCH_MINUTES = 10
 VERIFY = 3  # compiles an exact pair's recheck and apply take beyond the pairs themselves (deep_profiles.probe)
@@ -196,6 +201,37 @@ def plan(arch, own, used, code, big_endian=True, near=(), level=None, lead=None,
     return out
 
 
+_STEP = re.compile(r"\b(\w+) \+= (0x[0-9A-Fa-f]+|\d+);")
+
+
+def loop_texts(fn) -> list[tuple[str, str]]:
+    """[(which, C)]: the saved C and the stored draft that step two or more locals by one stride. m2c writes a loop over records that way, and the C that matched was `slots[i].member` under a profile
+    the project used elsewhere: the rewrite alone and the profile alone both scored far worse (one N64 function:
+    3706 from the draft under SN, 880 under its own GCC, 0 with the rewrite under SN)."""
+    row = dict(fn)
+    out = []
+    for which, text in (("saved C", row.get("best_source")), ("stored draft", row.get("seed"))):
+        strides = Counter(int(step, 0) for _, step in set(_STEP.findall(text or "")))
+        if any(count > 1 and stride > 4 for stride, count in strides.items()) and text not in [t for _, t in out]:
+            out.append((which, text))
+    return out
+
+
+def record_children(net, proj, fn, text) -> list[tuple[str, str]]:
+    """[(family, C)]: the indexed-record rewrites of `text`, at most RECORD_CHILDREN."""
+    from . import library_registry, prove_chain, repair_asm
+    try:
+        text = prove_chain.current_name(text, fn["name"], fn["vram"], dict(fn).get("asm") or "")
+        context = net._context(proj["id"], fn["unit"])
+        given = library_registry.draft_context(text, fn["name"], context["header"] if context else "", proj["arch"],
+                                               repair_asm.current(net, proj, fn, text), ())
+        return [pair for repair in library_registry.everything() if set(repair.families) & RECORD_FAMILIES
+                for pair in repair.function()(**repair.arguments(given))][:RECORD_CHILDREN]
+    except Exception:  # noqa: BLE001 - a text the rewrites can't read gives no child
+        log.info("drafts under other profiles: no record rewrite of %s", fn["name"], exc_info=True)
+        return []
+
+
 def _digest(text) -> str:
     return hashlib.sha256((text or "").encode()).hexdigest()
 
@@ -206,6 +242,8 @@ def marker(fn, profiles, kept=None) -> str:
     row = dict(fn)
     inputs = (profile_attempts._target(fn), row.get("seed_key"), _digest(row.get("seed")), _digest(row.get("best_source")),
               sorted(key(p) for p in profiles))
+    if loop_texts(fn):
+        inputs += ("record loops",)  # (passes finished before the rewrites were judged under other profiles)
     if kept:
         inputs += (kept["toolchain"], tuple(kept["flags"]), kept["score"], _digest(kept["source"]))
         if kept["score"] is not None and kept["score"] <= neighbour_levels.CLOSE_SCORE:
@@ -341,6 +379,9 @@ def run_one(net, agent, proj, fn, used, cancelled=lambda: False) -> str:
         search = deep_permuter.Search(net, SEARCH_MINUTES, len(profiles) * len(candidates) + VERIFY + repairs + 1,
                                       _Log(fn["name"], cancelled), fn)
         search.phase = "drafts under other profiles"
+        others = [p for p in used if key(p) != key(own) and _ready(p["toolchain"])][:RECORD_PROFILES]
+        loops = loop_texts(fn) if others and arch == "mips" else []
+        search.limit += len(others) * RECORD_CHILDREN * len(loops)
         if exact is not None:
             profile = {"toolchain": exact["toolchain"], "flags": list(exact["flags"])}
             if deep_profiles.probe(search, agent, proj, fn, exact["source"], profile, scored=True,
@@ -373,6 +414,14 @@ def run_one(net, agent, proj, fn, used, cancelled=lambda: False) -> str:
                     if (probe_level and score is not None and key(profile) == key(probe_level["profile"])
                             and (level_best is None or score < level_best["score"])):
                         level_best = {**profile, "score": score, "text": which, "source": text}
+            for which, text in loops:
+                for family, child in record_children(net, proj, fn, text):
+                    for profile in others:
+                        if deep_profiles.probe(search, agent, proj, fn, child, profile, scored=True,
+                                               review_variants=False) == 0:
+                            _record(net, proj, fn, profiles, "matched",
+                                    {**profile, "score": 0, "text": f"{family} of the {which}"}, prior)
+                            return "matched"
             if (probe_level and usable and key(usable) == key(probe_level["profile"]) and usable["source"].strip()
                     and (level_best is None or usable["score"] < level_best["score"])):
                 level_best = {**probe_level["profile"], "score": usable["score"], "text": "kept attempt",
