@@ -1277,6 +1277,121 @@ def test_extend_start_uses_reviewed_overlay_split_mapping(tmp_path, monkeypatch)
     assert dict(net._function('fn', 'game')) == before
 
 
+@pytest.fixture
+def left_overlay_gap(tmp_path, monkeypatch):
+    net = RomNetwork(tmp_path / 'db', tmp_path)
+    base = 0x80100000
+    # The matched callback publisher stores the real entry at +0x10, while
+    # the recovered mapping starts at +0x1C and also holds the next match.
+    image = raw(0x3C088010, 0x25080010, 0x03E00008, 0xAC880000,
+                0x3C0B800E, 0x256BB5D0, 0x8D640000, 0x03E00008, 0, 0x03E00008, 0x24020003)
+    path = tmp_path / 'rom.z64'
+    path.write_bytes(image)
+    segments = [{'name': 'before', 'rom_start': 0, 'rom_end': 16, 'vram': base, 'exclusive_ram_id': 'bank'},
+                {'name': 'body', 'rom_start': 28, 'rom_end': 44, 'vram': base + 28, 'exclusive_ram_id': 'bank'}]
+    cfg = {'kind': 'rom', 'platform': 'n64', 'big_endian': True, 'gp': 0, 'rom': {'file': path.name},
+           'compiler': {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-O2']}, 'segments': segments}
+    with net.store.tx() as db:
+        db.execute("INSERT INTO projects(id,slug,name,root,arch,big_endian,config) VALUES(1,'game','Game',?,'mips',1,?)",
+                   (str(tmp_path), json.dumps(cfg)))
+        db.execute("INSERT INTO context_versions(project_id,version,header,created_at) VALUES(1,1,'',0)")
+        for name, lo, hi, status in (('before', 0, 16, 'matched'), ('body', 28, 36, 'open'), ('next', 36, 44, 'matched')):
+            db.execute(
+                """INSERT INTO functions(project_id,name,vram,rom_offset,size,n_insns,target,relocs,asm,unit,status,matched_source)
+                   VALUES(1,?,?,?,?,?,?,'[]','','code',?,?)""",
+                (name, base + lo, lo, hi - lo, (hi - lo) // 4, image[lo:hi], status, 'matched C' if status == 'matched' else None),
+            )
+            db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(1,?,?,?,'func')",
+                       (name, base + lo, hi - lo))
+        db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(1,'owner',0x800DB5D0,4,'data')")
+    monkeypatch.setattr(net, 'regression_test', lambda *args, **kwargs: [])
+    return net, base, path, image, segments
+
+
+def test_extend_start_grows_partial_overlay_without_changing_matched_neighbours(left_overlay_gap, monkeypatch):
+    net, base, _, image, segments = left_overlay_gap
+    original = {name: dict(net._function(name, 'game')) for name in ('before', 'body', 'next')}
+    mapped = lambda: net.cfg(net.project_row('game', sync=False))['segments']
+    entry = base + 16
+    plan = repair.preview(net, 'game', 'body', 'extend_start', entry=entry)
+    assert [row['name'] for row in plan['affected']] == ['body']
+    assert mapped() == segments
+
+    def apply():
+        return repair.apply(net, 'game', 'body', 'extend_start', plan['revision'], plan['image'],
+                            note='Matched publisher installs the prefix', entry=entry)
+
+    def fail(*args):
+        raise RuntimeError('Simulated failed save')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(net, '_event', fail)
+        with pytest.raises(RuntimeError, match='Simulated failed save'):
+            apply()
+    assert mapped() == segments
+    assert dict(net._function('body', 'game')) == original['body']
+    assert not net.store.one("SELECT 1 FROM settings WHERE key LIKE 'boundary-repair:%'")
+
+    result = apply()
+    grown = [segments[0], {**segments[1], 'rom_start': 16, 'vram': entry}]
+    assert mapped() == grown
+    body = net._function('body', 'game')
+    assert (body['vram'], body['rom_offset'], body['target']) == (entry, 16, image[16:36])
+    assert json.loads(body['relocs'])[:2] == [[0, 5, 0x800DB5D0], [4, 6, 0x800DB5D0]]
+    assert all(dict(net._function(name, 'game')) == original[name] for name in ('before', 'next'))
+
+    # The original split had a raw gap on both sides of the body, even
+    # though the runtime catalog had already mapped the following match.
+    from decompnet.rom.export import _export_segments, _segments
+
+    split_config = {'segments': [
+        {'name': 'before', 'type': 'code', 'start': 0, 'vram': base, 'exclusive_ram_id': 'bank',
+         'subsegments': [[0, 'c', 'before']]},
+        {'start': 16, 'type': 'bin'},
+        {'name': 'body', 'type': 'code', 'start': 28, 'vram': base + 28, 'exclusive_ram_id': 'bank',
+         'subsegments': [[28, 'c', 'body']]},
+        {'start': 36, 'type': 'bin'},
+        [len(image)],
+    ]}
+    exported = _segments(_export_segments(split_config, [original['before'], body, original['next']]))
+    assert not any(segment['type'] == 'bin' for segment in exported)
+    assert exported[0]['exclusive_ram_id'] == 'bank' and exported[0]['end'] == len(image)
+
+    _resplit(net, result)
+    replayed, = repair.replay_decisions(net, 'game')
+    assert net._function('body', 'game')['target'] == body['target']
+    assert net._function('body', 'game')['relocs'] == body['relocs']
+    repair.undo(net, 'game', replayed['key'])
+    assert dict(net._function('body', 'game')) == original['body']
+    assert mapped() == grown
+
+
+@pytest.mark.parametrize('blocker', ('active claim', 'interior symbol', 'occupied gap', 'different scope', 'old entry reference'))
+def test_extend_start_refuses_unsafe_partial_overlay_growth(left_overlay_gap, blocker):
+    net, base, _, image, segments = left_overlay_gap
+    with net.store.tx() as db:
+        if blocker == 'active claim':
+            agent, _ = net.local_agent('worker')
+            target = net._function('body', 'game')
+            db.execute("INSERT INTO claims(function_id,agent_id,claimed_at,expires_at) VALUES(?,?,?,?)",
+                       (target['id'], agent.id, time.time(), time.time() + 120))
+        elif blocker == 'interior symbol':
+            db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(1,'entry',?,4,'func')", (base + 20,))
+        elif blocker == 'occupied gap':
+            db.execute("""INSERT INTO functions(project_id,name,vram,rom_offset,size,target,unit)
+                          VALUES(1,'piece',?,20,4,?,'code')""", (base + 20, image[20:24]))
+        elif blocker == 'different scope':
+            cfg = json.loads(db.execute('SELECT config FROM projects WHERE id=1').fetchone()[0])
+            cfg['segments'][0]['exclusive_ram_id'] = 'other bank'
+            db.execute('UPDATE projects SET config=? WHERE id=1', (json.dumps(cfg),))
+        else:
+            db.execute("UPDATE functions SET relocs=? WHERE name='before'", (json.dumps([[0, 5, base + 28]]),))
+    with pytest.raises(NetworkError, match='original segment mapping|claims'):
+        repair.preview(net, 'game', 'body', 'extend_start', entry=base + 16)
+    assert net._function('body', 'game')['rom_offset'] == 28
+    assert net.cfg(net.project_row('game', sync=False))['segments'][1] == segments[1]
+
+
 def test_revision_ignores_the_compiler_profile_of_a_function_the_change_does_not_compile(game):
     """Another agent's match saves its own function's profile every few minutes."""
     net,_=game;referring(net)
