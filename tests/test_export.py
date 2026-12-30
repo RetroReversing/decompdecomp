@@ -618,6 +618,40 @@ def test_assembly_naming_an_address_outside_the_game_links():
     assert found["func_8C000000"] == 0x8C000000 and "D_80001000" not in found
 
 
+def test_labels_only_a_c_functions_assembly_has_still_need_an_address():
+    """A named datum fell inside a function's code: splat wrote its label in that function's file, which is never
+    assembled once the function is C, and the link stopped on `undefined reference to 'romPageBase'`."""
+    from decompnet.rom.export import _assembly_definitions
+
+    texts = {
+        "asm/nonmatchings/s/inC.s": "glabel inC\n  romPageBase:\n  alabel other_entry\n",
+        "asm/nonmatchings/s/inAsm.s": "glabel inAsm\n  local_only:\n  jlabel table_target\n",
+        "asm/data/d.data.s": "dlabel D_80001000\n.globl exported\nexported:\n",
+    }
+    functions = [{"asm": "asm/nonmatchings/s/inC.s", "kind": "c"}, {"asm": "asm/nonmatchings/s/inAsm.s", "kind": "asm"}]
+    assert _assembly_definitions(texts, functions) == {"inAsm", "table_target", "D_80001000", "exported"}
+
+
+def test_constants_read_through_a_tlb_address_are_mapped_beside_the_code():
+    """A game read its constants at 0x0013A448, an address no segment has, for bytes loaded with its code at
+    0x8013A448: the export built three matched functions from their original assembly instead."""
+    from decompnet.rom.export import _entry_data_mappings, _entry_reads_available
+
+    image = bytes(0x100) + b"code" * 4 + b"ABCDEFGHIJKL"
+    segments = [{"type": "code", "start": 0x100, "end": 0x110, "vram": 0x80100100},
+                {"type": "bin", "start": 0x110, "end": len(image)}]
+    reads = [(0x100110, 4, b"ABCD"), (0x100118, 4, b"IJKL"), (0x100114, 4, b"EFGH")]
+    mapped = _entry_data_mappings(reads, image, segments, [], 0x100, 0x80100100)
+    assert mapped == [{"rom_start": 0x110, "rom_end": 0x11C, "vram": 0x100110}]
+    assert _entry_reads_available(reads, image, segments, mapped)
+    # different bytes, or another address the standalone image maps to something else, stay unverified
+    assert _entry_data_mappings([(0x100110, 4, b"WXYZ")], image, segments, [], 0x100, 0x80100100) is None
+    assert _entry_data_mappings(reads, image, segments, [{"rom_start": 0, "rom_end": 0x20, "vram": 0x100110}],
+                                0x100, 0x80100100) is None
+    other = segments + [{"type": "code", "start": 0x118, "end": 0x11C, "vram": 0x80200000}]
+    assert _entry_data_mappings(reads, image, other, [], 0x100, 0x80100100) is None
+
+
 def test_export_preserves_bss_extent_when_text_owns_its_labels(tmp_path):
     from decompnet.rom.export import remove_shadowed_bss
 
