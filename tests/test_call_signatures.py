@@ -443,3 +443,34 @@ def test_an_overlay_s_split_name_finds_the_renamed_callee_of_its_own_segment():
     source = 'void f(void) { func_8016DF24_code_8015C000(1); }'
     found = hosted_judge.signatures_for(net, {'id': 1, 'arch': 'mips'}, fn, source)
     assert [(one['kind'], one['callee']) for one in found['findings']] == [('extra-argument', 'func_8016DF24_code_8015C000')]
+
+
+def test_a_stack_argument_past_the_matched_callee_s_parameters_is_told_and_a_saved_register_is_not():
+    """The callee never reads its sixth parameter, so its matched C has five; the target still stores it."""
+    asm = """glabel f
+    addiu $sp, $sp, -0x28
+    sw $ra, 0x1C($sp)
+    sw $s1, 0x18($sp)
+    sw $s0, 0x14($sp)
+    jal h
+    nop
+    li $s0, 0x400
+    sw $zero, 0x10($sp)
+    sw $s0, 0x14($sp)
+    jal g
+    nop
+    lw $ra, 0x1C($sp)
+    lw $s1, 0x18($sp)
+    jr $ra
+    nop
+"""
+    five = 'void g(s32 a, s32 b, s32 c, s32 d, s32 e) { }'
+    source = 'void f(void) { h(); g(1, 2, 3, 4, 0); }'
+    found = cs.check('f', source, callee_sources={'g': five}, asm=asm)
+    [lead] = [one for one in found if one['kind'] == 'stack-argument']
+    assert '0x14($sp)' in lead['text']
+    # without the `li` and the store: what is left at 0x14($sp) is the prologue's save, which the epilogue loads back
+    saved = asm.replace('    li $s0, 0x400\n    sw $zero, 0x10($sp)\n    sw $s0, 0x14($sp)\n', '    sw $zero, 0x10($sp)\n')
+    saved = saved.replace('    lw $s1, 0x18($sp)\n', '    lw $s1, 0x18($sp)\n    lw $s0, 0x14($sp)\n')
+    assert [one for one in cs.check('f', source, callee_sources={'g': five}, asm=saved) if one['kind'] == 'stack-argument'] == []
+    assert cs.call_sites(saved)[0]['set_args'] == []  # (the prologue's saves are no arguments of h)
