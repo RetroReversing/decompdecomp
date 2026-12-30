@@ -74,6 +74,12 @@ def _lru_touch(cache, key) -> None:
         pass
 
 
+def _symbols_revision(store, project_id: int) -> int | None:
+    """How often the project's symbols have changed, in any process; None for a stand-in store that can't say."""
+    read = getattr(store, 'read_version', None)
+    return None if read is None else read('scope_symbols', project_id)
+
+
 class Core(Network):
     def sdk_functions(self, proj) -> dict:
         from ..sdk_identity import identify
@@ -422,8 +428,14 @@ class Core(Network):
         # games than the cache keeps (MAX_SYMS), so it rebuilt tables all the time, and opening any project waited
         # behind another game's build. A read now takes only the cache's own short lock; a build locks its project.
         cache_lock = self.__dict__.setdefault('_syms_lock', threading.Lock())
+        revision = _symbols_revision(self.project_store(project_id), project_id)
         with cache_lock:
             table = self._syms.get(project_id)
+            if table is not None and getattr(table, 'revision', None) not in (None, revision):
+                # A worker process renamed or added symbols: its own caches were dropped, not this engine's.
+                for cache in ('_syms', '_xrefs', '_asm_names'):
+                    getattr(self, cache, {}).pop(project_id, None)
+                table = None
             if table is not None:
                 if isinstance(self._syms, OrderedDict):
                     self._syms.move_to_end(project_id)
@@ -446,12 +458,14 @@ class Core(Network):
         # given (SymbolTable adds with alias=True), so that never added one, and the lookup was two thirds of the
         # query: 1.15 s of 1.5 s over a home's 235 ROM games (954,000 symbols). A donor search visits more games
         # than the cache keeps (MAX_SYMS), in every Autopilot worker, so tables are built all the time.
+        revision = _symbols_revision(self.project_store(project_id), project_id)  # (before the read: a write during the build rebuilds next time)
         rows = self.project_store(project_id).all(
             "SELECT name, address, size, kind FROM symbols WHERE project_id=? ORDER BY address, rowid", project_id)
         table = SymbolTable([Symbol(r["name"], r["address"], r["size"], r["kind"]) for r in rows],
                             lambda: _segment_scopes(self, project_id))
         if add_support := getattr(self, '_add_support_names', None):  # (a stand-in engine holds symbols only)
             add_support(project_id, table)
+        table.revision = revision
         with cache_lock:
             if isinstance(self._syms, OrderedDict):
                 _lru_put(self._syms, project_id, table, MAX_SYMS)

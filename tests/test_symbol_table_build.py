@@ -53,6 +53,7 @@ def test_the_table_reads_only_the_symbols_and_keeps_every_name(tmp_path):
     store.all = lambda sql, *args: asked.append(sql) or real(sql, *args)
     engine = SimpleNamespace(_judged_symbols=threading.local(), _sym_override={}, _syms={}, project_store=lambda _: store)
     table = Core._build_symbols(engine, 1)
+    asked = [sql for sql in asked if 'read_revisions' not in sql]  # (whether the cached table is still current)
     assert len(asked) == 1 and 'functions' not in asked[0]
     assert list(table.by_name) == ['boot', 'func_overlay_a', 'func_overlay_b', 'late_data']  # in address order
     assert table.resolve('func_overlay_a') == table.resolve('func_overlay_b') == 0x80100000
