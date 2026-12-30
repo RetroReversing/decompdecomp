@@ -25,7 +25,9 @@ def test_address_conversion_and_commutation_are_combined():
 @pytest.mark.parametrize('arch', ['mips', 'ppc', 'x86', 'x86_64', 'arm', 'thumb', 'unknown'])
 def test_early_return_is_shared_and_keeps_expression(arch):
     src = 'int f(int x) { int result; result = 0; if (x >= 0) { result = (int)root((float)x); } return result; }'
-    outputs = variants(src, 'f', arch)
+    # (every proposal, not the draft pass's first LIMIT: the library's families grow, and PowerPC's own ahead of this one
+    # put it twenty-first)
+    outputs = variants(src, 'f', arch, limit=None)
     assert any('if (x < 0) return 0;' in out and 'return (int)root((float)x);' in out for out in outputs)
 
 
@@ -66,10 +68,14 @@ def test_only_requested_definition_and_no_directives():
         outputs = variants(src, 'f', 'mips', labels=labels)
         assert all('side();' in out for out in outputs)
         # (a sub-expression held in a temporary writes the same expression under another name: its own tests check it)
-        # (swapping the operands of the addition keeps both too)
+        # (swapping the operands of the addition keeps both too, and so do the other spellings of adding to an
+        # accumulator that is 0 here: compound, staged through a temporary, or the sum with the 0 written out)
         kept = [f'result={expr};']
         if expr == 'result + x':
-            kept += ['result=x + result;', 'result = result; result += x;', 'result= (x) + (result);']
+            kept += ['result=x + result;', 'result = result; result += x;', 'result= (x) + (result);', 'result += x;',
+                     'result = x - -result;', '__add_tmp += result;']
+        # (typed_draft lays the function out again, spaced)
+        kept += [f"result = {'x' if expr == 'x' else form};" for form in ('x', '0 + x')]
         assert all(any(form in out for form in kept)
                    for out in outputs if not labels.get(out, '').startswith('temporary_hoist'))
 
