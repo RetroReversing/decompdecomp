@@ -335,20 +335,49 @@ def scope(net, proj, fn, source, donor):
         trial_key(source, context, config, fn, [tuple(r) for r in net.project_store(proj['id']).all('SELECT name,address,size,kind FROM symbols WHERE project_id=? ORDER BY name', proj['id'])])], sort_keys=True).encode()).hexdigest()
 
 
-def input_stamp(root):
-    """Bounded content snapshot of imported source/build inputs; oversized trees fail closed."""
-    digest = hashlib.sha256()
-    count = size = 0
+_SOURCE_SUFFIXES = ('.c', '.cc', '.cpp', '.h', '.hpp', '.s', '.py', '.json', '.yaml', '.yml', '.mk', '.ninja', '.ld')
+_CONTENT_FILES, _CONTENT_BYTES = 10000, 32 * 1024 * 1024
+_STAT_SECONDS = 60
+_stat_stamps: dict[str, tuple[float, str]] = {}
+
+
+def _inputs(root, skip=()):
     for folder, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if d not in ('.git', '.decomp-wtf', '.venv', 'node_modules'))
+        dirs[:] = sorted(d for d in dirs if d not in ('.git', '.decomp-wtf', '.venv', 'node_modules', *skip))
         for name in sorted(files):
             path = Path(folder) / name
-            if path.suffix.lower() not in ('.c', '.cc', '.cpp', '.h', '.hpp', '.s', '.py', '.json', '.yaml', '.yml', '.mk', '.ninja', '.ld') and name != 'Makefile':
-                continue
-            count += 1
-            size += path.stat().st_size
-            if count > 10000 or size > 32 * 1024 * 1024:
-                raise ValueError('Imported input snapshot is too large for partial reuse')
-            digest.update(str(path.relative_to(root)).encode())
-            digest.update(hashlib.sha256(path.read_bytes()).digest())
-    return digest.hexdigest()
+            if path.suffix.lower() in _SOURCE_SUFFIXES or name == 'Makefile':
+                yield path
+
+
+def input_stamp(root):
+    """A snapshot of an imported project's source and build inputs: their contents, or for a large tree their names,
+    sizes and times.
+
+    Refusing large trees made every partial trial fail, for every function: 34 of one user's 81 imported projects are
+    larger than the content limit, and only the log said so."""
+    cached = _stat_stamps.get(str(root))
+    if cached and time.monotonic() - cached[0] < _STAT_SECONDS:  # (a large tree: walked once per burst of candidates)
+        return cached[1]
+    digest = hashlib.sha256()
+    count = size = 0
+    for path in _inputs(root):
+        count += 1
+        size += path.stat().st_size
+        if count > _CONTENT_FILES or size > _CONTENT_BYTES:
+            break
+        digest.update(str(path.relative_to(root)).encode())
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    else:
+        return digest.hexdigest()
+    digest = hashlib.sha256()
+    # (build output and a local Python are written by building, so they would retry every donor after every build)
+    for path in _inputs(root, skip=('build', 'venv')):
+        try:
+            found = path.stat()
+        except OSError:  # (removed while walking, or a dangling link)
+            continue
+        digest.update(f'{path.relative_to(root)}\0{found.st_size}\0{found.st_mtime_ns}\n'.encode())
+    value = 'stat:' + digest.hexdigest()
+    _stat_stamps[str(root)] = (time.monotonic(), value)
+    return value

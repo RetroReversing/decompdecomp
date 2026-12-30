@@ -1,7 +1,7 @@
 """What the look-alike fit (app/twin_evidence.py) reads from a listing to write into a source."""
 from types import SimpleNamespace
 
-from decompnet.app import twin_evidence
+from decompnet.app import twin_adapt, twin_evidence, twin_statements
 from decompnet.arch import mips_values
 
 A2, V0 = 6, 2
@@ -62,3 +62,21 @@ def test_a_sign_shift_lined_up_with_a_quotient_s_shift_is_left_alone():
     source = 'void f(void) {\nq = (h >> 1) - (x >> 0x1F);\n}'
     seen = twin_evidence.Statements(body(source, [sra(31)], {0: 0}), body('', [sra(1)]), {0: 2}, str)
     assert seen.shifts() == []
+
+
+def test_a_call_in_the_last_slot_and_a_branch_past_the_end_are_read():
+    # A target ends where its words end: the last instruction has no slot after it, and a branch may go further.
+    end = SimpleNamespace(target=SimpleNamespace(words=[0, li(2, 1)]),
+                          theirs=SimpleNamespace(defined={1: (2, ('int', 1))}, stores={}))
+    assert twin_statements.Writer._set_to(end) == {1}
+    code = 'void f(void) {\n}\n'
+    past = SimpleNamespace(target=SimpleNamespace(words=[0, 0]), theirs=SimpleNamespace(stores={}), back={}, lines={},
+                           code=code, span=(0, len(code)), _past=lambda n: False)
+    assert twin_statements.Writer._spots(past, 9, 9) == [2]  # (at the end of the body)
+
+
+def test_a_read_through_a_symbol_with_no_address_is_kept_apart_by_its_name():
+    fit = SimpleNamespace(syms=SimpleNamespace(resolve=lambda name: None))
+    load = ('load', 4, ('address', 'gUnknown', 0), 0)
+    flow = SimpleNamespace(loads={0: ((4, True, False), load, 8)}, stores={})
+    assert twin_adapt.Fit._through(fit, SimpleNamespace(refs={}, words=[]), flow) == {('read', 4, ('global', 'gUnknown', 0), 8): 1}
