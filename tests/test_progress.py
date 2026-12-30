@@ -1439,6 +1439,32 @@ def _two_pieces(net, decided_at=None):
                                "gone": True, "boundary_classification": "padding"})
             db.execute("UPDATE functions SET meta=?,gone_mark=1 WHERE name='f'", (meta,))
 
+@pytest.mark.parametrize("stamp", ["changed", "older revision"])
+def test_a_sync_of_a_folder_saved_before_a_boundary_decision_keeps_the_cut(project, stamp):
+    """The sync judged the layout's age by its merged manifest, which says "now" (the database's render, and a restamp
+    of an older revision). A folder saved before a trim then joined the pieces again, and with the new function
+    matched, every sync of it failed: "The saved layout would join a function that already matches" (an N64 game's
+    project folder left behind from before its save moved into its repository)."""
+    net, folder, _ = project
+    _two_pieces(net, decided_at=2000.0)
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET status='matched', matched_source='int good;' WHERE name='g'")
+    net.progress.sync("game", force=True)
+    data = json.loads((folder / saves.MANIFEST).read_text())
+    data["layout"] = [{"name": "f", "vram": 4096, "size": 8, "status": "open"}]
+    data["saved_at"] = 1000.0
+    if stamp == "older revision":
+        data["revision"] = 1
+        assert saves._stored_revision(net, net._project("game")) > 1
+    (folder / saves.MANIFEST).write_text(json.dumps(data), encoding="utf-8")
+    net.progress.sync("game", force=True)
+    assert not net.progress.errors.get("game")
+    assert [(r["name"], r["size"]) for r in net.store.all("SELECT name,size FROM functions ORDER BY vram")] == [
+        ("f", 4), ("g", 4)]
+    assert [(e["name"], e["size"]) for e in json.loads((folder / saves.MANIFEST).read_text())["layout"]] == [
+        ("f", 4), ("g", 4)]
+
+
 
 def test_a_boundary_decision_made_after_the_save_is_not_joined_back(project):
     """A sync of a folder saved before a trim joined the pieces again and deleted the new function, leaving the body in
