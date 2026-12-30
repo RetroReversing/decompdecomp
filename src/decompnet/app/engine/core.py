@@ -821,8 +821,10 @@ def _slot_images(net, proj) -> list[tuple[int, int, int, int, int]]:
                     occupied.extend((vram, end) for _, _, _, vram, end in banks)
                     banks.extend(split.validated_tail_tables(data, rom, big_endian=big_endian, occupied=occupied))
                     # (a bank's tables past other segments: only always-loaded memory rules them out)
-                    banks.extend(split.bank_tables(data, rom, big_endian=big_endian, occupied=[
-                        (vram, end) for _, vram, end in _load_images(net, proj)]))
+                    always = [(vram, end) for _, vram, end in _load_images(net, proj)]
+                    tables = split.bank_tables(data, rom, big_endian=big_endian, occupied=always)
+                    banks.extend(tables)
+                    banks.extend(split.run_data(data, rom, tables, occupied=always))
                     # last: the ranges above can be data proven to be loaded elsewhere
                     cfg = net.cfg(proj)
                     if cfg.get("platform"):
