@@ -1,7 +1,9 @@
 """The look-alike fit (app/twin_adapt.py) keeps the calls and stores the target makes."""
 from types import SimpleNamespace
 
-from decompnet.app import twin_adapt
+import pytest
+
+from decompnet.app import twin_adapt, twin_unset
 
 PLAY, STOP = 0x80001000, 0x80002000
 NAMES = {'play': PLAY, 'stop': STOP, 'D': 0x80010000}
@@ -256,3 +258,67 @@ def test_two_globals_loaded_out_of_order_are_not_exchanged():
     assert held.lost(swapped, right)
     held.floor, held.floor_body = held._effects(right), right
     assert held._keeps(right) and not held._keeps(swapped)
+
+
+def li(register, value):
+    return 0x24000000 | register << 16 | value
+
+
+def beq(a, b, forward):
+    return 0x10000000 | a << 21 | b << 16 | forward
+
+
+def refused(held, start, other):
+    """Whether the fit, having begun from `start`, would not take `other`."""
+    held.floor, held.floor_body = held._effects(start), start
+    assert held._keeps(start)
+    return not held._keeps(other)
+
+
+def cases(first, second, calls=('play', 'stop')):
+    """`if (x == first) <calls[0]>(); if (x == second) <calls[1]>();`, each equality branching to its call."""
+    words = (li(2, first), beq(4, 2, 5), NOP, li(2, second), beq(4, 2, 5), NOP, 0x03e00008, NOP, JAL, NOP, 0x03e00008, NOP,
+             JAL, NOP)
+    named = {8: (4, calls[0], 0), 12: (4, calls[1], 0)}
+    return body(*words[:3], *words[3:], refs=named)
+
+
+def test_a_case_keeps_the_number_it_tests():
+    """A switch arm took another arm's constant and was never reached: every call stayed, and it scored closer."""
+    held = fit(cases(5, 7, (PLAY, STOP)))
+    assert refused(held, cases(5, 7), cases(5, 5))
+    assert refused(held, cases(5, 7), cases(7, 7))
+    assert refused(held, cases(5, 7), cases(7, 5))  # (the two exchanged: each number still tested, the wrong arm taken)
+    assert not refused(held, cases(5, 9), cases(5, 7))  # (a number only the look-alike had can change)
+
+
+def through(name, offset=8):
+    """`P->member;`: the pointer is a global's value."""
+    words = 0x3c020000, 0x8c420000, 0x8c440000 | offset
+    return body(*words, refs={0: (5, name, 0), 1: (6, name, 0)})
+
+
+def test_a_member_keeps_the_pointer_it_is_read_through():
+    """`path->m8` became `camera->m8`, another object's member of the same number, and scored closer."""
+    held = fit(through(NAMES['D']))
+    held.syms = SimpleNamespace(resolve={**NAMES, 'E': 0x80010040}.get)
+    assert refused(held, through('D'), through('E'))
+    assert refused(held, through('D'), through('D', 12))
+    assert not refused(held, through('E'), through('D'))  # (put right)
+
+
+def passed(offset):
+    """`play(p->member);` with a pointer that has no spelling."""
+    return body(0x8e040000 | offset, JAL, NOP, refs={1: (4, 'play', 0)})
+
+
+def test_a_member_passed_through_an_unknown_pointer_is_still_that_member():
+    held = fit(body(0x8e040004, JAL, NOP, refs={1: (4, PLAY, 0)}))
+    assert held.misplaced(passed(0), passed(4)) and not held.misplaced(passed(4), passed(0))
+
+
+@pytest.mark.parametrize('use, lost', [('g(*(int *) ((char *) &t + 0x0));', True), ('v = *(u8 *) ((char *) &t + 4);', True),
+                                       ('*(int *) ((char *) &t + 0x0) = v; g(t);', False), ('g(&t); g(t);', False)])
+def test_reading_the_frame_through_an_address_does_not_set_a_local(use, lost):
+    """A statement written from the target read the local this way, and dropping the local's assignment passed."""
+    assert (('t',) in twin_unset.unset('void f(void) {\n    int t;\n    int v = 0;\n    ' + use + '\n}', 'f')) is lost

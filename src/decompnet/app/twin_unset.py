@@ -26,6 +26,11 @@ ASSIGNED = re.compile(r'\s*=(?!=)')
 NUMBER = re.compile(r'(?:0[xX][0-9a-fA-F]+|\d+)[uUlL]*')
 
 
+# `*(int *) ((char *) &x + 0x8)`, as twin_statements writes a read of the frame: unless assigned to, it reads x and no more.
+READ_BEFORE = re.compile(r'\*\s*\(\s*[\w ]+?[\s*]*\*\s*\)\s*\(\s*\(\s*char\s*\*\s*\)\s*&\s*$')
+READ_AFTER = re.compile(r'\s*(?:\+\s*(?:0[xX][0-9a-fA-F]+|\d+)\s*)?\)(?!\s*=(?!=))')
+
+
 def _parts(text):
     """The text cut at the commas outside brackets, with where each part starts."""
     depth, start, out = 0, 0, []
@@ -104,7 +109,9 @@ def unset(source, function) -> set[tuple]:
             continue
         path, end = _path(body, m.end())
         whole, before = (name, *path), body[max(0, m.start() - 400):m.start()]
-        if _address(before) or re.search(r'\b(?:asm|__asm__)\b[^;]*$', before) or found[name] and end == m.end():
+        if READ_BEFORE.search(before) and READ_AFTER.match(body, end):
+            reads.add(whole)
+        elif _address(before) or re.search(r'\b(?:asm|__asm__)\b[^;]*$', before) or found[name] and end == m.end():
             sets.add(whole)  # (or read there: nobody can tell)
         elif ASSIGNED.match(body, end):
             sets.add(whole)

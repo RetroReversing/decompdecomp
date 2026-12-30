@@ -148,7 +148,9 @@ def test_a_start_made_from_other_c_has_not_lost_its_locals(fitted):
     text = HEAD + 'void f(s32 *p) {\n    s32 t;\n%s    play(t);\n}\n'
     whole = text % '    t = p[1];\n'
     fit, _ = fitted(whole, whole)
-    assert fit.run([text % ''], of=whole) is None and fit.run([text % '']) is not None
+    assert fit.run([text % ''], of=whole) is None
+    fit.floor = {}  # (a run of its own: the first kept the read of p[1] that `whole` makes)
+    assert fit.run([text % '']) is not None
     assert fit.run([text % ''], of=text % '') is not None  # (it read that local unset before)
 
 
