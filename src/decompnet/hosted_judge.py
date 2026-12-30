@@ -389,7 +389,9 @@ def signatures_for(net, proj, fn, source, call_signatures=None):
                 "matched_source IS NOT NULL AND vram IN (SELECT value FROM json_each(?))", proj["id"],
                 json.dumps(sorted(stale))):
             old = call_signatures.stale_name(stale, r)
-            if old and r["name"] != old and (not refs.get('names') or refs['names'].get(r['vram']) == r['name']):
+            # A segment in the name says which function it is, also in a bank this one's references leave unnamed.
+            if old and r["name"] != old and (old.endswith(f"_{r['unit']}") or not refs.get('names')
+                                             or refs['names'].get(r['vram']) == r['name']):
                 callees[old] = _re.sub(rf"\b{_re.escape(r['name'])}\b", old, r["matched_source"])
     asm = fn["asm"] or ""
     called = call_signatures.stale_names(_re.findall(r"\bjal\s+(func_\w+)", asm))
