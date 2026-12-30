@@ -602,13 +602,16 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
                 add('missing-argument', callee, call['line'],
                     f"{where} passes {n}; {callee}'s matched C takes {definition['params']}: add the missing "
                     f"argument{'s' if definition['params'] - n != 1 else ''} (the target sets them before the call).")
-        elif definition and definition['params'] == n and not definition['varargs'] and n in only_passed.get(id(call), ()) \
+        elif definition and definition['params'] == n and not definition['varargs'] \
+                and (past := [p for p in sorted(only_passed.get(id(call), ())) if p >= n]) \
                 and all(pointer or _one_register(kind, scalars)
                         for kind, pointer in zip(definition['types'], definition['pointers'])):
+            them = 'it' if len(past) == 1 else 'them'
             add('forwarded-argument', callee, call['line'],
-                f"{where} passes {n}, as {callee}'s matched C takes, but the target sets {_argument_place(n)} for this call "
-                f"and nothing else reads it: {callee} may hand it on (its own C then lacks the parameter). Pass it, with "
-                f"{callee} declared with `()` or the extra parameter for this caller.")
+                f"{where} passes {n}, as {callee}'s matched C takes, but the target sets "
+                f"{', '.join(map(_argument_place, past))} for this call and nothing else reads {them}: {callee} may hand "
+                f"{them} on (its own C then lacks the parameter). Pass {them}, with {callee} declared with `()` or the "
+                f"extra parameter{'s' if len(past) != 1 else ''} for this caller.")
         if definition and definition['ret'] == 'void' and call['used']:
             result = target_results.get(id(call))
             if result is True:
