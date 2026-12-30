@@ -32,8 +32,8 @@ So when a few constants or stores stand in an order no statement order gives, lo
 Failed experiments that would otherwise be repeated:
 
 Copying the target's store order into the source and hill climbing over about 540 orders of the assignments, with literal `0xFF`
-colours, stopped at 350. Chained or separate colour assignments, every order of `r`, `g`, `b`, and `u8` or `s32` locals changed nothing
-(1760) while `b` was never 0. Setting `b` again in every shadow record is far worse (10835).
+colours, stopped at 350. No mix of chained or separate colour assignments, orders of `r`, `g`, `b`, and `u8` or `s32` locals beat 1760 while
+`b` was never 0 (144 tried). Resetting one colour local in every shadow record, between its green and blue stores, scored 10835.
 
 What is controlled evidence and what is one function:
 
