@@ -297,3 +297,25 @@ def test_a_second_return_the_body_branches_to_is_not_split_off(tmp_path, monkeyp
     body = [0x04810003, 0, 0x03E00008, 0x00041023, 0x03E00008, 0]  # bgez a0, +3; nop; jr ra; negu; jr ra; nop
     net, _ = layout(tmp_path, monkeypatch, [('absolute', body, 'open'), ('next', [0x03E00008, 0], 'open')])
     assert 'split_function' not in boundary_evidence.read(net, 'game', 'absolute')['diagnosis']
+
+
+@pytest.mark.parametrize('lead, said', [
+    ([0x3C048000, 0x10800002], 'extend_start, entry={at}'),  # lui a0; beq a0, zero, +2: into the function
+    ([0x03E00008], 'belongs to the function before'),  # jr ra, the entry its delay slot
+])
+def test_an_entry_in_the_delay_slot_before_it_is_said(tmp_path, monkeypatch, lead, said):
+    """The words before a function belonged to nobody, and its first word was the slot of their branch into it."""
+    from tests.test_boundary_repairs import BASE, layout
+    net, _ = layout(tmp_path, monkeypatch, [('first', [0x03E00008, 0], 'open'), ('cut', [0x24020064, 0x03E00008, 0], 'open')])
+    image = b''.join(w.to_bytes(4, 'big') for w in [0x03E00008, 0, *lead, 0x24020064, 0x03E00008, 0])
+    (tmp_path / 'rom.z64').write_bytes(image)
+    start = BASE + 8 + 4 * len(lead)
+    cfg = net.cfg(net.project_row('game'))
+    cfg['segments'][0]['rom_end'] = len(image)
+    with net.store.tx() as db:
+        db.execute('UPDATE projects SET config=? WHERE id=1', (json.dumps(cfg),))
+        db.execute("UPDATE functions SET vram=?,rom_offset=? WHERE name='cut'", (start, start - BASE))
+    packet = boundary_evidence.read(net, 'game', 'cut')
+    assert said.format(at=f'{BASE + 8:#x}') in packet['diagnosis']
+    assert packet['evidence'][0]['address'] == start - 4
+    assert 'delay slot' not in boundary_evidence.read(net, 'game', 'first')['diagnosis']

@@ -144,7 +144,36 @@ def _trailing_empty_function(lines, start, end, targets=()):
     return None if nop['instruction'].split() != ['nop'] else end - 8
 
 
-def _word_review(net, proj, fn, reader, image, owner, points):
+def _entry_in_slot(reader, image, owner, fn, rows, big_endian):
+    """(address, text) when the entry is the delay slot of the word before it, and that word is this function's or the
+    one before's: a `jr $ra` whose slot the entry is, or a branch into this function. No compiler starts a function
+    there. The start was cut a few instructions late: the dead-looking first word was the slot of a `beq` to the
+    return, and no C matched without the three words before it (one N64 overlay). Not said of a matched function,
+    nor of a word no compiler writes (a branch that tests only $zero and can never go, or a target that is the
+    entry itself): data before a function reads as such."""
+    start, end, at = fn['vram'], fn['vram'] + fn['size'], fn['rom_offset']
+    if at - 4 < owner.rom_start or fn.get('status') == 'matched':
+        return None
+    word = int.from_bytes(image[at - 4:at], 'big' if big_endian else 'little')
+    prior = reader(word, start - 4)
+    op, rs, rt = word >> 26, word >> 21 & 31, word >> 16 & 31
+    never = op in (1, 6, 7, 22, 23) and not rs or op in (5, 21) and not rs and not rt
+    inside = prior['target'] is not None and start < prior['target'] < end and not prior['call'] and not never
+    if not prior['delay_slot'] or not (inside or prior['return']):
+        return None
+    before = max((r['vram'] + r['size'] for r in rows if r['id'] != fn['id'] and r['vram'] + r['size'] <= start),
+                 default=owner.vram)
+    if prior['return']:
+        return start - 4, (f"The word before this entry is `{prior['instruction']}`, so the first word here is its delay slot "
+                           'and belongs to the function before: that one ends four bytes later and this one starts after it.')
+    where = (f'the words from {before:#x} to the entry belong to no function: it probably starts at {before:#x} '
+             f'(extend_start, entry={before:#x})' if before < start else
+             'the function before ends in that branch: the two are probably one (join_previous)')
+    return start - 4, (f"The word before this entry is `{prior['instruction']}`, a branch into this function, so the first word "
+                       f'here is its delay slot and the function starts earlier; {where}. Check what calls or points there.')
+
+
+def _word_review(net, proj, fn, reader, image, owner, points, rows=()):
     """(window lines, diagnosis, evidence) for code read a word at a time, with its delay slots (MIPS)."""
     start, end = fn['vram'], fn['vram'] + fn['size']
     lines = assembly(reader, image, owner, start, end, points, proj['big_endian'])
@@ -161,6 +190,10 @@ def _word_review(net, proj, fn, reader, image, owner, points):
                      f'from this body and is most likely an empty function of its own (`void f(void) {{}}`). '
                      f'Split it off: split_function(at="{stub:#x}").')
     evidence = [{'address': end - 4, 'text': diagnosis}]
+    if slot := _entry_in_slot(reader, image, owner, fn, rows, proj['big_endian']):
+        fine = diagnosis.startswith('No incomplete-end')
+        evidence = [{'address': slot[0], 'text': slot[1]}, *([] if fine else evidence)]
+        diagnosis = slot[1] if fine else f'{slot[1]} {diagnosis}'
     if before and before['terminal'] and not (last and last['delay_slot']):
         evidence.append({'address': end - 8, 'text': 'A terminal transfer precedes the last instruction; review its delay slot and other paths.'})
     return lines, diagnosis, evidence
@@ -199,7 +232,7 @@ def read(net, slug, name):
         # What the extent holds, from its own flow (other processors' readers say it in `notes` below).
         held = extent_entries.notes(net, proj, fn)
         points += [at for at, _ in held if at not in points][:4]
-        lines, diagnosis, evidence = _word_review(net, proj, fn, reader, image, owner, points)
+        lines, diagnosis, evidence = _word_review(net, proj, fn, reader, image, owner, points, rows)
         if held:
             evidence = [{'address': at, 'text': text} for at, text in held] + evidence[1:]
             diagnosis = ' '.join(text for _, text in (held if len(held) == 1 else (held[0], held[-1])))
