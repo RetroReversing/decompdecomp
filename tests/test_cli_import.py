@@ -38,6 +38,10 @@ def app(tmp_path, monkeypatch):
                 return self.answer(200, {"app": "decomp-wtf", "version": __import__("decompnet").__version__})
             seen["requests"].append(("GET", self.path, dict(self.headers)))
             seen["polls"] += 1
+            if seen.get("forgotten"):
+                return self.answer(404, {"error": "no such job"})
+            if seen.get("broken") and seen["polls"] == 2:
+                return self.answer(500, {"error": "no such job"})  # any other refusal is asked again
             if seen["polls"] == 1:  # a busy app: this poll times out
                 import time
                 time.sleep(0.3)
@@ -100,3 +104,23 @@ def test_a_missing_file_or_no_running_app_says_so(tmp_path, monkeypatch, capsys)
     game.write_bytes(bytes(64))
     assert cli.main(["import", str(game), "--yes"]) == 1
     assert "isn't running" in capsys.readouterr().err
+
+
+def test_a_job_the_app_has_forgotten_ends_the_command_with_the_result_unknown(app, tmp_path, capsys):
+    game = tmp_path / "game.z64"
+    game.write_bytes(b"\x80\x37\x12\x40" + bytes(60))
+    app["forgotten"] = True
+    assert cli.main(["import", str(game), "--yes"]) == 1
+    assert "no longer has this job's record" in capsys.readouterr().err
+    assert app["polls"] == 1
+
+
+def test_following_a_forgotten_job_stops_and_a_late_or_failed_answer_is_asked_again(app):
+    running = cli._state(cli.home_dir() / ".decomp" / "server.json")
+    app["broken"] = True  # the first poll times out, the second is a 500
+    assert cli._follow(running, "j1", poll=0.01)["state"] == "done"
+    assert app["polls"] == 3
+    app["forgotten"] = True
+    with pytest.raises(SystemExit, match="result is unknown"):
+        cli._follow(running, "j1", poll=0.01)
+    assert app["polls"] == 4

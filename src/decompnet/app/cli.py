@@ -718,6 +718,9 @@ def import_cmd(args) -> int:
         try:
             job = _call(running, "/api/job?id=" + urllib.parse.quote(str(job_id)), timeout=30)
         except OSError as e:
+            if gone := _forgotten(e):
+                print(gone, file=sys.stderr)
+                return 1
             # a busy app (an import's heaviest steps) can answer late, /health too: ask again while it still listens
             if _listening(running["port"]):
                 time.sleep(IMPORT_POLL_SECONDS)
@@ -864,6 +867,15 @@ def _ask(running: dict, path: str, body: dict | None = None, timeout: float = 60
         raise SystemExit(f"{edition.NAME} didn't answer: {e}") from None
 
 
+def _forgotten(error: OSError) -> str | None:
+    """What to say when /api/job no longer knows the job being followed, else None (ask again). urllib's HTTPError is
+    an OSError, so a 404 read as a busy app was asked again for ever: a reimport's command outlived its job by hours."""
+    if isinstance(error, urllib.error.HTTPError) and error.code == 404:
+        return (f"{edition.NAME} no longer has this job's record: it has ended or the app was restarted, so its result "
+                "is unknown. Check the project in the app.")
+    return None
+
+
 def _follow(running: dict, job_id: str, poll: float = REPOSITORY_POLL_SECONDS) -> dict:
     """Print a job's log as it goes, and return it once it has ended (done, error or cancelled)."""
     import urllib.parse
@@ -872,6 +884,8 @@ def _follow(running: dict, job_id: str, poll: float = REPOSITORY_POLL_SECONDS) -
         try:
             job = _call(running, "/api/job?id=" + urllib.parse.quote(str(job_id)), timeout=30)
         except OSError as e:
+            if gone := _forgotten(e):
+                raise SystemExit(gone) from None
             # a busy app can answer late: ask again while it still listens
             if _listening(running["port"]):
                 time.sleep(poll)
