@@ -173,7 +173,8 @@ def test_the_engine_renames_what_each_consoles_split_names():
     net = RenamedNet([('sprintf', 0x8005BB50, 'func'), ('sBusy', 0x8006DF60, 'data')])
     text = 'jal func_8005BB50\njal sub_8005BB50\njal func_8005BB51\nlw $v0, %lo(D_8006DF60)($v0)\nlw $v0, %lo(D_8005BB54)($v0)'
     assert net.rename_tokens(n64, text) == ('jal sprintf\njal sub_8005BB50\njal func_8005BB51\nlw $v0, %lo(sBusy)($v0)\n'
-                                            'lw $v0, %lo(sprintf+0x4)($v0)')
+                                            # (a function holds no data: overlays share addresses, and this is another one's)
+                                            'lw $v0, %lo(D_8005BB54)($v0)')
     assert repair_asm.current(net, n64, {'asm': text}, 'sprintf(b); sBusy = 1;') \
         == text.replace('func_8005BB50', 'sprintf').replace('D_8006DF60', 'sBusy')
     assert consoles.get('gba').split_address('sub_0800ABCD') == 0x0800ABCC
@@ -273,3 +274,13 @@ def test_a_split_label_inside_a_symbol_is_read_as_the_symbol_and_an_offset():
     # a source that spells the label, or neither, keeps the listing as it is
     assert repair_asm.current(net, {}, {'asm': asm}, 'x = D_80238618; y = &frame;') == asm
     assert repair_asm.current(net, {}, {'asm': asm}, 'frame(x);') == asm
+
+
+def test_data_inside_another_overlay_s_function_keeps_its_own_name():
+    """Two globals 0x24 apart read as offsets from one function made the draft compute the second from the first."""
+    table = SymbolTable([Symbol('updatePath', 0x80168468, 0x1F0, 'func'), Symbol('gRecords', 0x80170000, 0x40, 'data')])
+    assert table.name_at(0x8016858C) == ('updatePath', 0x124)  # (what contains an address, for code)
+    assert table.data_at(0x8016858C) == ('D_8016858C', 0) and table.data_label(0x801685B0) == 'D_801685B0'
+    assert table.data_at(0x80168468) == ('updatePath', 0)  # (its own address: a callback)
+    assert table.data_label(0x80170024) == 'gRecords+0x24'
+    assert table.resolve('D_801685B0') == 0x801685B0

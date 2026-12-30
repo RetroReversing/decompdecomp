@@ -1,5 +1,5 @@
 # Owned by the app from decomp-repair v0.6.716 (src/decomprepair/symbols.py, sha256 13d008beff8b92093d9069cff3ed35300b333dbad17010fc34c57e43b3df42f0). Changed here
-# since: names with their overlay segment's suffix (SEGMENT_NAME, SymbolTable.scopes). The symbol table is plain Python data the Rust library takes as tables, so it stays Python (AGPL-3.0-only, as the
+# since: names with their overlay segment's suffix (SEGMENT_NAME, SymbolTable.scopes), SymbolTable.data_at. The symbol table is plain Python data the Rust library takes as tables, so it stays Python (AGPL-3.0-only, as the
 # library and this app; see LICENSE). docs/RUST_REPAIR_MIGRATION.md, "Owned modules".
 """Names for addresses in a ROM project.
 
@@ -144,6 +144,19 @@ class SymbolTable:
             if address < start + sym.size:
                 return sym.name, address - start
         return f"D_{address:08X}", 0
+
+    def data_at(self, address: int) -> tuple[str, int]:
+        """name_at for data: a function holds none, so an address inside one keeps its own name. Overlays share
+        addresses, and one overlay's D_801685B0 read as `updatePathSegmentProgress+0x148` (another overlay's function)
+        made the draft compute it from the D_8016858C beside it, which no C the game had does."""
+        name, off = self.name_at(address)
+        if off and self.by_addr[address - off].kind == "func":
+            return f"D_{address:08X}", 0
+        return name, off
+
+    def data_label(self, address: int) -> str:
+        name, off = self.data_at(address)
+        return f"{name}+0x{off:X}" if off else name
 
     def next_after(self, address: int) -> int | None:
         """The first symbol's address above `address` (where the ROM's next datum starts, as splat labels it)."""
