@@ -20,8 +20,9 @@ LEVEL = re.compile(r'-O(?:\d|s|g)?(,[ps])?')  # (CodeWarrior writes -O4,p: the s
 LEVELS_MAX = 7  # the most other levels a family has: what an allowance for them has to hold
 # families whose games are seen to mix -O2 and -Os function by function, so the other one is worth a compile per text even
 # before a matched function uses it (profile_drafts.py). GCC 3.0: a GBA cheat device's functions at 220, 335 and 370 under
-# its -O2 default were exact as they stood at -Os, and waited for an agent to try it.
-SIZE_LEVEL_MIXED = ('gcc3-gba',)
+# its -O2 default were exact as they stood at -Os, and waited for an agent to try it. agbcc and old_agbcc too: three string
+# width routines of a GBA game sat at 35 (register rows) under -O2 through many agents and were byte-identical at -Os.
+SIZE_LEVEL_MIXED = ('gcc3-gba', 'agbcc', 'old_agbcc')
 # the levels -g3 is tried at besides the function's own, the most used first. -O3 too: a 9-instruction pass-through wrapper
 # was exact only under `-g3 -O3` (its `-O3` alone 205, `-g3 -O2` 305)
 IDO_G3_LEVELS = ('-O2', '-O1', '-O3')

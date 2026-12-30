@@ -523,6 +523,12 @@ def test_only_a_compiler_whose_games_mix_the_two_gets_the_other_level():
     assert opt_levels.size_twin(KMC['toolchain'], KMC['flags']) is None
 
 
+def test_agbcc_functions_are_offered_the_other_of_o2_and_os():
+    """A GBA string width routine stood at 35 under agbcc -O2 and was exact, unchanged, at -Os."""
+    for toolchain in ('agbcc', 'old_agbcc'):
+        assert opt_levels.size_twin(toolchain, ['-mthumb-interwork', '-O2']) == ['-mthumb-interwork', '-Os']
+
+
 def test_where_the_target_shows_g_the_draft_is_repaired_with_it_even_when_another_text_is_closer(monkeypatch):
     scores = {('-g', 'D'): 730, ('-g', 'F'): 900, ('-g', 'S'): 400, ('-g', 'D1'): 0}
     net, store, held, judged, kept = with_g(monkeypatch, scores, children={'D': ['D1'], 'S': []})
