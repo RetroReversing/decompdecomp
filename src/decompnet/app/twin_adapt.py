@@ -696,7 +696,8 @@ class Fit:
             self.proj = keep
             return False
         self.best, self.debug, self.settings, self.with_g = body, None, self.with_g, None
-        if body.score < self.closest.score and self._keeps(body):
+        # (no source may have passed `_keeps` yet, so there may be no closest: the climb goes on from the best either way)
+        if (self.closest is None or body.score < self.closest.score) and self._keeps(body):
             self.closest, self.closest_settings = body, self.settings
         self.seen = {was.source}
         self.log.append(('-g', body.score))
