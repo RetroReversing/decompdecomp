@@ -12,6 +12,7 @@ from pathlib import Path
 import rabbitizer
 
 from ..network import NetworkError
+from ..project import function_compiler_key
 from ..rom import split
 from . import rename_blind
 
@@ -119,17 +120,24 @@ def _revision(net, proj, affected=(), spans=()):
         'SELECT * FROM functions WHERE project_id=? AND id IN (SELECT value FROM json_each(?))',proj['id'],json.dumps(sorted(ids)))} if ids else {}
     symbols=tuple(tuple(r) for r in store.all('SELECT name,address,size,kind FROM symbols WHERE project_id=? ORDER BY name',proj['id']))
     inside=lambda address:any(lo<=address<hi for lo,hi in spans)
+    profiles=set()  # function_compiler_key of the rows this decision compiles or edits
     for index,row in enumerate(rows):
         row['target']=bytes.fromhex(row['target']) if row['target'] is not None else None
-        if row['id'] in edited:rows[index]=edited[row['id']];continue
+        if row['id'] in edited:
+            rows[index]=edited[row['id']];profiles.add(function_compiler_key(row));continue
         row['meta']=_layout_meta(row['meta'])
         if row['status']=='matched' and any(inside(address) for _,_,address in json.loads(row['relocs'] or '[]')):
+            profiles.add(function_compiler_key(row))
             row['name']=rename_blind.text(row['name'],symbols)
             row['matched_source']=rename_blind.text(row['matched_source'],symbols)
         else:
             for key in ('name','unit','status','matched_source'):del row[key]
     project=dict(net.project_row(proj['slug']));project['config']=_config_inputs(project['config'])
-    for profile in project['config'].get('function_compilers',{}).values():profile.pop('function',None)
+    # Another worker's match saves a profile for its own function alone: only those this decision can compile under.
+    kept={key:profile for key,profile in project['config'].pop('function_compilers',{}).items()
+          if key in profiles or (profile.get('vram') is not None and inside(profile['vram']))}
+    for profile in kept.values():profile.pop('function',None)
+    if kept:project['config']['function_compilers']=kept  # (none kept reads as never set)
     return _digest([project,rows,sorted(row[1:] for row in symbols if inside(row[1]))])
 
 
