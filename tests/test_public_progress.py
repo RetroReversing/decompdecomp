@@ -420,6 +420,26 @@ def test_a_forks_matches_are_not_counted_twice_and_give_the_page_its_repository(
     assert sent[0]["game"]["repo"] == "https://github.com/me/game"
 
 
+@pytest.mark.parametrize("publishing", ["fork", "rom"])
+def test_a_reference_forks_page_links_the_checkout_it_came_from(tmp_path, monkeypatch, publishing):
+    """Aidyn: the fork builds in a private workspace with no remote; the repository is its original checkout's."""
+    sha1 = "ef" * 20
+    net, _ = _rom_and_fork(tmp_path, monkeypatch, sha1, rom_only=3)
+    checkout = tmp_path / "checkout"
+    net.cfg = lambda p: {"platform": "n64", "rom": {"sha1": sha1},
+                         **({"rom_reference": {"checkout": str(checkout)}} if p["slug"] == "fork" else {})}
+    monkeypatch.setattr(public_progress, "repository", lambda folders, *a: {
+        "kind": "public", "url": "https://github.com/me/game", "files": {}} if folders == [checkout] else {"kind": "none"})
+    if publishing == "fork":
+        public_progress.configure(tmp_path, "rom", published=False)
+        data = public_progress.settings(tmp_path)
+        del data["projects"]["rom"]
+        public_progress._write(tmp_path / "public-progress.json", data)
+    sent = []
+    public_progress.publish(net, tmp_path, publishing, print, post=lambda url, token, body: sent.append(body) or {})
+    assert sent[0]["game"]["repo"] == "https://github.com/me/game"
+
+
 def test_a_deleted_projects_page_passes_to_the_other_of_its_rom(tmp_path, monkeypatch):
     sha1 = "ef" * 20
     net, projs = _rom_and_fork(tmp_path, monkeypatch, sha1)
