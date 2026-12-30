@@ -251,3 +251,25 @@ def test_reverified_bundle_ignores_only_nonbuild_progress(monkeypatch,change):
             evidence.promote_measured(net,proj,fn,'exact C','private types',settings,Agent(1,'autopilot',None),expected)
         assert net._function('f','game')['status']=='open'
     assert len(calls)==(2 if change=='compiler' else 1)
+
+
+@pytest.mark.parametrize('change',['header','flags'])
+def test_a_bundle_publishes_over_types_added_to_the_shared_header_but_not_over_new_build_settings(change):
+    """It was compiled with its own header: other agents' declarations refused it two attempts in a row."""
+    net,proj,fn=prepared_net();expected=prep.inputs(net,proj,fn)
+    settings={'toolchain':'ido-5.3','flags':['-O3']}
+    with net.store.tx() as db:
+        if change=='header':
+            db.execute("INSERT INTO context_versions(project_id,version,header,agent_id,message,created_at,unit) "
+                       "VALUES(1,9,'typedef int Score;',1,'another agent',0,?)",(fn['unit'] or '',))
+        else:db.execute('UPDATE projects SET config=?',(json.dumps({**json.loads(proj['config']),'compiler':{'toolchain':'ido-7.1'}}),))
+    assert prep.inputs(net,net.store.one('SELECT * FROM projects'),fn)!=expected
+    def publish():
+        net._record(fn,Agent(1,'autopilot',None),0,'new source',0,matched=True,effective_settings={'compiler':settings},
+                    prepared_header='new types',prepared_inputs=expected,prepared_compiler=settings)
+    if change=='flags':
+        with pytest.raises(NetworkError,match='changed'):publish()
+        return
+    publish()
+    current=net.store.one('SELECT * FROM functions WHERE id=1')
+    assert current['status']=='matched' and net._context(1,current['unit'])['header']=='new types'

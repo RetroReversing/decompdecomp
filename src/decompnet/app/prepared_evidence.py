@@ -42,6 +42,12 @@ def scoped_config(proj, fn, settings):
     return cfg
 
 
+def own_inputs(state):
+    """prep.inputs without the unit's header. A bundle is compiled with a header of its own, which replaces the
+    function's when it is published, so types added to the shared header meanwhile say nothing about its verdict."""
+    return state[:6]+state[7:]
+
+
 def publish_profile(net, db, fn, expected, settings, agent):
     """Inside _record's transaction. Compilation and the exact verdict already happened outside it."""
     proj=db.execute('SELECT * FROM projects WHERE id=?',(fn['project_id'],)).fetchone()
@@ -49,7 +55,7 @@ def publish_profile(net, db, fn, expected, settings, agent):
     import time
 
     from ..permuter_claims import nonexclusive
-    if (fn['status']!='open' or prep.inputs(net,proj,fn)!=expected or
+    if (fn['status']!='open' or own_inputs(prep.inputs(net,proj,fn))!=own_inputs(expected) or
             (not nonexclusive(agent) and (not claim or claim['agent_id']!=agent.id or claim['expires_at']<=time.time()))):
         raise NetworkError('The prepared bundle changed or its claim expired. Run preparation again.')
     if not fn['size'] or fn['size']<=0:

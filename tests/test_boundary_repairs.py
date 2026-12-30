@@ -8,6 +8,7 @@ import pytest
 from decompnet.app import boundary_repairs as repair
 from decompnet.app.engine import RomNetwork
 from decompnet.network import NetworkError
+from decompnet.project import function_compiler_key
 
 
 def raw(*words):return struct.pack('>'+str(len(words))+'I',*words)
@@ -1274,3 +1275,22 @@ def test_extend_start_uses_reviewed_overlay_split_mapping(tmp_path, monkeypatch)
     assert split_config['segments'][0]['exclusive_ram_id'] == 'bank'
     repair.undo(net, 'game', result['key'])
     assert dict(net._function('fn', 'game')) == before
+
+
+def test_revision_ignores_the_compiler_profile_of_a_function_the_change_does_not_compile(game):
+    """Another agent's match saves its own function's profile every few minutes."""
+    net,_=game;referring(net)
+    with net.store.tx() as db:db.execute("UPDATE functions SET rom_offset=vram-0x80000000 WHERE rom_offset IS NULL")
+    look=lambda:repair._revision(net,net.project_row('game'),[2],[(0x80001000,0x80001008)])
+    def profile(name,flags):
+        fn=net._function(name,'game')
+        with net.store.tx() as db:
+            cfg=json.loads(db.execute('SELECT config FROM projects WHERE id=1').fetchone()[0])
+            cfg.setdefault('function_compilers',{})[function_compiler_key(fn)]={
+                'vram':fn['vram'],'function':name,'toolchain':'ido-7.1','flags':flags}
+            db.execute('UPDATE projects SET config=? WHERE id=1',(json.dumps(cfg),))
+    before=look()
+    profile('normal',['-O1'])
+    assert look()==before
+    profile('intact',['-O1'])  # its match refers into the changed extent: the check compiles it
+    assert look()!=before
