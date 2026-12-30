@@ -127,7 +127,8 @@ def whole_value(kind, high, low):
 
 
 def prototypes(text):
-    """{name: {'ret', 'params', 'varargs', 'defined'}} for every function declared or defined in C text."""
+    """{name: {'ret', 'params', 'varargs', 'defined', 'types', 'pointers'}} for every function declared or defined in C
+    text. `types`: each parameter's scalar type, None for another; `pointers`: whether it is written as a pointer."""
     out = {}
     text = _strip_comments(text or '')
     aliases = scalar_aliases(text)
@@ -138,7 +139,8 @@ def prototypes(text):
         ret = ' '.join(w for w in ret.split() if w not in ('extern', 'static', 'inline'))
         count, varargs = _params(hit[3])
         entry = {'ret': ret, 'params': count, 'varargs': varargs, 'defined': hit[4] == '{',
-                 'types': [_param_type(p, aliases) for p in _split_args(hit[3]) if p != '...'] if count else []}
+                 'types': [_param_type(p, aliases) for p in _split_args(hit[3]) if p != '...'] if count else [],
+                 'pointers': ['*' in p or '[' in p for p in _split_args(hit[3]) if p != '...'] if count else []}
         if name not in out or entry['defined']:
             out[name] = entry
     return out
@@ -601,7 +603,8 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
                     f"{where} passes {n}; {callee}'s matched C takes {definition['params']}: add the missing "
                     f"argument{'s' if definition['params'] - n != 1 else ''} (the target sets them before the call).")
         elif definition and definition['params'] == n and not definition['varargs'] and n in only_passed.get(id(call), ()) \
-                and all(_one_register(kind, scalars) for kind in definition['types']):
+                and all(pointer or _one_register(kind, scalars)
+                        for kind, pointer in zip(definition['types'], definition['pointers'])):
             add('forwarded-argument', callee, call['line'],
                 f"{where} passes {n}, as {callee}'s matched C takes, but the target sets {_argument_place(n)} for this call "
                 f"and nothing else reads it: {callee} may hand it on (its own C then lacks the parameter). Pass it, with "
