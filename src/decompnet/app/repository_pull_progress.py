@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 from ..project import compiler_for
+from ..rom import export_readme
 from . import repository_progress, repository_pull_judge, repository_sync, save_readme, saves
 from .repository_git import git
 
@@ -228,7 +229,7 @@ def _merge_proof(manifests, winners):
 
 ROOT_README = 'README.md'
 # The blocks a save writes into a rebuildable repository's root README (save_readme._update_root).
-_ROOT_BLOCKS = ('details', 'progress', 'visuals', 'port')
+_ROOT_BLOCKS = export_readme.BLOCKS
 
 
 def _block_pattern(name):
@@ -273,14 +274,12 @@ _PROGRESS_BLOCK = re.compile(r'<!-- decompdecomp:progress:start -->.*?<!-- decom
 
 def _report(manifest):
     _, platform, _, states = saves._readme_key(manifest)
-    best = sum('matched_by' not in info for info in manifest['functions'].values())
-    return save_readme.progress_content(states, best, platform or '')
+    return save_readme.progress_content(states, platform or '')
 
 
 def _report_cards(manifest):
     _, platform, _, states = saves._readme_key(manifest)
-    best = sum('matched_by' not in info for info in manifest['functions'].values())
-    return save_readme.progress_cards(states, best, platform or '')
+    return save_readme.progress_cards(states, platform or '')
 
 
 def _report_blobs(root, prefix, entries, conflicts, manifests, merged):

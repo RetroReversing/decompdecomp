@@ -521,6 +521,11 @@ class Nintendo64(Console):
         add_to_split(result, workdir, picked.data, log)
         return result
 
+    def full_title(self, name: str, info: dict) -> str:
+        from .titles import title
+
+        return title(info, name) if name == info.get("title") else name
+
     def read_game(self, file, name: str = "") -> Picked:
         from .rom import read_info
 

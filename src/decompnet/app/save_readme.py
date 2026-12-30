@@ -11,7 +11,9 @@ import time
 from collections import Counter
 from html import escape
 
+from .. import consoles
 from ..network import IN_BUILD, SET_ASIDE, NetworkError
+from ..rom import export_readme
 
 CARD = "decompdecomp-progress.svg"
 GRID_CARD = "decompdecomp-function-map.svg"
@@ -49,7 +51,7 @@ def _replace(text, name, content):
     return text + (newline if text.endswith("\n") else newline * 2) + block(name, content, newline) + newline
 
 
-def update(net, proj, folder, initial, best, details=None):
+def update(net, proj, folder, initial, details=None):
     """Refresh counts and graphics in both save modes; create the guide only on the first save."""
     store = net.project_store(proj['id'])
     # One snapshot, bounded packets: sqlite3 hands the GIL back for every
@@ -73,7 +75,7 @@ def update(net, proj, folder, initial, best, details=None):
     ordered.sort(key=lambda row: row[0])
     states = [(name, state, unit, size) for _, name, state, unit, size in ordered]
     cfg = net.cfg(proj)
-    progress, svg, grid_svg = progress_cards(states, best, cfg.get("platform") or "", title=proj["name"] or "")
+    progress, svg, grid_svg = progress_cards(states, cfg.get("platform") or "", title=full_title(proj, cfg))
     path = folder / "README.md"
     image = folder / CARD
     grid_image = folder / GRID_CARD
@@ -112,9 +114,42 @@ def update(net, proj, folder, initial, best, details=None):
         cfg = net.cfg(proj)
         compiler = cfg.get("compiler") or {}
         compiler = compiler.get("toolchain") if isinstance(compiler, dict) else str(compiler)
-        details = (f"- **Game:** {proj['name']}\n- **Platform:** {cfg.get('platform') or 'not recorded'}\n"
+        details = (f"- **Game:** {full_title(proj, cfg)}\n- **Platform:** {cfg.get('platform') or 'not recorded'}\n"
                    f"- **Compiler:** {compiler or 'not recorded'}")
+    if folder.name == "progress":
+        refresh_root(net, proj, folder.parent)
     _update_root(folder, details, progress, _port_progress(net, proj, folder), _asm_key(states))
+
+
+def full_title(proj, cfg) -> str:
+    console = consoles.of(cfg)
+    return console.full_title(proj["name"] or "", cfg.get("rom") or {}) if console else proj["name"] or ""
+
+
+def refresh_root(net, proj, root) -> bool:
+    """Bring the words around the counts in a repository's README up to date: what the game is, how to build it, what is
+    there (rom/export_readme.py). Every save does, and every checkpoint (repository_progress.snapshot), so a finished
+    game whose counts never change again takes them too. Whether the file changed."""
+    path = root / "README.md"
+    game = export_readme.read(root)
+    if game is None or path.is_symlink() or not path.is_file():
+        return False
+    cfg = net.cfg(proj)
+    console = consoles.of(cfg)
+    rom = cfg.get("rom") or {}
+    if console is None:
+        return False
+    before = path.read_bytes()
+    try:
+        text = before.decode("utf-8")
+    except UnicodeError:
+        return False
+    after = export_readme.refresh(text, export_readme.named(game, console, proj["name"], rom), root,
+                                  names={proj["name"], game["title"]}).encode("utf-8")
+    if after == before:
+        return False
+    path.write_bytes(after)
+    return True
 
 
 def _asm_key(states) -> str:
@@ -138,8 +173,20 @@ def _update_root(folder, details, progress, port=None, asm_key=""):
                f"Green: matched. {asm_key}Gold: attempted. Grey: open. Red: set aside.")
     blocks = [(name, content) for name, content in (("details", details), ("progress", progress), ("visuals", visuals),
                                                     ("port", port)) if content is not None]
-    if "<!-- decompdecomp:visuals:start -->" in text:
+    if "<!-- decompdecomp:about:end -->" in text and "<!-- decompdecomp:visuals:start -->" not in text and "<!-- decompdecomp:details:start -->" not in text:
+        # A new export's page: its first save adds what only a save knows, between our words and the build's steps.
+        counts = "<!-- decompdecomp:progress:end -->"
+        if counts in text:
+            text = _replace(text, "progress", progress)
+            after = newline.join(block(n, c, newline) for n, c in blocks if n in ("visuals", "port"))
+            text = text.replace(counts, counts + newline * 2 + after, 1)
+            text = text.replace("<!-- decompdecomp:about:end -->", "<!-- decompdecomp:about:end -->" + newline * 2
+                                + block("details", details, newline), 1)
+    elif "<!-- decompdecomp:visuals:start -->" in text:
+        ours = "<!-- decompdecomp:about:start -->" in text  # (a block missing there was deleted by its owner)
         for name, content in blocks:
+            if ours and name != "port" and f"<!-- decompdecomp:{name}:start -->" not in text:
+                continue
             if name == "port" and "<!-- decompdecomp:port:start -->" not in text:
                 # Repositories saved before this section existed: add it right after the progress map.
                 text = text.replace("<!-- decompdecomp:visuals:end -->",
@@ -155,30 +202,39 @@ def _update_root(folder, details, progress, port=None, asm_key=""):
         else:
             text = summary + newline + newline + text
     if (root / "requirements.txt").is_file():  # (its build became standalone after its export: build_tools.py)
-        from ..rom.export import BUILD_STEPS, OLD_BUILD_STEP
-        text = text.replace(OLD_BUILD_STEP, BUILD_STEPS.replace("\n", newline))
+        from ..rom.export import OLD_BUILD_STEP
+        text = text.replace(OLD_BUILD_STEP, export_readme.BUILD_STEPS.replace("\n", newline))
     encoded = text.encode("utf-8")
     if path.read_bytes() != encoded:
         path.write_bytes(encoded)
 
 
-def progress_cards(states, best, platform, title=""):
+def _percent(matched, total):
+    """100% only when nothing is left: 2,319 of 2,320 functions was shown as 100.0%."""
+    pct = 100 * matched / total if total else 0
+    return min(pct, 99.9) if matched < total else pct
+
+
+def progress_cards(states, platform, title=""):
     """Render the generated README counters, treemap SVG, and classic function-grid SVG."""
     counts = Counter(row[1] for row in states)
     total = len(states) - counts["aside"]
-    pct = 100 * counts["matched"] / total if total else 0
-    progress = (f"- **Progress:** {counts['matched']} matching function(s), {best} best attempt(s)\n"
-                f"- **Completion:** {counts['matched']:,} / {total:,} functions ({pct:.1f}%). "
-                f"{counts['aside']:,} set aside, excluded from completion."
+    pct = _percent(counts["matched"], total)
+    left = counts["attempt"] + counts["open"]
+    progress = (f"- **Completion:** {counts['matched']:,} / {total:,} functions ({pct:.1f}%) match byte for byte.\n"
+                f"- **Left:** " + (f"{left:,} {'function' if left == 1 else 'functions'}, {counts['attempt']:,} with an "
+                                   "attempt saved." if left else "none.")
+                + (f"\n- **Set aside:** {counts['aside']:,} that aren't counted, such as hand-written assembly and SDK code."
+                   if counts["aside"] else "")
                 + (f"\n- **Inline asm:** {counts['inline_asm']:,} more function(s) rebuild byte for byte only with a few "
                    "instructions of inline assembly, not counted as matched." if counts["inline_asm"] else ""))
     return (progress, _card(states, counts, total, pct, platform, title=title),
             _grid_card(states, counts, total, pct, platform))
 
 
-def progress_content(states, best, platform, title=""):
+def progress_content(states, platform, title=""):
     """Render the generated README counters and treemap SVG from an ordered function map."""
-    progress, svg, _ = progress_cards(states, best, platform, title=title)
+    progress, svg, _ = progress_cards(states, platform, title=title)
     return progress, svg
 
 
@@ -538,14 +594,17 @@ def _port_text(net, proj, folder):
     except Exception:  # noqa: BLE001 - a README refresh is never a reason to lose a save
         return None
     pc, link, assets = report.get("pc"), report.get("link"), report.get("assets")
-    detail = {"code": f"{report['code']['c']:,} of {report['code']['total']:,} functions in C",
+    detail = {"code": f"{report['code']['c']:,} in C, {report['code']['total'] - report['code']['c']:,} not in C (open or set aside)",
               "compiles": f"{pc['ok'] + pc['warned']:,} of {pc['total']:,} functions compile" if pc else "not checked yet",
               "links": f"{link['undefined']:,} symbols still undefined" if link else "not checked yet",
               "assets": (f"{assets['resources']:,} resources mapped" if assets else "not checked yet")}
     lines = ["## Porting progress", "",
              "A native build of the game (Windows, Linux, macOS) needs these steps. The game's own data is never in this "
              "repository: each person's port is built from their own copy.", "", "| Step | Status | Detail |", "| :-- | :-- | :-- |"]
-    lines += [f"| {title} | {'✅ done' if step in done else '⬜ in progress'} | {detail[step]} |"
+    state = {step: "✅ done" if step in done else "⬜ not checked" if detail[step] == "not checked yet" else "⬜ in progress"
+             for step in STEPS}
+    detail = {step: "" if words == "not checked yet" else words for step, words in detail.items()}
+    lines += [f"| {title} | {state[step]} | {detail[step]} |"
               for step, title in STEPS.items()]
     runtimes = report.get("runtimes") or []
     if runtimes:

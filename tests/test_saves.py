@@ -166,7 +166,7 @@ def test_a_saved_project_comes_back_on_another_computer(worked, tmp_path):
     assert "AI agents were used during the decompilation" in readme
     assert f"**Platform:** {manifest['platform']}" in readme
     assert f"**Compiler:** {manifest['compiler']['toolchain']}" in readme
-    assert "**Progress:** 1 matching function(s), 1 best attempt(s)" in readme
+    assert "functions (50.0%) match byte for byte" in readme and "1 with an attempt saved" in readme
     assert "the only part of the project to share" in readme and "best/<function>.c" in readme  # what to share, what's in it
 
     (tmp_path / "two").mkdir()

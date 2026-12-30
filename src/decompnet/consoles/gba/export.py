@@ -17,8 +17,7 @@ from pathlib import Path
 
 from ...app.source_folders import folder_of
 from ...arch import arm
-from ...readme_links import DECOMPDECOMP, START_YOUR_OWN
-from ...rom import export_workers
+from ...rom import export_readme, export_workers
 from ...rom.export import exported_source
 from ...rom.export_process import progress_step
 from ...rom.export_process import verify as verify_build
@@ -172,6 +171,7 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
         # words proven to be addresses (written as names), where no padding can go, and what stayed a number (pointers.py)
         "pointers": sorted(proof.words), "ends": sorted(proof.ends), "loaded": sorted(proof.loaded),
         "fixed_ram": sorted(proof.fixed_ram), "watched": sorted(watched), "copied": copied, "glued": proof.glued, "calls": sorted(proof.calls.items()),
+        "kept_as_assembly": fallback,
     }
     (out / "build.json").write_text(json.dumps(build, indent=1), encoding="utf-8")
     (out / "objdiff.json").write_text(objdiff_json(functions), encoding="utf-8")
@@ -179,7 +179,9 @@ def export_gba(net, slug: str, out: Path, log=print) -> dict:
     shutil.copyfile(work / cfg["rom"]["file"], out / "baserom.gba")
     with_asm = sum(1 for f in functions if f.get("inline_asm"))
     matched = sum(1 for f in functions if f.get("c")) - with_asm
-    _docs(out, proj["name"], matched, len(functions), fallback, with_asm)
+    _agents(out)
+    game = export_readme.named(export_readme.facts(build), net.console(proj), proj["name"], cfg["rom"])
+    (out / "README.md").write_text(export_readme.page(game, out), encoding="utf-8")
     (out / ".gitignore").write_text("build/\nbaserom*\nasm/\n", encoding="utf-8")
 
     log("building the exported project to check it rebuilds the game byte for byte")
@@ -258,45 +260,7 @@ def _check_c(net, proj, row, thumb: bool, header: str) -> str | None:
     return None
 
 
-def _docs(out: Path, title: str, matched: int, total: int, fallback, with_asm: int = 0) -> None:
-    asm = f"{with_asm} more are C with a few instructions of inline assembly; " if with_asm else ""
-    notes = "".join(f"\n- `{n}`: kept as assembly, {why}" for n, why in fallback)
-    (out / "README.md").write_text(f"""# {title} (decompilation)
-
-A matching decompilation of {title} for the Game Boy Advance, started with {DECOMPDECOMP}.
-{matched} of {total} functions are C that agbcc (or old_agbcc and agbcc_arm, where the game used them) compiles to
-exactly the original code; {asm}the rest is still assembly.
-`build.py` rebuilds the ROM from this tree and checks it against your original, byte for byte.
-
-{START_YOUR_OWN}
-
-## Build
-
-1. Put your own copy of the game here as `baserom.gba` (it is in `.gitignore`; never commit it).
-2. `python build.py` (needs decompdecomp installed, for agbcc, luvdis and the Arm GNU toolchain).
-
-The first build disassembles your copy with [luvdis](https://github.com/aarant/luvdis) into `asm/`, one file per
-function, using the names in `functions.cfg`.
-
-## Layout
-
-| Path | What it is |
-| :-- | :-- |
-| `src/<folder>/<function>.c` | Decompiled functions, one per file, each matching the original. |
-| `asm/` | Assembly of everything else, made from your copy by the first build. |
-| `include/common.h` | Types, structs and prototypes worked out so far. |
-| `include/common_<source>.h` | The header of one imported source file, for the functions that came with it. |
-| `functions.cfg` | Every function's address and name (rename here, then delete `asm/` to regenerate). |
-| `build.json`, `build.py` | What's where, and the build. `build/game.ld` puts every piece at its address. |
-| `objdiff.json` | Per-function units for [objdiff](https://github.com/encounter/objdiff) and the ByteMatch report (`python build.py targets` makes their targets; build first, so it knows how the C writes each address). |
-
-Keep going with any tool: write a function as `src/<name>.c`, run `python build.py check <name>`, then
-`python build.py`. When it says *identical*, the ROM still matches. This is the base for ports and mods: once
-everything is C, the game can be rebuilt, changed and moved to other platforms.
-
-The game's code and data belong to their rights holder: keep this tree to yourself unless you have the right to
-share it.{chr(10) + chr(10) + '## Notes' + notes if notes else ''}
-""", encoding="utf-8")
+def _agents(out: Path) -> None:
     (out / "AGENTS.md").write_text("""# Working on this decompilation
 
 - Goal: C that agbcc turns into exactly the original bytes. `python build.py` must end with "identical".

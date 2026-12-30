@@ -1,0 +1,862 @@
+# The checksums in a cartridge's header (CRC1 CRC2) and the game's title, for the known good dumps in mupen64plus's
+# ROM catalogue. A header's own name is 20 characters, often in capitals (titles.py).
+033F4C13 319EE7A7	007: The World is Not Enough
+3B941695 F90A5EEB	007: The World is Not Enough
+1FBAF161 2C1C54F1	1080 Snowboarding
+58FD3F25 D92EAA8D	1080 Snowboarding
+B98BA456 5B2B76AF	64 de Hakken!! Tamagotchi Minna de Tamagotchi World
+36F22FBF 318912F2	64 Hanafuda: Tenshi no Yakusoku
+9C961069 F5EA488D	64 Oozumou
+85C18B16 DF9622AF	64 Oozumou 2
+7A6081FC FF8F7A78	64 Trump Collection: Alice no Wakuwaku Trump World
+2B38AEC0 6350B810	A Bug's Life
+82DC04FD CF2D82F4	A Bug's Life
+8F12C096 45DC17E1	A Bug's Life
+DFF227D9 0D4D8169	A Bug's Life
+F63B89CE 4582D57D	A Bug's Life
+1B598BF1 ECA29B45	AeroFighters Assault
+62F6BE95 F102D6D6	AeroFighters Assault
+80F41131 384645F6	AeroGauge
+AEBE463E CC71464B	AeroGauge
+B00903C9 3916C146	AeroGauge
+D83045C8 F29D3A36	AeroGauge
+8CC182A6 C2D0CAB0	AI Shougi 3
+2DC4FFCC C8FF5A21	Aidyn Chronicles: The First Mage
+E6A95A4F BAD2EA23	Aidyn Chronicles: The First Mage
+27C425D0 8C2D99C1	Airboarder 64
+6C45B60C DCE50E30	Airboarder 64
+A5533106 B9F25E5B	Akumajou Dracula Mokushiroku Gaiden: Legend of Cornell
+B6951A94 63C849AF	Akumajou Dracula Mokushiroku: Real Action Adventure
+DFD784AD AE426603	All Star Tennis '99
+E185E291 4E50766D	All Star Tennis '99
+C43E23A7 40B1681A	All-Star Baseball '99
+D9EDD54D 6BB8E274	All-Star Baseball '99
+5E547A4D 90E60795	All-Star Baseball 2000
+A19F8089 77884B51	All-Star Baseball 2000
+5446C6EF E18E47BB	All-Star Baseball 2001
+1FB5D932 3BA9481B	Armorines: Project S.W.A.R.M.
+3CC77150 21CDB987	Armorines: Project S.W.A.R.M.
+C0F6DB17 80E0D532	Armorines: Project S.W.A.R.M.
+4C52BBB2 CEAB0F6B	Army Men: Air Combat
+862C0657 8DFD896D	Army Men: Sarge's Heroes
+B210DF19 98B58D1A	Army Men: Sarge's Heroes
+B20F73B6 2975FC34	Army Men: Sarge's Heroes 2
+D1F7D8AB 293B0446	Asteroids Hyper 64
+41B25DC4 1B726786	Automobili Lamborghini
+FC7797BF 4A95E83C	Automobili Lamborghini
+E340A49C 74318D41	Baku Bomberman
+E73C7C4F AF93B838	Baku Bomberman 2
+DF98B95D 58840978	Bakuretsu Muteki Bangai-O
+88CF980A 8ED52EB5	Bakushou Jinsei 64: Mezase! Resort Ou
+5168D520 CA5FCD0D	Banjo to Kazooie no Daibouken
+514B6900 B4B19881	Banjo to Kazooie no Daibouken 2
+733FCCB1 444892F9	Banjo-Kazooie
+A4BF9306 BF0CDFD1	Banjo-Kazooie
+CD7559AC B26CF5AE	Banjo-Kazooie
+155B7CDF F0DA7325	Banjo-Tooie
+C2E9AA9A 475D70AA	Banjo-Tooie
+C9176D39 EA4779D1	Banjo-Tooie
+B088FBB4 441E4B1D	Bass Hunter 64
+D76333AC 0CB6219D	Bass Rush: ECOGEAR PowerWorm Championship
+BCFACCAA B814D8EF	Bassmasters 2000
+204489C1 1286CF2B	Batman Beyond: Return of the Joker
+259F7F84 7C9EED26	Batman of the Future: Return of the Joker
+6AA4DDE7 E3E2F4E7	BattleTanx
+0CAD17E6 71A5B797	BattleTanx: Global Assault
+75A4E247 6008963D	BattleTanx: Global Assault
+55D4C4CE 7753C78A	Battlezone: Rise of the Black Dogs
+9C7318D2 24AE0DC1	Beetle Adventure Racing!
+A1B64A61 D014940B	Beetle Adventure Racing!
+EDF419A8 BF1904CC	Beetle Adventure Racing!
+08FFA4B7 01F453B6	Big Mountain 2000
+08123595 0510F1DE	Bio F.R.E.A.K.S.
+AB7C101D EC58C8B0	Bio F.R.E.A.K.S.
+7EAE2488 9D40A35A	Biohazard 2
+7C647C25 D9D901E6	Blast Corps
+7C647E65 1948D305	Blast Corps
+7C64E6DB 55B924DB	Blast Corps
+65234451 EBD3346F	Blast Dozer
+7CD08B12 1153FF89	Blues Brothers 2000
+D571C883 822D3FCF	Blues Brothers 2000
+0B58B8CD B7B291D2	Body Harvest
+5326696F FE9A99C3	Body Harvest
+B3D451C6 E1CB58E2	Bokujou Monogatari 2
+5A160336 BC7B37B0	Bomberman 64
+F568D51E 7E49BA1E	Bomberman 64
+237E73B4 D63B6B37	Bomberman 64: The Second Attack!
+4446FDD6 E3788208	Bomberman Hero
+D85C4E29 88E276AF	Bomberman Hero
+67FF12CC 76BF0212	Bomberman Hero: Mirian Oujo wo Sukue!
+D72FD14D 1FED32C4	Bottom of the 9th
+1E22CF2E 42AAC813	Brunswick Circuit Pro Bowling
+85AE781A C756F05D	Buck Bumble
+D5B2339C CABCCAED	Buck Bumble
+D7C762B6 F83D9642	Buck Bumble
+4222D89F AFE0B637	Bust-A-Move '99
+8A86F073 CD45E54B	Bust-A-Move 2: Arcade Edition
+CEDCDE1E 513A0502	Bust-A-Move 2: Arcade Edition
+E328B4FA 004A28E1	Bust-A-Move 3 DX
+AC16400E CF5D071A	California Speed
+580162EC E3108BF1	Carmageddon 64
+E48E01F5 E6E51F9B	Carmageddon 64
+F00F2D4E 340FAAF4	Carmageddon 64
+4BCDFF47 AAA3AF8F	Castlevania
+64F1B7CA 71A23755	Castlevania
+F35D5335 B7667CB7	Castlevania
+F35D5F95 8AFE3D69	Castlevania
+1CC06338 87388926	Castlevania: Legacy of Darkness
+A2C54BE7 6719CBB2	Castlevania: Legacy of Darkness
+DCCF2134 9DD63578	Centre Court Tennis
+6420535A 50028062	Chameleon Twist
+A4F2F521 F0EB168E	Chameleon Twist
+B9AF8CC6 DEC9F19F	Chameleon Twist
+0549765A 93B9D042	Chameleon Twist 2
+07A69D01 9A7D41A1	Chameleon Twist 2
+CD538CE4 618AFCF9	Chameleon Twist 2
+1E0E96E8 4E28826B	Charlie Blast's Territory
+FB3C48D0 8D28F69F	Charlie Blast's Territory
+214CAD94 BE1A3B24	Chopper Attack
+2E359339 3FA5EDA6	Chopper Attack
+2BCCF9C4 403D9F6F	Choro Q 64
+26CD0F54 53EBEFE0	Choro Q 64 II: Hacha Mecha Grand Prix Race
+8ACE6683 3FBA426E	Chou Kuukan Night Pro Yakyuu King
+3A180FF4 5C8E8AF7	Chou Kuukan Night Pro Yakyuu King 2
+A7941528 61F1199D	Chou Snobow Kids
+F8009DB0 6B291823	City-Tour GP: Zennihon GT Senshuken
+2B6FA7C0 09A71225	Clay Fighter 63 1-3
+8E9692B3 4264BB2A	Clay Fighter 63 1-3
+F03C24CA C5237BCC	Clay Fighter 63 1-3
+FA5A3DFF B4C9CDB9	Clay Fighter: Sculptor's Cut
+95286EB4 B76AD58F	Command & Conquer
+AE5B9465 C54D6576	Command & Conquer
+B5025BAD D32675FD	Command & Conquer
+30C7AC50 7704072D	Conker's Bad Fur Day
+373F5889 9A6CA80A	Conker's Bad Fur Day
+46A3F7AF 0F7591D0	Cruis'n Exotica
+503EA760 E1300E96	Cruis'n USA
+5306CF45 CBC49250	Cruis'n USA
+B3402554 7340C004	Cruis'n USA
+FF2F2FB4 D161149A	Cruis'n USA
+83F3931E CB72223D	Cruis'n World
+DFE61153 D76118E6	Cruis'n World
+83CB0B87 7E325457	Custom Robo
+079501B9 AB0232AB	Custom Robo V2
+D1A78A07 52A3DD3E	CyberTiger
+E8FC8EA1 9F738391	CyberTiger
+7188F445 84410A68	Dance Dance Revolution: Disney Dancing Museum
+7ED67CD4 B4415E6D	Dark Rift
+A4A52B58 23759841	Dark Rift
+F5363349 DBF9D21B	Deadly Arts
+3F66A9D9 9BCB5B00	Defi au Tetris Magique
+17C54A61 4A83F2E7	Densha de Go! 64
+A5F667E1 DA1FBD1F	Derby Stallion 64
+630AA37D 896BD7DB	Destruction Derby 64
+DEE584A2 0F161187	Destruction Derby 64
+8979169C F189F6A0	Dezaemon 3D
+53D440E7 7519B011	Diddy Kong Racing
+596E145B F7D9879F	Diddy Kong Racing
+E402430D D2FCFC9D	Diddy Kong Racing
+FD73F775 9724755A	Diddy Kong Racing
+C16C421B A21580F7	Disney's Donald Duck: Goin' Quackers
+001A3BD0 AFB3DE1A	Disney's Tarzan
+4C261323 4F295E1A	Disney's Tarzan
+CBFE69C7 F2C0AB2A	Disney's Tarzan
+D614E5BF A76DBCC1	Disney's Tarzan
+3DF17480 193DED5A	Donald Duck: Quack Attack
+053C89A7 A5064302	Donkey Kong 64
+0DD4ABAB B5A2A91E	Donkey Kong 64
+11936D8C 6F2C4B43	Donkey Kong 64
+EC58EABF AD7C7169	Donkey Kong 64
+2C739EAC 9EF77726	Doom 64
+423E96F4 CE88F05B	Doom 64
+7AA65B36 FDCEE5AD	Doom 64
+A83E101A E937B69D	Doom 64
+B6306E99 B63ED2B2	Doraemon 2: Nobita to Hikari no Shinden
+A8275140 B9B056E8	Doraemon 3: Nobita no Machi SOS!
+BFF7B1C2 AEBF148E	Doraemon: Nobita to 3tsu no Seireiseki
+BD8E206D 98C35E1C	Doubutsu no Mori
+769D4D13 DA233FFE	Dr. Mario 64
+056EAB63 C215FCD5	Dual Heroes
+A62230C3 F0834488	Dual Heroes
+B6524461 ED6D04B1	Dual Heroes
+FBB9F1FA 6BF88689	Duck Dodgers Starring Daffy Duck
+57BFF74D DE747743	Duke Nukem 64
+A273AB56 DA33DB9A	Duke Nukem 64
+04DAF07F 0D18E688	Duke Nukem: ZER0 H0UR
+32CA974B B2C29C50	Duke Nukem: ZER0 H0UR
+DC36626A 3F3770CB	Duke Nukem: ZER0 H0UR
+492B9DE8 C6CCC81C	Earthworm Jim 3D
+DF574191 9EB5123D	Earthworm Jim 3D
+8C38E5DB B37C27D7	ECW Hardcore Revolution
+BDF9766D BD068D70	ECW Hardcore Revolution
+0DED0568 1502515E	Eikou no Saint Andrews
+F2A653CB 60633B3B	Elmo's Letter Adventure
+02B1538F C94B88D0	Elmo's Number Journey
+E13AE2DC 4FB65CE8	Eltale Monsters
+07861842 A12EBC9F	Excitebike 64
+202A8EE4 83F88B89	Excitebike 64
+861C3519 F6091CE5	Excitebike 64
+AF754F7B 1DD17381	Excitebike 64
+8E9D834E 1E8B29A9	Extreme-G
+EE802DC4 690BD57D	Extreme-G
+FDA245D2 A74A3D47	Extreme-G
+1185EC85 4B5A7731	Extreme-G XG2
+399B9B81 D533AD11	Extreme-G XG2
+5CD4150B 470CC2F1	Extreme-G XG2
+AE82687A 9A3F388D	F-1 Pole Position 64
+FDD248B2 569A020E	F-1 Pole Position 64
+38442634 66B3F060	F-1 World Grand Prix
+64BF47C4 F4BD22BA	F-1 World Grand Prix
+B70BAEE5 3A5005A8	F-1 World Grand Prix
+C006E3C0 A67B4BBB	F-1 World Grand Prix
+CC3CC8B3 0EC405A4	F-1 World Grand Prix
+07C1866E 5775CCDE	F-1 World Grand Prix II
+4D3E622E 9B828B4E	F-ZERO X
+776646F6 06B9AC2B	F-ZERO X
+B30ED978 3003C9F9	F-ZERO X
+3CECBCB8 6126BF07	F1 Racing Championship
+6DFF4C37 B1B763FD	Famista 64
+0198A651 FC219D84	FIFA 99
+7613A630 3ED696F3	FIFA 99
+C3F19159 65D2BC5A	FIFA Soccer 64
+0E31EDF0 C37249D5	FIFA: Road to World Cup 98
+CB1ACDDE CF291DF2	FIFA: Road to World Cup 98
+F5733C67 17A3973A	FIFA: Road to World Cup 98: World Cup heno Michi
+AEEF2F45 F97E30F1	Fighter Destiny 2
+0C41F9C2 01717A0D	Fighter's Destiny
+36F1C74B F2029939	Fighter's Destiny
+52F78805 8B8FCAB7	Fighter's Destiny
+FE94E570 E4873A9C	Fighter's Destiny
+49E46C2D 7B1A110C	Fighting Cup
+32EFC7CB C3EA3F20	Fighting Force 64
+66CF0FFE AD697F9C	Fighting Force 64
+22E9623F B60E52AD	Flying Dragon
+A92D52E5 1D26B655	Flying Dragon
+142A17AA 13028D96	Forsaken 64
+9E330C01 8C0314BA	Forsaken 64
+C3CD76FF 9B9DCBDE	Forsaken 64
+3261D479 ED0DBC25	Fox Sports College Hoops '99
+E8E5B179 44AA30E8	Frogger 2
+F774EAEE F0D8B13E	Fushigi no Dungeon: Fuurai no Shiren 2: Oni Shuurai! Shiren Jou!
+68FCF726 49658CBC	G.A.S.P!! Fighter's NEXTream
+AF8679B6 5E1011BF	G.A.S.P!! Fighter's NEXTream
+8F89ABA0 C34C2610	GameShark Pro V3.3
+EA6D5BF8 E2B4696C	GameShark Pro V3.3
+457B9CD9 09C55352	Ganbare Goemon: Derodero Douchuu Obake Tenkomori
+B2C6D27F 2DA48CFD	Ganbare Goemon: Mononoke Sugoroku
+21FFFD0A FA0D1D98	Ganbare Nippon! Olympics 2000
+70B0260E 6716D04C	Gauntlet Legends
+729B5E32 B728D980	Gauntlet Legends
+D543BCD6 2BA5E256	Gauntlet Legends
+489C84E6 4C6E49F9	Getter Love!!
+3EDC7E12 E26C1CC9	Gex 3: Deep Cover Gecko
+874733A4 A823745A	Gex 3: Deep Cover Gecko
+99179359 2FE7EBC3	Gex 3: Deep Cover Gecko
+89FED774 CAAFE21B	Gex 64: Enter the Gecko
+E68A000E 639166DD	Gex 64: Enter the Gecko
+8E6E01FF CCB4F948	Glover
+F5237301 99E3EE93	Glover
+4252A5AD AE6FBF4E	Goemon's Great Adventure
+4690FB1C 4CD56D44	Golden Nugget 64
+0414CA61 2E57B8AA	GoldenEye 007
+A24F4CF1 A82327BA	GoldenEye 007
+DCBC50D1 09FD1AA3	GoldenEye 007
+C49ADCA2 F1501B62	GT 64: Championship Edition
+EE4A0E33 8FD588C9	GT 64: Championship Edition
+95A80114 E0B72A7F	Hamster Monogatari 64
+09AE57B1 182A5637	Harukanaru Augusta Masters 98
+98DF9DFC 6606C189	Harvest Moon 64
+3E70E866 4438BAE8	Heiwa Pachinko World 64
+7F3CEB77 8981030A	Hercules: The Legendary Journeys
+AE90DBEB 79B89123	Hercules: The Legendary Journeys
+5C1B5FBD 7E961634	Hexen
+66751A57 54A29D6E	Hexen
+95B2B30B 2B6415C1	Hexen
+9AB3B50A BC666105	Hexen
+9CAB6AEA 87C61C00	Hexen
+D3F10E5D 052EA579	Hey You, Pikachu!
+35FF8F1A 6E79E3BE	Hiryuu no Ken Twin
+277B129D DD3879FF	Holy Magic Century
+75FA0E14 C9B3D105	Holy Magic Century
+0C581C7A 3D6E20E4	Hoshi no Kirby 64
+BCB1F89F 060752A2	Hoshi no Kirby 64
+C1D702BD 6D416547	Hoshi no Kirby 64
+CA1BB86F 41CCA5C5	Hoshi no Kirby 64
+C7C98F8E 42145DDE	Hot Wheels Turbo Racing
+E7D20193 C1158E93	Hot Wheels Turbo Racing
+5535972E BD8E3295	Human Grand Prix: New Generation
+0DE2CE36 D41D29E6	Hybrid Heaven
+102888BF 434888CA	Hybrid Heaven
+641D3A7F 86820466	Hybrid Heaven
+29A045CE ABA9060E	Hydro Thunder
+B58988E9 B1FC4BE8	Hydro Thunder
+C8DC65EB 3D8C8904	Hydro Thunder
+2FC5C34C 7A05CC9D	Hyper Olympics in Nagano 64
+77DA3B8D 162B0D7C	Ide Yousuke no Mahjong Juku
+D692CC5E EC58D072	Iggy's Reckin' Balls
+E616B5BC C9658B88	Iggy's Reckin' Balls
+69458B9E FC95F936	Iggy-kun no Bura Bura Poyon
+8C138BE0 95700E46	In-Fisherman Bass Hunter 64
+AF9DCC15 1A723D88	Indiana Jones and the Infernal Machine
+E436467A 82DE8F9B	Indy Racing 2000
+7F0FDA09 6061CE0B	International Superstar Soccer '98
+F41B6343 C10661E6	International Superstar Soccer '98
+336364A0 06C8D5BF	International Superstar Soccer 2000
+8E835437 CD5748B4	International Superstar Soccer 2000
+BAE8E871 35FF944E	International Superstar Soccer 2000
+5F2763C4 62412AE5	International Superstar Soccer 64
+E2D37CF0 F57E4EAE	International Superstar Soccer 64
+20073BC7 5E3B0111	International Track & Field 2000
+6712C779 3B72781D	International Track & Field Summer Games
+D137A2CA 62B65053	Itoi Shigesato no Bass Tsuri No. 1 Kettei Ban!
+87766747 91C27165	J.League Dynamite Soccer 64
+54554A42 E4985FFB	J.League Live 64
+C6CE0AAA D117F019	J.League Tactics Soccer
+E8D29DA0 15E61D94	J.League Tactics Soccer
+C73AD016 48C5537D	Jangou Simulation Mahjong Do 64
+69256460 B9A3F586	Jeopardy!
+21F7ABFB 6A8AA7E8	Jeremy McGrath Supercross 2000
+BB30B1A5 FCF712CE	Jeremy McGrath Supercross 2000
+68D7A1DE 0079834A	Jet Force Gemini
+8A6009B6 94ACE150	Jet Force Gemini
+DFD8AB47 3CDBEB89	Jet Force Gemini
+AF19D9F5 B70223CC	Jikkyou G1 Stable
+63112A53 A29FA88F	Jikkyou J.League 1999: Perfect Striker 2
+146C4366 72A6DEB3	Jikkyou J.League Perfect Striker
+0AC244D1 1F0EC605	Jikkyou Powerful Pro Yakyuu 2000
+4264DF23 BE28BDF7	Jikkyou Powerful Pro Yakyuu 2000
+34495BAD 502E9D26	Jikkyou Powerful Pro Yakyuu 4
+D7891F1C C3E43788	Jikkyou Powerful Pro Yakyuu 4
+D22943DA AC2B77C0	Jikkyou Powerful Pro Yakyuu 5
+B75E20B7 B3FEFDFD	Jikkyou Powerful Pro Yakyuu 6
+6EDD4766 A93E9BA8	Jikkyou Powerful Pro Yakyuu: Basic Ban 2001
+E0A79F8C 32CC97FA	Jikkyou World Soccer 3
+3FEA5620 7456DB40	Jikkyou World Soccer: World Cup France '98
+C954B38C 6F62BEB3	Jikkyou World Soccer: World Cup France '98
+E1C7ABD6 4E707F28	Jikkyou World Soccer: World Cup France '98
+4AAAF6ED 376428AD	Jinsei Game 64
+0F743195 D8A6DB95	John Romero's Daikatana
+9D7E3C4B E60F4A6C	John Romero's Daikatana
+D0151AB0 FE5CA14B	John Romero's Daikatana
+4F29474F 30CB707A	Kakutou Denshou: F-Cup Maniax
+36281F23 009756CF	Ken Griffey Jr.'s Slugfest
+979B263E F8470004	Killer Instinct Gold
+9E8FCDFA 49F5652B	Killer Instinct Gold
+9E8FE2BA 8B270770	Killer Instinct Gold
+F908CA4C 36464327	Killer Instinct Gold
+519EA4E1 EB7584E8	King Hill 64: Extreme Snowboarding
+75BC6AD6 78552BC9	Kira to Kaiketsu! 64 Tanteidan
+0D93BA11 683868A6	Kirby 64: The Crystal Shards
+46039FB4 0337822C	Kirby 64: The Crystal Shards
+4A997C74 E2087F99	Knife Edge: Nose Gunner
+931AEF3F EF196B90	Knife Edge: Nose Gunner
+FCE0D799 65316C54	Knife Edge: Nose Gunner
+0894909C DAD4D82D	Knockout Kings 2000
+E3D6A795 2A1C5D3C	Knockout Kings 2000
+1739EFBA D0B43A68	Kobe Bryant in NBA Courtside
+616B8494 8A509210	Kobe Bryant's NBA Courtside
+7F304099 52CF5276	Last Legion UX
+096A40EA 8ABE0A10	LEGO Racers
+F478D8B3 9716DD6D	LEGO Racers
+2B696CB4 7B93DCD8	Les Razmoket: La Chasse Aux Tresors
+3D67C62B 31D03150	Let's Smash Tennis
+255018DF 57D6AE3A	Lode Runner 3-D
+60460680 305F0E72	Lode Runner 3-D
+964ADD0B B29213DB	Lode Runner 3-D
+0AA0055B 7637DF65	Looney Tunes: Duck Dodgers
+2483F22B 136E025E	Lylat Wars
+F4CBE92C B392ED12	Lylat Wars
+1145443D 11610EDB	Mace: The Dark Age
+6B700750 29D621FE	Mace: The Dark Age
+13836389 265B3C76	Madden Football 64
+A197CB52 7520DE0E	Madden Football 64
+0CB81686 5FD85A81	Madden NFL 2000
+EB38F792 190EA246	Madden NFL 2001
+D7134F8D C11A00B5	Madden NFL 2002
+3925D625 8C83C75E	Madden NFL 99
+DEB78BBA 52F6BD9D	Madden NFL 99
+75B61647 7ADABF78	Magical Tetris Challenge
+E1EF93F7 14908B0B	Magical Tetris Challenge
+E4906679 9F243F05	Magical Tetris Challenge
+80C8564A 929C65AB	Magical Tetris Challenge Featuring Mickey
+C53EDC41 ECE19359	Mahjong 64
+CCCC821E 96E88A83	Mahjong Hourouki Classic
+0FC42C70 8754F1CD	Mahjong Master
+80C1C05C EA065EF4	Major League Baseball Featuring Ken Griffey Jr.
+CDB998BE 1024A5C8	Major League Baseball Featuring Ken Griffey Jr.
+62E957D0 7FC15A5D	Mario Golf
+664BA3D4 678A80B7	Mario Golf
+D48944D1 B0D93A0E	Mario Golf 64
+2577C7D4 D18FAAAE	Mario Kart 64
+3E5055B6 2E92DA52	Mario Kart 64
+6BFF4758 E5FF5D5E	Mario Kart 64
+C3B6DE9D 65D2DE76	Mario Kart 64
+C9C3A987 5810344C	Mario Kart 64
+9A9890AC F0C313DF	Mario no Photopie
+2829657E A0621877	Mario Party
+9C663069 80F24A80	Mario Party
+ADA815BE 6028622F	Mario Party
+82380387 DFC744D9	Mario Party 2
+9EA95858 AF72B618	Mario Party 2
+ED567D0F 38B08915	Mario Party 2
+0B0AB4CD 7B158937	Mario Party 3
+7C3829D9 6E8247CE	Mario Party 3
+C5674160 0F5F453C	Mario Party 3
+3BA7CDDC 464E52A0	Mario Story
+5001CF4F F30CB3BD	Mario Tennis
+839F3AD5 406D15FA	Mario Tennis
+3A6C42B5 1ACADA1B	Mario Tennis 64
+0EC158F5 FB3E6896	Mega Man 64
+1001F10C 3D51D8C1	Mia Hamm Soccer 64
+E36166C2 8613A2E5	Michael Owens WLS 2000
+736AE6AF 4117E9C7	Mickey no Racing Challenge USA
+DED0DD9A E78225A7	Mickey's Speedway USA
+FA8C4571 BBE7F9C0	Mickey's Speedway USA
+2A49018D D0034A02	Micro Machines 64 Turbo
+F1850C35 ACE07912	Micro Machines 64 Turbo
+E4B35E4C 1AC45CC9	Midway's Greatest Arcade Hits Volume 1
+09D53E16 3AB268B9	Mike Piazza's Strike Zone
+2E955ECD F3000884	Milo's Astro Lanes
+9A490D9D 8F013ADC	Milo's Astro Lanes
+0B93051B 603D81F9	Mischief Makers
+418BDA98 248A0F58	Mischief Makers
+BFA526B4 0691E430	Mischief Makers
+20095B34 343D9E87	Mission Impossible
+2256ECDA 71AB1B9C	Mission Impossible
+26035CF8 802B9135	Mission Impossible
+5F6A04E2 D4FA070D	Mission Impossible
+93EB3F7E 81675E44	Mission Impossible
+EBA949DC 39BAECBD	Mission Impossible
+28768D6D B379976C	Monaco Grand Prix
+28705FA5 B509690E	Monaco Grand Prix: Racing Simulation 2
+5AC383E1 D712E387	Monopoly
+B19AD999 7E585118	Monster Truck Madness 64
+D3D806FC B43AA2A8	Monster Truck Madness 64
+E8E8DD70 415DD198	Morita Shougi 64
+417DD4F4 1B482FE2	Mortal Kombat 4
+73036F3B CE0D69E9	Mortal Kombat 4
+C34304AC 2D79C021	Mortal Kombat Mythologies: Sub-Zero
+FF44EDC4 1AAE9213	Mortal Kombat Mythologies: Sub-Zero
+83F33AA9 A901D40D	Mortal Kombat Trilogy
+8C3D1192 BEF172E1	Mortal Kombat Trilogy
+D9F75C12 A8859B59	Mortal Kombat Trilogy
+2AF9B65C 85E2A2D7	MRC: Multi Racing Championship
+A6B6B413 15D113CC	MRC: Multi Racing Championship
+B8F0BD03 4479189E	MRC: Multi Racing Championship
+1938525C 586E9656	Ms. Pac-Man: Maze Madness
+7F9345D3 841ECADE	Mystical Ninja 2 Starring Goemon
+F5360FBE 2BF1691D	Mystical Ninja Starring Goemon
+FCBCCB21 72903C6B	Mystical Ninja Starring Goemon
+6D452016 713C09EE	Nagano Winter Olympics '98
+8D2BAE98 D73725BF	Nagano Winter Olympics '98
+5129B6DA 9DEF3C8C	Namco Museum 64
+DF331A18 5FD4E044	NASCAR 2000
+23749578 80DC58FD	NASCAR 99
+AE4992C9 9253B253	NASCAR 99
+916852D8 73DBEAEF	NBA Courtside 2: Featuring Kobe Bryant
+4E69B487 FE18E290	NBA Hangtime
+C788DCAE BD03000A	NBA Hangtime
+36ACBA9B F28D4D94	NBA In the Zone '98
+6A121930 665CC274	NBA In the Zone '98
+A292524F 3D6C2A49	NBA In the Zone '99
+AAE11F01 2625A045	NBA In the Zone 2
+8DF95B18 ECDA497B	NBA In the Zone 2000
+B3054F9F 96B69EB5	NBA In the Zone 2000
+B6D0CAA0 E3F493C8	NBA Jam 2000
+EBEEA8DB F2ECB23C	NBA Jam 2000
+810729F6 E03FCFC1	NBA Jam 99
+E600831E 59F422A8	NBA Jam 99
+5F25B0EE 6227C1DB	NBA Live 2000
+EB499C8F CD4567B6	NBA Live 2000
+57F81C9B 1133FA35	NBA Live 99
+CF84F45F 00E4F6EB	NBA Live 99
+ACDE962F B2CBF87F	NBA Pro 98
+8D1780B6 57B3B976	NBA Pro 99
+3FFE80F4 A7C15F7E	NBA Showtime: NBA on NBC
+147E0EDB 36C5B12C	Neon Genesis Evangelion
+D094B170 D7C4B5CC	NFL Blitz
+15A00969 34E5A285	NFL Blitz 2000
+5B755842 6CA39C7A	NFL Blitz 2000
+36FA35EB E85E2E36	NFL Blitz 2001
+30EAD54F 31620BF6	NFL Blitz: Special Edition
+88BD5A9E E81FDFBF	NFL Quarterback Club 2000
+E3AB4ED0 83040DD2	NFL Quarterback Club 2000
+28784622 FFB22985	NFL Quarterback Club 2001
+4B629EF4 99B21D9B	NFL Quarterback Club 98
+D89BE2F8 99C97ADF	NFL Quarterback Club 98
+52A3CF47 4EC13BFC	NFL Quarterback Club 99
+BE76EDFF 20452D09	NFL Quarterback Club 99
+287D601E ABF4F8AE	NHL 99
+591A806E A5E6921D	NHL 99
+82EFDC30 806A2461	NHL Blades of Steel '99
+29CE7692 71C58579	NHL Breakaway 98
+6DFDCDC3 4DE701C8	NHL Breakaway 98
+441768D0 7D73F24F	NHL Breakaway 99
+874621CB 0031C127	NHL Breakaway 99
+A9895CD9 7020016C	NHL Pro 99
+2857674D CC4337DA	Nightmare Creatures
+CD3C3CDF 317793FA	Nintama Rantarou 64 Game Gallery
+67D20729 F696774C	Nintendo All-Star! Dairantou Smash Brothers
+4998DDBB F7B7AEBC	Nuclear Strike 64
+8A97A197 272DF6C1	Nuclear Strike 64
+8F50B845 D729D22F	Nuclear Strike 64
+D83BB920 CC406416	Nushi Tsuri 64
+5B9B1618 1B43C649	Nushi Tsuri 64: Shiokaze ni Notte
+2655BB70 667D9925	O.D.T.
+E86415A6 98395B53	O.D.T.
+319093EC 0FC209EF	Off Road Challenge
+812289D0 C2E53296	Off Road Challenge
+0375CF67 56A93FAA	Ogre Battle 64: Person of Lordly Caliber
+E6419BC5 69011DE3	Ogre Battle 64: Person of Lordly Caliber
+7EC22587 EF1AE323	Olympic Hockey Nagano '98
+90F43037 5C5370F5	Olympic Hockey Nagano '98
+AE2D3A35 24F0D41A	Olympic Hockey Nagano '98
+DC649466 572FF0D9	Onegai Monsters
+D5898CAF 6007B65B	Operation WinBack
+74554B3B F4AEBCB5	Pachinko 365 Nichi
+19AB29AF C71BCD28	Paper Mario
+65EEE53A ED7D733C	Paper Mario
+3E198D9E F2E1267E	Paperboy
+AC976B38 C3A9C97A	Paperboy
+CFE2CB31 4D6B1E1D	Parlor! Pro 64: Pachinko Jikki Simulation Game
+F468118C E32EE44E	PD Ultraman Battle Collection 64
+73ABB1FB 9CCA6093	Penny Racers
+C83CEB83 FDC56219	Penny Racers
+41F2B98F B458B466	Perfect Dark
+96747EB4 104BB243	Perfect Dark
+DDF460CC 3CA634C0	Perfect Dark
+E4B08007 A602FF33	Perfect Dark
+B54CE881 BCCB6126	PGA European Tour
+EE08C602 6BC2D5A6	PGA European Tour
+3F245305 FC0B74AA	Pikachu Genki Dechu
+09CC4801 E42EE491	Pilotwings 64
+1AA05AD5 46F52D80	Pilotwings 64
+C851961C 78FCAAFA	Pilotwings 64
+EC0F690D 32A7438C	Pocket Monsters Snap
+665E8259 D098BD1D	Pocket Monsters Stadium
+63775886 5FB80E7B	Pocket Monsters Stadium 2
+EE4FD7C2 9CF1D938	Pocket Monsters Stadium Kin Gin
+19C553A7 A70F4B52	Pokemon Puzzle League
+3EB2E6F3 062F9EFE	Pokemon Puzzle League
+4A1CD153 D830AEF8	Pokemon Puzzle League
+7A4747AC 44EEEC23	Pokemon Puzzle League
+4FF5976F ACF559D8	Pokemon Snap
+5753720D 2A8A884D	Pokemon Snap
+7BB18D40 83138559	Pokemon Snap
+817D286A EF417416	Pokemon Snap
+BA6C293A 9FAFA338	Pokemon Snap
+C0C85046 61051B05	Pokemon Snap
+CA12B547 71FA4EE4	Pokemon Snap
+39119872 07722E9F	Pokemon Snap Station
+1A122D43 C17DAF0F	Pokemon Stadium
+42011E1B E3552DB5	Pokemon Stadium
+84077275 57315B9C	Pokemon Stadium
+90F5D9B3 9D0EDCF0	Pokemon Stadium
+91C9E05D AD3AAFB9	Pokemon Stadium
+9C8FB2FA 9B84A09B	Pokemon Stadium
+A23553A3 42BF2D39	Pokemon Stadium
+A53FA82D DAE2C15D	Pokemon Stadium
+B6E549CE DC8134C0	Pokemon Stadium
+03571182 892FD06D	Pokemon Stadium 2
+2952369C B6E4C3A8	Pokemon Stadium 2
+439B7E7E C1A1495D	Pokemon Stadium 2
+AC5AA5C7 A9B0CDC3	Pokemon Stadium 2
+D0A1FC5B 2FB8074B	Pokemon Stadium 2
+EFCEAF00 22094848	Pokemon Stadium 2
+41380792 A167E045	Polaris SnoCross
+D7A6DCFA CCFEB6B7	Power League 64
+39F60C11 AB2EBA7D	Power Rangers: Lightspeed Rescue
+CF8957AD 96D57EA9	Power Rangers: Lightspeed Rescue
+F3D27F54 C111ACF9	Premier Manager 64
+9BA10C4E 0408ABD3	Pro Mahjong Kiwame 64
+1BDCB30F A132D876	Pro Mahjong Tsuwamono 64: Jansou Battle ni Chousen
+4B4672B9 2DBE5DE7	Puyo Puyo 4: Puyo Puyo Party
+94807E6B 60CC62E4	Puyo Puyo Sun 64
+C0DE0747 A2DF72D3	Puzzle Bobble 64
+16931D74 65DC6D34	Quake 64
+9F5BF79C D2FE08A0	Quake 64
+7433D9D7 2C4322D0	Quake II
+BDA8F143 B1AF2D62	Quake II
+C8BB4DD9 CC5F430B	Quest 64
+2877AC2D C3DC139A	Racing Simulation 2
+67D21868 C5424061	Rakuga Kids
+9F1ECAF0 EEC48A0E	Rakuga Kids
+35D9BA0C DF485586	Rally '99
+73A88E3D 3AC5C571	Rally Challenge 2000
+5DFC4249 99529C07	Rampage 2: Universal Tour
+673D099B A4C808DE	Rampage 2: Universal Tour
+84D44448 67CA19B0	Rampage: World Tour
+C29FF9E4 264BFE7D	Rampage: World Tour
+0304C48E AC4001B8	Rat Attack
+20FD0BF1 F5CF1D87	Rat Attack
+60D5E10B 8BEDED46	Rayman 2: The Great Escape
+F3C5BF9B 160F33E2	Rayman 2: The Great Escape
+3918834A 15B50C29	Razor Freestyle Scooter
+0F1FA987 BFC1AFA6	Re-Volt
+C3E7E29E 5D7251CC	Re-Volt
+8BD4A334 1E138B05	Ready 2 Rumble Boxing
+EAB7B429 BAC92C57	Ready 2 Rumble Boxing
+E9219533 13FBAFBD	Ready 2 Rumble Boxing: Round 2
+9B500E8E E90550B3	Resident Evil 2
+AA18B1A5 07DB6AEB	Resident Evil 2
+02D8366A 6CABEF9C	Road Rash 64
+F050746C 247B820B	Road Rash 64
+0B6B4DDB 9671E682	Roadsters Trophy
+74E87A70 6293AED4	Roadsters Trophy
+272B690F AD0A7A77	Robot Ponkottsu 64: 7tsu no Umi no Caramel
+9FF69D4F 195F0059	Robotron 64
+AC8E4B32 E7B47326	Robotron 64
+0C5EE085 A167DD3E	Rocket: Robot on Wheels
+9FD375F8 45F32DC8	Rocket: Robot on Wheels
+D666593B D7A25C07	Rockman Dash
+2500267E 2A7EC3CE	RR64: Ridge Racer 64
+FEE97010 4E94A9A0	RR64: Ridge Racer 64
+658F8F37 1813D28D	RTL World League Soccer 2000
+0AC61D39 ABFA03A6	Rugrats in Paris: The Movie
+1FC21532 0B6466D4	Rugrats in Paris: The Movie
+451ACA0F 7863BC8A	Rugrats: Die grosse Schatzsuche
+0C02B3C5 9E2511B8	Rugrats: Scavenger Hunt
+4D3ADFDA 7598FCAE	Rugrats: Treasure Hunt
+B7CF2136 FA0AA715	Rush 2: Extreme Racing USA
+EDD6E031 68136013	Rush 2: Extreme Racing USA
+769147F3 2033C10E	S.C.A.R.S.
+918E2D60 F865683E	S.C.A.R.S.
+5E3E60E8 4AB5D495	Saikyou Habu Shougi
+51D29418 D5B46AE3	San Francisco Rush 2049
+B9A9ECA2 17AAE48E	San Francisco Rush 2049
+2A6B1820 6ABCF466	San Francisco Rush: Extreme Racing
+61D116B0 FA24D60C	San Francisco Rush: Extreme Racing
+0C814EC4 58FE5CA8	Scooby-Doo!: Classic Creep Capers
+E3BD221D 3C0834D3	Scooby-Doo!: Classic Creep Capers
+EBF5F6B7 C956D739	SD Hiryuu no Ken Densetsu
+3A4760B5 2D74D410	Shadow Man
+60C437E5 A2251EE3	Shadow Man
+84D5FD75 BBFD3CDF	Shadow Man
+EA06F8C3 07C2DEED	Shadow Man
+02B46F55 61778D0B	Shadowgate 64: Trials Of The Four Towers
+036897CE E0D4FA54	Shadowgate 64: Trials Of The Four Towers
+2BC1FCF2 7B9A0DF4	Shadowgate 64: Trials Of The Four Towers
+D84EEA84 45B2F1B4	Shadowgate 64: Trials Of The Four Towers
+551C7F43 9149831C	Shin Nihon Pro Wrestling: Toukon Road 2: The Next Generation
+EF703CA4 4D4A9AC9	Shin Nihon Pro Wrestling: Toukon Road: Brave Spirits
+B1D5280C 4BA7BC2A	Sim City 2000
+84FC04FF B1253CE9	Snobow Kids
+2EF4D519 C64A0C5E	Snow Speeder
+5FD7CDA0 D9BB51AD	Snowboard Kids
+DBF4EA9D 333E82C0	Snowboard Kids
+930C29EA 939245BF	Snowboard Kids 2
+C2751D1A F8C19BFF	Snowboard Kids 2
+22212351 4046594B	Sonic Wings Assault
+20B53662 7B61899F	South Park
+7ECBE939 3C331795	South Park
+91B66D42 16AC4E46	South Park
+07F3B276 EC8F3D39	South Park Rally
+4F8AFC3A F7912DF2	South Park Rally
+C00CA948 8E60D34B	South Park: Chef's Luv Shack
+37463412 EAC5388D	Space Dynamites
+EBFE2397 FF74DA34	Space Invaders
+BFE23884 EF48EAAF	Space Station Silicon Valley
+FC70E272 08FFE7AA	Space Station Silicon Valley
+A60ED171 3D85D06E	Spider-Man
+A7D015F8 2289AA43	Star Fox 64
+BA780BA0 0F21DB34	Star Fox 64
+FFCAA7C1 68858537	Star Fox 64
+B703EB23 28AAE53A	Star Soldier: Vanishing Earth
+DDD93C85 DAE381E8	Star Soldier: Vanishing Earth
+F163A242 F2449B3B	Star Twins
+3D02989B D4A381E2	Star Wars Episode I: Battle for Naboo
+EAE6ACE2 020B4384	Star Wars Episode I: Battle for Naboo
+53ED2DC4 06258002	Star Wars Episode I: Racer
+61F5B152 046122AB	Star Wars Episode I: Racer
+72F70398 6556A98B	Star Wars Episode I: Racer
+219191C1 33183C61	Star Wars: Rogue Squadron
+66A24BEC 2EADD94F	Star Wars: Rogue Squadron
+7EE0E8BB 49E411AA	Star Wars: Rogue Squadron
+C7F30CFA ECB0FA36	Star Wars: Rogue Squadron
+264D7E5C 18874622	Star Wars: Shadows of the Empire
+4147B091 63251060	Star Wars: Shadows of the Empire
+4D486681 AB7D9245	Star Wars: Shadows of the Empire
+4DD7ED54 74F9287D	Star Wars: Shadows of the Empire
+827E4890 958468DC	Star Wars: Shutsugeki! Rogue Chuutai
+FE24AC63 1B41AA17	Star Wars: Teikoku no Kage
+0684FBFB 5D3EA8A5	StarCraft 64
+42CF5EA3 9A1334DF	StarCraft 64
+94EDA5B8 8673E903	Starshot: Space Circus Fever
+D89E0E55 B17AA99A	Starshot: Space Circus Fever
+9510D8D7 35100DD2	Stunt Racer 64
+F4646B69 C5751095	Super B-Daman: Battle Phoenix 64
+AA1D215A 91CBBE9A	Super Bowling
+F3F2F385 6E490C7F	Super Bowling
+4EAA3D0E 74757C24	Super Mario 64
+635A2BFF 8B022326	Super Mario 64
+A03CF036 BCC1C5D2	Super Mario 64
+D6FBA4A8 6326AA2C	Super Mario 64: Shindou Edition
+66572080 28E348E1	Super Robot Spirits
+1649D810 F73AD6D2	Super Robot Taisen 64
+916B8B5B 780B85A4	Super Smash Bros.
+93945F48 5C0F2E30	Super Smash Bros.
+DD26FDA1 CB4A6BE3	Super Smash Bros.
+9CE02E22 206EF1B0	Super Speed Race 64
+2CBB127F 09C2BFD8	Supercross 2000
+C1452553 5D7B24D9	Supercross 2000
+A2E8F35B C9DC87D9	Superman
+B44CAB74 07029A29	Superman
+35E811F3 99792724	Susume! Taisen Puzzle Dama Toukon! Marumata Chou
+AEBCDD54 15FF834A	Taz Express
+D9042FBB FCFF997C	Telefoot Soccer 2000
+963ADBA6 F7D5C89B	Tetris 64
+0FE684A9 8BB77AC4	Tetrisphere
+3C1FDABE 02A4E0BA	Tetrisphere
+F82DD377 8C3FB347	TG Rally 2
+5354631C 03A2DEF0	The Legend of Zelda: Majora's Mask
+E97955C6 BC338D38	The Legend of Zelda: Majora's Mask
+6AECEC4F F0924814	The Legend of Zelda: Majora's Mask: Collector's Edition
+BF799345 39FF7A02	The Legend of Zelda: Majora's Mask: Preview Demo
+09465AC3 F8CB501B	The Legend of Zelda: Ocarina of Time
+B044B569 373C1985	The Legend of Zelda: Ocarina of Time
+B2055FBD 0BAB4E0C	The Legend of Zelda: Ocarina of Time
+F3DD35BA 4152E075	The Legend of Zelda: Ocarina of Time
+1D4136F3 AF63EEA9	The Legend of Zelda: Ocarina of Time: Master Quest
+F034001A AE47ED06	The Legend of Zelda: Ocarina of Time: Master Quest
+2153143F 992D6351	The New Tetris
+E61CFF0A CE1C0D71	The New Tetris
+FC74D475 9A0278AB	The Powerpuff Girls: Chemical X-Traction
+4EBFDD33 664C9D84	Tigger's Honey Hunt
+E0C4F72F 769E1506	Tigger's Honey Hunt
+916AE6B8 8817AB22	Tokisora Senshi Turok
+2B4F4EFB 43C511FE	Tom and Jerry in Fists of Furry
+63E7391C E6CCEA33	Tom and Jerry in Fists of Furry
+392A0C42 B790E77D	Tom Clancy's Rainbow Six
+486BF335 034DCC81	Tom Clancy's Rainbow Six
+4875AF3D 9A66D3A2	Tom Clancy's Rainbow Six
+8D412933 588F64DB	Tom Clancy's Rainbow Six
+093F916E 4408B698	Tonic Trouble
+EF9E9714 C03B2C7D	Tonic Trouble
+204EC022 B119D185	Tony Hawk's Pro Skater
+9F8926A5 0587B409	Tony Hawk's Pro Skater
+E0144180 650B78C9	Tony Hawk's Pro Skater
+84EAB557 C88A190F	Tony Hawk's Pro Skater 2
+99150E18 1266E6A5	Tony Hawk's Pro Skater 2
+5F3F49C6 0DC714B0	Top Gear Hyper Bike
+845B0269 57DE9502	Top Gear Hyper Bike
+8ECC02F0 7F8BDE81	Top Gear Hyper Bike
+0578F24F 9175BF17	Top Gear Overdrive
+D09BA538 1C1A5489	Top Gear Overdrive
+D741CD80 ACA9B912	Top Gear Overdrive
+0E596247 753D4B8B	Top Gear Rally
+62269B3D FE11B1E8	Top Gear Rally
+7F43E701 536328D1	Top Gear Rally
+BE5973E0 89B0EDB8	Top Gear Rally 2
+BEBAB677 51B0B5E4	Top Gear Rally 2
+CFEF2CD6 C9E973E6	Top Gear Rally 2
+CB93DB97 7F5C63D5	Toy Story 2: Buzz L'eclair A La Rescousse!
+A150743E CF2522CD	Toy Story 2: Buzz Lightyear to the Rescue!
+CCEB3858 26952D97	Toy Story 2: Buzz Lightyear to the Rescue!
+782A9075 E552631D	Toy Story 2: Captain Buzz Lightyear auf Rettungsmission!
+91691C3D F4AC5B4D	Transformers: Beast Wars Metals 64
+4D79D316 E8501B33	Transformers: Beast Wars Transmetal
+FE4B6B43 081D29A7	Triple Play 2000
+B6BC0FB0 E3812198	Tsumi to Batsu: Hoshi no Keishousha
+2E0E7749 B8B49D59	Turok 2: Seeds of Evil
+49088A11 6494957E	Turok 2: Seeds of Evil
+E0B92B94 80E87CBD	Turok 2: Seeds of Evil
+E8C95AFC 35D121DA	Turok 2: Seeds of Evil
+FE05840B 9393320C	Turok 2: Seeds of Evil
+6A162FF2 2093704C	Turok 3: Shadow of Oblivion
+89A579F1 667E97EF	Turok 3: Shadow of Oblivion
+2F7009DD FC3BAC53	Turok: Dinosaur Hunter
+2F700DCD 176CC5C9	Turok: Dinosaur Hunter
+2F70F10D 5C4187FF	Turok: Dinosaur Hunter
+665FD963 B5CC6612	Turok: Dinosaur Hunter
+66E4FA0F DE88C7D0	Turok: Legenden des Verlorenen Landes
+1EA26214 E790900F	Turok: Rage Wars
+ADB9498B DAF28F55	Turok: Rage Wars
+BBC99D32 117DAA80	Twisted Edge Extreme Snowboarding
+E688A5B8 B14B3F18	Twisted Edge Extreme Snowboarding
+28D5562D E4D5AE50	Uchhannanchan no Hono no Challenger: Denryu IraIra Bou
+3C059038 C8BF2182	V-Rally Edition 99
+4D0224A5 1BEB5794	V-Rally Edition 99
+636E6B19 E57DDC5F	V-Rally Edition 99
+151F79F4 8EEDC8E5	Vigilante 8
+6EDA5178 D396FEC1	Vigilante 8
+E2BC82A2 591CD694	Vigilante 8
+EA71056A E4214847	Vigilante 8
+DD10BC7E F900B351	Vigilante 8: 2nd Offence
+F5C5866D 052713D9	Vigilante 8: 2nd Offense
+60006C98 2605A381	Violence Killer: Turok New Generation
+2FDAA221 A588A7CE	Virtual Chess 64
+82B3248B E73E244D	Virtual Chess 64
+4E4A7643 A37439D7	Virtual Pool 64
+98F9F2D0 03D9F09C	Virtual Pool 64
+CD094235 88074B62	Virtual Pro Wrestling 2: Oudou Keishou
+045C08C4 4AFD798B	Virtual Pro Wrestling 64
+0C5057AD 046E126E	Waialae Country Club: True Golf Classics
+8066D58A C3DECAC1	Waialae Country Club: True Golf Classics
+93053075 261E0F43	Waialae Country Club: True Golf Classics
+DD318CE2 B73798BA	Waialae Country Club: True Golf Classics
+D715CC70 271CF5D6	War Gods
+F7FE28F6 C3F2ACC3	War Gods
+492F4B61 04E5146A	Wave Race 64
+5C9191D6 B30AC306	Wave Race 64
+650EFA96 30DDF9A7	Wave Race 64
+7DE11F53 74872F9D	Wave Race 64
+535DF3E2 609789F1	Wave Race 64: Shindou Edition
+2209094B 2C9559AF	Wayne Gretzky's 3D Hockey
+6B45223F F00E5C56	Wayne Gretzky's 3D Hockey
+DC3BAA59 0ABB456A	Wayne Gretzky's 3D Hockey
+F1301043 FD80541A	Wayne Gretzky's 3D Hockey
+5A9D3859 97AAE710	Wayne Gretzky's 3D Hockey '98
+661B45F3 9ED6266D	Wayne Gretzky's 3D Hockey '98
+396F5ADD 6693ECA7	WCW Backstage Assault
+33BE8CD6 EC186912	WCW Mayhem
+AA7B0658 9C96937B	WCW Mayhem
+D4C45A1A F425B25E	WCW Nitro
+2C3E19BD 5113EE5E	WCW vs. nWo: World Tour
+71BE60B9 1DDBFB3C	WCW vs. nWo: World Tour
+8BDBAF68 345B4B36	WCW vs. nWo: World Tour
+68E8A875 0CE7A486	WCW-nWo Revenge
+DEE596AB AF3B7AE7	WCW-nWo Revenge
+CEA8B54F 7F21D503	Wetrix
+DCB6EAFA C6BBCFA3	Wetrix
+E896092B DC244D4E	Wheel of Fortune
+0CEBC4C7 0C9CE932	Wild Choppers
+1FA056E0 A4B9946A	WinBack
+ED98957E 8242DCAC	WinBack: Covert Operations
+132D2732 C70E9118	Wipeout 64
+54310E7D 6B5430D8	Wipeout 64
+E43C9765 05B1C1BE	Wonder Project J2: Koruro no Mori no Jozet
+BD636D6A 5D1F54BA	World Cup 98
+F9FC3090 FF014EC2	World Cup 98
+308DFEC8 CE2EB5F6	World Driver Championship
+AC062778 DFADFCB8	World Driver Championship
+13E959A0 0E93CAB0	Worms: Armageddon
+2D21C57B 8FE4C58C	Worms: Armageddon
+5BF45B7B 596BEEE8	WWF Attitude
+8F3151C8 4F3AF545	WWF Attitude
+D2BE2F14 38453788	WWF Attitude
+4E4B0640 1B49BCFB	WWF No Mercy
+6C80F13B 427EDEAA	WWF No Mercy
+6D8DF08E D008C3CF	WWF No Mercy
+8CDB94C2 CB46C6F0	WWF No Mercy
+12737DA5 23969159	WWF WrestleMania 2000
+90A59003 31089864	WWF WrestleMania 2000
+C71353BE AA09A6EE	WWF WrestleMania 2000
+33A275A4 B8504459	WWF: War Zone
+CD5BEC0F 86FD1008	WWF: War Zone
+0553AE9D EAD8E0C1	Xena Warrior Princess: The Talisman of Fate
+0A1667C7 293346A6	Xena Warrior Princess: The Talisman of Fate
+9F8B96C3 A01194DC	Yakouchuu II: Satsujin Kouru
+2DCFCA60 8354B147	Yoshi Story
+2337D8E8 6B8E7CEC	Yoshi's Story
+D3F97D49 6924135B	Yoshi's Story
+9FE6162D E97E4037	Yuke Yuke!! Trouble Makers
+69AE0438 2C63F3F3	Zelda no Densetsu: Mujura no Kamen
+8473D0C1 23120666	Zelda no Densetsu: Mujura no Kamen
+EC417312 EB31DE5F	Zelda no Densetsu: Mujura no Kamen
+693BA2AE B7F14E9F	Zelda no Densetsu: Toki no Ocarina
+D43DA81F 021E1E19	Zelda no Densetsu: Toki no Ocarina
+EC7011B7 7616D72B	Zelda no Densetsu: Toki no Ocarina
+F611F4BA C584135C	Zelda no Densetsu: Toki no Ocarina GC
+F43B45BA 2F0E9B6F	Zelda no Densetsu: Toki no Ocarina GC URA
+F7F52DB8 2195E636	Zelda no Densetsu: Toki no Ocarina: Zelda Collection Version
+1C010CCD 22D3B7FA	Zool: Majou Tsukai Densetsu

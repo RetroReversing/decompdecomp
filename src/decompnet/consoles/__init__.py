@@ -329,6 +329,11 @@ class Console:
         """A stored project's display name; consoles may resolve old serial-only names offline."""
         return name
 
+    def full_title(self, name: str, info: dict) -> str:
+        """The game's title in what others read (an export's README): its real one where the console knows it, unless
+        the user gave the project a name of their own."""
+        return self.display_title(name, info)
+
     # ROM mode
 
     def read_game(self, file: bytes | Path, name: str = "") -> Picked:

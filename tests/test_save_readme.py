@@ -39,7 +39,7 @@ def test_a_save_creates_a_guide_and_refreshes_only_its_tagged_sections(project):
     path = folder / "README.md"
     first = path.read_text(encoding="utf-8")
     assert first.startswith("# Project") and "closest C" in first
-    assert "1 / 2 functions (50.0%)" in first and "2 set aside" in first
+    assert "1 / 2 functions (50.0%)" in first and "**Set aside:** 2 " in first
     before, after = "# My project\n\n[Chat](https://example.com)\n\n", "\n## Notes\nKeep my research: café.\n"
     path.write_text(before + first + after, encoding="utf-8")
     with net.store.tx() as db:
@@ -131,7 +131,7 @@ def test_a_rom_save_updates_tagged_compiler_details_and_preserves_notes(project,
     path = folder / "README.md"
     first = path.read_text(encoding="utf-8")
     assert "**Compiler:** original-compiler" in first
-    assert "**Progress:** 1 matching function(s), 0 best attempt(s)" in first
+    assert "functions (50.0%) match byte for byte" in first
     assert "src/<function>.c" in first and "decompdecomp.json" in first
     path.write_text(first + "\n## My research\nKeep this.\n", encoding="utf-8")
     cfg["compiler"]["toolchain"] = "another-compiler"
@@ -293,3 +293,22 @@ def test_a_save_never_makes_the_porting_section_itself(project, monkeypatch):
     started[0]()  # the thread finishes
     saves.save(net, "p")
     assert "## Porting progress" in (root / "README.md").read_text(encoding="utf-8") and len(started) == 1
+
+
+def test_a_save_brings_an_older_repositorys_page_up_to_date(project, monkeypatch):
+    """A README an export wrote before the page had blocks of its own (rom/export_readme.py) kept its counts and its
+    advice for good. A finished game's save has nothing new to count, so the words are refreshed apart from them."""
+    import json
+
+    from .test_export_readme import BUILD, OLD
+    net, folder = project
+    root = folder.parent
+    cfg = net.cfg(net.project_row("p"))
+    monkeypatch.setattr(net, "cfg", lambda proj: {**cfg, "platform": "n64"})
+    (root / "build.json").write_text(json.dumps(BUILD))
+    (root / "README.md").write_text(OLD, encoding="utf-8")
+    saves.save(net, "p")
+    text = (root / "README.md").read_text(encoding="utf-8")
+    assert "0 of 1496" not in text and BUILD["sha1"] in text and "## My tracks" in text
+    assert "1 / 2 functions (50.0%)" in text and text.count("decompdecomp:progress:start") == 1
+    assert not save_readme.refresh_root(net, net.project_row("p"), root)

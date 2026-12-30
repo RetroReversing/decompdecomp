@@ -25,8 +25,7 @@ from .. import toolchains
 from ..candidate_work import elf as candidate_elf
 from ..hostenv import console_python
 from ..project import compiler_for
-from ..readme_links import DECOMPDECOMP, START_YOUR_OWN
-from . import export_docs, export_workers, split
+from . import export_docs, export_readme, export_workers, split
 from .generated_cleanup import clear_generated as _clear_generated
 from .symbols import AUTO_NAME
 
@@ -1072,6 +1071,7 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
         if runtime_verified or runtime_programs and not blocks:
             build["cartridge"]["runtime_zlib"] = runtime_programs
     build["tools"] = standalone_tools(build)
+    build["kept_as_assembly"] = as_fallback
     (out / "build.json").write_text(json.dumps(build, indent=1), encoding="utf-8")
     (out / "requirements.txt").write_text(standalone_requirements(), encoding="utf-8")
     shutil.copyfile(Path(__file__).with_name("export_build.py"), out / "build.py")
@@ -1089,34 +1089,10 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
     total_functions = len(functions) + len(analysis_only)
     with_asm = sum(1 for f in functions if f["kind"] == "c" and f.get("inline_asm"))
     near = export_docs.write_near_misses(net, proj, out, functions, rows, headers, units, cfg, compiler_for)
-    _write_docs(out, proj["name"], console.name, base, matched - with_asm, total_functions, as_fallback, with_asm,
-                build["sha1"] if "cartridge" not in build else build["cartridge"]["sha1"])
     export_docs.write(net, proj, out, console, build, near)
-    if overlays:
-        with (out / 'README.md').open('a', encoding='utf-8') as readme:
-            readme.write("\nMatched USO text is compiled and checked against the original relocation bindings. "
-                         "The build writes the verified bytes into the original raw or Yay0 text section. "
-                         "Unmatched text and the original relocation and data sections remain cartridge inputs.\n")
-    if cartridge := build.get("cartridge"):
-        readme = out / "README.md"
-        text = readme.read_text(encoding="utf-8")
-        image_description = 'runtime-decoded analysis image' if cartridge.get('byte_cipher_ranges') else 'expanded analysis image'
-        text = text.replace(f"1. Put your own copy of the game here as `{base}` (it is in `.gitignore`; never commit it).",
-                            f"1. Keep both generated private inputs: `{base}` ({image_description}) and "
-                            f"`{cartridge['image']}` (original normalized cartridge). Reimport and export your ROM "
-                            "to regenerate them; the original cartridge alone is not the analysis input.")
-        if cartridge.get('byte_cipher_ranges'):
-            text += ("\nThe build verifies the linked analysis image against the audited runtime decoder and "
-                     "then checks the original cartridge. Byte-changing edits require encoding the modified code.\n")
-        elif (cartridge.get('runtime_zlib') or cartridge.get('indexed_archive') or cartridge.get('table_overlays') or cartridge.get('gzip_boot_ranges')
-                or cartridge.get('paged_boot_ranges')):
-            text += ("\nThe build checks the linked analysis image against the original compressed programs and "
-                     "verifies the original cartridge. Byte-changing edits require recompression.\n")
-        else:
-            text += ("\nThe build first compares the expanded linked image, then reconstructs RNC method-1 blocks "
-                     "from that linked output using the original compression template. It checks the final cartridge "
-                     "against its fixed original checksum. Incompatible edits require a general compressor.\n")
-        readme.write_text(text, encoding="utf-8")
+    # (last: it links the documents that are there)
+    game = export_readme.named(export_readme.facts(build), console, proj["name"], cfg["rom"])
+    (out / "README.md").write_text(export_readme.page(game, out), encoding="utf-8")
 
     # everything made from the game itself stays local: build.py regenerates it from your copy
     (out / ".gitignore").write_text("build/\nbaserom*\nasm/\nassets/\n*.ld\n*_auto.txt\n.splat/\n*.d\n",
@@ -1206,55 +1182,6 @@ def standalone_requirements() -> str:
     return "# python3 -m pip install -r requirements.txt (only needed without decompdecomp)\n" + "\n".join(lines) + "\n"
 
 
-# The README's build steps; OLD_BUILD_STEP is what exports said before build.py was standalone.
-BUILD_STEPS = """2. `python3 -m pip install -r requirements.txt` (Python 3.9 or later), unless decompdecomp is installed.
-3. `python3 build.py`. With decompdecomp installed it uses decompdecomp's period compiler and assembler; without it,
-   the first build downloads the same pinned compiler and binutils (checked against their SHA-256) into
-   `~/.cache/decompdecomp-build` (`DECOMP_TOOLS` picks another folder). On macOS the MIPS binutils are built from
-   their pinned source, as some compilers are on Apple Silicon: that needs Xcode's command line tools, and Intel
-   programs run under Rosetta. Before it downloads proprietary software the build asks; `DECOMP_ACCEPT_LICENSES=1`
-   answers yes. Only `python3 build.py check NAME`, which uses its matcher, needs decompdecomp."""
+# What exports said before build.py was standalone (export_readme.BUILD_STEPS replaced it).
 OLD_BUILD_STEP = ("2. `python3 build.py` (it uses decompdecomp's period compiler and assembler, "
                   "so decompdecomp must be installed).")
-
-
-def _write_docs(out: Path, title: str, console_name: str, base: str, matched: int, total: int, fallback, with_asm: int = 0,
-                sha1: str = "") -> None:
-    asm = f"{with_asm} more are C with a few instructions of inline assembly; " if with_asm else ""
-    notes = "".join(f"\n- `{n}`: kept as assembly, {why}" for n, why in fallback)
-    (out / "README.md").write_text(f"""# {title} (decompilation)
-
-A matching decompilation of {title} for the {console_name}, started with {DECOMPDECOMP}.
-{matched} of {total} functions are C that compiles to exactly the original code; {asm}the rest are still assembly.
-`build.py` rebuilds the game from this tree and checks it against your original, byte for byte.
-The original it was made from has SHA-1 `{sha1}`.
-
-{START_YOUR_OWN}
-
-## Build
-
-1. Put your own copy of the game here as `{base}` (it is in `.gitignore`; never commit it).
-{BUILD_STEPS}
-
-## Layout
-
-| Path | What it is |
-| :-- | :-- |
-| `src/<segment>/<function>.c` | Decompiled functions, one per file, each matching the original. |
-| `asm/nonmatchings/` | Assembly of every function (the target for the decompiled ones). |
-| `asm/data/`, `asm/*.s`, `assets/` | Data, start-up code and binary parts, still as assembly or binary. |
-| `include/common.h` | Types, structs and prototypes worked out so far. |
-| `game.ld` | Places every function and data block at its original address. |
-| `build.json`, `build.py` | How each file is built, and the build. |
-| `nonmatching/` | The closest C for functions not matched yet, under `#ifdef NON_MATCHING` (`progress/best/` in a published repository). |
-| `AGENTS.md`, `MATCHING.md` | How to carry on, and how this game's compilers behave. |
-| `NOTICE.md`, `decomp.yaml` | Who owns what, and the game's versions for community tools. |
-| `objdiff.json` | Per-function units for [objdiff](https://github.com/encounter/objdiff) (`python3 build.py targets` makes their targets). |
-
-Keep going with any tool: write a function in C under `src/`, add it to `build.json` (see the existing entries),
-run `build.py`. When it says *identical*, the function matches. This is the base for ports and mods: once
-everything is C, the game can be rebuilt, changed and moved to other platforms.
-
-The game's code and data belong to their rights holder: keep this tree to yourself unless you have the right to
-share it.{chr(10) + chr(10) + '## Notes' + notes if notes else ''}
-""", encoding="utf-8")

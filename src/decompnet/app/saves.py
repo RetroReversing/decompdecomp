@@ -971,13 +971,11 @@ def _readme_key(manifest: dict) -> tuple:
 
 def _write_readme(net, proj, folder: Path, manifest: dict, functions: dict) -> None:
     """Refresh the progress card and counts. Only the files whose text or map changed are written."""
-    matched = sum(1 for f in functions.values() if "matched_by" in f)
-    with_asm = sum(1 for f in functions.values() if "matched_by" in f and f.get("inline_asm"))
     cfg = net.cfg(proj)
     compiler = cfg.get("compiler") or {}
     compiler_name = compiler.get("toolchain") if isinstance(compiler, dict) else str(compiler)
     compiler_name = compiler_name or "not recorded"
-    details = (f"- **Game:** {proj['name']}\n- **Platform:** {cfg.get('platform') or 'not recorded'}\n"
+    details = (f"- **Game:** {save_readme.full_title(proj, cfg)}\n- **Platform:** {cfg.get('platform') or 'not recorded'}\n"
                f"- **Compiler:** {compiler_name}")
     readme = f"""# {proj['name']}: decompdecomp progress
 
@@ -990,7 +988,6 @@ judge accepted them as matches.
 ## Project details
 
 {save_readme.block('details', details)}
-- **Progress:** {matched - with_asm} matching function(s), {len(functions) - matched} best attempt(s)
 
 ## What's in this folder
 
@@ -1024,7 +1021,7 @@ its function. A missing draft file is restored from the last scored C. Keep git 
 files; unresolved conflicts pause synchronization.
 """
     folder.mkdir(parents=True, exist_ok=True)
-    save_readme.update(net, proj, folder, readme, len(functions) - matched, details)
+    save_readme.update(net, proj, folder, readme, details)
 
 
 def _source_files(rows, functions=None) -> dict[str, str]:
@@ -1121,7 +1118,7 @@ who wrote it and which source file it belongs in. They compile, but they're not 
 The matched functions aren't here: they're in the project's own source files (and its git history), where every
 match was judged byte for byte. No game data is in this folder.
 """
-    save_readme.update(net, proj, folder, readme, len(rows))
+    save_readme.update(net, proj, folder, readme)
     best_dir = folder / "best"
     if best_dir.is_symlink():
         raise NetworkError("Progress paths cannot use symbolic links. Replace the link and try again.")

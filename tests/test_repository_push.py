@@ -429,7 +429,7 @@ def test_pull_keeps_matches_and_lower_scores_in_diverged_progress(progress, tmp_
     assert set(data) == {'f', 'g', 'h', 'i'}
     readme = (root/'README.md').read_text()
     assert readme.startswith('My project notes\n')
-    assert '1 matching function(s), 3 best attempt(s)' in readme
+    assert '1 / 4 functions (25.0%)' in readme and '3 with an attempt saved' in readme
     assert '1 / 4 functions matched' in (root/save_readme.CARD).read_text()
     assert [item['text'] for item in json.loads((root/saves.NOTES_FILE).read_text())] == ['local progress', 'remote progress']
     proof = json.loads((root/saves.VERIFICATION_FILE).read_text())
