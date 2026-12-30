@@ -4,9 +4,11 @@ The compiler still judges every source. A cursor is scheduling advice, never a c
 """
 import hashlib
 import time
+import weakref
 
 from decomprepair import debug_boundary_repairs
 
+from .. import schema_stamp
 from . import experiment_evidence, trial_bookkeeping
 
 SCHEMA = '''CREATE TABLE IF NOT EXISTS repair_proposal_progress(
@@ -27,13 +29,8 @@ def _latest(old, new):
 
 def prepare(net, project=None):
     store = net.project_store(project) if project is not None else net.store
-    ready = net.__dict__.setdefault('_proposal_progress_stores',set())
-    if store in ready:return store
-    with store.tx() as db:
-        if store in ready:return store
-        db.execute(SCHEMA)
-        store.after_commit(lambda: ready.add(store))
-    return store
+    ready = net.__dict__.setdefault('_proposal_progress_stores', weakref.WeakSet())
+    return schema_stamp.ensure(store, ready, 'proposal-progress', ('app/proposal_progress.py',), lambda db: db.execute(SCHEMA))
 
 
 class Cursor:

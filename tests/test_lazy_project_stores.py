@@ -755,3 +755,87 @@ def test_a_forks_kind_is_read_from_its_closed_project(tmp_path):
         assert Core.fork_slug(net, 'second') == 'second' and not net._project_files.opened
     finally:
         close(net)
+
+
+def use(net, what):
+    """What the app does in a project it later leaves alone."""
+    from decompnet.app import experiment_evidence, knowledge, proposal_progress, session_storage
+    from decompnet.app.transcripts import service
+    if what == 'sessions':
+        session_storage.prepare(net, 'first')
+    elif what == 'experiments':
+        experiment_evidence.prepare(net, 'first')
+    elif what == 'proposals':
+        proposal_progress.prepare(net, 'first')
+    elif what == 'knowledge':
+        knowledge.service(net)._store('first')
+    elif what == 'repairs':
+        net.repair_feedback.for_project('first')
+    else:
+        service(net).append(1, 'prompt', 'hello', project='first')
+
+
+@pytest.mark.parametrize('what', ['sessions', 'experiments', 'proposals', 'knowledge', 'repairs', 'transcripts'])
+def test_a_project_the_app_has_used_closes_once_cold(tmp_path, what):
+    """Each of these kept the project's Store, so a project once used stayed open until the app quit: a home had 80
+    open, each with its connections and caches, where 24 is the most it wants."""
+    path = upgraded(tmp_path)
+    net = Network(path, project_databases=True)
+    try:
+        use(net, what)
+        files = net._project_files
+        net.project_store('second')
+        assert files.close_cold(keep=1, now=1e9) == 1, files.kept
+        assert set(files.opened) == {2}
+        writes = []
+        with net.project_store('first').tx() as db:
+            db.set_trace_callback(writes.append)
+        use(net, what)  # opens it again, and works
+        net.project_store('first').conn.set_trace_callback(None)
+        assert set(files.opened) == {1, 2}
+        if what != 'transcripts':  # its tables are known to be there: opening it doesn't queue for its writer
+            assert not [sql for sql in writes if sql.startswith('CREATE')]
+    finally:
+        close(net)
+
+
+def test_transcripts_close_only_with_nothing_left_to_write_and_nobody_reading(tmp_path):
+    from decompnet.app.transcripts import service
+    path = upgraded(tmp_path)
+    net = Network(path, project_databases=True)
+    try:
+        files, transcripts = net._project_files, service(net)
+        transcripts.append(1, 'text', 'soon', project='first', buffered=True)
+        net.project_store('second')
+        assert files.close_cold(keep=1, now=1e9) == 0  # a message waits for its flush
+        reading = transcripts.for_project('first')
+        reading.flush(1)
+        reading._timer.cancel()
+        reading._timer.join()
+        reading._timer = None
+        net.project_store('second')
+        assert files.close_cold(keep=1, now=1e9) == 0  # `reading` has it
+        database = reading.store
+        del reading
+        assert files.close_cold(keep=1, now=1e9) == 0  # `database` has its database
+        del database
+        assert files.close_cold(keep=1, now=1e9) == 1
+        events = transcripts.for_project('first').store.all('SELECT text FROM helper_messages')
+        assert 'soon' in [row['text'] for row in events]
+    finally:
+        close(net)
+
+
+def test_background_repair_analysis_does_not_count_as_using_a_project(tmp_path):
+    """It runs after every capture and every project's opening and asked for each open project, so none was ever
+    idle for long enough to close."""
+    path = upgraded(tmp_path)
+    net = Network(path, project_databases=True)
+    try:
+        files = net._project_files
+        net.project_store('first')
+        files.used[1] = before = 1.0
+        assert [s.project for s in net.repair_feedback.services(open_only=True)] == [1]
+        assert files.used[1] == before
+    finally:
+        close(net)

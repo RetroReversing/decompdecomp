@@ -72,6 +72,7 @@ def initializer(net, kind):
     if kind in ('knowledge','deep-sweep'):
         cls=knowledge.Knowledge if kind=='knowledge' else deep_sweep.Sweeps
         instance=object.__new__(cls);instance.net=net;instance.ready=set();instance.lock=threading.RLock()
+        with net.store.tx() as db:db.execute("DELETE FROM settings WHERE key='schema-stamp:knowledge'")  # (the engine set it up)
         return lambda:instance._prepare(net.store), lambda:instance.ready
     module,key=(experiment_evidence,'_repair_input_effects_stores') if kind=='experiments' else (proposal_progress,'_proposal_progress_stores')
     return lambda:module.prepare(net,'game'),lambda:net.__dict__.get(key,set())

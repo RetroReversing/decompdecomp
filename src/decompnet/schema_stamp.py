@@ -33,3 +33,27 @@ def current(store, name, *modules):
 def stamp(db, name, *modules):
     """Record, inside the setup's own transaction `db`, that it ran for the code in `modules`."""
     db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (PREFIX + name, digest(*modules)))
+
+
+def ensure(store, ready, name, modules, setup):
+    """Run `setup(db)` on this store once per version of the code in `modules`, and remember it in `ready`.
+
+    `ready` must be a WeakSet: a plain set of Stores kept every project it named open until the app quit, readers and
+    caches included (project_files._close never closes a store something else holds). A closed project is a new Store
+    when it opens again, so without the stamp each reopening would queue for the project's writer just to find its
+    tables there."""
+    if store in ready:
+        return store
+    if current(store, name, *modules):
+        # After the commit: inside a transaction that rolls back, the stamp read here is undone with it.
+        store.after_commit(lambda: ready.add(store))
+        return store
+    # The database writer already serializes schema initialization. A separate initializer mutex would invert the
+    # order when called inside a transaction.
+    with store.tx() as db:
+        if store in ready:
+            return store
+        setup(db)
+        stamp(db, name, *modules)
+        store.after_commit(lambda: ready.add(store))
+    return store
