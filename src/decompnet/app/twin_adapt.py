@@ -601,7 +601,8 @@ class Fit:
         pass through such a source: a statement goes before it is written back elsewhere."""
         if body.exact:
             return True
-        if self.floor_source and regional_edits.inverted(self.floor_source, body.source):
+        if self.floor_source and (regional_edits.inverted(self.floor_source, body.source)
+                                  or regional_edits.emptied_label(self.floor_source, body.source)):
             return False
         if self.steps and twin_unset.unstepped(body.source, self.fn['name'], self.steps):
             return False
