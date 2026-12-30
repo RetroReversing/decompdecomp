@@ -209,3 +209,34 @@ def test_a_number_the_target_adds_is_not_taken_away():
     held.had = held._written(start)
     assert not held._keeps(twin_evidence.Body('', [lw(0)], {}, exact=False))
     assert held._keeps(twin_evidence.Body('', [addiu(0x140), lw(0)], {}, exact=False))  # (the load's offset may change)
+
+
+def moved(stored_at_a, stored_at_b, names=True):
+    """`A = <first global>; B = <second global>;`: two loads, then the two stores, as a compiled body (names) or a target."""
+    lbu, sb = (0x90020000, 0x90030000), (0xa0220000, 0xa0230000)  # lbu $v0 / $v1; sb $v0 / $v1
+    lui = 0x3c010000
+    used = [(0, stored_at_a), (2, stored_at_b)]
+    words = [0x3c020000, lbu[0] | 2 << 21 | 2 << 16, 0x3c030000, lbu[1] | 3 << 21 | 3 << 16, lui, sb[0], lui, sb[1]]
+    named = dict(used and [(i + k, (5 if k == 0 else 6, x, 0)) for i, x in used for k in (0, 1)])
+    named.update({4 + 2 * n + k: (5 if k == 0 else 6, place, 0) for n, place in enumerate(('A', 'B')) for k in (0, 1)})
+    if not names:
+        named = {i: (kind, ADDRESSES[symbol], addend) for i, (kind, symbol, addend) in named.items()}
+    return body(*words, refs=named)
+
+
+ADDRESSES = {'A': 0x80020000, 'B': 0x80020004, 'X': 0x80020010, 'Y': 0x80020014, 'Z': 0x80020018}
+
+
+def test_two_globals_loaded_out_of_order_are_not_exchanged():
+    """The alignment pairs the loads by their order, and renaming both put each value where the other's goes: closer by the
+    score, and another program."""
+    held = fit(moved('X', 'Y', names=False))
+    held.syms = SimpleNamespace(resolve=ADDRESSES.get)
+    right, swapped = moved('X', 'Y'), moved('Y', 'X')
+    assert not held.misplaced(right, right)
+    assert held.misplaced(swapped, right)  # (the saved C had them in place)
+    assert held.misplaced(swapped, None) and held.misplaced(swapped, moved('Z', 'Z'))  # (crossed whatever came before)
+    assert not held.misplaced(moved('Z', 'Y'), moved('Z', 'Z'))  # (one put right, one still another global)
+    assert held.lost(swapped, right)
+    held.floor, held.floor_body = held._effects(right), right
+    assert held._keeps(right) and not held._keeps(swapped)

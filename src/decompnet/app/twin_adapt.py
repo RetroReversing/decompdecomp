@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import replace
 
 from .. import arch as processors
@@ -360,6 +360,7 @@ class Fit:
     floor: Counter = Counter()  # calls and stores a source must keep, of those of the C this fit goes on from
     steps: frozenset | set = frozenset()  # and the names its loops step (twin_unset.stepped)
     flow = None
+    floor_body = None  # its compile, for where it puts each value (misplaced)
     floor_source = ''  # that C, whose conditions what the fit returns may not turn round (regional_edits.inverted)
     had: Counter = Counter()  # and what its code held (_written)
 
@@ -391,6 +392,69 @@ class Fit:
             else:
                 out['store', size] += 1  # (offsets are what the fit may still be putting right)
         return out
+
+    def _places(self, body):
+        """Which value goes where: {('store', size, address) or ('passed', callee, n): the values it gets}, every address a number
+        and every load by the address it reads. Where a value can't be spelled (a merge of paths) nothing is said."""
+        flow = self.flow if body is self.target and self.flow else Flow(body.words, body.refs, self.fn['name'])
+
+        def number(name):
+            return name if isinstance(name, int) else self.syms.resolve(name)
+
+        def callee(i):
+            name = body.refs[i][1] if i in body.refs else body.words[i] & 0x3ffffff
+            found = number(name)
+            return name if found is None else found
+
+        def spelled(value):
+            if not isinstance(value, tuple) or not value:
+                return value
+            if value[0] in ('def', 'phi', 'high'):
+                raise LookupError
+            if value[0] == 'address':
+                at = number(value[1])
+                return ('address', value[1], value[2]) if at is None else ('at', at + value[2] & 0xffffffff)
+            if value[0] == 'call':
+                return ('call', callee(value[1]), value[2])
+            if value[0] == 'load':
+                base = spelled(value[2])
+                if isinstance(base, tuple) and base[0] == 'at':
+                    return ('load', value[1], ('at', base[1] + value[3] & 0xffffffff), 0)
+                return ('load', value[1], base, value[3])
+            return tuple(spelled(one) for one in value)
+
+        out = defaultdict(Counter)
+
+        def put(key, value):
+            try:
+                out[key][spelled(value)] += 1
+            except LookupError:
+                pass
+        for (size, _), base, offset, value in flow.stores.values():
+            at = number(base[1]) if base[0] == 'address' else None
+            if at is not None:
+                put(('store', size, at + base[2] + offset & 0xffffffff), value)
+            elif base[0] == 'int':
+                put(('store', size, base[1] + offset & 0xffffffff), value)
+        for i, passed in flow.calls.items():
+            for n, value in passed.items():
+                if value and value[0] == 'load':
+                    put(('passed', callee(i), n), value)
+        return out
+
+    def misplaced(self, body, before):
+        """Whether `body` moves a value off the place where the target puts it and `before` put it, or has two values in each
+        other's places. Either is another program, and can score closer than the right one: two loads scheduled the other way
+        round line up crosswise, and renaming both globals left two register rows where the true C had two operand rows
+        (func_801626A4 of one N64 game)."""
+        made, wanted = self._places(body), self._places(self.target)
+        had = self._places(before) if before is not None else {}
+        if any(made[key][value] < min(count, wanted.get(key, Counter())[value])
+               for key, values in had.items() if key in made for value, count in values.items()):  # (none at all: `lost`)
+            return True
+        crossed = [(key, value) for key, values in made.items() if key in wanted for value in values - wanted[key]]
+        return any(a != b and x != y and wanted[a][y] > made[a][y] and wanted[b][x] > made[b][x]
+                   for a, x in crossed for b, y in crossed)
 
     def _written(self, body):
         """Everything a source can put into its code that has to come from the target: each constant, member offset and shift
@@ -436,7 +500,7 @@ class Fit:
     def lost(self, body, before):
         """Whether `body` lacks a call, a store or a condition the target makes and `before` made."""
         made, had, wanted = self._effects(body), self._effects(before), self._effects(self.target)
-        return any(made[kind] < min(count, wanted[kind]) for kind, count in had.items())
+        return any(made[kind] < min(count, wanted[kind]) for kind, count in had.items()) or self.misplaced(body, before)
 
     def dropped(self, body):
         """Whether `body` lacks arithmetic with a number that the target does and the C the fit began from did. A loop's end,
@@ -457,6 +521,8 @@ class Fit:
         if self.steps and twin_unset.unstepped(body.source, self.fn['name'], self.steps):
             return False
         if self.had and (self.invents(body) or self.dropped(body)):
+            return False
+        if self.misplaced(body, self.floor_body):
             return False
         if not self.floor:
             return True
@@ -558,7 +624,7 @@ class Fit:
             return False
         if not self.floor:
             self.floor = self._effects(body)  # (the first source that builds: the C the fit began from)
-            self.floor_source = source
+            self.floor_source, self.floor_body = source, body
             self.had = self._written(body)
             self.steps = self.steps or twin_unset.stepped(source, self.fn['name'])
         if (self.closest is None or body.score < self.closest.score) and self._keeps(body):
