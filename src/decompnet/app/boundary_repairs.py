@@ -6,7 +6,7 @@ import re
 import struct
 import time
 from contextlib import nullcontext
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import rabbitizer
@@ -239,6 +239,86 @@ def _into_gap(segments, start, finish, address):
     return (owner,after) if owner else None
 
 
+def _left_overlay_gap(net, proj, fn, owner, start, finish, address, image, segments, rows):
+    """Grow the left edge of a split mapping without taking in its matched neighbours."""
+    body = fn['rom_offset']
+    if not (0 <= start < body == owner.rom_start < finish < owner.rom_end
+            and body - start <= STRAY_WORDS * 4):
+        return None
+    if any(s.rom_start < body and start < s.rom_end for s in segments):
+        return None
+    if any(s.exclusive_ram_id == owner.exclusive_ram_id and s.vram < fn['vram']
+           and address < s.vram + s.rom_end - s.rom_start for s in segments):
+        return None
+    delta = address - start
+    before = [s for s in segments if s.rom_end == start and s.vram - s.rom_start == delta
+              and s.exclusive_ram_id == owner.exclusive_ram_id]
+    if len(before) != 1:
+        return None
+    if any(r['rom_offset'] is not None and r['rom_offset'] < body and start < r['rom_offset'] + r['size']
+           for r in rows):
+        return None
+    preceding = [r for r in rows if r['status'] == 'matched' and r['gone_mark'] is None
+                 and r['rom_offset'] is not None and before[0].rom_start <= r['rom_offset']
+                 and r['rom_offset'] + r['size'] == start and r['vram'] == r['rom_offset'] + delta]
+    following = [r for r in rows if r['status'] == 'matched' and r['gone_mark'] is None
+                 and r['rom_offset'] == finish and r['vram'] == finish + delta
+                 and finish + r['size'] <= owner.rom_end]
+    if len(preceding) != 1 or len(following) != 1:
+        return None
+    previous = preceding[0]
+    neighbour = following[0]
+    if (previous['target'] != image[previous['rom_offset']:start]
+            or neighbour['target'] != image[finish:finish + neighbour['size']]):
+        return None
+    from .twins import address_pairs
+    order = proj['big_endian']
+    if (address not in _flow_targets(image, before, order)
+            and not any(ref == address for _, _, ref in address_pairs(previous['target'], set(), order))
+            and not _pointed_at(image, order, address)):
+        return None
+    if not _straight_prefix(proj, image, start, body, delta):
+        return None
+    # An independent entry in the middle of the prefix, or at the old start,
+    # needs its own review instead of being silently swallowed by the new entry.
+    flow = _flow_targets(image, segments, order)
+    interior = range(address + 4, fn['vram'] + 4, 4)
+    if any(at in flow or _pointed_at(image, order, at) for at in interior):
+        return None
+    if any(ref in interior for row in rows if row['id'] != fn['id'] and row['gone_mark'] is None and row['target']
+           for _, _, ref in address_pairs(row['target'], set(), order)):
+        return None
+    store = net.project_store(proj['id'])
+    if store.one(
+        'SELECT 1 FROM symbols WHERE project_id=? AND address>? AND address<=? AND name!=?',
+        proj['id'], address, fn['vram'], fn['name'],
+    ):
+        return None
+    if store.one(
+        """SELECT 1 FROM functions AS f, json_each(f.relocs) AS r
+           WHERE f.project_id=? AND f.id!=? AND f.gone_mark IS NULL
+             AND json_extract(r.value, '$[2]') BETWEEN ? AND ?""",
+        proj['id'], fn['id'], address + 4, fn['vram'],
+    ):
+        return None
+    grown = replace(owner, rom_start=start, vram=address)
+    return grown, [asdict(grown if s == owner else s) for s in segments]
+
+
+def _straight_prefix(proj, image, start, body, delta):
+    from .. import arch
+
+    order = 'big' if proj['big_endian'] else 'little'
+    facts = arch.get(proj['arch']).boundary_instruction
+    for offset in range(start, body, 4):
+        word = int.from_bytes(image[offset:offset + 4], order)
+        native = facts(word, offset + delta)
+        if (not rabbitizer.Instruction(word, offset + delta).isValid()
+                or native['delay_slot'] or native['terminal'] or native['call']):
+            return False
+    return True
+
+
 def _split_overlay_prefix(net, proj, fn, entry, image, segments, *, db=None):
     """Map a reviewed entry in the raw gap directly before a split overlay body."""
     import yaml
@@ -298,16 +378,9 @@ def _split_overlay_prefix(net, proj, fn, entry, image, segments, *, db=None):
         proj['id'], body, start,
     ):
         return None
-    from .. import arch
-
     order = proj['big_endian']
-    facts = arch.get(proj['arch']).boundary_instruction
-    for offset in range(start, body, 4):
-        word = int.from_bytes(image[offset:offset + 4], 'big' if order else 'little')
-        native = facts(word, offset + delta)
-        if (not rabbitizer.Instruction(word, offset + delta).isValid()
-                or native['delay_slot'] or native['terminal'] or native['call']):
-            return None
+    if not _straight_prefix(proj, image, start, body, delta):
+        return None
     flow = _flow_targets(image, mapped, order)
     # The new entry is for review. A reference to an interior prefix word would
     # instead need a decision about a separate entry.
@@ -389,6 +462,8 @@ def _preview(net, proj, fn, action, end=None, *, entry=None, investigation=False
     grown = (overlay, [asdict(s) for s in sorted([*segments, overlay], key=lambda s: s.rom_start)]) if overlay else None
     if (start<owner.rom_start or finish>owner.rom_end) and finish<=len(image) and action in ('extend_start','adjust','delay_slot'):
         grown=_into_gap(segments,start,finish,address)
+        if grown is None and retain and action == 'extend_start':
+            grown = _left_overlay_gap(net, proj, fn, owner, start, finish, address, image, segments, rows)
     if grown:owner=grown[0]
     if start<owner.rom_start or finish>owner.rom_end or finish>len(image):raise NetworkError('The proposed extent crosses the original segment mapping.')
     resizing=action in ('join_previous','delay_slot','adjust','trim_start','split_end','split_gap','extend_start')
@@ -539,10 +614,11 @@ def _carried(found, vram, code, relocs):
     return sorted(out)
 
 
-def joined_pairs(proj, raw, vram, found):
+def joined_pairs(proj, raw, vram, found, *, before=None):
     """`found` ({address: (type, address, word)}, _data_relocs) with the MIPS `%hi/%lo` pairs of a joined extent that
     no piece recorded: a `lui` at the end of one piece with its `lw` at the start of the next, which the split could
-    not pair across the cut, or every pair of a slot the split never symbolised. Without them a joined function's
+    not pair across the cut, or every pair of a slot the split never symbolised. For a recovered prefix, `before`
+    limits new pairs to ones beginning before the already recorded entry. Without them a joined function's
     target named raw immediates, so a candidate's own data could not link where the game's does and a correct C
     could not score 0 (an N64 game's three-piece task function)."""
     if not str(proj['arch'] or '').startswith('mips'):
@@ -550,8 +626,11 @@ def joined_pairs(proj, raw, vram, found):
     from .twins import address_pairs
     raw = bytes(raw)
     out = dict(found)
-    for off, rtype, address in address_pairs(raw, {at - vram for at in found}, proj['big_endian']):
-        out.setdefault(vram + off, (rtype, address, raw[off:off + 4]))
+    pairs = iter(address_pairs(raw, {at - vram for at in found}, proj['big_endian']))
+    for hi, lo in zip(pairs, pairs):
+        if before is None or vram + hi[0] < before:
+            for off, rtype, address in (hi, lo):
+                out.setdefault(vram + off, (rtype, address, raw[off:off + 4]))
     return out
 
 
@@ -752,7 +831,10 @@ def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic
             # Rebuild relocation/assembly targets through the same console adapter as import, keeping the split's
             # data references (_lines).
             carried=_data_relocs(rows)
-            if len(rows)>1:carried=joined_pairs(proj,plan['raw'],head['vram'],carried)
+            if len(rows)>1:
+                carried=joined_pairs(proj,plan['raw'],plan['start'],carried)
+            elif action=='extend_start':
+                carried=joined_pairs(proj,plan['raw'],plan['start'],carried,before=head['vram'])
             target,asm,count=_rebuilt(net,proj,head['name'],plan['start'],plan['rom'],head['unit'],plan['raw'],carried)
             db.execute("UPDATE functions SET vram=?,rom_offset=?,size=?,n_insns=?,target=?,relocs=?,asm=?,status='open',meta=?,best_score=NULL,seed=NULL,seed_key=NULL WHERE id=?",
                        (plan['start'],plan['rom'],len(plan['raw']),count,target.code,json.dumps(target.to_json()),asm,json.dumps(meta),head['id']))
@@ -804,17 +886,22 @@ def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic
                             created_symbols.append(tailname)
         after={str(p['id']):_pack(dict(db.execute('SELECT * FROM functions WHERE id=?',(p['id'],)).fetchone())) for p in rows}
         for fid in created:after[str(fid)]=_pack(dict(db.execute('SELECT * FROM functions WHERE id=?',(fid,)).fetchone()))
+        config = db.execute('SELECT config FROM projects WHERE id=?', (proj['id'],)).fetchone()['config']
+        if plan.get('segments'):
+            # The new entry and its image mapping become visible together, including on a failed save.
+            config = json.dumps({**json.loads(config), 'segments': plan['segments']})
+            db.execute('UPDATE projects SET config=? WHERE id=?', (config, proj['id']))
         history={'evidence':note[:4000],'function':name,'action':action,'time':time.time(),'before':old,'after':after,'created':created,'symbols':symbols,
                  'created_symbols':created_symbols,'automatic':bool(automatic),'start':head['vram'],'entry':plan['entry'] if action=='split_gap' else plan['end'] if action in ('trim_start','split_end') else None,
                  'image':image_hash,'symbol_after':[dict(r) for r in net.project_store(proj['id']).all('SELECT name,address,size FROM symbols WHERE project_id=? AND name=?',proj['id'],head['name'])],
-                 'config':json.dumps({**_config_inputs(proj['config']),**({'segments':plan['segments']} if plan.get('segments') else {})},sort_keys=True),'contexts':_digest([list(r) for r in net.project_store(proj['id']).all('SELECT unit,version,header FROM context_versions WHERE project_id=? ORDER BY version',proj['id'])]),
+                 'config':json.dumps(_config_inputs(config),sort_keys=True),'contexts':_digest([list(r) for r in net.project_store(proj['id']).all('SELECT unit,version,header FROM context_versions WHERE project_id=? ORDER BY version',proj['id'])]),
                  'attempt_id':db.execute('SELECT COALESCE(MAX(id),0) FROM attempts').fetchone()[0]}
         db.execute('INSERT INTO settings VALUES(?,?)',(key,json.dumps(history)))
         _invalidate_shared_entries(db, proj['id'])
         net._event(db,proj['id'],None,'boundary',f"{action}: {name}. {note[:600]}")
-    if plan.get('segments'):  # (undo leaves them: the words stay mapped, in no function)
-        net._update_cfg(proj['slug'],lambda cfg:cfg.__setitem__('segments',plan['segments']))
     _invalidate(net,proj)
+    if plan.get('segments'):  # Undo leaves the added words mapped, outside any function.
+        net.progress.sync(proj['slug'], force=True)
     out={'key':key,'function':plan['owner'],'action':action}
     if stale and not carried_to:
         out['carried']={'function':head['name'],'sources':[{'source':_renamed(p['matched_source'],p['name'],head['name']),'score':None}
