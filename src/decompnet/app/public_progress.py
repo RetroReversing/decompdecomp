@@ -173,6 +173,15 @@ def _folders(net, proj, cfg: dict) -> list[Path]:
     return [Path(f).expanduser() for f in chosen if f]
 
 
+def _address(net, proj, repo: dict, is_public) -> str:
+    """The GitHub repository a page links to: the one its own folders gave, else the checkout a ROM-reference fork was
+    set up from. Such a fork builds in a private workspace with no remote, so Aidyn's page had no link."""
+    checkout = (net.cfg(proj).get("rom_reference") or {}).get("checkout")
+    if repo.get("url") or not checkout:
+        return repo.get("url", "")
+    return repository([Path(checkout).expanduser()], is_public).get("url", "")
+
+
 # ---------------------------------------------------------------- what to send
 
 def about(net, slug: str) -> dict:
@@ -1116,6 +1125,7 @@ def publish(net, home: Path, slug: str, log, *, post=_post, is_public=_is_public
     game, functions = collect(net, slug, project.get("names", True), repo)
     if not game.get("functions", 1):  # (an unbuilt fork: publishing it would take every match off the page)
         raise NetworkError("This project lists no functions yet, so its page is left as it is. Set the project up first.")
+    game["repo"] = game.get("repo") or _address(net, proj, repo, is_public)
     pages = docs_pages(net, slug, project.get("names", True), repo, log)
     if pages:
         game["about"]["docs"] = len(pages)  # the tab's count, and what shows the tab
@@ -1127,7 +1137,8 @@ def publish(net, home: Path, slug: str, log, *, post=_post, is_public=_is_public
         except (NetworkError, OSError, ValueError) as error:
             log(f"  {other}'s matches weren't added: {error}")
             continue
-        game["repo"] = game.get("repo") or other_repo.get("url", "")  # a fork's, for the ROM project's page
+        # A fork's, for the ROM project's page.
+        game["repo"] = game.get("repo") or _address(net, net._project(other), other_repo, is_public)
     project = _rom_id(home, data, slug, sha1, log, post)
     game["id"] = project["id"]
     sent_path = Path(home) / "public-progress" / f"{project['id']}.json"
