@@ -80,6 +80,12 @@ def _without_records(code):
 HARDWARE = ((0xA0000000, 0xA0000000), (0xA3F00000, 0xBFFFFFFF), (0x1F801000, 0x1F803FFF),
             (0x10000000, 0x1001FFFF), (0x12000000, 0x12001FFF),
             (0x04000000, 0x04001FFF), (0x04100000, 0x04100013))
+# The GBA cartridge's save memory (SRAM, or flash that takes command bytes: 0xAA to 0x0E005555, 0x55 to 0x0E002AAA),
+# which the SDK reads and writes through `volatile` pointers. Only a GBA's: the same address is ordinary memory on
+# other consoles (a PC program's, an N64 segment or TLB mapping), so it counts only when a candidate profile is a GBA
+# compiler. These are the ids, or their starts, of the GBA's compilers and the user's copies of them.
+GBA_SAVE = (0x0E000000, 0x0E00FFFF)
+GBA_COMPILER = re.compile(r"(?:old_)?agbc[cp]|camelot-gcc|alchemy-gcc|gcc-3\.0-gba|gcc-arm-000512|prodg-gba|egcs-gba")
 VOLATILE_CAST = re.compile(r"\bvolatile\b(?=[\w\s]*\*[\s*]*(?:const\s*)?\)([^;{}=,]*))")
 VOLATILE_SYMBOL = re.compile(r"\bvolatile\b(?=[\w\s*]*?\bD_([0-9A-Fa-f]{8})\b)")
 
@@ -91,11 +97,17 @@ VOLATILE_POINTER = re.compile(r"(?<=[;{}])([\s\\]*(?:\w+\s+)*)\bvolatile\b([\w\s
                               rf"\s*=\s*{LITERAL})")
 
 
-def _hardware(digits):
-    return any(low <= int(digits, 16) <= high for low, high in HARDWARE)
+def hardware(profiles):
+    """The hardware addresses of the console `profiles` build for: HARDWARE, and on a GBA its save memory."""
+    gba = any(GBA_COMPILER.match(profile["toolchain"]) for profile in profiles)
+    return (*HARDWARE, GBA_SAVE) if gba else HARDWARE
 
 
-def _stays_on_hardware(code, name):
+def _hardware(digits, ranges):
+    return any(low <= int(digits, 16) <= high for low, high in ranges)
+
+
+def _stays_on_hardware(code, name, ranges):
     """Whether every use of the pointer `name` leaves it on a hardware register: indexed, dereferenced, or set to
     another literal register address. Anything else (arithmetic, `++`, `&name`, `(name) = ...`, another value) could
     move it to RAM, where its `volatile` is scaffolding."""
@@ -106,37 +118,39 @@ def _stays_on_hardware(code, name):
         if before.endswith("*") and not after.startswith(("++", "--")):
             continue
         assigned = re.match(rf"=\s*{LITERAL}", after)
-        if not (assigned and _hardware(assigned[1])):
+        if not (assigned and _hardware(assigned[1], ranges)):
             return False
     return True
 
 
-def _without_hardware_volatile(code):
+def _without_hardware_volatile(code, ranges):
     """Without the `volatile` on a hardware register's read or write: the SDK declares those so, and the compiler
     needs it to give the game's bytes. Only a cast to, or a D_ symbol at, a hardware address counts, and a local
     pointer that starts at one and stays there (the GBA SDK's DmaSet: `volatile u32 *dma = ...; dma[2];`)."""
     def cast(found):
-        return " " if any(map(_hardware, re.findall(r"0[xX]([0-9A-Fa-f]+)", found[1]))) else found[0]
+        addresses = re.findall(r"0[xX]([0-9A-Fa-f]+)", found[1])
+        return " " if any(_hardware(a, ranges) for a in addresses) else found[0]
 
     def pointer(found):
         start = found.string[:found.start()]
         local = start.count("{") > start.count("}")
-        kept = local and _hardware(found[4]) and _stays_on_hardware(found.string, found[3])
+        kept = local and _hardware(found[4], ranges) and _stays_on_hardware(found.string, found[3], ranges)
         return found[1] + " " + found[2] if kept else found[0]
 
     code = VOLATILE_CAST.sub(cast, VOLATILE_POINTER.sub(pointer, code))
-    return VOLATILE_SYMBOL.sub(lambda found: " " if _hardware(found[1]) else found[0], code)
+    return VOLATILE_SYMBOL.sub(lambda found: " " if _hardware(found[1], ranges) else found[0], code)
 
 
-def scaffolding(source):
-    """{item: how often} of the scaffolding in `source`: constructs that score without being a program anybody wrote."""
+def scaffolding(source, ranges=HARDWARE):
+    """{item: how often} of the scaffolding in `source`: constructs that score without being a program anybody wrote.
+    `ranges`: the console's hardware addresses (`hardware`)."""
     code = _code(source)
     found = {}
     fences = len(re.findall(r"\bwhile\s*\(\s*0[uUlL]*\s*\)", code))
     if fences:
         found["fence"] = fences
     found.update({f"repair:{name}": 1 for name in re.findall(r"\w*__repair_\w*", code)})
-    volatiles = len(re.findall(r"\bvolatile\b", _without_hardware_volatile(code)))
+    volatiles = len(re.findall(r"\bvolatile\b", _without_hardware_volatile(code, ranges)))
     if volatiles:
         found["volatile"] = volatiles
     body, depth = [], 0
@@ -155,11 +169,11 @@ def scaffolding(source):
     return found
 
 
-def inherited(sources):
+def inherited(sources, ranges=HARDWARE):
     """The scaffolding the C a session starts from already has: the most of each item in any one of `sources`."""
     found = {}
     for source in sources:
-        for item, count in scaffolding(source or "").items():
+        for item, count in scaffolding(source or "", ranges).items():
             found[item] = max(count, found.get(item, 0))
     return found
 
@@ -169,10 +183,10 @@ def kinds(found):
     return ", ".join(sorted({item.split(":")[0] for item in found}))
 
 
-def faults(source, allowed=None):
+def faults(source, allowed=None, ranges=HARDWARE):
     """Why `source` may not be sent: its scaffolding beyond `allowed` ({item: how often}, from `inherited`)."""
     allowed = allowed or {}
-    over = [item for item, count in scaffolding(source).items() if count > allowed.get(item, 0)]
+    over = [item for item, count in scaffolding(source, ranges).items() if count > allowed.get(item, 0)]
     found = []
     if "fence" in over:
         found.append("a `do { } while (0)` fence (or `while (0)`): delete it and write the statements plainly")
@@ -306,10 +320,11 @@ def screen(root, info, brief, worker, write=print):
     folder.mkdir(exist_ok=True)
     twin = brief.get("twin")
     came_with = [brief["best"], brief["draft"], (twin or {}).get("source")]
-    allowed = inherited(came_with)
-    near = next((t for t in brief.get("trials") or [] if not faults(t["source"], allowed)), None)
+    ranges = hardware(brief["profiles"])
+    allowed = inherited(came_with, ranges)
+    near = next((t for t in brief.get("trials") or [] if not faults(t["source"], allowed, ranges)), None)
     if near:
-        allowed = inherited([*came_with, near["source"]])
+        allowed = inherited([*came_with, near["source"]], ranges)
     sources = {"best": brief["best"], "draft": brief["draft"], **({"near": near["source"]} if near else {})}
     files = {key: folder / f"{key}.c" for key in sources}
     files["asm"] = folder / "asm.s"
@@ -459,7 +474,7 @@ def try_source(holder, path):
         source = Path(path).read_text()
     except OSError as error:
         sys.exit(f"can't read {path}: {error}")
-    problems = faults(source, state.get("inherited"))
+    problems = faults(source, state.get("inherited"), hardware(profiles))
     if problems:
         sys.exit("NOT judged. You added scaffolding the C you started from doesn't have; remove it:\n- "
                  + "\n- ".join(problems))
@@ -495,7 +510,7 @@ def try_source(holder, path):
         saved = current.get("best")
         if exact is not None:
             # only inherited scaffolding gets here (added scaffolding was refused above): saved, but said
-            state["scaffolded"] = kinds(scaffolding(source))
+            state["scaffolded"] = kinds(scaffolding(source, hardware(profiles)))
             write_state(root, state)
             if exact == own:
                 print(submit(holder, root, state, source))
@@ -614,7 +629,7 @@ def chain_near(root, info, state):
     name, path = function["name"], Path(state["best"][str(index)]["path"])
     print(f"running the repair library on the {score} near-miss under {label(profile)} (a few minutes at most)")
     source = library_chain(root, info, name, profile, path)
-    if source is None or source == path.read_text() or faults(source, state.get("inherited")):
+    if source is None or source == path.read_text() or faults(source, state.get("inherited"), hardware(profiles)):
         return
     worker = Worker(info)
     try:
@@ -628,7 +643,7 @@ def chain_near(root, info, state):
     copy.write_text(source)
     state["best"][str(index)] = {"score": found, "path": str(copy)}
     if found == 0:
-        state["scaffolded"] = kinds(scaffolding(source))
+        state["scaffolded"] = kinds(scaffolding(source, hardware(profiles)))
         try:
             print(apply_profile(info, name, profile, source))
             wait_matched(info, name)
