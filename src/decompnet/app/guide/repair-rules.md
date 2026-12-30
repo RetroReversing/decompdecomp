@@ -145,6 +145,10 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
   the word; `"word": "{other}"` asks the same of the text another group captured, as `{"group": "mid", "word": "{p}"}` for
   "the lines between never mention that pointer", and library releases before it refuse a rule that has it) and `asm_matches`. (Library releases before `group_differs`, `never_written_through`, `never_read_after`, `group_compares` or `group_lacks` refuse a rule that
   has them.)
+- `{"same_at_reads": {"local": "t", "value": "e"}}` holds when `e`, written out wherever the local `t` names is read,
+  would give what the local held: nothing between the assignment and those reads sets what `e` reads or, where `e`
+  reads memory, calls or stores. Use it beside `inline_reads`, so a value never moves past a call or a write that can
+  change it. Library releases before it refuse a rule that has it.
 - `{"float_product": {"group": "n", "of": ["a", "b"]}}` holds when the integer literal `n` captured (`0x400`, `256U`) is the
   single-precision product of the float literals `a` and `b` captured (`0.5f`, `2048.0f`): a store the compiler folded
   from `x * 2048.0f` can be written back as the conversion (`rules/folded_scale_conversion_stores.json`). (Library
