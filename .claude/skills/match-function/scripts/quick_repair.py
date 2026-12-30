@@ -45,9 +45,10 @@ FIXED = {"mod", "fmt", "helpers"}
 ENGINE = "decomprepair-engine"
 # address_of only reads the modules' source, for a mistake the compiler can't see that stops every release
 BATCH_TESTS = ("abs_idiom", "address_of", "golden", "registry", "registry_extra", "rule_files", "service")
-# registry_rules runs the shipped rules on their own sources; a batch that changes a rule or the engine that reads them runs
-# it too: an engine change once left one rule with no child, and every release failed from then on (2026-12-30)
-RULE_TESTS = ("registry_rules",)
+# A batch that changes a rule, or the engine that reads them, also runs every target that runs the shipped rules (`rule_tests`,
+# found in their text, never listed by name): an engine change once left one rule with no child, then a rule's guard did
+# (converted_rules.rs, which the list added for the first did not name), and every release failed both times (2026-12-30)
+RUNS_RULES = re.compile(r"\bregistry::|\brule:|\brules/")
 RULE_PATHS = ("rules/", "engine/", "src/rule_files.rs", "src/modules/rules.rs")
 
 
@@ -458,6 +459,12 @@ def batch(now, without):
     return code
 
 
+def rule_tests(tree):
+    """The targets under tests/ that run the shipped rules and aren't in every batch: registry_rules, converted_rules..."""
+    return tuple(path.stem for path in sorted((Path(tree) / "tests").glob("*.rs"))
+                 if path.stem not in BATCH_TESTS and RUNS_RULES.search(path.read_text(errors="replace")))
+
+
 def build_batch(tree, branch, pulls):
     taken = []
     for pull in pulls:
@@ -475,7 +482,7 @@ def build_batch(tree, branch, pulls):
     tests = BATCH_TESTS
     changed = warm("git", tree, branch, "diff", "--name-only", "origin/main...HEAD")
     if changed.returncode or any(path.startswith(RULE_PATHS) for path in changed.stdout.splitlines()):
-        tests += RULE_TESTS
+        tests += rule_tests(tree)
     log = slots() / "batch.log"
     say(f"building {numbers} together in {tree} (log: {log})")
     with open(log, "w") as out:
