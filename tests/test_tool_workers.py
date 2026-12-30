@@ -311,3 +311,71 @@ def test_a_focused_helpers_compile_stays_in_the_app(monkeypatch):
 
     monkeypatch.setattr(focused_agents, "scope", lambda net, agent: {"function": "f"})
     assert tool_workers._remote(Net(), object(), "game", "f", {"kind": "compile_tool"}) is None
+
+
+ECHO = """
+import json, sys, threading, time
+def run(request):
+    time.sleep(request.get('seconds', 0))
+    print(json.dumps({'id': request['id'], 'ok': True, 'text': 'done'}), flush=True)
+for line in sys.stdin:
+    threading.Thread(target=run, args=(json.loads(line),), daemon=True).start()
+"""
+
+
+def _echoes(_net):
+    return subprocess.Popen([sys.executable, "-c", ECHO], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+
+def _until(condition, seconds=20):
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert condition()
+
+
+def test_an_outgrown_worker_finishes_its_work_and_a_fresh_one_takes_its_place(monkeypatch):
+    """The two workers of a 16 GB Mac's app held 1.7 GB after a day, of the 8 GB everything may use together."""
+    monkeypatch.setattr(tool_workers, "SETTLE_SECONDS", 0)
+    pool = tool_workers.Pool(None, 2, spawn=_echoes)
+    try:
+        _until(lambda: pool.status()["running"] == 2)
+        big = pool.workers[0]
+        big.slug = "game"  # so the call goes to it
+        monkeypatch.setattr(tool_workers.deep_memory, "outgrown", lambda pid, began: 700 << 20 if pid == big.process.pid else 0)
+        replies = []
+        call = threading.Thread(target=lambda: replies.append(pool.call({"slug": "game", "seconds": 1})))
+        call.start()
+        _until(lambda: big.taken)
+        recycling = threading.Thread(target=pool.recycle_outgrown)
+        recycling.start()
+        _until(lambda: big not in pool.workers)
+        assert big.process.poll() is None  # it still works
+        assert pool.call({"slug": "game"})["text"] == "done"  # the other one answers meanwhile
+        assert not replies
+        call.join(10)
+        recycling.join(10)
+        assert replies[0]["text"] == "done"
+        assert big.process.poll() is not None
+        _until(lambda: pool.status()["running"] == 2)
+        assert pool.status()["recycled"] == 1 and big not in pool.workers
+        assert not pool.recycle_outgrown()  # the others are small
+    finally:
+        pool.close()
+
+
+def test_closing_the_pool_ends_a_worker_that_is_being_replaced(monkeypatch):
+    pool = tool_workers.Pool(None, 1, spawn=_echoes)
+    _until(lambda: pool.status()["running"] == 1)
+    worker = pool.workers[0]
+    call = threading.Thread(target=lambda: pytest.raises(tool_workers.Unavailable, pool.call, {"seconds": 30}))
+    call.start()
+    _until(lambda: worker.taken)
+    recycling = threading.Thread(target=pool.recycle, args=(worker,))
+    recycling.start()
+    _until(lambda: worker not in pool.workers)
+    pool.close()
+    recycling.join(10)
+    call.join(10)
+    assert not recycling.is_alive() and worker.process.poll() is not None
+    assert pool.status()["running"] == pool.status()["starting"] == 0

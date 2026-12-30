@@ -51,7 +51,7 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from ..hostenv import NO_WINDOW, stop_process_tree
-from . import process_names
+from . import deep_memory, process_names
 
 log = logging.getLogger("decompdecomp")
 
@@ -60,6 +60,7 @@ COMPILE_SECONDS = 900.0  # a compile waits for compile slots in a busy app; past
 WAIT_SECONDS = 2.0  # how long a request waits for room in a worker before the app does it itself
 START_SECONDS = 60.0  # how long a new worker may take to say it is ready
 PER_WORKER = 8  # requests one worker runs at once
+SETTLE_SECONDS = 2.0  # between an outgrown worker's last reply and its end, for a message that follows a reply
 _HERE: ContextVar[bool] = ContextVar("tool_work_here", default=False)  # work that fell back stays in the app
 
 
@@ -95,6 +96,8 @@ class Worker:
         self.waiting: dict[int, tuple[threading.Event, dict]] = {}
         self.lock = threading.Lock()
         self.dead = False
+        self.began = time.monotonic()
+        self.taken = 0  # calls that have picked this worker (Pool.lock): counted before their request is in `waiting`
         self.on_message = on_message
         threading.Thread(target=self._read, daemon=True, name="tool-worker-replies").start()
 
@@ -172,10 +175,52 @@ class Pool:
         self.closed = False
         self.ids = itertools.count(1)
         self.answered = self.fell_back = 0
+        self.recycled = 0
+        self.ended = threading.Event()
         self.effects: queue.Queue = queue.Queue()
         threading.Thread(target=self._apply_effects, daemon=True, name="tool-worker-effects").start()
         for _ in range(self.count):
             self._start()
+        if self.count:
+            threading.Thread(target=self._watch_sizes, daemon=True, name="tool-worker-sizes").start()
+
+    def _watch_sizes(self):
+        while not self.ended.wait(deep_memory.HELPER_CHECK_SECONDS):
+            try:
+                self.recycle_outgrown()
+            except Exception:  # noqa: BLE001 - one bad look must not end the watch
+                log.exception("Tool workers' sizes could not be checked")
+
+    def recycle_outgrown(self) -> bool:
+        """Replace one worker that has outgrown its limit (deep_memory.outgrown); one at a time, so the others answer
+        meanwhile. Returns whether it did."""
+        with self.lock:
+            if self.starting or self.closed:
+                return False
+            workers = list(self.workers)
+        for worker in workers:
+            if size := deep_memory.outgrown(worker.process.pid, worker.began):
+                log.info("A tool worker (pid %d) grew to %d MB: a fresh one takes its place", worker.process.pid, size >> 20)
+                return self.recycle(worker)
+        return False
+
+    def recycle(self, worker: Worker) -> bool:
+        """End a worker once what it is doing is done, and start another. It gets no new work from now on."""
+        with self.lock:
+            if worker not in self.workers:
+                return False
+            self.workers.remove(worker)
+            self.launched.add(worker)  # close() still finds it
+            deadline = time.monotonic() + COMPILE_SECONDS
+            while worker.taken and not self.closed and (left := deadline - time.monotonic()) > 0:
+                self.lock.wait(left)
+        self.ended.wait(SETTLE_SECONDS)
+        worker.close()
+        with self.lock:
+            self.launched.discard(worker)
+            self.recycled += 1
+        self._start()
+        return True
 
     def _apply_effects(self):
         """What follows a worker's match or improvement, done in the app (autopilot_worker.handle)."""
@@ -235,7 +280,9 @@ class Pool:
                 free = [w for w in self.workers if not w.dead and w.busy() < PER_WORKER]
                 if free:
                     # the worker that last served this project has its caches warm, else the least busy one
-                    return min(free, key=lambda w: (w.slug != slug, w.busy()))
+                    worker = min(free, key=lambda w: (w.slug != slug, w.busy()))
+                    worker.taken += 1
+                    return worker
                 left = deadline - time.monotonic()
                 if self.closed or left <= 0 or (not self.starting and not self.workers):
                     raise Unavailable("no free worker")
@@ -257,9 +304,11 @@ class Pool:
         except Unavailable:
             self._replace(worker)
             raise Unavailable("the worker did not answer") from None
+        finally:
+            with self.lock:
+                worker.taken -= 1
+                self.lock.notify_all()
         worker.slug = request.get("slug")
-        with self.lock:
-            self.lock.notify_all()
         return reply
 
     def close(self) -> None:
@@ -268,6 +317,7 @@ class Pool:
         with self.lock:
             self.closed = True
             self.lock.notify_all()
+        self.ended.set()
         with self.spawning:  # a spawn under way is in `launched` once this is free; none starts after `closed`
             with self.lock:
                 workers, self.workers = [*self.workers, *self.launched], []
@@ -279,7 +329,7 @@ class Pool:
         with self.lock:
             return {"workers": self.count, "running": len(self.workers), "starting": self.starting,
                     "in_flight": sum(w.busy() for w in self.workers),
-                    "answered": self.answered, "done_in_app": self.fell_back}
+                    "answered": self.answered, "done_in_app": self.fell_back, "recycled": self.recycled}
 
 
 def _agent(agent):

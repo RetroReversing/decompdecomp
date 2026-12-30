@@ -37,7 +37,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ..hostenv import NO_WINDOW
-from . import frontend_reload, process_names
+from . import deep_memory, frontend_reload, process_names
 
 log = logging.getLogger("decompdecomp")
 
@@ -247,15 +247,25 @@ class Reader:
             else:
                 self.restarts += 1
             first, began = False, time.monotonic()
+            looked = began
             process = self.process
             self._send_routes()
             while not self.stopping.is_set():
                 try:
                     code = process.wait(timeout=SOURCE_CHECK_SECONDS)
                 except subprocess.TimeoutExpired:
-                    if self.stopping.is_set() or not self._code_changed(revision):
+                    if self.stopping.is_set():
                         continue
-                    log.info("Tool reader source changed; restarting it on port %s", self.port)
+                    size = 0
+                    if time.monotonic() - looked >= deep_memory.HELPER_CHECK_SECONDS:
+                        looked = time.monotonic()
+                        size = deep_memory.outgrown(process.pid, began)
+                    if size:  # (while the next one starts, the gateway asks the app)
+                        log.info("Tool reader grew to %d MB: a fresh one takes its place on port %s", size >> 20, self.port)
+                    elif self._code_changed(revision):
+                        log.info("Tool reader source changed; restarting it on port %s", self.port)
+                    else:
+                        continue
                     self._drain(process)
                     break
                 if self.stopping.is_set():

@@ -115,3 +115,28 @@ def test_headroom_is_what_the_named_app_has_left(parent, monkeypatch):
     assert deep_memory.headroom(1 << 30) is None  # no such process
     monkeypatch.setattr(deep_memory, "ceiling_bytes", lambda: 0)
     assert deep_memory.headroom(parent.pid) is None
+
+
+def test_a_long_lived_helper_is_outgrown_past_its_share_and_not_while_young(monkeypatch):
+    from decompnet import limits
+    monkeypatch.delenv("DECOMP_HELPER_MAX_MB", raising=False)
+    for total, limit in ((8 << 30, 512 << 20), (24 << 30, 1 << 30), (256 << 30, 3 << 30)):
+        monkeypatch.setattr(limits, "_total_memory", lambda total=total: total)
+        assert deep_memory.helper_limit_bytes() == limit
+    monkeypatch.setenv("DECOMP_HELPER_MAX_MB", "600")
+    sizes = {7: 601 << 20, 8: 599 << 20}
+    monkeypatch.setattr(deep_memory, "footprint", sizes.get)
+    now = deep_memory.time.monotonic()
+    old = now - deep_memory.HELPER_MIN_SECONDS - 1
+    assert deep_memory.outgrown(7, old) == 601 << 20
+    assert deep_memory.outgrown(8, old) == 0
+    assert deep_memory.outgrown(7, now) == 0
+    monkeypatch.setenv("DECOMP_HELPER_MAX_MB", "0")
+    assert deep_memory.outgrown(7, old) == 0
+
+
+def test_footprint_reads_a_live_process_and_none_for_an_ended_one():
+    if os.name == "nt":
+        pytest.skip("no reader there")
+    assert deep_memory.footprint(os.getpid()) > 1 << 20
+    assert deep_memory.footprint(2 ** 22 + 12345) == 0
