@@ -2,6 +2,7 @@
 the target's call sites, printed after a claim."""
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 from decompnet import hosted_judge
 from decompnet.app import call_signatures as cs
@@ -424,3 +425,20 @@ def test_a_forwarded_argument_is_seen_past_one_that_a_branch_hid():
     found = cs.check('f', 'void f(void) { g(-1, 0xBC); }', callee_sources={'g': 'void g(s16 x, s16 y) { }'}, asm=asm)
     [lead] = [one for one in found if one['kind'] == 'forwarded-argument']
     assert '$a3' in lead['text']
+
+
+def test_an_overlay_s_split_name_finds_the_renamed_callee_of_its_own_segment():
+    """`func_8016DF24_code_8015C000` was renamed `advance` and matched: its old name in a draft went unchecked, because
+    only a bare `func_8016DF24` was looked up by address. Another segment's function at that address is not it."""
+    rows = [{'name': 'advance', 'vram': 0x8016DF24, 'unit': 'code_8015C000', 'matched_source': 's32 advance(void) { return 0; }'},
+            {'name': 'other', 'vram': 0x8016DF24, 'unit': 'code_80240000', 'matched_source': 's32 other(s32 a) { return a; }'}]
+
+    class Store:
+        def all(self, sql, *args):
+            return [] if 'name IN' in sql and 'vram IN' not in sql or 'vram' not in sql else rows
+    store = Store()
+    net = SimpleNamespace(project_store=lambda _id: store, _context=lambda *_: {'header': ''}, xrefs=lambda *_: {})
+    fn = {'name': 'f', 'vram': None, 'unit': 'u', 'asm': 'jal func_8016DF24_code_8015C000\n nop\n'}
+    source = 'void f(void) { func_8016DF24_code_8015C000(1); }'
+    found = hosted_judge.signatures_for(net, {'id': 1, 'arch': 'mips'}, fn, source)
+    assert [(one['kind'], one['callee']) for one in found['findings']] == [('extra-argument', 'func_8016DF24_code_8015C000')]

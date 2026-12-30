@@ -425,6 +425,26 @@ def registers_read(asm):
     return max(read, default=0)
 
 
+# a split's own name for a function: by address, and in an overlay by its segment too (`func_8016DF24_code_8015C000`)
+STALE = re.compile(r'func_([0-9A-Fa-f]{8})(?:_(code_\w+))?')
+
+
+def stale_names(names):
+    """{address: {segment or None: name}} of the names that are a split's own."""
+    out = {}
+    for name in names:
+        if m := STALE.fullmatch(name):
+            out.setdefault(int(m[1], 16), {})[m[2]] = name
+    return out
+
+
+def stale_name(stale, row):
+    """The split's name among `stale_names` for the function in `row` (vram, unit), or None. A name with a segment is
+    only that segment's: overlays share addresses."""
+    at = stale.get(row['vram'], {})
+    return at.get(row['unit']) or at.get(None)
+
+
 def unmatched_listings(store, proj, names, matched):
     """{callee: its target assembly} for the called names that have no matched C here (`matched`: the names that
     do), read from the project's functions. A call by the address name a function had before a rename
@@ -432,14 +452,14 @@ def unmatched_listings(store, proj, names, matched):
     names = [n for n in names if n not in matched]
     if not names:
         return {}
-    stale = {int(m[1], 16): m[0] for m in (re.fullmatch(r'func_([0-9A-Fa-f]{8})', n) for n in names) if m}
+    stale = stale_names(names)
     rows = store.all(
-        "SELECT name, vram, asm FROM functions WHERE project_id=? AND asm IS NOT NULL AND gone_mark IS NULL AND (name IN (SELECT value "
+        "SELECT name, vram, unit, asm FROM functions WHERE project_id=? AND asm IS NOT NULL AND gone_mark IS NULL AND (name IN (SELECT value "
         "FROM json_each(?)) OR vram IN (SELECT value FROM json_each(?)))", proj['id'], json.dumps(names),
         json.dumps(sorted(stale)))
     out, twice = {}, set()
     for row in rows:
-        key = row['name'] if row['name'] in names else stale.get(row['vram'])
+        key = row['name'] if row['name'] in names else stale_name(stale, row)
         if key in out:
             twice.add(key)  # two functions answer to the name: neither listing is known to be the callee's
         elif key and row['asm']:
