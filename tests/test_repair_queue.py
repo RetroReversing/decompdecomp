@@ -1,6 +1,8 @@
 """The list of repairs matchers leave for builders (.claude/skills/match-function/scripts/repair_queue.py)."""
+import argparse
 import importlib.util
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -15,6 +17,8 @@ def queue(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("repair_queue", SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    module.real_check = module.check
+    monkeypatch.setattr(module, "check", lambda args, out: (False, "Checked at filing:\nnot answered"))
     return module
 
 
@@ -88,3 +92,48 @@ def test_sorted_requests_are_taken_by_kind_and_together(queue, tmp_path, capsys)
     assert queue.main(["back", ids[1]]) == 0
     assert queue.main(["take", "you", "--group", "count_uses"]) == 0
     assert [queue.get(name)["builder"] for name in ids] == ["", "you", "me", "you"]
+
+
+def filing(queue, tmp_path, capsys, *more):
+    (tmp_path / "report.md").write_text("why: a shape\n")
+    (tmp_path / "work.c").write_text("int f(void) { return 1; }\n")
+    code = queue.main(["add", "--project", "demo", "--function", "f", "--title", "a shape", "--report",
+                       str(tmp_path / "report.md"), "--before", str(tmp_path / "work.c"), *more])
+    return code, capsys.readouterr().out
+
+
+def test_a_request_todays_families_answer_is_not_filed_unless_the_matcher_insists(queue, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(queue, "check", lambda args, out: (True, "already answered: rule:x from before.c scores 0"))
+    code, out = filing(queue, tmp_path, capsys)
+    assert code == queue.ANSWERED and "rule:x" in out and "not filed" in out and not queue.requests()
+    code, out = filing(queue, tmp_path, capsys, "--anyway")
+    assert code == 0 and len(queue.requests()) == 1
+
+
+def test_a_check_that_could_not_run_still_files_and_says_so(queue, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(queue, "check", queue.real_check)
+    monkeypatch.setattr(queue, "checker", lambda: str(tmp_path / "no-such-python"))
+    monkeypatch.setattr(queue.shutil, "which", lambda name: None)
+    code, out = filing(queue, tmp_path, capsys)
+    assert code == 0 and "Not checked at filing" in out
+    (folder,) = [queue.root() / r["id"] for r in queue.requests()]
+    assert "Not checked at filing" in (folder / "report.md").read_text()
+
+
+@pytest.mark.parametrize("script, answered, said", [
+    ("print('already answered: x'); raise SystemExit(3)", True, "already answered: x"),
+    ("print('not answered')", False, "Checked at filing"),
+    ("raise RuntimeError('boom')", False, "Not checked at filing"),
+    ("import time; time.sleep(60)", False, "no answer within"),
+])
+def test_the_checks_exit_says_whether_to_file(queue, tmp_path, monkeypatch, script, answered, said):
+    stub = tmp_path / "python"
+    stub.write_text(f"#!{sys.executable}\n{script}\n")
+    stub.chmod(0o755)
+    monkeypatch.setattr(queue, "checker", lambda: str(stub))
+    monkeypatch.setattr(queue.shutil, "which", lambda name: None)
+    monkeypatch.setattr(queue, "CHECK_SECONDS", 1)
+    monkeypatch.setattr(queue, "CHECK_GRACE", 4)
+    args = argparse.Namespace(project="demo", function="f", before=None, after=None)
+    found, words = queue.real_check(args, tmp_path / "out.c")
+    assert found is answered and said in words

@@ -10,6 +10,10 @@ writes down what it found and stops there, and a few builders work through the l
                                            put a repair on the list; prints its id. REPORT.md: the symptom in the diff, what
                                            each edit did to the score, the compiler profile, why a JSON rule can't say it
                                            [--kind KIND] [--needs NAME] [--shape NAME]: what it needs, when you know (below)
+                                           It first runs today's families from a fresh draft and from before.c (answered.py,
+                                           at most 150 s, one compile at a time): when they already reach it, nothing is
+                                           filed (exit 3, the C is beside REPORT.md). When the check can't run or finds
+                                           nothing, the request is filed with a note of it. --anyway files without checking
     repair_queue.py list [--all] [--kind KIND]   what waits and who builds what (--all: finished ones too)
     repair_queue.py groups [--kind KIND]   the waiting requests that need the same thing, the largest group first
     repair_queue.py show ID                one request in full, with the paths of its C before and after
@@ -36,12 +40,17 @@ import json
 import os
 import secrets
 import shutil
+import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 TAKEN_SECONDS = 24 * 3600
 NONE_WAITING = 75
+ANSWERED = 3  # `add` filed nothing: today's families already reach it (answered.py's exit status too)
+CHECK_SECONDS = 150  # what answered.py may spend searching
+CHECK_GRACE = 90  # its imports, the draft and a last compile on a loaded machine, before it is stopped
 GROUP_SIZE = 8  # requests taken at once: a theme can have fifty
 KINDS = ("app", "have", "extend", "rule", "engine", "module", "unclear")
 SORTING = ("kind", "needs", "shape")
@@ -88,6 +97,52 @@ def waits(request, now=None):
     return request["state"] == "waiting" or request["state"] == "taken" and now - request["taken"] > TAKEN_SECONDS
 
 
+def checker():
+    """The python of the matcher's session (it has decompnet), else the one running this."""
+    session = os.environ.get("UV_PROJECT_ENVIRONMENT")
+    python = Path(session) / "bin" / "python" if session else None
+    return str(python) if python and python.exists() else sys.executable
+
+
+def check(args, out):
+    """(answered, what answered.py said, or why it could not say). Never raises and never takes longer than the bound:
+    a matcher must be able to file whatever happens here."""
+    command = [checker(), str(Path(__file__).resolve().with_name("answered.py")), "--slug", args.project,
+               "--function", args.function, "--seconds", str(CHECK_SECONDS), "--out", str(out)]
+    for name in ("before", "after"):
+        if getattr(args, name):
+            command += [f"--{name}", getattr(args, name)]
+    if shutil.which("nice"):
+        command = ["nice", "-n", "5", *command]
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                                   start_new_session=True)  # (its own group: the judge worker stops with it)
+    except OSError as error:
+        return False, f"Not checked at filing: {error}"
+    try:
+        said = process.communicate(timeout=CHECK_SECONDS + CHECK_GRACE)[0]
+    except subprocess.TimeoutExpired:
+        return False, f"Not checked at filing: no answer within {CHECK_SECONDS + CHECK_GRACE} s"
+    finally:
+        if process.poll() is None:
+            if hasattr(os, "killpg"):
+                os.killpg(process.pid, signal.SIGKILL)  # the group this call started, nothing else
+            else:
+                process.kill()
+            process.communicate()
+    said = "\n".join(said.strip().splitlines()[-6:])
+    if process.returncode == ANSWERED:
+        return True, said
+    return False, f"{'Checked' if process.returncode == 0 else 'Not checked'} at filing:\n{said}"
+
+
+def duplicate(request):
+    for other in requests():
+        if other["state"] in ("waiting", "taken") and all(other[k] == request[k] for k in ("project", "function", "title")):
+            return other
+    return None
+
+
 def add(args):
     report = Path(args.report).read_text().strip()
     if not report:
@@ -95,11 +150,22 @@ def add(args):
     request = {"id": f"{int(time.time())}-{secrets.token_hex(2)}", "at": time.time(), "state": "waiting", "builder": "",
                "project": args.project, "function": args.function, "title": args.title,
                **{name: getattr(args, name) for name in SORTING if getattr(args, name)}}
+    checked = ""
+    if not args.anyway and not duplicate(request):
+        print(f"checking whether today's families already reach it (at most {CHECK_SECONDS} s) ...", file=sys.stderr, flush=True)
+        answer = Path(args.report).with_suffix(".answered.c")
+        answered, said = check(args, answer)
+        if answered:
+            print(said)
+            print("not filed: submit that C. If it asks for something else (the app never tried that step by itself), "
+                  "add it again with --anyway and say so in the report.")
+            return ANSWERED
+        report += "\n\n" + said
+        checked = said
     with locked():
-        for other in requests():
-            if other["state"] in ("waiting", "taken") and all(other[k] == request[k] for k in ("project", "function", "title")):
-                print(f"{other['id']} already asks for this ({other['state']})")
-                return 0
+        if other := duplicate(request):
+            print(f"{other['id']} already asks for this ({other['state']})")
+            return 0
         folder = root() / request["id"]
         folder.mkdir(mode=0o700)
         (folder / "report.md").write_text(report + "\n")
@@ -108,6 +174,8 @@ def add(args):
                 shutil.copyfile(getattr(args, name), folder / f"{name}.c")
         save(request)  # last: a request is listed once it is whole
     print(f"queued {request['id']}: {args.title}")
+    if checked:
+        print(checked)
     return 0
 
 
@@ -220,6 +288,7 @@ def main(argv):
     new.add_argument("--kind", choices=KINDS)
     new.add_argument("--needs")
     new.add_argument("--shape")
+    new.add_argument("--anyway", action="store_true")
     commands.add_parser("list").add_argument("--all", action="store_true")
     commands.add_parser("groups")
     taking = commands.add_parser("take")
