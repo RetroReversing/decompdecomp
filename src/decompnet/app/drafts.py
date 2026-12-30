@@ -243,8 +243,7 @@ class Drafter:
             automatic = getattr(self.net, "automatic_matching", None)
             if automatic is not None and not automatic(proj["slug"]):
                 return
-            if proj["slug"] not in self.net.links and (recovered or self.net.project_store(proj['id']).one(
-                    "SELECT 1 FROM attempts WHERE function_id=? AND agent_id=?", fid, agent.id)):
+            if proj["slug"] not in self.net.links and (recovered or self._tried(agent, proj, fid)):
                 # autopilot tried this function's draft before: the new one goes through the judge too (in a room,
                 # the host's copy does that, and its matches come back here)
                 # A fresh or recovered seed has no attempt until its first compilation.
@@ -253,3 +252,13 @@ class Drafter:
                 st.matched += outcome == "match"
         except Exception as e:  # one odd function must not stop the rest
             log.info("drafts: %s: %s", fid, e, exc_info=True)
+
+    def _tried(self, agent, proj, fid: int) -> bool:
+        """Whether autopilot judged a draft of this function before. Its attempts alone don't say: a reimport archives
+        them, and top-gear-rally-2's modelSetCallbacks kept a stored draft that was exact and was never judged. Its
+        receipt stays ('repairs' is in autopilot's receipts only, not in one for a draft m2c couldn't make)."""
+        from . import draft_reports
+        if self.net.project_store(proj['id']).one(
+                "SELECT 1 FROM attempts WHERE function_id=? AND agent_id=?", fid, agent.id):
+            return True
+        return 'repairs' in draft_reports.read(self.net, fid, project_id=proj['id'])

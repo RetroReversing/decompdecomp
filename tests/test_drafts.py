@@ -4,6 +4,7 @@ import json
 import shutil
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -417,6 +418,46 @@ def test_machine_drafts_judge_only_while_autopilot_may_match(monkeypatch):
     net._autopilot_stopped.clear()  # what start_autopilot lifts
     drafter._one(None, proj, 7, st)
     assert judged == [7] and st.retried == 1
+
+
+@pytest.mark.parametrize("attempted, report, judged", [
+    (False, {"repairs": "31:1.0", "compiled": True, "scored": True}, [7]),  # a reimport archived its attempts
+    (False, {"seed_key": "a", "compiled": False, "failures": [{}]}, []),  # m2c's own failure: autopilot never tried
+    (False, {}, []),
+    (True, {}, [7]),
+])
+def test_a_changed_draft_is_judged_again_after_a_reimport_archived_the_attempts(monkeypatch, attempted, report, judged):
+    from decompnet.app import boundary_repairs, draft_reports, project_activity
+
+    monkeypatch.setattr(boundary_repairs, "blocked", lambda net, proj: set())
+    monkeypatch.setattr(project_activity, "active", lambda net, slug: True)
+    monkeypatch.setattr(draft_reports, "read", lambda net, fid, project_id=None: report)
+    tried = []
+
+    class Store:
+        def one(self, sql, *args):
+            if "FROM functions" in sql:
+                return {"id": 7, "status": "open", "best_source": "saved C"}
+            return {"1": 1} if attempted else None
+
+    class Net:
+        links = {}
+
+        def project_store(self, project):
+            return Store()
+
+        def fork_slug(self, slug):
+            return None
+
+        def _seed_for(self, fn, proj):
+            pass
+
+        def _autopilot_one(self, agent, proj, fid):
+            tried.append(fid)
+            return "far"
+
+    drafts.Drafter(Net())._one(SimpleNamespace(id=1), {"id": 1, "slug": "game"}, 7, drafts.State())
+    assert tried == judged
 
 
 def test_branch_targets_without_label_lines_get_them_on_their_instructions():
