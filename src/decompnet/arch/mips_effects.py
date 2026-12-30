@@ -1,7 +1,8 @@
 """What a listing does, counted, for app/wrong_program.py's check where the code can't be run.
 
 Only what the function does to the outside: its callees, and its stores outside the frame by width and place (with the
-constant stored, where it is one). Constants, addresses read, arguments and branches were tried too and refused a fifth
+constant stored, where it is one), and its unaligned copies (lwl, swl and their 64-bit kin), which a compiler writes for
+nothing else: a fit that blanked two such statements left every call and store outside the frame as it was. Constants, addresses read, arguments and branches were tried too and refused a fifth
 to a quarter of rewrites that did the same: compilers reshuffle them.
 """
 from __future__ import annotations
@@ -21,9 +22,17 @@ def read(code: bytes, refs: dict, name_of, big: bool, vram: int = 0) -> Counter:
     for i, word in enumerate(words):
         op, funct = word >> 26, word & 63
         if op == 3 or op == 2 and i in refs:
-            out['call', name_of(refs[i][1] if i in refs else (word & 0x3ffffff) << 2 | 0x80000000)] += 1
+            callee = name_of(refs[i][1] if i in refs else (word & 0x3ffffff) << 2 | 0x80000000)
+            if isinstance(callee, str) and 'UNALIGNED' in callee:  # (m2c's macro, undefined: the copy it stands for)
+                out['unaligned', 'load'] += 1
+            else:
+                out['call', callee] += 1
         elif op == 0 and funct == 9:
             out['call', None] += 1
+        elif op in (34, 26):  # lwl, ldl
+            out['unaligned', 'load'] += 1
+        elif op in (42, 44):  # swl, sdl
+            out['unaligned', 'store'] += 1
     for (size, _), base, offset, value in flow.stores.values():
         if base[0] == 'frame':
             continue

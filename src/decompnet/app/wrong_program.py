@@ -8,7 +8,8 @@ replaces a best, both are compared with the target (`refusal`):
 - where the processor has an interpreter (arch/mips_run.py), the target, the best and the source run on the same made-up
   inputs: the source may not differ from the target on more of them than the best does;
 - where that gives no verdict (an instruction it can't follow, no interpreter for the processor), their listings are
-  counted: the source may not be further from the target's calls and stores than the best is.
+  counted: the source may not be further from the target's calls, stores and unaligned copies than the best is. Unaligned
+  copies are counted after the inputs too: one into the frame may not show on them.
 
 Matches are never affected, and a refused source is still an attempt in the function's history: the search that made it goes
 on from it as before. Models' and the user's own submissions are theirs and are saved as they were.
@@ -48,8 +49,10 @@ def refusal(net, proj, fn, best: str, source: str) -> str | None:
     had, new = (result.obj for result in made)
     if reader.interpreter is not None:
         verdict = behaviour(net, proj, fn, reader, had, new, best, source)
-        if verdict is not None:
-            return verdict or None
+        if verdict:
+            return verdict
+        if verdict == '':  # (no further from the target on the inputs; a copy gone from the frame may not show there)
+            return further(net, proj, fn, reader, had, new, only='unaligned')
     return further(net, proj, fn, reader, had, new)
 
 
@@ -115,8 +118,8 @@ def behaviour(net, proj, fn, reader, had: bytes, new: bytes, best: str, source: 
         return None
 
 
-def further(net, proj, fn, reader, had: bytes, new: bytes) -> str | None:
-    """What `new`'s listing has further from the target's than `had`'s does, or None."""
+def further(net, proj, fn, reader, had: bytes, new: bytes, only: str | None = None) -> str | None:
+    """What `new`'s listing has further from the target's than `had`'s does, or None. `only`: in that category alone."""
     symbols = net.symbols(proj['id'])
     big = bool(proj['big_endian'])
 
@@ -141,7 +144,7 @@ def further(net, proj, fn, reader, had: bytes, new: bytes) -> str | None:
         _log.warning('listing check of %s', fn['name'], exc_info=True)
         return None
     totals = distances(wanted, before, after)
-    worse = sorted(category for category, (was, now) in totals.items() if now > was)
+    worse = sorted(category for category, (was, now) in totals.items() if now > was and only in (None, category))
     return f"is further from the target's {', '.join(worse)}" if worse else None
 
 

@@ -87,6 +87,24 @@ def test_calls_and_stores_outside_the_frame_are_counted_on_arm_and_powerpc(name,
     assert named['call', 'play'] == 1
 
 
+def test_an_unaligned_copy_that_is_gone_is_further_from_the_target():
+    read = arch.get('mips').listing_effects
+
+    def words(*w):
+        return struct.pack(f'>{len(w)}I', *w)
+
+    # lwl $t0,0($a0); lwr $t0,3($a0); swl $t0,0($sp); swr $t0,3($sp); jr $ra; nop
+    copied = words(0x88880000, 0x98880003, 0xABA80000, 0xBBA80003, 0x03E00008, 0)
+    target = read(copied, {}, lambda name: name, True)
+    gone = read(words(0x03E00008, 0), {}, lambda name: name, True)
+    assert target['unaligned', 'load'] == 1 and target['unaligned', 'store'] == 1
+    assert wrong_program.distances(target, target, gone)['unaligned'] == (0, 2)
+    # m2c's macro with nothing to define it compiles as a call: it stands for the copy
+    macro = read(words(0x0C000000, 0, 0x03E00008, 0), {0: (4, 'M2C_UNALIGNED32', 0)}, lambda name: name, True)
+    assert macro['unaligned', 'load'] == 1 and not any(key[0] == 'call' for key in macro)
+    assert wrong_program.distances(target, macro, gone)['unaligned'] == (1, 2)
+
+
 @pytest.fixture
 def game(tmp_path):
     if not toolchains.installed('gcc-2.7.2-kmc'):
