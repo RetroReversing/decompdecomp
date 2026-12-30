@@ -12,6 +12,7 @@
 
    usage: frontend core rsp input video rom [audio]
    EMU_VIS=n           stop after n vertical interrupts
+   EMU_TIMEOUT=seconds end the process after this long, whatever the game has done
    EMU_DUMP=vi:path,…  RDRAM dumps, each at exactly that VI (from the core's VI hook, in the emulation thread)
    EMU_WATCH=addr:len,…  write breakpoints (physical addresses, hex)
    EMU_BREAK=addr,…    execution breakpoints (virtual addresses, hex)
@@ -414,6 +415,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     stop_at = getenv("EMU_VIS") ? (unsigned)atoi(getenv("EMU_VIS")) : 0;
+    /* a game that never starts its video counts no VI: if the caller is gone, only this ends the run (SIGALRM) */
+    if (getenv("EMU_TIMEOUT")) alarm((unsigned)atoi(getenv("EMU_TIMEOUT")));
     report_from = getenv("EMU_FROM") ? (unsigned)atoi(getenv("EMU_FROM")) : 0;
     if (getenv("EMU_MAX")) max_hits = strtoul(getenv("EMU_MAX"), NULL, 10);
     expansion = getenv("EMU_8MB") != NULL;

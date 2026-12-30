@@ -362,3 +362,23 @@ def test_observation_static_identity_is_rechecked_before_staging():
     altered = bytearray(image); altered[0x1007] ^= 1
     assert not validated_observations(bytes(altered), [captured], callers)
     assert not validated_observations(image, [{**captured, 'body': (0x2000, 0x2040, 0x80002000)}], callers)
+
+
+def test_observation_stops_after_one_game_that_never_reaches_video(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from decompnet.consoles.n64 import emulator, runtime_indirect
+
+    sites = {0x80001000+4*i: [] for i in range(4100)}
+    monkeypatch.setattr(runtime_indirect, 'call_sites', lambda *args, **kwargs: (sites, False))
+    attempts, messages = [], []
+
+    def run(_path, vis, **kwargs):
+        attempts.append(kwargs.get('expansion_pak', False))
+        return SimpleNamespace(vis=0, timed_out=True, dumps={})
+
+    monkeypatch.setattr(emulator, 'run', run)
+    result = runtime_indirect.observe(tmp_path/'game.z64', bytes(64), [], messages.append)
+    assert attempts == [False, True]  # not again for the other page or the other scenario
+    assert not result['complete']
+    assert any('never reached video' in message for message in messages)

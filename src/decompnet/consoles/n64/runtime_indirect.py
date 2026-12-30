@@ -255,6 +255,10 @@ def observe(rom_path, image, functions, log=print, *, scenarios=None):
             log(f'Indirect-call observation stopped at retrace {run.vis}; later states remain unchecked.')
             incomplete = True
         progress(dict(phase=f'Observing indirect calls ({number+1}/{total})', done=min(run.vis, vis), total=vis))
+        if run.timed_out and not run.vis:
+            # Its boot is the same for every page and scenario, so none of the others would get further.
+            log('The game never reached video, so its indirect calls were not observed.')
+            break
     return dict(observations=list(found.values()), complete=not incomplete)
 
 
