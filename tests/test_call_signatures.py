@@ -400,3 +400,6 @@ def test_an_argument_the_matched_callee_does_not_take_but_only_the_call_reads():
 """
     found = cs.check('f', 'void f(void) { g(*p); }', callee_sources={'g': 'void g(s32 a) { }'}, asm=asm)
     assert [one['kind'] for one in found if one['callee'] == 'g'] == ['forwarded-argument']
+    for takes in ('void *config', 's32 values[]', 'void (*done)(s32)'):  # (a pointer takes one register too)
+        found = cs.check('f', 'void f(void) { g(&D_800998EC); }', callee_sources={'g': f'void g({takes}) {{ }}'}, asm=asm)
+        assert [one['kind'] for one in found if one['callee'] == 'g'] == ['forwarded-argument'], takes
