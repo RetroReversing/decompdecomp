@@ -192,3 +192,20 @@ def test_a_turned_test_whose_arms_only_changed_their_symbols_is_not_taken():
     exchanged = 'if (x != 2) {\n    cb = &func_80000020;\n} else {\n    cb = &func_80000010;\n}'
     assert not inverted(pair, exchanged)  # (the arms went with the test)
     assert inverted(pair, pair.replace('80000010', 'A').replace('80000020', '80000010').replace('A', '80000020'))
+
+
+def test_a_number_the_target_adds_is_not_taken_away():
+    """A loop's end lost its `+ 0x140` to the 0 of a load lined up with it: closer, and another program."""
+    from collections import Counter
+
+    from decompnet.app import twin_evidence
+    addiu = lambda v: 9 << 26 | 7 << 21 | 9 << 16 | v  # noqa: E731  (addiu $t1, $a3, v)
+    lw = lambda v: 35 << 26 | 7 << 21 | 2 << 16 | v  # noqa: E731
+    held = twin_adapt.Fit.__new__(twin_adapt.Fit)
+    held.fn, held.flow, held.syms = {'name': 'f', 'vram': 0x80000000}, None, SimpleNamespace(resolve=NAMES.get)
+    held.target = twin_evidence.Body('', [addiu(0x140), lw(0)], {})
+    start = twin_evidence.Body('', [addiu(0x140), lw(0x140)], {})
+    held.floor_source, held.floor, held.steps = '', Counter(), frozenset()
+    held.had = held._written(start)
+    assert not held._keeps(twin_evidence.Body('', [lw(0)], {}, exact=False))
+    assert held._keeps(twin_evidence.Body('', [addiu(0x140), lw(0)], {}, exact=False))  # (the load's offset may change)
