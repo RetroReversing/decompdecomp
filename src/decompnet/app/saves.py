@@ -1745,7 +1745,7 @@ def _saved_checks(net, proj, folder, files, by_name, by_vram, saved, judge_code,
                 text = _saved_source(folder, files, f"{kind}/{_source_file(old_name)}", info)
                 name = _saved_name(old_name, info, by_name, by_vram)
                 if name in verifying and text is None:
-                    removed_status, previous_source = verifying[name]
+                    removed_status, previous_source, _ = verifying[name]
                     if not removed_status:
                         text = previous_source
                 prepared = None
@@ -1882,7 +1882,7 @@ def _judge_saved(net, slug: str, folder: Path, manifest: dict, by_name: dict, sa
                         if judge_code:
                             log(f"checking {old_name}")
                         if name in verifying:
-                            status, previous_source = verifying[name]
+                            status, previous_source, deleted_entry = verifying[name]
                             path = _source_file(old_name)
                             unit = store.one("SELECT unit FROM functions WHERE project_id=? AND name=?", pid, name)
                             headers = manifest.get("headers") or {}
@@ -1904,7 +1904,8 @@ def _judge_saved(net, slug: str, folder: Path, manifest: dict, by_name: dict, sa
                                       asm_allowance.submitted_by(asm_allowance.SAVED)):
                                     exact = net._verify_saved_match(pid, name, text, credits[author],
                                                                     info.get("readable", False), check_verdict,
-                                                                    previous_source=previous_source, removed_status=status)
+                                                                    previous_source=previous_source, removed_status=status,
+                                                                    deleted_entry=deleted_entry)
                             except (NetworkError, toolchains.ToolchainError) as error:
                                 check_cancel()
                                 raise NetworkError(f"Could not verify saved C for {name}: {error}. "

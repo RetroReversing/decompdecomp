@@ -56,6 +56,9 @@ function renderRepositorySetup(state) {
   for (const id of ["repositoryCheckpoint", "repositoryOriginGo", "repositoryGithubGo"]) $(id).disabled = unsaved || repositorySetupBusy;
   renderRepositoryInit();
   $("repositoryCheckpoint").hidden = !state.repository || !state.portable;
+  const deleted = state.repository ? state.deleted_matches || [] : [];
+  $("repositoryDeleted").hidden = !deleted.length;
+  $("repositoryDeleted").textContent = `${deleted.length.toLocaleString()} deleted match${deleted.length === 1 ? " holds" : "es hold"} the commit`;
   $("repositoryOriginGroup").hidden = !state.repository || state.origin;
   $("repositoryAutoCommit").disabled = repositorySetupBusy || unsaved || (!$("repositoryAutoCommit").checked && !state.portable);
   $("repositoryPolishedCommit").disabled = repositorySetupBusy || unsaved || (!$("repositoryPolishedCommit").checked && !state.portable);
@@ -103,7 +106,7 @@ async function refreshRepositorySetup(shown = false) {
     $("repositoryGithubVisibility").value = "public";
     $("repositorySetupStop").hidden = true;
     $("saveFolder").value = S.ov?.save_folder || "";
-    $("repositoryInit").hidden = true; $("repositoryCheckpoint").hidden = true;
+    $("repositoryInit").hidden = true; $("repositoryCheckpoint").hidden = true; $("repositoryDeleted").hidden = true;
     $("repositoryOriginGroup").hidden = true;
     for (const id of ["repositoryAutoCommit", "repositoryPolishedCommit", "repositoryScoreCommits", "repositoryAutoPush"]) $(id).disabled = true;
     $("repositorySetupState").textContent = "Checking this project’s save repository…";
@@ -162,7 +165,7 @@ async function refreshRepositorySetup(shown = false) {
   }
 }
 $("repositorySetupRetry").onclick = () => { repositorySetupChecked = 0; return refreshRepositorySetup(true); };
-async function setupRepository(action, existingJob = null) {
+async function setupRepository(action, existingJob = null, functions = []) {
   if (repositorySetupBusy) return;
   const slug = S.slug, log = $("repositorySetupLog");
   if (action === "github" && !existingJob) {
@@ -175,7 +178,7 @@ async function setupRepository(action, existingJob = null) {
   const finish = beginWork(log, "Updating save repository", [$("repositoryCheckpoint"), $("repositoryOriginGo"), $("repositoryGithubGo"), $("saveGo"), $("repositoryAutoCommit"), $("repositoryPolishedCommit")], "Save repository updated.");
   renderRepositoryInit();
   try {
-    const started = existingJob ? {job:existingJob} : await api("/api/repository-setup", {method:"POST", body:{slug, action, origin:$("repositoryOrigin").value.trim(), github_name:$("repositoryGithubOwner").value.trim()+"/"+$("repositoryGithubName").value.trim(), visibility:$("repositoryGithubVisibility").value}});
+    const started = existingJob ? {job:existingJob} : await api("/api/repository-setup", {method:"POST", body:{slug, action, functions, origin:$("repositoryOrigin").value.trim(), github_name:$("repositoryGithubOwner").value.trim()+"/"+$("repositoryGithubName").value.trim(), visibility:$("repositoryGithubVisibility").value}});
     const {job} = started;
     run.action = started.action ?? run.action;
     run.job = repositorySetupJob = job;
@@ -195,6 +198,7 @@ async function setupRepository(action, existingJob = null) {
     if (S.slug === slug && state) renderRepositorySetup(state);
   } catch (error) {
     if (S.slug === slug) showJobError(log, error.message);
+    return error.message;  // (the deleted-matches list shows it beside its buttons)
   } finally {
     finish(); repositorySetupRun = null; repositorySetupJob = null; $("repositorySetupStop").hidden = true; repositorySetupBusy = false; repositorySetupChecked = 0;
     if (S.slug !== slug) {
@@ -223,6 +227,45 @@ $("repositoryInit").onclick = async () => {
   }
 };
 $("repositoryCheckpoint").onclick = () => setupRepository("checkpoint");
+
+// Matches whose saved file was deleted: a commit refuses until each is put back or its deletion confirmed (app/deleted_matches.py).
+const repositoryDeletedSort = {key:"name", descending:false};
+const REPOSITORY_DELETED_COLUMNS = [["name", "Function"], ["by", "Matched by"], ["deleted_at", "Deleted"]];
+function openRepositoryDeleted() {
+  const rows = repositorySetupState?.deleted_matches || [], sort = repositoryDeletedSort, slug = S.slug;
+  const missing = (row) => row[sort.key] === "" || row[sort.key] == null;
+  const ordered = [...rows].sort((a, b) => missing(a) - missing(b) || (sort.key === "deleted_at" ? a.deleted_at - b.deleted_at
+    : String(a[sort.key]).localeCompare(String(b[sort.key]))) * (sort.descending ? -1 : 1));
+  const head = REPOSITORY_DELETED_COLUMNS.map(([key, label]) => `<th scope="col" aria-sort="${sort.key === key ? sort.descending ? "descending" : "ascending" : "none"}"><button type="button" class="table-sort" data-deleted-sort="${key}">${label}<span aria-hidden="true">${sort.key === key ? sort.descending ? " ↓" : " ↑" : " ↕"}</span></button></th>`).join("");
+  const buttons = (name) => `<button class="ghost small-btn" type="button" data-deleted="restore-deleted" data-name="${esc(name)}">Put back</button> <button class="ghost small-btn" type="button" data-deleted="confirm-deleted" data-name="${esc(name)}">Confirm deletion</button>`;
+  const body = dialog("Deleted matches", `<p>The saved files of these matches were deleted, so their functions are open again. Put a file back to have it checked and matched again, or confirm its deletion to let the commit save it. A confirmed deletion can't be put back from here.</p>
+    <table class="data-table"><thead><tr>${head}<th scope="col">Action</th></tr></thead><tbody>${ordered.map((row) => `<tr><td>${fnLink(row.name)}<br><span class="small muted mono">${esc(row.file)}</span></td><td>${esc(row.by || "—")}</td><td>${esc(new Date(row.deleted_at * 1000).toLocaleString())}</td><td>${buttons(row.name)}</td></tr>`).join("")}</tbody></table>
+    ${rows.length > 1 ? `<div class="row"><button class="primary small-btn" type="button" data-deleted="restore-deleted">Put all back</button><button class="ghost small-btn" type="button" data-deleted="confirm-deleted">Confirm all deletions</button></div>` : ""}
+    <p class="small err" data-deleted-error role="alert" hidden></p>`, "deleted-matches");
+  body.querySelectorAll("[data-deleted-sort]").forEach((button) => { button.onclick = () => {
+    const key = button.dataset.deletedSort;
+    sort.descending = sort.key === key ? !sort.descending : false; sort.key = key;
+    openRepositoryDeleted();
+  }; });
+  const actions = [...body.querySelectorAll("[data-deleted]")];
+  actions.forEach((button) => { button.onclick = async () => {
+    const error = body.querySelector("[data-deleted-error]");
+    if (S.slug !== slug || repositorySetupBusy) {
+      error.textContent = S.slug !== slug ? "Another project is open now. Close this list." : "The save repository is busy. Try again when its work ends."; error.hidden = false; return;
+    }
+    const label = button.textContent;
+    actions.forEach((other) => { other.disabled = true; });
+    button.textContent = button.dataset.deleted === "restore-deleted" ? "Putting back…" : "Confirming…";
+    error.hidden = true;
+    const failure = await setupRepository(button.dataset.deleted, null, button.dataset.name ? [button.dataset.name] : rows.map((row) => row.name));
+    if (S.slug !== slug || S.dialogKind !== "deleted-matches" || !body.contains(button)) return;
+    if (failure) {
+      actions.forEach((other) => { other.disabled = false; });
+      button.textContent = label; error.textContent = failure; error.hidden = false;
+    } else openRepositoryDeleted();
+  }; });
+}
+$("repositoryDeleted").onclick = openRepositoryDeleted;
 $("repositoryOriginGo").onclick = () => setupRepository("origin");
 $("repositoryGithubGo").onclick = () => setupRepository("github");
 

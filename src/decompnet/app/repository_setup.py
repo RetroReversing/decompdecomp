@@ -46,7 +46,9 @@ def status(net, slug):
     if head and net.is_rom(proj):
         manifest = (path.relative_to(root)/saves.MANIFEST).as_posix()
         checkpoint = manifest in git(root, 'ls-tree', '-r', '--name-only', 'HEAD', '--', manifest).splitlines()
-    return {'slug':slug, 'folder': str(path), 'save_folder':str(saves.save_folder(net, slug).expanduser().resolve()),
+    from . import deleted_matches
+    return {'slug':slug, 'deleted_matches': deleted_matches.listed(net, proj['id']),
+            'folder': str(path), 'save_folder':str(saves.save_folder(net, slug).expanduser().resolve()),
             'root': str(root) if root else '', 'repository': bool(root),
             'github_create': True, 'github_name': suggested_name(slug, net.cfg(proj)), 'origin': origin, 'checkpoint': checkpoint, 'portable': net.is_rom(proj),
             'linked': path == saves.default_folder(net, slug).resolve(),
@@ -220,7 +222,7 @@ def checkpoint(net, slug, root, path, log, *, message='Save decompilation progre
     return commit
 
 
-def run(net, slug, action, origin, log, *, github_name="", visibility="private"):
+def run(net, slug, action, origin, log, *, github_name="", visibility="private", functions=()):
     path, proj = folder(net, slug)
     # The user clicked this: wait in the repository's queue (cancellable, showing what holds it) rather than fail
     # because an automatic commit or a push has the repository right now. The repository turn comes before the
@@ -256,6 +258,13 @@ def run(net, slug, action, origin, log, *, github_name="", visibility="private")
                     proj = net.project_row(slug)
                 elif action == 'checkpoint':
                     rebuildable_repository.refresh(net, slug, build, log)
+            if action in ('restore-deleted', 'confirm-deleted'):
+                from . import deleted_matches
+                if action == 'confirm-deleted':
+                    deleted_matches.confirm(net, proj['id'], functions, log)
+                else:
+                    deleted_matches.restore(net, slug, proj['id'], functions, log)
+                return status(net, slug)
             if action == 'init' and not net.is_rom(proj):
                 # A fork is already its own buildable source tree: make it one the user can push from main.
                 if not root:raise NetworkError('This source folder is not a Git repository.')

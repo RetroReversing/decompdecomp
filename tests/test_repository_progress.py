@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from decompnet.app import repository_git, repository_progress, repository_sync, saves
+from decompnet.app import repository_git, repository_progress, repository_setup, repository_sync, saves
 from decompnet.app.engine import RomNetwork
 from decompnet.network import NetworkError
 
@@ -295,23 +295,91 @@ def test_commit_does_not_restore_a_deletion_processed_by_progress(progress):
     assert net._function('f','game')['status'] != 'matched'
 
 
-def test_a_deletion_still_stops_the_commit_when_the_settings_moved_during_its_sync(progress, monkeypatch):
-    """The sync that handles a deletion can also write the manifest for another reason (a setting saved while its
-    judge ran, #7551): that must not drop the deleted match from it, or the commit pushes the loss unsaid."""
-    net,root,_=progress
-    (root/'src/f.c').unlink()
-    judge=net.progress._judge_saved
-    def judged(*args,**kwargs):
-        result=judge(*args,**kwargs)
-        net._update_cfg('game',lambda cfg:cfg.update(instructions='Changed meanwhile'))
-        return result
-    monkeypatch.setattr(net.progress,'_judge_saved',judged)
+def deleted(net, root):
+    """f's file deleted and synchronized, then g matched and saved: the folder no longer mentions f."""
+    with net.store.tx() as db:
+        db.execute("INSERT INTO functions(project_id,name,vram,size,n_insns,status,unit) "
+                   "SELECT project_id,'g',4100,4,1,'open','' FROM functions")
     net.progress.sync('game',force=True)
-    monkeypatch.undo()
+    (root/'src/f.c').unlink()
+    net.progress.sync('game',force=True)
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET status='matched',matched_source='void g(void) {}',best_score=0 WHERE name='g'")
+    net.progress.sync('game',force=True)
+    assert set(json.loads((root/saves.MANIFEST).read_text())['functions'])=={'g'}
+
+
+def test_a_deleted_match_stops_every_later_commit_until_its_deletion_is_confirmed(progress):
+    """The refusal ended with the next save: another function matched, and the commit pushed the loss."""
+    net,root,_=progress
+    deleted(net,root)
+    for _ in range(2):
+        with pytest.raises(NetworkError,match='src/f.c'):
+            repository_sync.run(net,'game',root,commit_push=True)
+    assert [r['name'] for r in repository_setup.status(net,'game')['deleted_matches']]==['f']
+    # a commit of one function leaves f's entry and file in Git alone, so it goes on meanwhile
+    repository_progress.snapshot(net,'game',root,print,directories=('include',))
+    with pytest.raises(NetworkError,match='no deletion is waiting'):
+        repository_setup.run(net,'game','confirm-deleted','',print,functions=['g'])
+    state=repository_setup.run(net,'game','confirm-deleted','',print,functions=['f'])
+    assert state['deleted_matches']==[]
+    assert repository_sync.run(net,'game',root,commit_push=True)['matched']==1
+    assert 'src/f.c' not in git(root,'ls-files')
+
+
+def test_a_deleted_match_is_put_back_judged_and_credited(progress, monkeypatch):
+    net,root,_=progress
+    author,_=net.local_agent('helper')
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET matched_agent_id=? WHERE name='f'",(author.id,))
+    net.progress.sync('game',force=True)
+    deleted(net,root)
+    assert repository_setup.status(net,'game')['deleted_matches'][0]['by']=='helper'
+    judged=[]
+    def attempt(agent,name,source,slug):
+        judged.append((name,source))
+        fn=net._function(name,slug)
+        net._record(fn,agent,0,source,1,matched=True)
+        return {'matched':True}
+    monkeypatch.setattr(net,'attempt',attempt)
+    state=repository_setup.run(net,'game','restore-deleted','',print,functions=['f'])
+    assert state['deleted_matches']==[] and [name for name,_ in judged]==['f']
+    assert (root/'src/f.c').read_text()=='void f(void) { return; }\n'
+    assert json.loads((root/saves.MANIFEST).read_text())['functions']['f']['matched_by']=='helper'
+    assert repository_sync.run(net,'game',root,commit_push=True)['matched']==2
+
+
+def test_a_deleted_match_that_no_longer_verifies_comes_back_as_a_draft(progress, monkeypatch):
+    net,root,_=progress
+    deleted(net,root)
+    def attempt(agent,name,source,slug):
+        net._record(net._function(name,slug),agent,10,source,1)
+        return {'matched':False}
+    monkeypatch.setattr(net,'attempt',attempt)
+    assert repository_setup.run(net,'game','restore-deleted','',print,functions=['f'])['deleted_matches']==[]
+    assert (root/'best/f.c').read_text()=='void f(void) { return; }\n'
+    repository_progress.snapshot(net,'game',root,print)
+
+
+def test_a_deletion_the_manifest_agrees_with_needs_no_answer(progress):
+    """A pull of a deletion somebody else confirmed and committed removes the file and its entry together."""
+    net,root,_=progress
     manifest=json.loads((root/saves.MANIFEST).read_text())
-    assert manifest['instructions']=='Changed meanwhile' and 'f' in manifest['functions']
-    with pytest.raises(NetworkError,match='src/f.c'):
-        repository_progress.snapshot(net,'game',root,print)
+    del manifest['functions']['f']
+    (root/saves.MANIFEST).write_text(json.dumps(manifest,indent=1)+'\n')
+    (root/'src/f.c').unlink()
+    repository_progress.snapshot(net,'game',root,print)
+    assert net._function('f','game')['status']=='open'
+    assert repository_setup.status(net,'game')['deleted_matches']==[]
+
+
+def test_matching_a_deleted_match_again_ends_the_question(progress):
+    net,root,_=progress
+    deleted(net,root)
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET status='matched',matched_source='void f(void) { ; }',best_score=0 WHERE name='f'")
+        assert not db.execute('SELECT 1 FROM deleted_matches').fetchone()
+    repository_progress.snapshot(net,'game',root,print)
 
 
 def test_missing_source_recovery_never_overwrites_a_concurrent_edit(progress):
