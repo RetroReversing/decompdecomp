@@ -61,6 +61,9 @@ def _conditional(word):
     return op in (5, 6, 7, 21, 22, 23) or op == 17 and rs == 8
 
 
+COMPARISONS = ('==', '!=', '<', '>=', '<=', '>')
+
+
 class Spent(Exception):
     """The start's compiles are used up."""
 
@@ -365,8 +368,8 @@ class Fit:
     had: Counter = Counter()  # and what its code held (_written)
 
     def _effects(self, body):
-        """Its calls by callee, its stores (by address where one is known, else by size; frame stores left out) and how many
-        conditional branches it makes."""
+        """Its calls by callee, its stores (by address where one is known, else by size; frame stores left out), how many
+        conditional branches it makes, the constants they compare with and what the path of each equality does first."""
         flow = self.flow if body is self.target and self.flow else Flow(body.words, body.refs, self.fn['name'])
         out = Counter()
 
@@ -391,7 +394,82 @@ class Fit:
                 out['store', size, base[1] + offset & 0xffffffff] += 1
             else:
                 out['store', size] += 1  # (offsets are what the fit may still be putting right)
+        return out + self._compared(body, flow) + self._through(body, flow)
+
+    def _through(self, body, flow):
+        """Which pointer each member is read and written through, where it is a global's, a parameter or a call's result.
+        `trackPathTable->m8` became `cameraActor->m8`, another object's member of the same number, and scored closer."""
+        def spelled(base, offset):
+            while base[0] == 'op' and base[1] == '+' and base[3][0] == 'int':
+                base, offset = base[2], offset + base[3][1] & 0xffffffff
+            if base[0] == 'param':
+                return base, offset
+            if base[0] == 'call':
+                name = body.refs[base[1]][1] if base[1] in body.refs else body.words[base[1]] & 0x3ffffff
+            elif base[0] == 'load' and base[2][0] == 'address':
+                name, base = base[2][1], ('global', base[2][2] + base[3])
+            else:
+                return None
+            found = name if isinstance(name, int) else self.syms.resolve(name)
+            name = name if found is None else found
+            return (('result', name) if base[0] == 'call' else ('global', name + base[1] & 0xffffffff)), offset
+
+        out = Counter()
+        for size, base, offset in flow.loads.values():
+            if found := spelled(base, offset):
+                out['read', size[0], *found] = 1  # (how often one is read again is the compiler's business)
+        for (size, _), base, offset, _ in flow.stores.values():
+            if found := spelled(base, offset):
+                out['write', size, *found] += 1
         return out
+
+    def _compared(self, body, flow):
+        """The constants its branches compare with, and for each equality what the path that found it equal does first.
+        A switch's `0x80000001` became `0xC0000003`, so two cases tested one number and one was never taken: every call
+        and store stayed, and it scored closer (func_8015FACC of one N64 game)."""
+        out = Counter()
+        for at, (condition, goes) in flow.tests.items():
+            if not (isinstance(condition, tuple) and condition[0] == 'op' and condition[1] in COMPARISONS):
+                continue
+            for side, value in enumerate(condition[2:4]):
+                while value[0] == 'cast':
+                    value = value[2]
+                if value[0] not in ('int', 'float') or not value[1]:
+                    continue
+                if condition[1] in ('==', '!='):
+                    out['compare', '==', value[1]] += 1
+                    first = self._first(body, flow, goes if condition[1] == '==' else at + 2)
+                    if first is not None:
+                        out['arm', value[1], first] += 1
+                else:  # (`>=` is `<` turned round; on which side the number stands is what it means)
+                    out['compare', '<', value[1], side] += 1
+        return out
+
+    def _first(self, body, flow, at):
+        """The first call, or constant stored outside the frame, on the straight way on from `at`; None past another test."""
+        for _ in range(48):
+            if not 0 <= at < len(body.words) or at in flow.tests:
+                return None
+            if at in flow.calls:
+                name = body.refs[at][1] if at in body.refs else body.words[at] & 0x3ffffff
+                found = name if isinstance(name, int) else self.syms.resolve(name)
+                return 'call', name if found is None else found
+            word = body.words[at]
+            jumps = word >> 26 == 2  # (`j`: the store in its delay slot is on the way)
+            for i in (at, at + 1)[:1 + jumps]:
+                if i in flow.stores:
+                    _, base, _, value = flow.stores[i]
+                    if base[0] != 'frame' and value and value[0] == 'int':
+                        return 'stored', value[1]
+            if jumps:
+                at = flow._inside(at, word)
+                if at is None:
+                    return None
+            elif word >> 26 == 0 and word & 63 == 8:
+                return None
+            else:
+                at += 1
+        return None
 
     def _places(self, body):
         """Which value goes where: {('store', size, address) or ('passed', callee, n): the values it gets}, every address a number
@@ -440,6 +518,8 @@ class Fit:
             for n, value in passed.items():
                 if value and value[0] == 'load':
                     put(('passed', callee(i), n), value)
+                    # (through a pointer that paths merged the value has no spelling, but the member it reads does)
+                    out['member', callee(i), n][value[1], value[3]] += 1
         return out
 
     def misplaced(self, body, before):
@@ -461,7 +541,7 @@ class Fit:
         amount with the instruction using it, each arithmetic operation, each global by its address, each callee and store, and
         each constant stored or passed with where it goes."""
         refs = body.refs
-        out = Counter({kind: count for kind, count in self._effects(body).items() if kind[0] != 'branch'})
+        out = Counter({kind: count for kind, count in self._effects(body).items() if kind[0] in ('call', 'store')})
         for i, value in twin_evidence.values(body.words, set(refs)).items():
             out['number', body.words[i] >> 26, value & 0xffffffff] += 1
         for i, word in enumerate(body.words):
