@@ -1,0 +1,162 @@
+"""A machine-made source that does something else than the best it would replace isn't saved as the best
+(app/wrong_program.py, arch/mips_run.py, mips_load.py, listing_effects.py). The game here is invented."""
+import json
+import struct
+
+import pytest
+
+from decompnet import arch, toolchains
+from decompnet.app import wrong_program
+from decompnet.app.engine import RomNetwork
+from decompnet.arch import mips_run
+from decompnet.elfobj import extract_function
+from decompnet.rom.symbols import Symbol
+
+START = 0x80001000
+ADDRESSES = {'D_A': 0x80100000, 'D_B': 0x80100010, 'play': 0x80002000, 'stop': 0x80002100}
+HEADER = ('typedef int s32; typedef short s16; typedef unsigned char u8; typedef float f32;\n'
+          'extern s32 D_A, D_B;\nvoid play(s32, s32);\nvoid stop(s32);\n')
+TRUTH = 'void f(s32 a, s32 b) {\n    if (a > 2) {\n        D_A = a;\n        play(b, 0xA0);\n    } else {\n        stop(b);\n    }\n    D_B = a + 4;\n}\n'
+RIGHT = TRUTH.replace('a > 2', '2 < a').replace('a + 4', '4 + a')
+OTHER_VARIABLE = TRUTH.replace('D_A = a', 'D_A = b')
+OTHER_CONSTANT = TRUTH.replace('0xA0', '1')
+NO_CALL = TRUTH.replace('        stop(b);\n', '')
+
+
+def word(*w):
+    return mips_run.Program(list(w), START)
+
+
+def jr_ra(*before):
+    return word(*before, 0x03E00008, 0)  # jr $ra; nop
+
+
+def run(program, seed=1, **kw):
+    return mips_run.run(program, seed, lambda callee: 2, **kw)
+
+
+def test_two_allocations_of_the_same_work_look_the_same():
+    # addu $v0,$a0,$a1 ; sw $v0,0($a2)   against the same through $t0 and a frame slot
+    one = jr_ra(0x00851021, 0xACC20000)
+    two = jr_ra(0x27BDFFF8, 0x00854021, 0xAFA80000, 0x8FA20000, 0xACC20000, 0x27BD0008)
+    assert mips_run.difference(run(one), run(two), 'int') is None
+    stored = jr_ra(0x00851021, 0xACC40000)  # sw $a0 instead of the sum
+    assert mips_run.difference(run(one), run(stored), 'int') == 'writes'
+    assert mips_run.difference(run(one), run(two), None) is None
+
+
+def test_the_result_counts_only_as_wide_as_it_is_declared():
+    add = jr_ra(0x24820100)   # addiu $v0,$a0,0x100
+    move = jr_ra(0x24820000)  # addiu $v0,$a0,0
+    assert mips_run.difference(run(add), run(move), 'int') == 'result'
+    assert mips_run.difference(run(add), run(move), 'char') is None
+    assert mips_run.difference(run(add), run(move), None) is None
+
+
+def test_a_loop_that_no_longer_ends_is_a_difference():
+    once = jr_ra()
+    forever = word(0x1000FFFF, 0, 0x03E00008, 0)  # b .  ; nop
+    assert mips_run.difference(run(once), run(forever), None) == 'does not end'
+
+
+def test_little_endian_memory_and_unaligned_words():
+    # lwl $t0,3($a0); lwr $t0,0($a0); sw $t0,0($a1)   is   lw $t0,0($a0); sw $t0,0($a1)  when $a0 is aligned
+    unaligned = jr_ra(0x88880003, 0x98880000, 0xACA80000)
+    aligned = jr_ra(0x8C880000, 0, 0xACA80000)
+    for program in (unaligned, aligned):
+        program.big = False
+    assert run(unaligned).final == run(aligned).final
+
+
+def test_an_instruction_it_cannot_follow_is_no_verdict():
+    with pytest.raises(mips_run.Unsupported):
+        run(jr_ra(0x0085102D))  # daddu
+
+
+@pytest.mark.parametrize('name,code,callees', [
+    # str r0,[r1]; bl 0x8000010 ; str r0,[sp]; bx lr
+    ('arm', struct.pack('<4I', 0xE5810000, 0xEB000001, 0xE58D0000, 0xE12FFF1E), 1),
+    ('ppc', struct.pack('>4I', 0x90640000, 0x48000009, 0x90610008, 0x4E800020), 1),
+])
+def test_calls_and_stores_outside_the_frame_are_counted_on_arm_and_powerpc(name, code, callees):
+    read = arch.get(name).listing_effects
+    counted = read(code, {}, lambda symbol: symbol, name == 'ppc', 0x8000000)
+    assert sum(n for key, n in counted.items() if key[0] == 'call') == callees
+    assert sum(n for key, n in counted.items() if key[0] == 'store') == 1
+    named = read(code, {4: (1, 'play', 0)}, lambda symbol: symbol, name == 'ppc', 0x8000000)
+    assert named['call', 'play'] == 1
+
+
+@pytest.fixture
+def game(tmp_path):
+    if not toolchains.installed('gcc-2.7.2-kmc'):
+        pytest.skip('needs gcc-2.7.2-kmc')
+    net = RomNetwork(tmp_path / 'app.db', tmp_path)
+    cfg = {'kind': 'rom', 'platform': 'n64', 'big_endian': True, 'gp': 0,
+           'compiler': {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-G0', '-mips3', '-mgp32', '-mfp32', '-O2']},
+           'rom': {'file': 'rom.z64', 'sha1': 'homemade-wrong-program'},
+           'segments': [{'name': 'main', 'rom_start': 0, 'rom_end': 0x200, 'vram': START}]}
+    (tmp_path / 'rom.z64').write_bytes(bytes(0x200))
+    with net.store.tx() as db:
+        pid = db.execute('INSERT INTO projects(slug,name,root,arch,big_endian,config) VALUES(?,?,?,?,?,?)',
+                         ('wrong', 'Wrong', str(tmp_path), 'mips', 1, json.dumps(cfg))).lastrowid
+        db.execute('INSERT INTO context_versions(project_id,version,header) VALUES(?,?,?)', (pid, 1, HEADER))
+        db.execute('INSERT INTO functions(project_id,name,vram,rom_offset,size,n_insns,target,asm,relocs) '
+                   'VALUES(?,?,?,?,?,?,?,?,?)', (pid, 'f', START, 0, 4, 1, b'\0' * 4, '', '[]'))
+        for symbol, address in {**ADDRESSES, 'f': START}.items():
+            db.execute('INSERT INTO symbols(project_id,name,address,size,kind) VALUES(?,?,?,?,?)',
+                       (pid, symbol, address, 4, 'object' if symbol[0] == 'D' else 'func'))
+    proj = net.project_row('wrong')
+    # the target: the true C's code, linked where the game has it
+    built = net._compile(proj, HEADER, TRUTH, net.store.one('SELECT * FROM functions WHERE project_id=?', pid))
+    assert built.ok, built.log
+    table = {s: Symbol(s, a, 4, 'func') for s, a in {**ADDRESSES, 'f': START}.items()}
+    program = arch.get('mips').load_compiled(built.obj, 'f', START, lambda s: table[s].address if s in table else None)
+    words = list(program.words)
+    for i, to in program.calls.items():
+        words[i] = words[i] & 0xfc000000 | (to >> 2) & 0x3ffffff
+    target = struct.pack(f'>{len(words)}I', *words)
+    relocs = [[r.offset, r.type, table[r.symbol].address] for r in extract_function(built.obj, 'f').relocs if r.symbol in table]
+    with net.store.tx() as db:
+        db.execute('UPDATE functions SET target=?,size=?,n_insns=?,relocs=? WHERE project_id=?',
+                   (target, len(target), len(words), json.dumps(relocs), pid))
+    fn = net.store.one('SELECT * FROM functions WHERE project_id=?', pid)
+    return net, proj, fn
+
+
+def test_only_a_source_that_does_what_the_target_does_replaces_one_that_does(game):
+    net, proj, fn = game
+    assert wrong_program.refusal(net, proj, fn, TRUTH, RIGHT) is None
+    for wrong, what in ((OTHER_VARIABLE, 'writes'), (OTHER_CONSTANT, 'arguments'), (NO_CALL, 'calls')):
+        assert what in wrong_program.refusal(net, proj, fn, TRUTH, wrong), wrong
+    # a best that is itself another program protects nothing
+    assert wrong_program.refusal(net, proj, fn, OTHER_VARIABLE, RIGHT) is None
+
+
+def test_where_the_code_cannot_be_run_the_listing_decides(game, monkeypatch):
+    net, proj, fn = game
+    monkeypatch.setattr(wrong_program, 'behaviour', lambda *args: None)
+    assert wrong_program.refusal(net, proj, fn, TRUTH, RIGHT) is None
+    assert 'call' in wrong_program.refusal(net, proj, fn, TRUTH, NO_CALL)
+    assert wrong_program.refusal(net, proj, fn, NO_CALL, TRUTH) is None
+
+
+def test_the_recorder_keeps_the_best_and_the_refused_attempt_stays_in_history(game):
+    net, proj, fn = game
+    autopilot, _ = net.local_agent('autopilot')
+    you, _ = net.local_agent('you')
+
+    def row():
+        return net.store.one('SELECT * FROM functions WHERE id=?', fn['id'])
+
+    net._record(row(), autopilot, 900, TRUTH, 1)
+    best = row()['best_source']
+    assert best
+    net._record(row(), autopilot, 100, OTHER_VARIABLE, 1)
+    assert (row()['best_source'], row()['best_score']) == (best, 900)
+    assert net.store.one('SELECT count(*) AS n FROM attempts WHERE function_id=? AND score=100', fn['id'])['n'] == 1
+    # a model's or the user's own C is theirs
+    net._record(row(), autopilot, 95, RIGHT, 1)
+    assert row()['best_score'] == 95
+    net._record(row(), you, 90, OTHER_VARIABLE, 1)
+    assert row()['best_score'] == 90

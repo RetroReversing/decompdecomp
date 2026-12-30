@@ -550,6 +550,11 @@ class JudgeMixin:
         proj = store.one('SELECT * FROM projects WHERE id=?', fn['project_id']) if matching and not self.progress.applying else None
         automatic = proj is not None and self.cfg(proj).get('auto_commit_matches', False)
         verdict = None
+        if not matching and kwargs.get('best', True):
+            # before the project's lock: a machine worker's source that would become the best is run against it
+            from .. import wrong_program
+            agent, score, source = args[:3]
+            kwargs['keep_over'] = wrong_program.checked(self, fn, agent, score, source)
         with timed_lock(self.progress._project_lock(slug), 'judge_publish_lock_wait'):
             # attempt()'s judging block already read progress just before this record; a second full read here made
             # every compile check the folder twice before and once after.

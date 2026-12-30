@@ -3021,8 +3021,9 @@ class Network:
                 compiled: bool | None = None, via: str = "agent", effective_settings=None,
                 prepared_header=None, prepared_inputs=None, prepared_compiler=None, before_record=None, restoring_exact=False, prepared_assembly=False, write_wait=None, exact_inputs=None,
                 best: bool = True, retain_match_credit: bool = False, mismatch_rows=(), handoff_inputs=None,
-                verified_replacement: bool = False, replacement: bool = False):
-        """An attempt. `best`: False for one whose code can't stay in the source (it breaks matched neighbours), so
+                verified_replacement: bool = False, replacement: bool = False, keep_over: str | None = None):
+        """An attempt. `keep_over`: a best this source does something else than (app/wrong_program.py), which stays
+        the best while it still is. `best`: False for one whose code can't stay in the source (it breaks matched neighbours), so
         it never becomes the best that briefs offer and a release puts back.
         Only explicit, verified source updates may publish over an existing match. `replacement`: that update is an
         exact source for an already matched function: it becomes the saved source, the match's credit and date stay,
@@ -3108,7 +3109,8 @@ class Network:
             reported = not matched and candidate_quality.reported_source(self, current, source)
             # a `switch` without its labels is a wrong program: never the best, and any real program replaces one
             from .app.lost_labels import lost_labels
-            if score is not None and not stale and not reported and best and not lost_labels(source):
+            kept = keep_over is not None and current['best_source'] == keep_over
+            if score is not None and not stale and not reported and best and not kept and not lost_labels(source):
                 wrong = lost_labels(current['best_source'])
                 improved = db.execute("UPDATE functions SET best_score=?, best_source=?, best_agent_id=?, last_improved=CASE WHEN ? THEN ? ELSE last_improved END "
                                       "WHERE id=? AND status='open' AND (? OR best_source IS NULL OR best_score IS NULL OR best_score > ?)",

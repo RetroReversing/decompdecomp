@@ -1201,6 +1201,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Compile-tested draft refresh and saved diagnostics | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ m2c | ✓ Ghidra | — | — | — draft generator planned | ✓ supported draft generators |
 | Initial callback, forwarded-argument and overlapping-frame recovery | ✓ bounded MIPS | ✓ bounded MIPS | ✓ bounded MIPS | — | — | ✓ bounded MIPS | — | — processor reader planned | — processor reader planned | — | — | — processor reader planned | ✓ MIPS C; other readers planned |
 | Autopilot: free matches from drafts | ✓ | ✓ | ✓ | twins only | — | ✓ | ✓ (demo: 34 matches) | ✓ | ✓ exact drafts of tiny shapes (32-bit); Ghidra's made compilable | ✓ as PC | ✓ Ghidra drafts, not run on a game | twins only (no drafts yet) | — |
+| A machine-made source that does something else than the best it would replace isn't saved as the best (`app/wrong_program.py`: target, best and source run on the same inputs; calls and stores counted where they can't be run) | ✓ run and compared | ✓ little-endian, not run on a game | ✓ EABI, not run on a game; R5900-only instructions fall back to counting | counting only, not run on a game | — | ✓ as PS2 | counting only (ARM/Thumb), not run on a game | — project mode | — project mode | — | — | — project mode | — project mode |
 | SDK source repair candidates | ✓ N64 candidate judged; exact match pending | — console check pending | — console check pending | — console check pending | — object-judge adapter planned | — console check pending | — console check pending | — object-judge adapter planned | — object-judge adapter planned | — object-judge adapter planned | — object-judge adapter planned | — object-judge adapter planned | — object-judge adapter planned |
 | Drafts follow the header (and, in ROM mode, matched callees' own prototypes), made in the background; `redraft` | ✓ | ✓ | ✓ | — | — | ✓ | ✓ (m2c and `redraft`) | — | ✓ Ghidra's; Ghidra reads the project's own types for the globals declared with them, not run on a game yet | ✓ Ghidra's, with the project's types as PC's, not run on a game yet | — Ghidra drafts fit the declaration; `redraft` not checked | — | ✓ ROM-backed MIPS; — other public builds |
 | C++ methods drafted as `Class::method` | ✓ | ✓ | ✓ | — | — | ✓ | — | — | ✓ (RTTI, and classes from the vtables constructors store) | ✓ (RTTI, vtables) | — no RTTI reader for PPC64 yet | — | — |
@@ -3031,6 +3032,17 @@ reuse the saved map. See [ROM Explorer](docs/ROM_EXPLORER.md) for support and li
   the time against 62% for the rest, because agents guessed the layouts.
 
 ## Next
+
+### Wrong-program check beyond MIPS ROM projects
+
+Autopilot, the permuters and the other machine workers no longer save as a function's best a source that does something
+else than the target where the best it replaces does not (`app/wrong_program.py`). Still to do:
+
+- **Project mode** (GameCube, Wii, DS, Windows PC, Xbox, public decomps): a project's build can't compile the saved best a
+  second time beside the source on disk. Keeping each best's compiled function would let the two listings be counted.
+- **PowerPC and ARM interpreters** (PS3, GBA): only calls and stores are counted, which catches far less than running them.
+- **Bests saved before the check** are still there: a background pass that re-checks them, shows what it would change and
+  can be undone (the user's decision, as it changes saved work).
 
 ### Check state reaches every frame and other consoles
 

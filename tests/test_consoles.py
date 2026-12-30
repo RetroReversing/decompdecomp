@@ -270,6 +270,22 @@ def test_matching_c_scores_zero_and_wrong_c_does_not(demo):
     assert right["matched"] and right["score"] == 0, right["text"]
 
 
+def test_a_machine_source_that_does_more_than_the_target_is_not_saved_over_one_that_does_not(demo):
+    """app/wrong_program.py on every console with a reader: the right C against the same with a store it doesn't make."""
+    from decompnet.app import wrong_program
+
+    console, net, slug, _, symbols = demo
+    if console.mode != consoles.ROM or arch.get(console.arch).listing_effects is None:
+        pytest.skip(f"{console.name}: no check yet (ROADMAP.md)")
+    name, source = _function(net, slug, symbols, FUNCTION)
+    proj = net.project_row(slug)
+    fn = net.store.one("SELECT * FROM functions WHERE project_id=? AND name=?", proj["id"], name)
+    more = source.replace("{", "{ *(volatile s32 *)0x100 = 1;", 1)
+    assert wrong_program.refusal(net, proj, fn, source, source) is None
+    assert wrong_program.refusal(net, proj, fn, source, more)
+    assert wrong_program.refusal(net, proj, fn, more, source) is None
+
+
 def test_compiler_detection_scores_a_near_match_under_the_consoles_other_profiles(demo):
     """profile_detection: a near-match's saved C judged under every other installed profile of its console, through
     the same engine the deep permuter uses; nothing about the function's compiler changes."""
