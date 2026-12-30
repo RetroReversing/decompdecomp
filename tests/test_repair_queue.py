@@ -137,3 +137,16 @@ def test_the_checks_exit_says_whether_to_file(queue, tmp_path, monkeypatch, scri
     args = argparse.Namespace(project="demo", function="f", before=None, after=None)
     found, words = queue.real_check(args, tmp_path / "out.c")
     assert found is answered and said in words
+
+
+def test_the_check_runs_with_the_sessions_python_though_the_shell_lost_its_environment(queue, tmp_path, monkeypatch):
+    scripts = tmp_path / "session" / "repo" / ".claude" / "skills" / "match-function" / "scripts"
+    scripts.mkdir(parents=True)
+    python = tmp_path / "session" / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
+    monkeypatch.setattr(queue, "__file__", str(scripts / "repair_queue.py"))
+    assert queue.checker() == queue.sys.executable  # (a folder called venv beside some checkout is not a session's)
+    (tmp_path / "session" / "connection.json").write_text("{}")
+    assert queue.checker() == str(python.resolve())
