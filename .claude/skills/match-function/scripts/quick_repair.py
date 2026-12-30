@@ -45,6 +45,10 @@ FIXED = {"mod", "fmt", "helpers"}
 ENGINE = "decomprepair-engine"
 # address_of only reads the modules' source, for a mistake the compiler can't see that stops every release
 BATCH_TESTS = ("abs_idiom", "address_of", "golden", "registry", "registry_extra", "rule_files", "service")
+# registry_rules runs the shipped rules on their own sources; a batch that changes a rule or the engine that reads them runs
+# it too: an engine change once left one rule with no child, and every release failed from then on (2026-12-30)
+RULE_TESTS = ("registry_rules",)
+RULE_PATHS = ("rules/", "engine/", "src/rule_files.rs", "src/modules/rules.rs")
 
 
 def slots():
@@ -468,10 +472,14 @@ def build_batch(tree, branch, pulls):
         say("nothing to build")
         return 1
     numbers = " ".join(f"#{pull['number']}" for pull in taken)
+    tests = BATCH_TESTS
+    changed = warm("git", tree, branch, "diff", "--name-only", "origin/main...HEAD")
+    if changed.returncode or any(path.startswith(RULE_PATHS) for path in changed.stdout.splitlines()):
+        tests += RULE_TESTS
     log = slots() / "batch.log"
     say(f"building {numbers} together in {tree} (log: {log})")
     with open(log, "w") as out:
-        for command in (["build", "--release"], ["test", "--release", *(word for test in BATCH_TESTS for word in ("--test", test))],
+        for command in (["build", "--release"], ["test", "--release", *(word for test in tests for word in ("--test", test))],
                         ["test", "--release", "-p", ENGINE, "--lib"]):
             if subprocess.run(["cargo", *command], cwd=tree, stdout=out, stderr=subprocess.STDOUT).returncode:
                 out.flush()
