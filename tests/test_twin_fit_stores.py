@@ -322,3 +322,26 @@ def test_a_member_passed_through_an_unknown_pointer_is_still_that_member():
 def test_reading_the_frame_through_an_address_does_not_set_a_local(use, lost):
     """A statement written from the target read the local this way, and dropping the local's assignment passed."""
     assert (('t',) in twin_unset.unset('void f(void) {\n    int t;\n    int v = 0;\n    ' + use + '\n}', 'f')) is lost
+
+
+def test_a_loop_test_is_not_turned_round():
+    """A trimming loop's `!= 0` turned to `== 0` scored 190 better and ran while the character was not a blank."""
+    from decompnet.app.regional_edits import inverted
+    before = 'do {\n    p -= 1;\n    c = *p;\n} while (((c == 0x20) || (c == 0)) != 0);'
+    assert inverted(before, before.replace('!= 0);', '== 0);'))
+    assert inverted('while (i < n) { i++; }', 'while (i >= n) { i++; }')
+    assert inverted('for (i = 0; i < n; i++) { f(i); }', 'for (i = 0; i >= n; i++) { f(i); }')
+    assert not inverted(before, before.replace('c = *p;', 'c = p[0];'))
+    assert not inverted('while (i < n) { i++; }', 'while (i != n) { i++; }')
+    assert not inverted('while (i < n) {} while (i >= n) {}', 'while (i >= n) {} while (i < n) {}')
+
+
+def test_a_call_stays_under_the_label_two_cases_share():
+    from decompnet.app.regional_edits import emptied_label
+    before = ('switch (x) {\ncase 31:\n    p->a = 0x15;\nshared:\n    reset(p, 3);\n    break;\n'
+              'case 30:\n    d = 1;\n    goto shared;\n}\n')
+    moved = before.replace('    reset(p, 3);\n', '').replace('    goto shared;', '    reset(p, 3);\n    goto shared;')
+    assert emptied_label(before, moved)
+    assert not emptied_label(before, before.replace('reset(p, 3)', 'reset(p, mode)'))
+    # written out in both cases, the label is gone and nothing jumps to it
+    assert not emptied_label(before, before.replace('shared:\n', '').replace('goto shared;', 'reset(p, 3);\n    break;'))

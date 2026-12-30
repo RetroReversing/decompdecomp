@@ -40,6 +40,7 @@ SIGN = {'u8': 's8', 's8': 'u8', 'u16': 's16', 's16': 'u16', 'u32': 's32', 's32':
 OPPOSITE = {'==': '!=', '!=': '==', '<': '>=', '>=': '<', '>': '<=', '<=': '>'}
 _IF = re.compile(r'\bif\s*\(')
 _ELSE = re.compile(r'\s*else\s*\{')
+_LOOP = re.compile(r'\b(while|for)\s*\(')
 
 
 def _closing(text: str, at: int) -> int:
@@ -53,6 +54,67 @@ def _closing(text: str, at: int) -> int:
     return -1
 
 
+def _test(condition: str) -> tuple[str, str, str] | None:
+    """(left, operator, right) of the comparison a condition is, spaces removed; a `!` around it turns the operator.
+    Only the comparison outside every bracket counts: `((c == 32) || (c == 0)) != 0` is a `!=`."""
+    condition, turned = condition.strip(), False
+    while condition.startswith('!(') and _closing(condition, 1) == len(condition) - 1:
+        condition, turned = condition[2:-1].strip(), not turned
+    found = [m for m in COMPARE.finditer(condition)
+             if condition.count('(', 0, m.start()) == condition.count(')', 0, m.start())]
+    if len(found) != 1:
+        return None
+    op = OPPOSITE[found[0].group()] if turned else found[0].group()
+    return ''.join(condition[:found[0].start()].split()), op, ''.join(condition[found[0].end():].split())
+
+
+def _loops(source: str) -> list[tuple[str, str, str]]:
+    """The tests of its `while`, `do` and `for` loops that are one comparison."""
+    text, out = _code_only(source), []
+    for m in _LOOP.finditer(text):
+        end = _closing(text, m.end() - 1)
+        if end < 0:
+            continue
+        parts = text[m.end():end].split(';')
+        if m[1] == 'for' and len(parts) != 3:
+            continue
+        if test := _test(parts[1] if m[1] == 'for' else text[m.end():end]):
+            out.append(test)
+    return out
+
+
+def _turned_loop(had, has) -> bool:
+    """A loop that goes on where it stopped before. Unlike an `if`, a loop has no arms to exchange with its test, so the
+    opposite test is another program: the fit turned `do ... while (match != 0)` into `== 0`, which scored 190 better."""
+    tests = {(_shape(left), op, _shape(right)) for left, op, right in had}
+    return any((_shape(left), op, _shape(right)) not in tests and (_shape(left), OPPOSITE.get(op), _shape(right)) in tests
+               for left, op, right in has)
+
+
+_LABEL = re.compile(r'(?<![\w?:])([A-Za-z_]\w*)\s*:(?!:)')
+_LEAVES = re.compile(r'\b(?:break|continue|return|goto|case|default)\b|\}')
+_CALL = re.compile(r'\b(?!(?:if|while|for|switch|return|sizeof)\b)([A-Za-z_]\w*)\s*\(')
+
+
+def _labelled(text: str) -> dict[str, Counter]:
+    """{label a `goto` names: the calls written from it up to where control leaves or its block ends}."""
+    out = {}
+    for m in _LABEL.finditer(text):
+        if m[1] == 'default' or not re.search(rf'\bgoto\s+{m[1]}\b', text):
+            continue
+        stop = _LEAVES.search(text, m.end())
+        out[m[1]] = Counter(_CALL.findall(text[m.end():stop.start() if stop else len(text)]))
+    return out
+
+
+def emptied_label(before: str, after: str) -> bool:
+    """Whether a call moved out from under a label that is still jumped to: the paths that ran it there, the one falling
+    into the label among them, no longer all do. The fit moved a call two switch cases shared into the case that jumped
+    to it, which scored closer and left the other case without it."""
+    had, has = _labelled(_code_only(before)), _labelled(_code_only(after))
+    return any(label in has and not calls <= has[label] for label, calls in had.items())
+
+
 def _ifs(source: str) -> list[tuple[str, str, str, str, str]]:
     """(left, operator, right, then, else) of each braced `if` whose condition is one comparison, spaces removed."""
     text, out = _code_only(source), []
@@ -61,28 +123,23 @@ def _ifs(source: str) -> list[tuple[str, str, str, str, str]]:
         start = text.find('{', end) if end > 0 else -1
         if start < 0 or text[end + 1:start].strip():
             continue
-        condition, turned = text[m.end():end].strip(), False
-        while condition.startswith('!(') and _closing(condition, 1) == len(condition) - 1:
-            condition, turned = condition[2:-1].strip(), not turned
-        found = list(COMPARE.finditer(condition))
-        stop = _closing(text, start)
-        if len(found) != 1 or stop < 0:
+        test, stop = _test(text[m.end():end]), _closing(text, start)
+        if test is None or stop < 0:
             continue
         other = ''
         if tail := _ELSE.match(text, stop + 1):
             other = text[tail.end() - 1:_closing(text, tail.end() - 1) + 1]
-        op = OPPOSITE[found[0].group()] if turned else found[0].group()
-        out.append(tuple(''.join(part.split()) for part in (
-            condition[:found[0].start()], op, condition[found[0].end():], text[start:stop + 1], other)))
+        out.append((*test, *(''.join(part.split()) for part in (text[start:stop + 1], other))))
     return out
 
 
 def inverted(before: str, after: str) -> bool:
-    """Whether an `if` of `before` stands in `after` with the opposite test and the same arms in the same order: another
+    """Whether a loop of `before` runs in `after` on the opposite test, or an `if` of `before` stands there with the opposite
+    test and the same arms in the same order: another
     program, unless the bytes prove it. A target's `bnel` makes the arms come out in the other order than the C's, and
     turning the test alone brought the instructions closer (60, 370) with each arm run when the other should."""
     had, has = _ifs(before), _ifs(after)
-    return _turned(had, has) or _exchanged(had, has)
+    return _turned(had, has) or _exchanged(had, has) or _turned_loop(_loops(before), _loops(after))
 
 
 def _shape(part: str) -> str:
