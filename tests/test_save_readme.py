@@ -250,7 +250,10 @@ def test_the_readme_checklist_skips_the_rest_of_the_port_report(project, monkeyp
     (root / "README.md").write_text("# Project\n", encoding="utf-8")
     full = readiness.readiness(net, "p")
     lean = readiness.checklist(net, "p")
-    assert {k: full[k] for k in ("mode", "code", "pc", "link", "assets", "runtimes")} == lean
+    # (beside the steps, only the console's facts, which read nothing of the project)
+    facts = readiness.console_facts(net, net.project_row("p"))
+    assert lean.keys() == facts.keys() | {"code", "pc", "link", "assets", "runtimes"}
+    assert {k: full[k] for k in lean} == lean
     assert readiness.steps_done(lean) == readiness.steps_done(full)
 
     def refuse(*args, **kwargs):

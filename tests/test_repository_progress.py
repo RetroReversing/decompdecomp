@@ -295,6 +295,25 @@ def test_commit_does_not_restore_a_deletion_processed_by_progress(progress):
     assert net._function('f','game')['status'] != 'matched'
 
 
+def test_a_deletion_still_stops_the_commit_when_the_settings_moved_during_its_sync(progress, monkeypatch):
+    """The sync that handles a deletion can also write the manifest for another reason (a setting saved while its
+    judge ran, #7551): that must not drop the deleted match from it, or the commit pushes the loss unsaid."""
+    net,root,_=progress
+    (root/'src/f.c').unlink()
+    judge=net.progress._judge_saved
+    def judged(*args,**kwargs):
+        result=judge(*args,**kwargs)
+        net._update_cfg('game',lambda cfg:cfg.update(instructions='Changed meanwhile'))
+        return result
+    monkeypatch.setattr(net.progress,'_judge_saved',judged)
+    net.progress.sync('game',force=True)
+    monkeypatch.undo()
+    manifest=json.loads((root/saves.MANIFEST).read_text())
+    assert manifest['instructions']=='Changed meanwhile' and 'f' in manifest['functions']
+    with pytest.raises(NetworkError,match='src/f.c'):
+        repository_progress.snapshot(net,'game',root,print)
+
+
 def test_missing_source_recovery_never_overwrites_a_concurrent_edit(progress):
     net,root,_=progress
     path=root/'src/f.c'
