@@ -343,7 +343,7 @@ class JudgeMixin:
             if function is None and not _AUTO_TOKEN.fullmatch(original):
                 return original
             address = int(original[-8:], 16) if function is None else function
-            name, offset = syms.name_at(address)
+            name, offset = syms.name_at(address) if function is not None else syms.data_at(address)
             if function is not None:
                 if console.spells_calls_to(name):
                     return original
@@ -351,7 +351,7 @@ class JudgeMixin:
                 # Overlay addresses can also alias data in another image.
                 symbol = syms.by_name.get(name)
                 return name if not offset and symbol and symbol.kind == 'func' else original
-            return syms.label(address)
+            return syms.data_label(address)
         return _ADDRESS_TOKEN.sub(renamed, text)
 
     def claim(self, agent: Agent, project: str | None = None, function: str | None = None, strategy: str = "easiest") -> str:

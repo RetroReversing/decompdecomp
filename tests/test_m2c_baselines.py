@@ -23,7 +23,7 @@ def test_call_names_do_not_become_interior_data_or_function_addresses(network): 
     renamed = net.rename_tokens(proj, text)
     assert net._current_names(proj, {'func_80002010', 'func_80004000'}) == {'func_80002010', 'renamed_callee'}
     assert renamed == ('jal func_80002010\njal func_80003000\njal renamed_callee\n'
-                       'lui $v0, %hi(containing_function+0x10)')
+                       'lui $v0, %hi(D_80002010)')  # (a function holds no data: another overlay's)
 
 
 @pytest.mark.parametrize('output', [

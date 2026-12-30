@@ -114,10 +114,10 @@ class BriefMixin:
         asm = self.rename_tokens(proj, self.console(proj).draft_call_names(
             fn["asm"], lambda address: self.symbols(proj["id"]).name_at(address), fn))
         if gp := consoles.small_gp(self.cfg(proj)):
-            asm = gp_data.named(asm, gp, self.symbols(proj["id"]).name_at)
+            asm = gp_data.named(asm, gp, self.symbols(proj["id"]).data_at)
         asm = function_data.named(asm, self.symbols(proj["id"]))  # (two overlays' addresses, one name)
         if str(proj["arch"] or "").startswith("mips") and {"meta", "target"} <= set(fn.keys()):
-            asm = raw_pairs.named(asm, fn, self.symbols(proj["id"]).name_at, big_endian=bool(proj["big_endian"]))
+            asm = raw_pairs.named(asm, fn, self.symbols(proj["id"]).data_at, big_endian=bool(proj["big_endian"]))
         return split.draft_asm(asm, fn["name"], fn["vram"])
 
     def _header_index(self, project_id: int, ctx, for_m2c: bool = True) -> seeds.HeaderIndex:
@@ -142,7 +142,7 @@ class BriefMixin:
             elif not _AUTO_TOKEN.fullmatch(name):
                 current.add(name)
             else:
-                current.add(syms.name_at(int(name[-8:],16))[0])
+                current.add(syms.data_at(int(name[-8:],16))[0])
         return current
 
     def _callee_prototypes(self, proj, fn, ctx=None) -> tuple[list[str], set[str]]:
@@ -1027,12 +1027,12 @@ class BriefMixin:
             lines += ["", "### Data it uses (declare what you need as extern in your source, or in context.h)"]
             # Only the displayed data references need descriptions. Avoid reading
             # previews for the game's entire symbol table on every brief.
-            names = list(dict.fromkeys(syms.name_at(a)[0] for a in used[:40]))
+            names = list(dict.fromkeys(syms.data_at(a)[0] for a in used[:40]))
             prev = {r["name"]: r for r in self.project_store(proj['id']).all(
                 "SELECT name,kind,size,c_type,preview,description FROM symbols WHERE project_id=? AND name IN "
                 "(SELECT value FROM json_each(?))", proj["id"], json.dumps(names))}
             for a in used[:40]:
-                name, off = syms.name_at(a)
+                name, off = syms.data_at(a)
                 r = prev.get(name)
                 desc = f"{r['kind']}, {r['size']} bytes" if r else "unknown size"
                 if r and r["c_type"]:
@@ -1041,7 +1041,7 @@ class BriefMixin:
                     desc += f": {r['preview']}"
                 if r and r["description"]:
                     desc += f" — {r['description']}"
-                lines.append(f"- {syms.label(a)} (0x{a:08X}; {desc})")
+                lines.append(f"- {syms.data_label(a)} (0x{a:08X}; {desc})")
         # the brief's sections after those: one method each, (fn, proj) -> its lines (none when it has nothing to say);
         # _struct_brief (layouts.py): its pointer arguments' likely structs
         for section in (self._small_data_brief, self._debug_brief, self._class_brief, self._types_brief, self._compiler_brief, self._struct_brief,
