@@ -201,8 +201,12 @@ def _session_columns(store):
 def upgrade(net,log=print,*,fault=lambda phase:None):
     store = net.store
     if store.path==':memory:':raise ValueError('Automatic project storage requires a database file.')
+    # A finished upgrade is only read: every process comes through here, judge workers included, and behind the
+    # catalog's writer gate each of them waited for whatever was writing the app's database.
+    journal = state(store)
+    if journal and journal['phase']=='ready':return journal
     # One upgrade process owns admission throughout. No project workers exist yet;
-    # all SQLite transactions remain local and separately committed.
+    # all SQLite transactions remain local and separately committed. The state is read again once admitted.
     with store.writer_gate.hold(),store.lock:
         journal = state(store)
         if journal and journal['phase']=='ready':return journal
