@@ -19,7 +19,13 @@ when four or more repairs were batched into the library, and none when a chain n
 The same goes for the modules written in Rust alone. The package lists those of the engine file beside it, which the app
 replaces with the pinned library (native_library.ensure_repair_library); an environment that was synced but never got that
 file listed 276 of them while the pinned library, found in the data folder, had 1,330 (a prove_chain there offered no
-child of the family that closed an IDO function). `library_rules` lists those the package lacks too."""
+child of the family that closed an IDO function). `library_rules` lists those the package lacks too.
+
+A module the package also has is taken from the Rust library when the library declares it needs something the package's
+declaration doesn't pass (`_needs_more`). Eight modules take the target's listing that way (decomp-repair #8680 guarded
+`call_store_swap`, `guarded_leaf_switch`, `else_chain_compare_zero` and `scaled_byte_table` by it): the package's entry
+called them without it, so its own unguarded Python ran in one lane and the guarded Rust made nothing in another."""
+import dataclasses
 import os
 import re
 
@@ -44,10 +50,29 @@ def _changed(folder):
         return None
 
 
+def _needs_more(repair, packaged):
+    """Whether the pinned library's module asks for something the package's declaration of it doesn't pass."""
+    return repair.module in packaged and bool(set(repair.needs) - set(packaged[repair.module].needs))
+
+
+def _asked_of_the_library(repair):
+    """`repair` answered by the pinned library whoever calls it. Its own `function()` gives a module already imported
+    under its name, which for a module the package also has is the package's Python, with fewer parameters."""
+    from ..repairs import _registry as rust
+
+    class Pinned(rust.Repair):
+        def function(self):
+            return self.variants
+
+    fields = {field.name: getattr(repair, field.name) for field in dataclasses.fields(repair)}
+    return Pinned(**{**fields, 'variants': rust._runner(repair.module)})
+
+
 def library_rules():
-    """The pinned Rust library's JSON rules, and its Rust-only modules that the installed package doesn't list
-    (`decompnet.repairs._registry` repairs, whose `variants` asks the library), or [] without a built library. Each rule
-    replaces the installed package's of the same name (`everything`). Read again when a rule file changes."""
+    """The pinned Rust library's JSON rules, its Rust-only modules that the installed package doesn't list
+    (`decompnet.repairs._registry` repairs, whose `variants` asks the library), and the modules it asks more context for
+    than the package's declaration does, or [] without a built library. Each replaces the installed package's of the same
+    name (`everything`). Read again when a rule file changes."""
     from decomprepair import rules
     shipped = os.environ.get('DECOMP_REPAIR_SHIPPED_RULES')
     # (its time too: newer releases' rules arrive in that same folder, app/rule_updates.py)
@@ -55,9 +80,13 @@ def library_rules():
     if _RULES[0] != key:
         try:
             from ..repairs import _registry as rust
-            packaged = {repair.module for repair in registry.all()}
-            listed = [repair for repair in rust.declared()
-                      if repair.rule or (repair.rust_only and repair.module not in packaged)]
+            packaged = {repair.module: repair for repair in registry.all()}
+            listed = []
+            for repair in rust.declared():
+                if repair.rule or (repair.rust_only and repair.module not in packaged):
+                    listed.append(repair)
+                elif _needs_more(repair, packaged):
+                    listed.append(_asked_of_the_library(repair))
         except Exception:  # noqa: BLE001 - no built library (CI, a fresh install): the package's rules only, as before
             listed = []
         _RULES[:] = [key, listed]

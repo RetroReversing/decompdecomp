@@ -657,6 +657,38 @@ def test_library_rules_include_the_rust_only_modules_the_package_lacks(monkeypat
     assert (library_registry.RULE_CALL, ('only_pinned',), {'source': SOURCE, 'name': 'f'}) in local
 
 
+def test_library_rules_take_a_module_the_library_asks_more_for(monkeypatch):
+    """decomp-repair #8680 gave four modules the package also has a listing to check: the package's entry passed none, so
+    its unguarded Python ran in one lane and the guarded Rust made nothing in another."""
+    import sys
+    import types
+
+    from decompnet.repairs import _registry as rust
+
+    theirs = rust.Repair('in_both', ('in_both',), rust._runner('in_both'), ('source', 'name', 'asm'), 50,
+                         ('draft', 'beam', 'local'), (), rust_only=True)
+    seen = []
+
+    def answer(module, context):
+        seen.append((module, context.get('asm')))
+        return [(module, context['source'].replace('p[0] = a;', 'p[0] = 0 + a;'))]
+
+    # the package's module is already imported under the library's name, as `repairs.in_both` would leave it
+    stale = types.ModuleType('decompnet.repairs.in_both')
+    stale.variants = lambda source, name: []
+    monkeypatch.setitem(sys.modules, stale.__name__, stale)
+    monkeypatch.setattr(rust, 'declared', lambda: [theirs])
+    monkeypatch.setattr(rust, 'run_json', answer)
+    mine = registry.Repair('in_both', ('in_both',), lambda source, name: [], ('source', 'name'), 50, ('draft', 'local'), ())
+    monkeypatch.setattr(registry, 'all', lambda: [mine])
+    monkeypatch.setattr(library_registry, '_RULES', [None, []])
+    [used] = library_registry.runnable('draft', 'mips')
+    assert used.needs == ('source', 'name', 'asm')
+    assert used.function()(source=SOURCE, name='f', asm='nop') and seen == [('in_both', 'nop')]
+    local = library_registry.local_calls(library_registry.draft_context(SOURCE, 'f', '', 'mips', 'nop', ()))
+    assert (library_registry.RULE_CALL, ('in_both',), {'source': SOURCE, 'name': 'f', 'asm': 'nop'}) in local
+
+
 def test_library_rules_the_package_does_not_list_run_in_every_lane(monkeypatch):
     """The installed package's rule engine lists only its own few rules; the pinned Rust library ships the rest (177 by
     0.6.1119) and runs them. They were offered by no lane: prove_chain on an IDO game never saw the rules that closed two
