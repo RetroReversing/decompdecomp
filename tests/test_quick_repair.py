@@ -91,7 +91,7 @@ fn main() {
     println!("{}", ask(&name));
 }
 ''',
-    **{f"{'engine/' if name == 'rule_files' else ''}tests/{name}.rs": "#[test]\nfn passes() {}\n" for name in quick.BATCH_TESTS},
+    **{f"{'engine/' if name == 'rule_files' else ''}tests/{name}.rs": "#[test]\nfn passes() {}\n" for name in (*quick.BATCH_TESTS, *quick.RULE_TESTS)},
 }
 FAKE_GH = '''#!/usr/bin/env python3
 import json, os, sys
@@ -237,6 +237,18 @@ def test_a_batch_runs_the_scan_that_stops_the_librarys_releases(world):
         "tests/address_of.rs": '#[test]\nfn no_bare_ampersand() { panic!("beta.rs:1") }\n'})]))
     assert "nothing was merged" in run("batch", code=1)
     assert not (world / "merged").exists()
+
+
+@needs_cargo
+@pytest.mark.parametrize(("changed", "merges"), [({"rules/b.json": "{}\n"}, False), ({"src/modules/rules.rs": 'pub fn word() -> &\'static str { "new" }\n'}, False),
+                                              ({"src/modules/beta.rs": module("beta", '"beta"')}, True)])
+def test_a_batch_that_touches_rules_or_their_engine_runs_the_shipped_rules(world, changed, merges):
+    """decomp-repair's engine changes were merged without tests/registry_rules.rs, one rule lost its child and every
+    release failed (2026-12-30). The target here always fails, so only a batch that runs it merges nothing."""
+    (world / "pulls.json").write_text(json.dumps([pull(world, 1, {
+        **changed, "tests/registry_rules.rs": '#[test]\nfn a_rule_makes_its_child() { panic!("no child") }\n'})]))
+    run("batch", "--now", code=0 if merges else 1)
+    assert (world / "merged").exists() == merges
 
 
 def test_a_batch_waits_for_company_but_not_forever():
