@@ -345,3 +345,40 @@ def test_a_call_stays_under_the_label_two_cases_share():
     assert not emptied_label(before, before.replace('reset(p, 3)', 'reset(p, mode)'))
     # written out in both cases, the label is gone and nothing jumps to it
     assert not emptied_label(before, before.replace('shared:\n', '').replace('goto shared;', 'reset(p, 3);\n    break;'))
+
+
+NESTED = '''if (p != NULL) {
+    if (p != NULL) {
+        if (*p != 0) {
+            goto again;
+        }
+    } else {
+again:
+        f(&D_80010000, 0x55);
+    }
+}'''
+
+
+def test_two_ifs_on_one_test_are_not_each_others_arms():
+    """One nested `if` was read as the other with its arms moved: a source came out "inverted" from itself, nothing the fit
+    built was kept, and it ended with no closest source at all."""
+    from decompnet.app.regional_edits import inverted
+    assert not inverted(NESTED, NESTED)
+    assert not inverted(NESTED, NESTED.replace('0x55', '0x56'))
+    pair = 'if (x != 0) {\n    v = 1;\n} else {\n    v = 2;\n}\nif (x != 0) {\n    v = 2;\n} else {\n    v = 1;\n}\n'
+    swapped = pair.replace('1', 'A').replace('2', '1').replace('A', '2')
+    assert inverted(pair, swapped)  # (each still exchanged its arms, though both pairs of arms stand somewhere)
+    assert inverted(pair, pair + 'if (x != 0) {\n    v = 3;\n}\n') is False
+    assert inverted(pair, pair.replace('v = 1;\n} else {\n    v = 2;', 'v = 2;\n} else {\n    v = 1;', 1))
+
+
+@pytest.mark.parametrize('kept', [False, True])
+def test_a_build_with_g_is_taken_up_when_nothing_was_closest_yet(kept):
+    """No source had passed `_keeps`, so there was no closest to beat, and the fit of that function ended in an error."""
+    held = twin_adapt.Fit.__new__(twin_adapt.Fit)
+    held.proj, held.debug, held.other, held.with_g, held.settings, held.log = 'plain', 'debug', None, {'flags': ['-g']}, None, []
+    held.best, held.closest = SimpleNamespace(source='a', score=40), None
+    closer = SimpleNamespace(source='a', score=30)
+    held.build, held._keeps = lambda source: closer, lambda body: kept
+    assert held._debugged()
+    assert held.best is closer and held.closest is (closer if kept else None) and held.proj == 'debug'
