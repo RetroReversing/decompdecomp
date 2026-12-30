@@ -403,3 +403,24 @@ def test_an_argument_the_matched_callee_does_not_take_but_only_the_call_reads():
     for takes in ('void *config', 's32 values[]', 'void (*done)(s32)'):  # (a pointer takes one register too)
         found = cs.check('f', 'void f(void) { g(&D_800998EC); }', callee_sources={'g': f'void g({takes}) {{ }}'}, asm=asm)
         assert [one['kind'] for one in found if one['callee'] == 'g'] == ['forwarded-argument'], takes
+
+
+def test_a_forwarded_argument_is_seen_past_one_that_a_branch_hid():
+    """$a2 is moved in the delay slot of the branch before the call, so only the $a3 past it is read as set for it."""
+    asm = """glabel f
+    bnez $v0, .L80000010
+    move $a2, $a0
+    nop
+.L80000010:
+    addiu $a0, $zero, -1
+    lui $a3, 0xFF
+    jal g
+    addiu $a1, $zero, 0xBC
+    jr $ra
+    nop
+"""
+    [site] = cs.call_sites(asm)
+    assert 3 in site['unread_args'] and 2 not in site['unread_args']
+    found = cs.check('f', 'void f(void) { g(-1, 0xBC); }', callee_sources={'g': 'void g(s16 x, s16 y) { }'}, asm=asm)
+    [lead] = [one for one in found if one['kind'] == 'forwarded-argument']
+    assert '$a3' in lead['text']
