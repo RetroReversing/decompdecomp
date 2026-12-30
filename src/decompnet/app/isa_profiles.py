@@ -48,9 +48,10 @@ def wanted(net, proj) -> dict[str, dict]:
     rows = store.all("SELECT id, name, vram, rom_offset, target FROM functions WHERE project_id=? AND status='open' "
                      "AND gone_mark IS NULL AND vram IS NOT NULL", proj["id"])
     held = {r["function_id"] for r in store.all("SELECT function_id FROM claims WHERE expires_at>?", time.time())}
-    found = {}
+    found, own = {}, cfg.get("function_compilers") or {}
     for row in rows:
-        if row["id"] in held or compiler_for(cfg, row["vram"], row) != default:
+        # (an entry that spells out the default is a setting of its own too: somebody put the function back on it)
+        if row["id"] in held or own.keys() & {function_compiler_key(dict(row)), str(row["rom_offset"])} or compiler_for(cfg, row["vram"], row) != default:
             continue
         if profile := shown(cfg, row):
             found[function_compiler_key(dict(row))] = {"vram": row["vram"], "function": row["name"], **profile}

@@ -59,6 +59,15 @@ def test_only_the_default_profile_the_code_refutes_is_replaced_and_the_saved_bes
     assert [fn["name"] for _, _, fn in unverified_profiles.unverified(game, proj)] == ["set"]
 
 
+def test_a_function_put_back_on_the_default_is_left_there(game):
+    proj = game.project_row("demo")
+    cfg = game.cfg(proj)
+    cfg["function_compilers"][f"{0x1000}:{0x80001000}"] = {"vram": 0x80001000, "function": "wrong", **DEFAULT}
+    with game.store.tx() as db:
+        db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
+    assert isa_profiles.wanted(game, game.project_row("demo")) == {}
+
+
 def test_nothing_changes_with_automatic_compiler_changes_off(game, monkeypatch):
     monkeypatch.setattr(game, "auto_adjusts", lambda proj: False)
     assert isa_profiles.apply(game, game.project_row("demo")) == 0
