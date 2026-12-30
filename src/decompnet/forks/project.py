@@ -40,6 +40,7 @@ from decompnet.hostenv import NO_WINDOW, console_python, stop_process_tree
 from .. import consoles, toolchains
 from ..limits import CompilerMemoryWatchdog, attach_job, capped, default_cap, killed_for_memory, release_job, stop_group
 from ..network import NetworkError
+from ..spawn_diagnostics import LAUNCH_PAUSES, PASSING
 from . import objdiff
 
 STATE = ".decomp-wtf"
@@ -1639,13 +1640,19 @@ class ForkProject:
         the project's build lock, for hours (#114, whose fix this is)."""
         cmd, env = self.build_invocation(cmd, log, platform)
         log("$ " + " ".join(Path(c).name if i == 0 else c for i, c in enumerate(cmd)))
-        try:
-            # (in a process group of its own off Windows, so a step stopped at its limit takes its compilers with it)
-            proc = subprocess.Popen(capped(cmd), cwd=self.root, env=env, stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True, errors="replace", encoding="utf-8",
-                                    creationflags=NO_WINDOW, start_new_session=os.name != "nt")
-        except FileNotFoundError:
-            return None, [f"{cmd[0]} isn't installed"], ""
+        for pause in (*LAUNCH_PAUSES, None):
+            try:
+                # (in a process group of its own off Windows, so a step stopped at its limit takes its compilers with it)
+                proc = subprocess.Popen(capped(cmd), cwd=self.root, env=env, stdout=subprocess.PIPE,
+                                        stderr=subprocess.STDOUT, text=True, errors="replace", encoding="utf-8",
+                                        creationflags=NO_WINDOW, start_new_session=os.name != "nt")
+                break
+            except FileNotFoundError:
+                return None, [f"{cmd[0]} isn't installed"], ""
+            except OSError as error:
+                if error.errno not in PASSING or pause is None:
+                    raise
+            time.sleep(pause)
         from .. import compiler_processes
         compiler_processes.track(proc.pid)
         attach_job(proc)  # (Windows: its commands are stopped with it, even once it's gone; elsewhere its session)

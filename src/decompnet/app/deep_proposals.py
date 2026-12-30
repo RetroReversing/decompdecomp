@@ -80,6 +80,8 @@ class Worker:
     def read(self):
         try:
             for line in self.process.stdout:
+                if not line.endswith(b'\n'):
+                    break  # it ended in the middle of its answer: that is a lost worker, not an answer to read
                 while not self.closed.is_set():
                     try:self.lines.put(line,timeout=.05);break
                     except queue.Full:pass

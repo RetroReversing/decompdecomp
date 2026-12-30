@@ -35,6 +35,8 @@ class Crashes:
 
     def __init__(self, request):
         self.original = request
+        # An offloaded call (offload.py) is pickled: no stage can be left out of it, so it goes again only as it was.
+        self.opaque = request[:1] in (b'P', 'P')
         try:
             self.args, self.kwargs = json.loads(request)
         except (TypeError, ValueError):
@@ -57,7 +59,7 @@ class Crashes:
         """Note a dead worker; True when the request should go again, False when it should end with `empty()`."""
         self.lost += 1
         stage = getattr(error, 'stage', '') or ''
-        if not stage:
+        if not stage or self.opaque:
             self.unknown += 1
         else:
             self.blame[stage] += 1

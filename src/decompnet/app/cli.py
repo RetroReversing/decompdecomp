@@ -338,8 +338,9 @@ def _start(args,home,internal,state_file,log,restarted,headless):
                                   stateless_http=gateway is not None, json_response=gateway is not None)
     from ..mcp_acknowledgments import Acknowledgments
     from ..ui_diagnostics import Diagnostics
-    from .server import answer_disconnects
+    from .server import answer_disconnects, answer_refusals
     answer_disconnects(app)
+    answer_refusals(app)
     app = Acknowledgments(Diagnostics(app, stack_path=internal / "logs" / "event-loop-stacks.log"))
     # with a tray icon, helpers kept working without the window have a way back to it
     window.IN_TRAY = False

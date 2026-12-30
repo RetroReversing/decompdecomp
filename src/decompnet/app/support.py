@@ -131,6 +131,11 @@ class JobLock:
         self._lock.release()
 
 
+class JobRefused(ValueError):
+    """No new job may start now (the app is quitting or about to update). Any request that starts one can meet it, so
+    a route that doesn't answer it itself is answered for (server.answer_refusals)."""
+
+
 class Jobs:
     """Background work the GUI can follow: imports and installs. A job always ends: done, or an error that says why
     (never `running` forever because of an error nobody caught). Everything goes to the log file too."""
@@ -157,9 +162,9 @@ class Jobs:
         """Reject work before receiving a large upload when a source update is taking over."""
         with self._lock:
             if getattr(self, 'closing', False):
-                raise ValueError('decompdecomp is shutting down. Reopen the app before starting work.')
+                raise JobRefused('decompdecomp is shutting down. Reopen the app before starting work.')
             if getattr(self, 'source_update_pending', False):
-                raise ValueError('A source update is queued. Wait for restart or cancel it before starting another job.')
+                raise JobRefused('A source update is queued. Wait for restart or cancel it before starting another job.')
 
     def shutdown(self):
         """Stop job admission and signal all jobs before any slow cleanup."""
