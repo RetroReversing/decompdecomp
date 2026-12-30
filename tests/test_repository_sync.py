@@ -989,3 +989,37 @@ def test_a_slow_git_read_is_said_in_words(tmp_path, monkeypatch):
     monkeypatch.setattr(repository_sync.subprocess, 'run', slow)
     with pytest.raises(NetworkError, match='more than 30 seconds'):
         repository_sync.git(tmp_path, 'status')
+
+
+@pytest.mark.parametrize('listed', [{'src/Goto.c', 'src/goto.c'}, {'src/goto.c'}])
+def test_a_function_renamed_only_in_case_is_published_and_committed_as_one_file(tmp_path, listed):
+    """A bowling game's GotoMapSpecial became gotoMapSpecial: one file on macOS and Windows, so publishing the first
+    name made the second look edited, and every push of the repository failed. Git kept the old spelling too."""
+    from decompnet.app import repository_git
+    if not shutil.which('git'):pytest.skip('needs git')
+    root, stage = tmp_path/'repo', tmp_path/'stage'
+    (root/'src').mkdir(parents=True);(stage/'src').mkdir(parents=True)
+    subprocess.run(['git', 'init', '-q', str(root)], check=True)
+    for key, value in (('user.name', 'Test'), ('user.email', 'test@example.invalid')):sync.git(root, 'config', key, value)
+    (root/'src/Goto.c').write_text('void Goto(void) {}\n');commit(root)
+    if not (root/'src/goto.c').exists():listed = listed | {'src/Goto.c'}  # where case counts, they are two files
+    (stage/'src/goto.c').write_text('void goto_(void) {}\n')
+    baseline = {'src/Goto.c':sync.digest(root/'src/Goto.c')}
+    baseline.update({name:sync.digest(root/name) for name in listed if len(listed) > 1})
+    sync.publish(root, stage, listed, baseline, print)
+    assert [p.name for p in (root/'src').iterdir()] == ['goto.c']
+    assert (root/'src/goto.c').read_text() == 'void goto_(void) {}\n'
+    repository_git.commit_files(root, listed, print, 'Rename')
+    assert sync.git(root, 'ls-files').decode().split() == ['src/goto.c']
+    assert not sync.git(root, 'status', '--short')
+
+
+def test_a_failed_publication_puts_back_the_old_spelling(tmp_path):
+    root, stage = tmp_path/'repo', tmp_path/'stage'
+    root.mkdir();stage.mkdir()
+    (root/'Goto.c').write_text('old');(stage/'goto.c').write_text('new')
+    (root/'z.c').write_text('edited meanwhile');(stage/'z.c').write_text('new')
+    baseline = {name:sync.digest(root/name) for name in ('Goto.c', 'goto.c')} | {'z.c':'another'}
+    with pytest.raises(NetworkError, match='changed during publication'):
+        sync.publish(root, stage, {'Goto.c', 'goto.c', 'z.c'}, baseline, print)
+    assert sorted(p.name for p in root.iterdir()) == ['Goto.c', 'z.c'] and (root/'Goto.c').read_text() == 'old'

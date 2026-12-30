@@ -713,16 +713,57 @@ def update_objdiff(stage, manifest):
     path.write_text(json.dumps(data,indent=2)+'\n',encoding='utf-8')
 
 
+def exact(root, name):
+    """Whether `name` is on disk spelled exactly so: a disk that ignores case also finds a file by another spelling."""
+    folder = root
+    for part in Path(name).parts:
+        try:
+            if part not in os.listdir(folder):return False
+        except OSError:
+            return False
+        folder = folder/part
+    return True
+
+
+def respelled(root, name, tracked):
+    """The other spelling of `name` in `tracked` ({casefolded: [names]}) that is the same file on this disk, if any."""
+    path = root/name
+    for other in tracked.get(name.casefold(), ()):
+        if other != name and path.exists() and (root/other).exists() and os.path.samefile(path, root/other):
+            return other
+    return None
+
+
+def by_casefold(names):
+    groups = {}
+    for name in names:groups.setdefault(name.casefold(), []).append(name)
+    return groups
+
+
+def one_spelling(root, stage, files):
+    """`files` with one name for each file: a function renamed only in case (GotoMapSpecial to gotoMapSpecial) has its
+    old and new name here, one file on macOS and Windows. Written as two, the second always looked edited by someone."""
+    groups, kept = by_casefold(files), []
+    for name in files:
+        others = [o for o in groups[name.casefold()] if o != name and any(
+            (at/name).exists() and (at/o).exists() and os.path.samefile(at/name, at/o) for at in (stage, root))]
+        # The spelling the new save uses; where the file is going away, any one of them.
+        if not others or exact(stage, name) or (not any(exact(stage, o) for o in others) and name < min(others)):
+            kept.append(name)
+    return kept
+
+
 def publish(root,stage,files,baseline,log,*,progress=None):
     """Publish owned files atomically and roll back earlier writes if another destination changed."""
-    backups={};written=[]
+    backups={};written=[];spelled={};tracked=by_casefold(baseline)
     try:
-        for done, name in enumerate(sorted(files)):
+        for done, name in enumerate(sorted(one_spelling(root, stage, files))):
             if progress is not None:progress(done, len(files))
             check=getattr(log,'check_cancel',None)
             if check:check()
             target=inside(root,name)
-            expected=baseline.get(name)
+            before=respelled(root,name,tracked)
+            expected=baseline.get(name) or (baseline.get(before) if before else None)
             if digest(target)!=expected:
                 raise NetworkError('A sync destination changed during publication. Its edits were preserved.')
             backups[name]=target.read_bytes() if target.exists() else None
@@ -731,7 +772,10 @@ def publish(root,stage,files,baseline,log,*,progress=None):
                 source = inside(stage,name)
                 if source.exists():temp.write(source.read_bytes())
                 temporary=Path(temp.name)
-            if source.exists():os.replace(temporary,target)
+            if source.exists():
+                if before and not exact(root,name):  # replacing a file keeps the spelling it has
+                    os.rename(inside(root,before),target);spelled[name]=before
+                os.replace(temporary,target)
             else:
                 temporary.unlink();target.unlink(missing_ok=True)
             written.append(name)
@@ -741,4 +785,5 @@ def publish(root,stage,files,baseline,log,*,progress=None):
             if digest(target)!=digest(inside(stage,name)):continue
             if backups[name] is None:target.unlink()
             else:target.write_bytes(backups[name])
+            if name in spelled:os.rename(target,inside(root,spelled[name]))
         raise
