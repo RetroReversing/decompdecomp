@@ -3920,7 +3920,7 @@ def test_github_setup_duplicate_and_reopen_attach(app, monkeypatch):
         assert first['action'] == 'github'
         assert client.post('/api/repository-setup', json=data, headers={'X-Decomp':'1'}).json() == first
         assert client.get('/api/repository-setup?slug=game').json() == first
-        assert calls == [('github', {'github_name':'owner/progress', 'visibility':'public'})]
+        assert calls == [('github', {'github_name':'owner/progress', 'visibility':'public', 'functions':[]})]
     finally:release.set()
 
 
@@ -4921,7 +4921,11 @@ def test_an_endpoint_without_an_address_is_refused_with_what_to_fill_in(app):
 def test_a_refused_agent_start_is_no_crash_report(app, monkeypatch):
     # An error report: "no globals left to polish" was logged as the job's ValueError.
     from decompnet.app import error_reports
-    client, _, manager = app
+    client, net, manager = app
+    # The start looks the project up first, and the fixture's home has none: without this the refusal under test is
+    # never reached, only "no project 'example' here".
+    monkeypatch.setattr(net, 'project_row', lambda slug: {'slug': slug})
+    monkeypatch.setattr(net, 'warm_briefs_soon', lambda slug: None)
     refusal = 'There are no referenced unpolished globals left to polish in this project.'
 
     def refuse(*args, **kwargs):

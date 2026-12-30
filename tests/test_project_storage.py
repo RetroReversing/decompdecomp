@@ -193,6 +193,7 @@ def test_claim_receipts_and_release_lifecycle_stay_in_their_project(scoped):
     catalog_settings = [tuple(r) for r in net.store.all('SELECT * FROM settings ORDER BY key')]
     net.fork_slug = lambda _: None
     net.cfg = Core.cfg
+    net.is_rom = lambda proj: Core.is_rom(net, proj)  # the engine's, as cfg: the app only opens a RomNetwork
     agent = Agent(1, 'worker', None)
     for pid in (1, 2):
         with stores[pid].tx() as db:
