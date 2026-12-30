@@ -1615,6 +1615,13 @@ For each manual step that moved the score, answer: **could the permuter have don
   `REPORT.md` is what the builder starts from, so write what you know: the differing rows, each edit with its score
   alone and together, the compiler profile, the compiler's reason if you found it, the families you checked
   (`families.py`), and what a JSON rule lacks for it. The list keeps its own copies, so your session may end.
+  **`add` first asks whether the request is needed at all** (`answered.py`, run by it): a fresh draft and your
+  BEFORE.c, each through every family for a few steps, one compile at a time, at most 150 s (8 to 110 s on the six
+  requests it was built from, all of which today's families already answered: their matchers had searched the families
+  by name and tested only their own edited C). "already answered" (exit 3): nothing was filed, and the C that reached
+  it is in `REPORT.answered.c`: submit that. Add `--anyway` only when the request is about something else (say what:
+  e.g. the app never takes that step by itself). When the check can't run or finds nothing in its time, the request
+  is filed with a note of it. It doesn't count against your judge slot twice: don't run another judge beside it.
   Decide in this order, and say in the PR (or the report) which one applied:
   1. **An existing rule or family nearly does it** (`families.py <words>`, `decomprepair rules list`): extend that
      rule's sites or guards. Do not add a second repair for the same shape.
