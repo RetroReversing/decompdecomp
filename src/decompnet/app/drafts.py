@@ -127,6 +127,8 @@ class Drafter:
             if not self.net.can_draft(proj):
                 return
             if now != mark:
+                if self._instruction_sets(proj, st):
+                    continue  # (the profiles moved: what drafts are made from is read again)
                 todo = self.net.stale_drafts(proj)
                 st.total, st.made = len(todo), 0
                 if todo:
@@ -140,6 +142,31 @@ class Drafter:
             if mark == now:  # (the drafts are made: their pass under the other profiles comes after them)
                 profiles = self._other_profiles(slug, st, now, profiles)
             idle_wait(self.net, st, POLL_SECONDS)
+
+    def _instruction_sets(self, proj, st: State) -> int:
+        """Before drafting: a function whose code shows the other instruction set is judged under it (isa_profiles.py),
+        where automatic matching and automatic compiler changes are on. Never stops the drafting."""
+        automatic = getattr(self.net, "automatic_matching", None)
+        if self.net.fork_slug(proj["slug"]) or proj["slug"] in self.net.links or (
+                automatic is not None and not automatic(proj["slug"])):
+            return 0
+        from . import isa_profiles
+
+        def progress(line):
+            log.debug("instruction sets: %s", line)
+
+        def check_cancel():
+            if st.stop.is_set():
+                raise NetworkError("stopped")
+        progress.check_cancel = check_cancel
+        st.current = "Setting instruction sets from the code"
+        try:
+            return isa_profiles.apply(self.net, proj, progress)
+        except Exception:  # (the drafts are made either way)
+            log.warning("instruction sets: %s", proj["slug"], exc_info=True)
+            return 0
+        finally:
+            st.current = ""
 
     def _stop_profiles(self, slug: str, st: State) -> None:
         """The Stop of "Drafts under other profiles" in Background work: until the project is opened again."""
