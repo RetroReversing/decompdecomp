@@ -1,6 +1,7 @@
 """Homemade images test byte coverage and evidence without commercial game inputs."""
 import hashlib
 import json
+import mmap
 import struct
 import threading
 import time
@@ -1181,6 +1182,15 @@ def test_offset_tables_name_the_files_they_divide_the_image_into(layout):
     assert [files[f'{name}/{i}'] for i in range(20)]==[(data+a,data+b) for a,b in zip(offsets,offsets[1:])]
     assert any(e['label']=='Offset table (20 files)' for r in rows if r['start']==TABLE_AT for e in r['evidence'])
     assert not [r for r in rows if data<=r['start']<data+offsets[-1] and r['kind']=='unknown']
+
+
+def test_a_memory_mapped_image_reads_like_its_bytes():
+    # A scan maps the game instead of loading it. bytes have a count, a map doesn't: a table counted from a base the
+    # loader keeps in code ended the whole scan of an N64 puzzle game ("the ROM scan worker stopped").
+    image,_,_=_offset_table_image('loader base')
+    with mmap.mmap(-1,len(image)) as mapped:
+        mapped[:]=image
+        assert analyse(mapped,[],[],[])['regions']==analyse(image,[],[],[])['regions']
 
 
 def test_a_table_of_starts_followed_by_their_ends_names_the_last_file():
