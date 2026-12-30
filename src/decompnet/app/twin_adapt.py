@@ -412,7 +412,11 @@ class Fit:
                 return None
             found = name if isinstance(name, int) else self.syms.resolve(name)
             name = name if found is None else found
-            return (('result', name) if base[0] == 'call' else ('global', name + base[1] & 0xffffffff)), offset
+            if base[0] == 'call':
+                return ('result', name), offset
+            if isinstance(name, str):  # (a symbol with no known address: its name and the offset from it)
+                return ('global', name, base[1]), offset
+            return ('global', name + base[1] & 0xffffffff), offset
 
         out = Counter()
         for size, base, offset in flow.loads.values():

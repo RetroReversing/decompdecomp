@@ -275,3 +275,16 @@ def test_partial_donor_details_are_fresh_after_fingerprint_selection(pair, monke
                       projects=[pair.project_row('source')])
     assert len(calls) == (1 if change == 'source' else 0)
     if calls:assert 'return x+7;' in calls[0]
+
+
+def test_a_large_imported_tree_is_stamped_instead_of_failing_every_trial(tmp_path, monkeypatch):
+    monkeypatch.setattr(partial_reuse, '_CONTENT_FILES', 1)
+    monkeypatch.setattr(partial_reuse, '_STAT_SECONDS', 0)
+    (tmp_path/'build').mkdir()
+    (tmp_path/'a.h').write_text('typedef int value;')
+    (tmp_path/'b.h').write_text('typedef int other;')
+    first = partial_reuse.input_stamp(tmp_path)
+    (tmp_path/'build'/'made.h').write_text('int made;')  # (building changes nothing)
+    assert partial_reuse.input_stamp(tmp_path) == first
+    (tmp_path/'a.h').write_text('typedef short value;')
+    assert partial_reuse.input_stamp(tmp_path) != first

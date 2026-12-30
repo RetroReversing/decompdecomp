@@ -787,7 +787,7 @@ class Writer:
         words = self.target.words  # (a jump right after belongs to what comes before; right before, to neither)
         if any(0 <= k < len(words) and words[k] >> 26 == 2 for k in (hi - 2, hi - 1, hi)) and before:
             after = before
-        elif lo > 1 and words[lo - 2] >> 26 == 2 and after:
+        elif 1 < lo < len(words) + 2 and words[lo - 2] >> 26 == 2 and after:  # (a branch may go past the last instruction)
             before = after
         return [n for n in dict.fromkeys((before, after, last if after is None else None)) if n and first <= n <= last and not self._past(n)]
 
@@ -1002,7 +1002,7 @@ class Writer:
         """The small numbers the target puts in $v0 and $v1 on their way to a store the paths share."""
         words = self.target.words
         return {made[1] for j, (register, made) in self.theirs.defined.items() if register in (2, 3) and made and made[0] == 'int'
-                and -1 <= made[1] < 16 and not (words[j + 1] >> 26 in (4, 5, 20, 21) and reads(words[j + 1], register))}
+                and -1 <= made[1] < 16 and not (j + 1 < len(words) and words[j + 1] >> 26 in (4, 5, 20, 21) and reads(words[j + 1], register))}
 
     def _tested(self, condition):
         """Whether the C makes this test already, in instructions the alignment paired with nothing."""
