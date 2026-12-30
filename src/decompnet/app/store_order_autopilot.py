@@ -14,7 +14,7 @@ ALLOWANCE = store_order_climb.BUDGET + store_order_climb.RESERVE
 def run(net, agent, proj, fn):
     source = fn['best_source']
     fork = net.fork_slug(proj['slug'])
-    header = net.forks.permuter_header(fork, fn['name']) if fork else (net._context(proj['id'], fn['unit']) or {}).get('header', '')
+    header = net.forks.permuter_header(fork, fn['name']) if fork else dict(net._context(proj['id'], fn['unit']) or {}).get('header', '')  # (a database row: no .get)
     if not store_order_climb.eligible(net, proj, fn, source, header):
         return False
     stop = net.autopilots.get(proj['slug'], {}).get('stop')
