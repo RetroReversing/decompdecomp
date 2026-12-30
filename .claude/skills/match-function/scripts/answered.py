@@ -10,7 +10,7 @@ their own edited C; nobody had run the families from either start.
 
 It judges a fresh draft and `before.c` and runs prove_chain's greedy chain (every family, up to STEPS steps) from each,
 sharing --seconds between them, and stops at the first source that scores 0, or no worse than `after.c` when that is
-not exact. One judge worker, one compile at a time, at most --seconds of wall time (less than a compile more on a busy
+not exact. An IDO function is judged under the instruction set its target shows. One judge worker, one compile at a time, at most --seconds of wall time (less than a compile more on a busy
 machine). Exit 3: answered (the families are named and the C written to --out); 0: not answered within the bound; any
 other: it could not check. It reads the project only and submits nothing. Run with a setup.py session's python.
 """
@@ -121,6 +121,19 @@ def _chain(judge, name, label, start, first, goal, deadline, score, clock, prove
     return None
 
 
+def shown_isa(judge):
+    """Judge an IDO function under the instruction set its target shows (app/opt_levels.ido_isa). An open function is
+    often still on a `-mips2` default over `-mips1` code, where no C is exact: 268 of one game's 343 open ones."""
+    from decompnet.app import opt_levels
+    from decompnet.arch.mips_profile_evidence import words_of
+    if judge.arch != "mips":
+        return
+    words = words_of(bytes.fromhex(judge.request["function"]["target"]), judge.big_endian)
+    flags = opt_levels.ido_isa(judge.compiler["toolchain"], judge.compiler["flags"], words)
+    if flags:
+        judge.compiler["flags"] = flags  # (the judge's requests and the families both read this)
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--slug", required=True)
@@ -141,6 +154,7 @@ def main(argv):
     import fast_judge
     before, after = (Path(path).read_text() if path else None for path in (args.before, args.after))
     with fast_judge.Judge(args.slug, args.function) as judge:
+        shown_isa(judge)
         answer, notes = check(judge, args.function, before, after, args.seconds)
     took = f"{time.monotonic() - started:.0f} s"
     for note in notes:
