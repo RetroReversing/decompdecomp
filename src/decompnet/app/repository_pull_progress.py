@@ -285,8 +285,9 @@ def _report_cards(manifest):
 def _report_blobs(root, prefix, entries, conflicts, manifests, merged):
     """Replace only the generated README block and SVGs we can identify as generated."""
     readme, card, grid_card = prefix + 'README.md', prefix + save_readme.CARD, prefix + save_readme.GRID_CARD
+    rom_card = prefix + save_readme.ROM_CARD
     blobs = {}
-    if not (conflicts & {readme, card, grid_card, ROOT_README}):
+    if not (conflicts & {readme, card, grid_card, rom_card, ROOT_README}):
         return blobs
     progress, svg, grid_svg = _report_cards(merged)
     if prefix and ROOT_README in conflicts and all(side.get(ROOT_README, (None,))[0] == '100644' for side in entries):
@@ -294,11 +295,18 @@ def _report_blobs(root, prefix, entries, conflicts, manifests, merged):
         text = _root_readme(texts, progress)
         if text is not None:
             blobs[ROOT_README] = text.encode()
-    for path in conflicts & {readme, card, grid_card}:
-        if any(side.get(path, (None,))[0] != '100644' for side in entries):
+    for path in conflicts & {readme, card, grid_card, rom_card}:
+        # (both sides can have drawn their first ROM map since they parted: it has no common version)
+        sides = entries[1:] if path == rom_card else entries
+        if any(side.get(path, (None,))[0] != '100644' for side in sides):
             continue
-        texts = [repository_sync.git(root, 'cat-file', 'blob', side[path][1]).decode() for side in entries]
-        if path == readme:
+        texts = [repository_sync.git(root, 'cat-file', 'blob', side[path][1]).decode() for side in sides]
+        if path == rom_card:
+            # It comes from a scan, not from what the merge counts: keep this computer's until its next save.
+            if not all(text.lstrip().startswith('<svg') for text in texts):
+                continue
+            text = texts[0]
+        elif path == readme:
             # Discard only the generated counts before comparing the owner's text.
             if any(text.count('<!-- decompdecomp:progress:start -->') != 1
                    or text.count('<!-- decompdecomp:progress:end -->') != 1

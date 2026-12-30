@@ -381,6 +381,7 @@ def test_pull_keeps_matches_and_lower_scores_in_diverged_progress(progress, tmp_
         readme = checkout/'README.md'
         readme.write_text(save_readme._replace(readme.read_text(), 'progress', progress_text))
         (checkout/save_readme.CARD).write_text(card)
+        (checkout/save_readme.ROM_CARD).write_text(f'<svg>{title}</svg>')  # (each side's first: no common version)
         notes = checkout/saves.NOTES_FILE
         notes.write_text(json.dumps([{'function': 'f', 'text': title}], indent=1) + '\n')
         if title == 'remote progress':
@@ -431,6 +432,7 @@ def test_pull_keeps_matches_and_lower_scores_in_diverged_progress(progress, tmp_
     assert readme.startswith('My project notes\n')
     assert '1 / 4 functions (25.0%)' in readme and '3 with an attempt saved' in readme
     assert '1 / 4 functions matched' in (root/save_readme.CARD).read_text()
+    assert (root/save_readme.ROM_CARD).read_text() == '<svg>local progress</svg>'
     assert [item['text'] for item in json.loads((root/saves.NOTES_FILE).read_text())] == ['local progress', 'remote progress']
     proof = json.loads((root/saves.VERIFICATION_FILE).read_text())
     assert ('f' in proof['matches']) != different_headers  # (reading the save back proves a compiled one again)

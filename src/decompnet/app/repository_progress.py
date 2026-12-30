@@ -45,6 +45,8 @@ def owned(manifest, folder=None):
     paths.update('include/' + name for name in manifest['headers'].values())
     if folder is not None:
         from . import data_saves, docs_saves, playthrough_saves
+        if (Path(folder)/save_readme.ROM_CARD).is_file():  # (only a scanned game has one)
+            paths.add(save_readme.ROM_CARD)
         paths |= data_saves.owned(Path(folder))
         paths |= playthrough_saves.owned(Path(folder))
         paths |= docs_saves.owned(Path(folder))
@@ -171,7 +173,7 @@ def _capture_bytes(path, text):
     if data == encoded:
         return data
     normalized = data.decode('utf-8', errors='replace').replace('\r\n', '\n').replace('\r', '\n')
-    if path.name not in {'README.md', 'decompdecomp-progress.svg', 'decompdecomp-function-map.svg'} and normalized != text:
+    if path.name not in {'README.md', *save_readme.CARDS} and normalized != text:
         # Commit the judged text if an editor changed the file after capture.
         return encoded
     return data
@@ -221,7 +223,9 @@ def snapshot(net, slug, root, log, *, recover=True, allow_unrelated_edits=False,
             raise NetworkError('The saved progress belongs to another game. Choose this project’s progress checkout.')
         # The commit holds the folder's own files: a format 2 save's notes and verification records apart.
         files = saves.split_files(files)
-        visuals = {'README.md', 'decompdecomp-progress.svg', 'decompdecomp-function-map.svg'}
+        visuals = {'README.md', *save_readme.CARDS}
+        if directories is None:
+            save_readme.refresh_map(net, proj, folder)
         required = owned(manifest) - visuals
         if directories is None:
             for name in visuals:
