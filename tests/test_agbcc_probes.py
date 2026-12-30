@@ -14,6 +14,7 @@ def test_the_other_compiler_the_lower_level_and_cse_skip_off():
     assert agbcc_probes.profiles(OWN) == [
         {'toolchain': 'agbcc', 'flags': ['-mthumb-interwork', '-O2']},
         {'toolchain': 'old_agbcc', 'flags': ['-mthumb-interwork', '-O1']},
+        {'toolchain': 'agbcc', 'flags': ['-mthumb-interwork', '-O1']},
         {'toolchain': 'old_agbcc', 'flags': ['-mthumb-interwork', '-O2', '-fno-cse-skip-blocks']}]
     # old_agbcc refuses agbcc's own switch
     assert agbcc_probes.profiles({'toolchain': 'agbcc', 'flags': '-O2 -fprologue-bugfix'})[0] == {

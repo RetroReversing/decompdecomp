@@ -906,6 +906,28 @@ def test_a_function_old_agbcc_built_gets_its_own_range_and_rebuilds(tmp_path):
     assert exported["identical"] and exported["matched"] == 1, exported.get("log")
 
 
+@pytest.mark.skipif(bool(DEMO_MISSING), reason=f"needs {DEMO_MISSING}")
+def test_a_saved_best_is_matched_under_the_other_agbcc_at_the_other_level(tmp_path, monkeypatch):
+    """The function is set to old_agbcc -O1 and was built with agbcc -O2 (the reverse of the real case, so no ROM has to
+    be patched): neither the other build at its own level nor its own compiler's levels make the code. The autopilot's
+    saved-source pass judges the saved C under the other build at -O2 too, and applies the exact pair."""
+    from decompnet.app import profile_probe_autopilot, project_activity
+    _build_demo()
+    net = RomNetwork(tmp_path / "app.db", tmp_path)
+    slug = net.import_rom(ROM, confirmed=True, log=lambda *_: None)
+    agent, _ = net.local_agent("gba-old")
+    assert net.edit_context(agent, slug, "", _game_context(), "the demo's types").startswith("✅")
+    _name_demo(net, slug)
+    net.set_compiler(slug, "old_agbcc", ["-mthumb-interwork", "-O1"])
+    name, source = _game_function(net, slug, "count_alive_entities")
+    assert not net.attempt(agent, name, source, slug)["matched"]
+    net.release(agent, name, "", slug)
+    monkeypatch.setattr(project_activity, "active", lambda *_: True)
+    proj, fn = net.project_row(slug), net._function(name, slug)
+    assert profile_probe_autopilot.run(net, agent, proj, fn)
+    assert net._function(name, slug)["status"] == "matched"
+
+
 def test_old_agbcc_is_agbccs_older_build_from_the_same_install():
     old, new = toolchains.get("old_agbcc"), toolchains.get("agbcc")
     assert old.runtime_from == "agbcc" and old.parts == new.parts and old.supported == new.supported
