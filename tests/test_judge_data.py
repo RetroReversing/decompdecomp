@@ -394,6 +394,54 @@ def test_the_judge_reads_a_banks_switch_table_past_the_code_after_the_bank(tmp_p
     assert inputs["slot_images"] == [(0x1140, table, table + 12)]
 
 
+def _split_overlay_constants():
+    """An overlay cut into two banks back to back, its constants and table in the raw bytes after the second one."""
+    rom, _, cases = _bounded_tail_switch()
+    rom[0x1128:0x1130] = bytes.fromhex("3fe0000000000000")
+    return rom, {"segments": [
+        {"name": "bank", "type": "code", "start": 0x1000, "vram": 0x80200000, "exclusive_ram_id": "a"},
+        {"name": "second", "type": "code", "start": 0x1100, "vram": 0x80200100, "exclusive_ram_id": "c"},
+        {"type": "bin", "start": 0x1120},
+        {"name": "rival", "type": "code", "start": 0x1200, "vram": 0x80200100, "exclusive_ram_id": "b"},
+        {"type": "bin", "start": 0x1300}, [len(rom)],
+    ]}, cases
+
+
+def test_the_judge_reads_the_constants_before_a_split_overlays_table(tmp_path):
+    """An N64 rally game's exact functions judged 1: their doubles and strings lie between the overlay's last code
+    segment and its switch tables, and were compared with the code of a rival bank at the same addresses."""
+    rom, cfg, cases = _split_overlay_constants()
+    table = 0x80200140
+    tables = split.bank_tables(cfg, rom)
+    assert tables == [(0x1000, 0x1100, 0x1140, table, table + 12)]
+    assert split.slot_data(cfg, rom) == []
+    assert split.run_data(cfg, rom, tables) == [(0x1000, 0x1100, 0x1120, 0x80200120, table + 12),
+                                                (0x1100, 0x1120, 0x1120, 0x80200120, table + 12)]
+
+    (tmp_path / "rom.z64").write_bytes(rom)
+    (tmp_path / "game.yaml").write_text(yaml.safe_dump(cfg))
+    segs = [vars(s) for s in split.segments_from_config_data(cfg)]
+    engine = _Engine({"segments": segs, "rom": {"file": "rom.z64", "sha1": "unused"}})
+    _Engine._roms = {}
+    proj = {"id": 1, "root": str(tmp_path)}
+    for offset in (0x1000, 0x1100):  # both pieces of the overlay
+        read = RomNetwork.reader(engine, proj, {"rom_offset": offset})
+        assert read(0x80200128, 8) == bytes.fromhex("3fe0000000000000")
+        assert read(table, 12) == cases
+    # the rival's functions still read the rival
+    assert RomNetwork.reader(engine, proj, {"rom_offset": 0x1200})(0x80200128, 8) == bytes(rom[0x1228:0x1230])
+
+
+def test_a_split_overlays_constants_need_a_proven_table_and_free_addresses():
+    rom, cfg, _ = _split_overlay_constants()
+    assert split.run_data(cfg, rom, []) == []  # nothing proves the bytes were loaded with the code
+    tables = split.bank_tables(cfg, rom)
+    assert split.run_data(cfg, rom, tables, occupied=[(0x80200124, 0x80200125)]) == []  # always-loaded memory
+
+    cfg["segments"][1]["vram"] = 0x80400000  # another offset between the bank and the bytes: not one overlay
+    assert split.run_data(cfg, rom, split.bank_tables(cfg, rom)) == []
+
+
 def test_a_banks_table_is_mapped_only_when_every_entry_proves_it():
     rom, cfg, _ = _split_overlay_switch()
     rom[0x1148:0x114C] = (0x80200180).to_bytes(4, "big")  # an entry outside the bank

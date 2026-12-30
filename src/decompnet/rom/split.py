@@ -532,6 +532,57 @@ def bank_tables(cfg: dict, rom: bytes, *, big_endian: bool = True, occupied=()) 
     return sorted(out)
 
 
+def run_data(cfg: dict, rom: bytes, tables, *, occupied=()) -> list[tuple[int, int, int, int, int]]:
+    """(code_rom_start, code_rom_end, rom_start, vram, vram_end) of the constants between a run of RAM-slot banks and
+    the last of its proven jump tables, for each bank of the run. `tables`: what `bank_tables` proved.
+
+    The import can cut one overlay into code segments back to back in the ROM at one ROM-to-RAM offset, with the
+    overlay's .rodata in the raw bytes after the last one. `slot_data` refuses those bytes when code of another slot
+    has their addresses, and `bank_tables` maps the switch tables alone, so the strings, doubles and initializers
+    before the tables were read from the rival bank: two functions of an N64 rally game with exact instructions
+    judged 1 forever ("your data ... differs from the ROM"), against bytes that are the rival's code.
+
+    A table read by a bank of the run at the run's own offset proves that the overlay was loaded that far, and the
+    bytes before the table, back to the end of the run, were loaded with it. Nothing after the last table is mapped,
+    and memory that is always loaded (`occupied`, and code with no slot) rules the range out, as in `bank_tables`."""
+    raw = [s for s in cfg.get("segments", []) if isinstance(s, (dict, list))]
+    starts = [seg[0] if isinstance(seg, list) and seg else seg.get("start") if isinstance(seg, dict) else None
+              for seg in raw]
+    taken, runs, last = list(occupied), [], None
+    for i, seg in enumerate(raw):
+        start = starts[i]
+        end = next((at for at in starts[i + 1:] if at is not None), None)
+        if not (isinstance(seg, dict) and isinstance(start, int) and isinstance(end, int) and start < end <= len(rom)):
+            last = None
+            continue
+        vram = seg.get("vram")
+        if seg.get("type") == "code" and isinstance(vram, int) and seg.get("exclusive_ram_id"):
+            if last is not None and last["delta"] == vram - start:
+                last["banks"].append((start, end))
+            else:
+                last = {"delta": vram - start, "banks": [(start, end)], "bin": None}
+                runs.append(last)
+            continue
+        if isinstance(vram, int):
+            taken.append((vram, vram + end - start))
+        elif seg.get("type") == "bin" and last is not None:
+            last["bin"] = (start, end)
+        last = None
+    out = []
+    for run in runs:
+        if run["bin"] is None:
+            continue
+        lo, hi = run["bin"]
+        ends = [at + limit - vram for start, end, at, vram, limit in tables
+                if (start, end) in run["banks"] and vram - at == run["delta"] and lo <= at and at + limit - vram <= hi]
+        if not ends:
+            continue
+        vram, limit = lo + run["delta"], max(ends) + run["delta"]
+        if not any(a < limit and vram < b for a, b in taken):
+            out += [(start, end, lo, vram, limit) for start, end in run["banks"]]
+    return out
+
+
 KSEG0 = 0x80000000
 
 
