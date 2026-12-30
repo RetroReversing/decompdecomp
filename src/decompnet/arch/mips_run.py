@@ -14,6 +14,7 @@ coprocessor 2, a jump nowhere) raises `Unsupported`, which is no verdict, never 
 """
 from __future__ import annotations
 
+import functools
 import math
 import struct
 import zlib
@@ -82,6 +83,12 @@ def value(h: int) -> int:
     return (h * 2654435761) & M32
 
 
+@functools.lru_cache(maxsize=1 << 15)
+def _unwritten(seed: int, index: int, epoch: int) -> int:
+    """The word of memory nobody wrote (kept: the target and both sources read the same ones)."""
+    return value(rnd(seed, index, epoch))
+
+
 def _bits(x: float) -> int:
     try:
         return struct.unpack('>I', struct.pack('>f', x))[0]
@@ -91,6 +98,12 @@ def _bits(x: float) -> int:
 
 def _float(word: int) -> float:
     return struct.unpack('>f', struct.pack('>I', word & M32))[0]
+
+
+def _hardware(a: int) -> bool:
+    """Whether `a` is a device register (the N64's RCP and PIF, through KSEG1), where the order of accesses is what the code does.
+    A compiler may swap two plain accesses to RAM, even in a function that declares something volatile."""
+    return 0xA4000000 <= a < 0xA4900000 or 0xBFC00000 <= a < 0xBFC00800
 
 
 def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None, volatile: bool = False,
@@ -106,7 +119,8 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
     stack: dict = {}
     epoch = count = 0
     events: list = []
-    written = {4, 5, 6, 7} | set(range(8, register_args + 4)) | {32 + 12, 32 + 14}
+    own_a0 = False  # (whether the code set $a0 up since the last call)
+    written = {4, 5, 6, 7} | set(range(8, register_args + 4))
     R[28], R[29], R[31] = gp, STACK, RET
     for i in range(register_args):
         R[4 + i] = value(rnd(seed, 'a', i))
@@ -138,9 +152,9 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
             elif b in static:
                 got[j] = static[b]
             else:  # (bytes of one word agree, whichever width reads them)
-                word = value(rnd(seed, b >> 2, epoch)) if blank is None else blank
+                word = _unwritten(seed, b >> 2, epoch) if blank is None else blank
                 got[j] = word >> 8 * (3 - (b & 3) if big else b & 3) & 255
-        if volatile and not in_stack(a):
+        if volatile and _hardware(a):
             events.append(('load', a, n))
         return int.from_bytes(got, 'big' if big else 'little')
 
@@ -159,7 +173,7 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
             v = _STACK_WORD
         for j, byte in enumerate(v.to_bytes(n, 'big' if big else 'little')):
             (over if outside else stack)[(a + j) & M32] = byte
-        if volatile and outside:
+        if volatile and _hardware(a):
             events.append(('store', a, n, v))
 
     def double(i):
@@ -404,6 +418,7 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
             raise Unsupported(f'instruction {w:08x}')
         if target is not None:
             written.add(target)
+            own_a0 = own_a0 or target == 4
         if branch is not None:
             taken, likely = branch
             if taken:
@@ -428,12 +443,17 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
         args = [seen(R[4 + k]) if 4 + k in written else None for k in range(min(passed, register_args))]
         first = R[29] + (16 if register_args == 4 else -4 * register_args)
         args += [seen(load(first + 4 * (k - 4 if register_args == 4 else k), 4)) for k in range(register_args, passed)]
-        floats = tuple(F[r] if 32 + r in written else None for r in (12, 14))
+        # a float travels in $f12 only when the first argument is one, and then nothing is put in $a0: with $a0 set up
+        # (or no arguments), what is in $f12 is a value left there.
+        floats = tuple(F[r] if 32 + r in written and passed and not own_a0 else None for r in (12, 14))
+        own_a0 = False
         pointed = []
         for k in range(min(passed, register_args)):
             a = R[4 + k]
             if 4 + k in written and in_stack(a):
-                pointed.append(tuple(stack.get(a + j) for j in range(8)))
+                window = tuple(stack.get(a + j) for j in range(8))
+                # nothing at its start: what follows is whatever local the frame happens to put there
+                pointed.append(window if window[:4] != (None,) * 4 else None)
         events.append(('call', name, tuple(args), floats, tuple(pointed), tuple(sorted(over.items()))))
         count += 1
         if count > CALLS:

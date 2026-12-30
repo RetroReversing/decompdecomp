@@ -3109,7 +3109,7 @@ class Network:
             reported = not matched and candidate_quality.reported_source(self, current, source)
             # a `switch` without its labels is a wrong program: never the best, and any real program replaces one
             from .app.lost_labels import lost_labels
-            kept = keep_over is not None and current['best_source'] == keep_over
+            kept = keep_over is not None and (current['best_source'] or '') == keep_over
             if score is not None and not stale and not reported and best and not kept and not lost_labels(source):
                 wrong = lost_labels(current['best_source'])
                 improved = db.execute("UPDATE functions SET best_score=?, best_source=?, best_agent_id=?, last_improved=CASE WHEN ? THEN ? ELSE last_improved END "

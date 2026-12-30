@@ -56,6 +56,7 @@ from . import (
     stack_padding_repairs,
     switch_tables,
     trial_bookkeeping,
+    wrong_program,
 )
 from .lost_labels import lost_labels
 from .permute import Permuter, State
@@ -1384,7 +1385,8 @@ class Search(Permuter):
                 if self.net._comparison_digest(proj, fn, fn['best_source'], profiles) == digest:
                     state.add(variants=1, repairs=1)
                     score = self._score(agent, proj, fn, source, float('inf'), fork)
-                    if score is not None and (fn['best_score'] is None or score <= fn['best_score']):
+                    if (score is not None and (fn['best_score'] is None or score <= fn['best_score'])
+                            and not wrong_program.refusal(self.net, proj, fn, fn['best_source'], source)):
                         store = self.net.project_store(proj['id'])
                         with store.tx() as db:
                             current = self.net._function(fn['name'], proj['slug'])
@@ -1448,13 +1450,14 @@ class Search(Permuter):
                     self.net._record(fn, agent, None, fn['best_source'],
                                      self.net._context(proj['id'], fn['unit'])['version'],
                                      compiled=False, via='permuter')
+                    wrong = wrong_program.refusal(self.net, proj, fn, fn['best_source'], candidate)
                     with self.net.project_store(proj['id']).tx() as db:
                         current = self.net._function(fn['name'], proj['slug'])
                         unchanged = (current['status'] == 'open' and current['best_source'] == fn['best_source']
                                      and all(current[k] == fn[k] for k in ('best_score', 'target', 'relocs', 'vram'))
                                      and self.net._project(proj['slug'])['config'] == proj['config']
                                      and self.net._context(proj['id'], fn['unit'])['header'] == header)
-                        if unchanged:
+                        if unchanged and not wrong:
                             db.execute("UPDATE functions SET best_source=?,best_score=?,best_agent_id=? WHERE id=? AND status='open'",
                                        (candidate, score, agent.id, fn['id']))
                     fresh = self.net._function(fn['name'], proj['slug'])

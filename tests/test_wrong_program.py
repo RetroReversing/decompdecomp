@@ -68,6 +68,49 @@ def test_little_endian_memory_and_unaligned_words():
     assert run(unaligned).final == run(aligned).final
 
 
+def test_a_buffer_with_nothing_at_its_start_is_not_compared_by_what_lies_after_it():
+    # addiu $sp,-32 ; sw $a1,20($sp) (another local, 4 past the buffer at 16) ; jal ; addiu $a0,$sp,16
+    near = jr_ra(0x27BDFFE0, 0xAFA50014, 0x0C000800, 0x27A40010)
+    far = jr_ra(0x27BDFFE0, 0xAFA5001C, 0x0C000800, 0x27A40010)
+    near, far = (word(*p.words[:4], 0x27BD0020, *p.words[4:]) for p in (near, far))
+    assert run(near).events[0][4] == run(far).events[0][4] == (None,)
+
+
+def test_the_low_half_of_an_address_is_paired_in_the_order_of_the_relocation_table():
+    from decompnet.arch import mips_load
+
+    # lui $a2,%hi(first) ; lui $a3,%hi(second) ; addiu $a3,%lo(second) ; addiu $a2,%lo(first)
+    program = word(0x3C060000, 0x3C070000, 0x24E70000, 0x24C60000)
+    addresses = [0x800B0000, 0x801C0000]
+    relocs = [(0, 5, 0), (4, 5, 1), (8, 6, 1), (12, 6, 0)]
+    symbols = [{'st_shndx': 0, 'st_info': {'type': 'STT_OBJECT'}}] * 2
+    mips_load._patch_code(program, relocs, symbols, 1, 0, START, addresses.__getitem__)
+    assert [w & 0xffff for w in program.words] == [0x800B, 0x801C, 0, 0]
+    # a `lui` further down the function than the low half it belongs to (a loop's delay slot) still gets its half:
+    program = word(0x24C60000, 0x3C060000)
+    mips_load._patch_code(program, [(4, 5, 0), (0, 6, 0)], symbols, 1, 0, START, addresses.__getitem__)
+    assert program.words[1] & 0xffff == 0x800B
+
+
+def test_only_device_registers_keep_their_order():
+    # lui $t0,hi ; lw $t1,0($t0) ; lw $t2,4($t0) ; jr $ra, and the same two loads the other way round
+    for high, same in ((0x8020, True), (0xA440, False)):
+        forth = word(0x3C080000 | high, 0x8D090000, 0x8D0A0004, 0x03E00008, 0x01491021)
+        back = word(0x3C080000 | high, 0x8D0A0004, 0x8D090000, 0x03E00008, 0x01491021)
+        a, b = (mips_run.run(p, 0, lambda c: 0, volatile=True) for p in (forth, back))
+        assert (mips_run.difference(a, b, 'int') is None) is same
+
+
+def test_what_is_left_in_a_float_register_is_no_argument_where_a0_is_set_up():
+    # jal ; addiu $a0,$zero,1 ; lui $t0,0xbf80 ; mtc1 $t0,$f12 ; jal ; addiu $a0,$zero,2 (and without the mtc1)
+    left = jr_ra(0x0C000800, 0x24040001, 0x3C08BF80, 0x44886000, 0x0C000800, 0x24040002)
+    none = jr_ra(0x0C000800, 0x24040001, 0x3C08BF80, 0x00000000, 0x0C000800, 0x24040002)
+    assert run(left).events[1][3] == run(none).events[1][3] == (None, None)
+    # with $a0 left alone the same value is the call's first argument
+    passed = jr_ra(0x0C000800, 0x24040001, 0x3C08BF80, 0x44886000, 0x0C000800, 0x00000000)
+    assert run(passed).events[1][3] == (0xBF800000, None)
+
+
 def test_an_instruction_it_cannot_follow_is_no_verdict():
     with pytest.raises(mips_run.Unsupported):
         run(jr_ra(0x0085102D))  # daddu
@@ -151,6 +194,17 @@ def test_only_a_source_that_does_what_the_target_does_replaces_one_that_does(gam
     assert wrong_program.refusal(net, proj, fn, OTHER_VARIABLE, RIGHT) is None
 
 
+def test_with_no_best_to_protect_a_draft_that_does_what_the_target_does_stands_for_it(game):
+    net, proj, fn = game
+    drafted = dict(fn, seed=TRUTH)
+    for best in (None, 'this does not compile'):
+        assert 'arguments' in wrong_program.refusal(net, proj, drafted, best, OTHER_CONSTANT)
+        assert wrong_program.refusal(net, proj, drafted, best, RIGHT) is None
+        # a draft that is itself another program protects nothing
+        assert wrong_program.refusal(net, proj, dict(fn, seed=NO_CALL), best, OTHER_CONSTANT) is None
+        assert wrong_program.refusal(net, proj, dict(fn, seed=None), best, OTHER_CONSTANT) is None
+
+
 def test_where_the_code_cannot_be_run_the_listing_decides(game, monkeypatch):
     net, proj, fn = game
     monkeypatch.setattr(wrong_program, 'behaviour', lambda *args: None)
@@ -178,3 +232,18 @@ def test_the_recorder_keeps_the_best_and_the_refused_attempt_stays_in_history(ga
     assert row()['best_score'] == 95
     net._record(row(), you, 90, OTHER_VARIABLE, 1)
     assert row()['best_score'] == 90
+
+
+def test_a_function_without_a_best_gets_none_that_does_something_else_than_its_draft(game):
+    net, proj, fn = game
+    autopilot, _ = net.local_agent('autopilot')
+    with net.project_store(proj['id']).tx() as db:
+        db.execute('UPDATE functions SET seed=? WHERE id=?', (TRUTH, fn['id']))
+
+    def row():
+        return net.store.one('SELECT * FROM functions WHERE id=?', fn['id'])
+
+    net._record(row(), autopilot, 100, OTHER_VARIABLE, 1)
+    assert not row()['best_source'] and row()['best_score'] is None
+    net._record(row(), autopilot, 900, RIGHT, 1)
+    assert row()['best_score'] == 900

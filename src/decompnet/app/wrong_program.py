@@ -11,6 +11,9 @@ replaces a best, both are compared with the target (`refusal`):
   counted: the source may not be further from the target's calls, stores and unaligned copies than the best is. Unaligned
   copies are counted after the inputs too: one into the frame may not show on them.
 
+Where there is no best to protect (none yet, or one that no longer compiles) the machine draft stands for it, but only
+while the draft does what the target does on every input: a wrong draft protects nothing, and then anything may.
+
 Matches are never affected, and a refused source is still an attempt in the function's history: the search that made it goes
 on from it as before. Models' and the user's own submissions are theirs and are saved as they were.
 
@@ -18,35 +21,48 @@ ROM mode. A project's build can't compile a second source beside the one on disk
 """
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import re
-import time
 
 from .. import arch as processors
 from .. import elfobj
 from ..network import NetworkError
 from ..project import compiler_for
 
-SEEDS = 24
-SECONDS = 3.0     # for one judgement: past it, fewer inputs
+SEEDS = 200       # (at 24, most wrong sources that passed differed on a few inputs in a hundred)
+STEPS = 300_000   # instructions of the target and the source for one judgement: past them, fewer inputs
 ENOUGH = 6        # inputs a judgement needs before it says "the same"
 _log = logging.getLogger('decompdecomp')
 
 
-def refusal(net, proj, fn, best: str, source: str) -> str | None:
-    """Why `source` must not replace `best` as this function's best attempt, or None."""
+def refusal(net, proj, fn, best: str | None, source: str) -> str | None:
+    """Why `source` must not replace `best` as this function's best attempt, or None. `best`: None when it has none."""
     reader = processors.get(proj['arch'])
-    if not fn['target'] or fn['vram'] is None or reader.listing_effects is None:
+    if not fn['target'] or fn['vram'] is None or reader.listing_effects is None or not net.is_rom(proj):
         return None
+    cfg = net.cfg(proj)
+    if not cfg.get('compiler') or compiler_for(cfg, fn['vram'], fn).get('cmd'):
+        return None
+
+    def compiled(text):
+        result = net._compile(proj, context['header'], text, fn)
+        return result.obj if result.ok else None
+
     try:
         context = net._context(proj['id'], fn['unit'])
-        made = [net._compile(proj, context['header'], text, fn) for text in (best, source)]
+        new = compiled(source)
+        if not new:
+            return None
+        had = compiled(best) if best else None
+        if not had:  # (the machine draft stands in, where it does what the target does)
+            draft = fn['seed']
+            if not draft or draft in (best, source) or reader.interpreter is None or not (had := compiled(draft)):
+                return None
+            return behaviour(net, proj, fn, reader, had, new, draft, source, only_right=True) or None
     except NetworkError:
         return None
-    if not all(result.ok and result.obj for result in made):
-        return None  # (a best that no longer builds is replaced by anything that does)
-    had, new = (result.obj for result in made)
     if reader.interpreter is not None:
         verdict = behaviour(net, proj, fn, reader, had, new, best, source)
         if verdict:
@@ -56,8 +72,10 @@ def refusal(net, proj, fn, best: str, source: str) -> str | None:
     return further(net, proj, fn, reader, had, new)
 
 
-def behaviour(net, proj, fn, reader, had: bytes, new: bytes, best: str, source: str) -> str | None:
-    """What `new` does that the target and `had` don't; '' when it is no worse; None when they can't be run."""
+def behaviour(net, proj, fn, reader, had: bytes, new: bytes, best: str, source: str,
+              only_right: bool = False) -> str | None:
+    """What `new` does that the target and `had` don't; '' when it is no worse; None when they can't be run.
+    `only_right`: '' unless `had` does what the target does on every input tried."""
     run, difference, load = reader.interpreter.run, reader.interpreter.difference, reader.load_compiled
     symbols, cfg = net.symbols(proj['id']), net.cfg(proj)
     gp = cfg.get('gp') or 0
@@ -69,6 +87,7 @@ def behaviour(net, proj, fn, reader, had: bytes, new: bytes, best: str, source: 
     volatile = 'volatile' in best or 'volatile' in source
     read = net.reader(proj, fn)
 
+    @functools.lru_cache(maxsize=1 << 10)
     def rom(address, size):
         try:
             return read(address, size)
@@ -88,28 +107,25 @@ def behaviour(net, proj, fn, reader, had: bytes, new: bytes, best: str, source: 
         def once(program, seed):
             return run(program, seed, arity, register_args=registers, rom=rom, volatile=volatile)
 
-        ends = time.monotonic() + SECONDS
-        targets, wrong, found = [], 0, None
+        targets, wrong, found, steps = [], 0, None, 0
         for seed in range(SEEDS):
             targets.append(once(target, seed))
-            what = difference(targets[seed], once(candidate, seed), returns)
+            made = once(candidate, seed)
+            what = difference(targets[seed], made, returns)
             if what:
                 wrong, found = wrong + 1, found or what
-            if time.monotonic() > ends:
+            # counted, not timed: a loaded computer must come to the same verdict
+            steps += targets[seed].steps + made.steps
+            if steps > STEPS and seed + 1 >= ENOUGH:
                 break
         tried = len(targets)
         if not found:
             return '' if tried >= ENOUGH else None
-        ends = time.monotonic() + SECONDS
         had_wrong = 0
         for seed in range(tried):
             had_wrong += bool(difference(targets[seed], once(parent, seed), returns))
-            if had_wrong >= wrong:
-                return ''  # (the best is as far from the target as this is)
-            if time.monotonic() > ends:
-                if seed + 1 < ENOUGH:
-                    return None
-                return '' if had_wrong else f'does something else than the target ({found})'
+            if had_wrong >= (1 if only_right else wrong):
+                return ''  # (the best is as far from the target as this is, or is no draft to hold on to)
         return f'does something else than the target ({found}; {wrong} of {tried} inputs, the best {had_wrong})'
     except reader.interpreter.Unsupported:
         return None
@@ -206,23 +222,20 @@ def _returns(source: str, name: str) -> str | None:
 
 def checked(net, fn, agent, score, source: str) -> str | None:
     """For the recorder (engine/judging.py): the best that `source`, at `score`, does something else than and so must not
-    replace, or None (it may)."""
+    replace ('' for a function that has none and gets none), or None (it may)."""
     from ..network import MACHINE_AGENTS
     if not score or agent.name not in MACHINE_AGENTS:
         return None
     store = net.project_store(fn['project_id'])
     row = store.one('SELECT * FROM functions WHERE id=?', fn['id'])
-    if (row is None or row['status'] != 'open' or not row['best_source'] or row['best_score'] is None
-            or score >= row['best_score'] or row['best_source'] == source):
+    if row is None or row['status'] != 'open' or row['best_source'] == source:
+        return None
+    best = row['best_source']
+    if best and (row['best_score'] is None or score >= row['best_score']):
         return None
     proj = store.one('SELECT * FROM projects WHERE id=?', row['project_id'])
-    if not net.is_rom(proj):
-        return None
-    cfg = net.cfg(proj)
-    if not cfg.get('compiler') or compiler_for(cfg, row['vram'], row).get('cmd'):
-        return None
-    why = refusal(net, proj, row, row['best_source'], source)
+    why = refusal(net, proj, row, best, source)
     if why is None:
         return None
     _log.info('not saved as best: %s at %s %s; the best at %s stays', row['name'], score, why, row['best_score'])
-    return row['best_source']
+    return best or ''

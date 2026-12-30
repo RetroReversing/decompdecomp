@@ -90,7 +90,9 @@ def _load(elf, name, vram, resolve, gp) -> Program:
 
 def _patch_code(program, relocs, symbols, index, start, vram, address):
     words, highs = program.words, []
-    for offset, kind, k in sorted(relocs, key=lambda r: r[0]):
+    # in the table's own order: the assembler writes each HI16 before its LO16 there, whatever their offsets (a `lui`
+    # in a loop's delay slot belongs to the low half at the loop's head)
+    for offset, kind, k in relocs:
         i = offset // 4
         word = words[i]
         symbol = symbols[k]
@@ -106,10 +108,13 @@ def _patch_code(program, relocs, symbols, index, start, vram, address):
             low -= 0x10000 if low & 0x8000 else 0
             base = address(k)
             value = base + low
-            for h, _ in highs:
-                value = base + ((words[h] & 0xffff) << 16) + low
-                words[h] = words[h] & 0xffff0000 | ((value + 0x8000) >> 16) & 0xffff
-            highs = []
+            # (only the high halves of this symbol are waiting for it: a compiler puts another symbol's lui between a
+            # lui and its low half, and pairing those moved the first symbol to the second's address)
+            for h, of in highs:
+                if of == k:
+                    value = base + ((words[h] & 0xffff) << 16) + low
+                    words[h] = words[h] & 0xffff0000 | ((value + 0x8000) >> 16) & 0xffff
+            highs = [(h, of) for h, of in highs if of != k]
             words[i] = word & 0xffff0000 | value & 0xffff
         elif kind in (7, 8):  # GPREL16, LITERAL: an offset from $gp
             low = word & 0xffff
