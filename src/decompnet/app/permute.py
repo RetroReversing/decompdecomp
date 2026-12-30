@@ -613,7 +613,7 @@ class Permuter:
             from decomprepair import guarded_loop_repairs, strided_table_loop
 
             from . import debug_pairs, matching_preflight
-            own = compiler_for(self.net.cfg(proj),fn['vram'],fn)
+            own = {} if fork else compiler_for(self.net.cfg(proj),fn['vram'],fn)  # (an imported project names none)
             joint = only_pairs = False
             if not fork and hasattr(self.net,'_comparison_digest'):
                 joint = bool(guarded_loop_repairs.probes(proj,fn,own,header) or strided_table_loop.probes(proj,fn,own,header))

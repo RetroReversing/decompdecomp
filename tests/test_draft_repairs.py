@@ -2,12 +2,14 @@
 
 import re
 import threading
+from types import SimpleNamespace
 
 import pytest
 
 from decompnet.app import draft_repairs
 from decompnet.app.draft_repairs import variants
 from decompnet.app.permute import State
+from decompnet.forks.project import ForkError
 from tests.test_permute import AGENT, FakeNet, ProjectStub, ScriptedPermuter
 
 
@@ -533,3 +535,19 @@ def test_a_best_saved_before_a_rename_still_gets_children():
     perm = ScriptedPermuter(net, {})
     perm._repair_round(AGENT, net.project_row('game'), State())
     assert perm.judged and all('int sendSeven(' in source for source in perm.judged)
+
+
+@pytest.mark.usefixtures('argument_drop_only')
+def test_the_repair_round_runs_on_an_imported_project_that_names_no_compiler(monkeypatch):
+    """An imported build owns its flags, so its settings have no compiler: the round raised KeyError at its first
+    function, which ended autopilot's reuse pass for every such project."""
+    net = setup_repair_net()
+    perm = ScriptedPermuter(net, {})
+    proj = net.project_row('game')
+    plain = net.cfg
+    monkeypatch.setattr(net, 'cfg', lambda p: {k: v for k, v in plain(p).items() if k != 'compiler'})
+    monkeypatch.setattr(net, 'fork_slug', lambda slug: slug)
+    def unread(slug):
+        raise ForkError('no project on disk here')
+    net.forks = SimpleNamespace(permuter_header=lambda slug, name: '', get=unread)
+    perm._repair_round(AGENT, proj, State())
