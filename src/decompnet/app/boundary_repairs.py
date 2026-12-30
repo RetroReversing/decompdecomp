@@ -13,6 +13,7 @@ import rabbitizer
 
 from ..network import NetworkError
 from ..rom import split
+from . import rename_blind
 
 FIELDS = ('name','vram','rom_offset','unit','size','n_insns','target','relocs','asm','status','meta','best_source','best_score','seed','seed_key')
 PREFIX = 'boundary-repair:'
@@ -99,9 +100,10 @@ def _layout_meta(meta):
     return {k:v for k,v in value.items() if k in ('gone','shared_entry') or k.startswith('boundary')}
 
 
-def _revision(net, proj, affected=()):
-    # Unrelated workers may keep submitting candidates. Guard layout, matched C,
-    # shared inputs and the complete edited rows, not incidental counters elsewhere.
+def _revision(net, proj, affected=(), spans=()):
+    """What a decision over `spans` ([lo, hi) addresses) rests on: the layout, the complete edited rows, the matches
+    that refer into the spans and the symbols inside them. Unrelated workers keep submitting, matching and renaming
+    meanwhile, so other functions count only for where they are, and names are read as addresses (rename_blind)."""
     # Selecting * first inflated every draft, seed and assembly only to discard it.
     from .metadata_rows import rows as metadata
     store=net.project_store(proj['id']);ids=set(affected)
@@ -115,14 +117,27 @@ def _revision(net, proj, affected=()):
     rows = metadata(store, fields, query + ' FROM packed_functions WHERE project_id=? ORDER BY id', proj['id'])
     edited={r['id']:{k:r[k] for k in r.keys() if k not in WORK_COLUMNS} for r in store.all(
         'SELECT * FROM functions WHERE project_id=? AND id IN (SELECT value FROM json_each(?))',proj['id'],json.dumps(sorted(ids)))} if ids else {}
+    symbols=tuple(tuple(r) for r in store.all('SELECT name,address,size,kind FROM symbols WHERE project_id=? ORDER BY name',proj['id']))
+    inside=lambda address:any(lo<=address<hi for lo,hi in spans)
     for index,row in enumerate(rows):
         row['target']=bytes.fromhex(row['target']) if row['target'] is not None else None
-        if row['id'] in edited:rows[index]=edited[row['id']]
-        else:row['meta']=_layout_meta(row['meta'])
+        if row['id'] in edited:rows[index]=edited[row['id']];continue
+        row['meta']=_layout_meta(row['meta'])
+        if row['status']=='matched' and any(inside(address) for _,_,address in json.loads(row['relocs'] or '[]')):
+            row['name']=rename_blind.text(row['name'],symbols)
+            row['matched_source']=rename_blind.text(row['matched_source'],symbols)
+        else:
+            for key in ('name','unit','status','matched_source'):del row[key]
     project=dict(net.project_row(proj['slug']));project['config']=_config_inputs(project['config'])
-    return _digest([project,rows,
-                    [list(r) for r in store.all('SELECT * FROM symbols WHERE project_id=? ORDER BY name',proj['id'])],
-                    [list(r) for r in store.all('SELECT unit,version,header FROM context_versions WHERE project_id=? ORDER BY version',proj['id'])]])
+    for profile in project['config'].get('function_compilers',{}).values():profile.pop('function',None)
+    return _digest([project,rows,sorted(row[1:] for row in symbols if inside(row[1]))])
+
+
+def _headers(net, proj, functions):
+    """The headers `functions` compile under, names as addresses: what their reverification read."""
+    symbols=tuple(tuple(r) for r in net.project_store(proj['id']).all(
+        'SELECT name,address,size,kind FROM symbols WHERE project_id=? ORDER BY name',proj['id']))
+    return [rename_blind.text(net._context(proj['id'],unit)['header'],symbols) for unit in sorted({f['unit'] or '' for f in functions})]
 
 
 def _layout_rows(net, proj):
@@ -198,7 +213,9 @@ def preview(net, slug, name, action, end=None, *, entry=None, investigation=Fals
     from .boundary_evidence import assembly
     plan['assembly']=assembly(arch.get(proj['arch']).boundary_instruction,image,owners[0],plan['start'],plan['end'],
                               [plan['start'],plan['old_end'],plan['end'],*([plan['entry']] if plan.get('entry') else []),*[p['vram'] for p in plan['pieces']]],proj['big_endian'])
-    plan['revision']=_revision(net,proj,[p['id'] for p in plan['pieces']])
+    plan['revision']=_revision(net,proj,[p['id'] for p in plan['pieces']],_spans(plan))
+    # Checked again by _commit, not part of the revision: types added elsewhere are no reason to preview again.
+    plan['headers']=_headers(net,proj,[*plan['pieces'],*_referring(net,proj,_spans(plan))])
     plan['image']=_digest(image)
     return plan
 
@@ -452,7 +469,7 @@ def stray_cut(proj, fn, addr):
 
 
 def public(plan):
-    return {k:v for k,v in plan.items() if k not in ('pieces','raw','segments')}
+    return {k:v for k,v in plan.items() if k not in ('pieces','raw','segments','headers')}
 
 
 R_MIPS_26 = 4  # a jump: the raw rebuild reads these from the words again
@@ -697,7 +714,9 @@ def _commit(net, proj, plan, name, action, revision, image_hash, note, automatic
     # A stale piece's C was written for another extent, usually the whole routine this decision puts together: judge it.
     stale=[p for p in rows if p['name'] in plan.get('stale_matches',())]
     with net.project_store(proj['id']).tx() as db:
-        if _revision(net,proj,[p['id'] for p in rows])!=revision:raise NetworkError('Project inputs changed while checking matches. Preview again.')
+        if (_revision(net,proj,[p['id'] for p in rows],_spans(plan))!=revision
+                or _headers(net,proj,[*rows,*_referring(net,proj,_spans(plan))])!=plan['headers']):
+            raise NetworkError('Project inputs changed while checking matches. Preview again.')
         if _digest(_image(net,proj)[0])!=image_hash:raise NetworkError('The original image changed. Preview again.')
         if plan.get('overlay_mapping'):
             image, segments = _image(net, proj)
@@ -1182,14 +1201,15 @@ def undo(net,slug,key,log=print):
         if [dict(r) for r in net.project_store(proj['id']).all(f'SELECT {cols} FROM symbols WHERE project_id=? AND name=?',proj['id'],history['symbol_after'][0]['name'])]!=history['symbol_after']:
             raise NetworkError('The repaired symbol changed. Undo would overwrite newer work.')
     ids=[int(fid) for fid in history['after']]
-    revision=_revision(net,proj,ids)
     spans=[(saved['vram'],saved['vram']+saved['size']) for saved in (*history['before'].values(),*history['after'].values())
            if saved.get('vram') is not None and saved.get('size') is not None]
+    revision=_revision(net,proj,ids,spans)
+    matched=_referring(net,proj,spans);headers=_headers(net,proj,matched)
     log('Checking existing matches before undo…')
-    if _verify_matches(net,proj,log,only=_referring(net,proj,spans)):
+    if _verify_matches(net,proj,log,only=matched):
         raise NetworkError('Existing matches could not be reverified. Undo was not applied.')
     with net.project_store(proj['id']).tx() as db:
-        if _revision(net,proj,ids)!=revision or _digest(_image(net,proj)[0])!=history['image']:raise NetworkError('Project or original image changed during undo verification. Try again.')
+        if _revision(net,proj,ids,spans)!=revision or _headers(net,proj,matched)!=headers or _digest(_image(net,proj)[0])!=history['image']:raise NetworkError('Project or original image changed during undo verification. Try again.')
         for fid in ids:
             current=db.execute('SELECT * FROM functions WHERE id=? AND project_id=?',(fid,proj['id'])).fetchone()
             if not current or (current['status']=='matched' and history['action']!='restore') or db.execute('SELECT 1 FROM claims WHERE function_id=?',(fid,)).fetchone():

@@ -211,11 +211,12 @@ def changed_inputs(expected, current):
 
 
 def retry_inputs(expected, current):
-    # Source/header/target changes need a new proposal. Destination compiler settings may
-    # change while room matches arrive; the explicit bundle keeps its own profile and
-    # can retry once with a fresh full compile and linked-byte/data verdict.
+    # Source/target changes need a new proposal. Destination compiler settings may
+    # change while room matches arrive, and polishing adds types to the shared header; the
+    # explicit bundle keeps its own profile and header and can retry once with a fresh full
+    # compile and linked-byte/data verdict.
     changed = changed_inputs(expected, current)
-    return bool(changed) and set(changed) <= {'compiler/build settings', 'symbols', 'build files'}
+    return bool(changed) and set(changed) <= {'compiler/build settings', 'symbols', 'build files', 'header'}
 
 
 def promote_measured(net, proj, fn, source, header, settings, agent, expected, *, preserve_exact=False):

@@ -15,6 +15,7 @@ from .. import scoring
 from ..forks import csource
 from ..network import NetworkError
 from ..repair_feedback import trial as repair_trial
+from . import rename_blind
 
 log = logging.getLogger('decompdecomp')
 MAX_FILES, MAX_BYTES = 512, 16 * 1024 * 1024
@@ -387,7 +388,11 @@ def inputs(net, proj, fn):
                 'repository_sync_folder') + WORKFLOW_SETTINGS:
         cfg.pop(key, None)
     cfg['compiler'] = own
-    return (json.dumps(cfg, sort_keys=True), fn['unit'], fn['target'], fn['relocs'], fn['vram'], fn['best_source'], ctx['version'], symbols,
+    # Names as addresses, and only the symbols this function reaches: a rename elsewhere moves nothing (rename_blind).
+    names = tuple(symbols)
+    header = hashlib.sha256(rename_blind.text(ctx['header'], names).encode()).hexdigest()
+    return (json.dumps(cfg, sort_keys=True), fn['unit'], fn['target'], fn['relocs'], fn['vram'],
+            rename_blind.text(fn['best_source'], names), header, rename_blind.reached(names, fn),
             fn['size'],fn['name'],proj['root'],build_state(proj))
 
 

@@ -556,26 +556,63 @@ def test_your_join_may_take_back_a_return_matched_as_an_empty_function(tmp_path,
         with pytest.raises(NetworkError,match='matched'):net.join_rom_functions('game',['getter','tail'],'cut before its return')
 
 
-@pytest.mark.parametrize('affected',[(),(1,),(1,2)])
-@pytest.mark.parametrize('matched_source', [None, '', 'ABCD', 'matched\n' * 200])
-def test_revision_keeps_the_complete_previous_safety_fingerprint(game, affected, matched_source):
-    net,_=game;proj=net.project_row('game')
+def rename(net,old,new):
+    """What a polishing agent's rename_symbol does: the symbol, the header and every C that names it change."""
+    worker,_=net.local_agent('polisher')
+    assert net.rename_symbol(worker,'game',old,new)[:1]!='\u274c'
+
+
+def referring(net):
+    """'intact' is matched and calls into the head function; 'elsewhere' is a matched function far from the change."""
     with net.store.tx() as db:
-        db.execute("UPDATE functions SET asm=?,seed=?,best_source=?,matched_source=? WHERE name='normal'",
-                   ('assembly\n'*200,'seed\n'*200,'draft\n'*200,matched_source))
-        db.execute("UPDATE functions SET target=NULL WHERE name='padding'")
-    stored_type = net.store.one("SELECT typeof(matched_source) AS kind FROM main.functions WHERE name='normal'")['kind']
-    assert stored_type == ('blob' if matched_source and len(matched_source) >= 512 else
-                           'null' if matched_source is None else 'text')
-    rows=[]
-    for row in repair._rows(net,proj):
-        rows.append({k:v for k,v in row.items() if k not in repair.WORK_COLUMNS} if row['id'] in affected else
-                    {**{k:row[k] for k in ('id','name','vram','rom_offset','size','target','relocs','unit','status','matched_source')},
-                     'meta':repair._layout_meta(row['meta'])})
-    previous=repair._digest([{**dict(proj),'config':json.loads(proj['config'])},rows,
-        [list(r) for r in net.store.all('SELECT * FROM symbols WHERE project_id=? ORDER BY name',proj['id'])],
-        [list(r) for r in net.store.all('SELECT unit,version,header FROM context_versions WHERE project_id=? ORDER BY version',proj['id'])]])
-    assert repair._revision(net,proj,affected)==previous
+        db.execute("UPDATE functions SET relocs=?,matched_source='void intact(void) { head(); }' WHERE name='intact'",
+                   (json.dumps([[0,4,0x80001000]]),))
+        db.execute("INSERT INTO symbols(project_id,name,address,size,kind) VALUES(1,'D_80009000',?,4,'data')",(0x80009000,))
+        db.execute("UPDATE functions SET matched_source='void normal(void) { D_80009000 = 0; }',status='matched' WHERE name='normal'")
+        db.execute("UPDATE context_versions SET header='void head(void); extern int D_80009000;'")
+
+
+def test_revision_ignores_renames_and_polishing_elsewhere_but_not_what_the_change_rests_on(game):
+    net,_=game;referring(net)
+    look=lambda:repair._revision(net,net.project_row('game'),[2],[(0x80001000,0x80001008)])
+    before=look()
+    rename(net,'D_80009000','gScore')
+    rename(net,'head','resetScore')
+    assert 'resetScore' in net._function('intact','game')['matched_source']
+    assert look()==before
+    with net.store.tx() as db:  # a polish of an unrelated match, and types added to the shared header
+        db.execute("UPDATE functions SET matched_source='/* clears it */' WHERE name='normal'")
+        db.execute("UPDATE context_versions SET header=header||' typedef int Score;'")
+    assert look()==before
+    with net.store.tx() as db:db.execute("UPDATE functions SET matched_source='void intact(void) {}' WHERE name='intact'")
+    assert look()!=before
+
+
+def test_apply_commits_while_names_change_during_the_match_check(game,monkeypatch):
+    net,_=game;referring(net);renames=[]
+    def check(*args,**kwargs):
+        if not renames:  # (the rename below verifies matches itself)
+            renames.append(True);rename(net,'D_80009000','gPoints')
+        return []
+    plan=repair.preview(net,'game','head','delay_slot')
+    monkeypatch.setattr(net,'regression_test',lambda *args,**kwargs:[])
+    rename(net,'intact','keepScore')
+    monkeypatch.setattr(net,'regression_test',check)
+    repair.apply(net,'game','head','delay_slot',plan['revision'],plan['image'],note='evidence')
+    assert renames and net._function('head','game')['size']==8
+
+
+def test_prepared_inputs_ignore_a_rename_elsewhere(game):
+    from decompnet.app import source_preparation
+    net,_=game;referring(net)
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET relocs=? WHERE name='tail'",(json.dumps([[0,4,0x80001000]]),))
+    look=lambda:source_preparation.inputs(net,net.project_row('game'),net._function('tail','game'))
+    before=look()
+    rename(net,'D_80009000','gScore')
+    assert look()==before
+    rename(net,'head','resetScore')  # 'tail' calls it: its C has to say the new name
+    assert look()!=before
 
 
 def bump(net,key='progress_revision'):
@@ -665,6 +702,7 @@ def test_preview_refuses_a_piece_changed_while_loading_the_layout(game,monkeypat
 def test_safe_fix_rechecks_inputs_inside_its_commit(game,change):
     net,_=game;original=repair._commit
     worker,_=net.local_agent('late worker')
+    with net.store.tx() as db:db.execute("UPDATE functions SET relocs=? WHERE name='intact'",(json.dumps([[0,4,0x80001000]]),))
     def changing(net,proj,plan,*args):
         if change=='image':
             from pathlib import Path
@@ -675,7 +713,7 @@ def test_safe_fix_rechecks_inputs_inside_its_commit(game,change):
                 if change=='claim':
                     db.execute("INSERT INTO claims VALUES(?,?,?,?)",(plan['pieces'][0]['id'],worker.id,time.time(),time.time()+100))
                 elif change=='header':db.execute("UPDATE context_versions SET header='changed'")
-                elif change=='symbol':db.execute("UPDATE symbols SET size=size+4 WHERE name='normal'")
+                elif change=='symbol':db.execute("UPDATE symbols SET size=size+4 WHERE name='tail'")
                 else:db.execute("UPDATE functions SET matched_source='new match' WHERE name='intact'")
         return original(net,proj,plan,*args)
     proj=net.project_row('game');plan=repair.preview(net,'game','head','delay_slot')
