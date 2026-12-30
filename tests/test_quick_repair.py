@@ -91,7 +91,7 @@ fn main() {
     println!("{}", ask(&name));
 }
 ''',
-    **{f"{'engine/' if name == 'rule_files' else ''}tests/{name}.rs": "#[test]\nfn passes() {}\n" for name in (*quick.BATCH_TESTS, *quick.RULE_TESTS)},
+    **{f"{'engine/' if name == 'rule_files' else ''}tests/{name}.rs": "#[test]\nfn passes() {}\n" for name in quick.BATCH_TESTS},
 }
 FAKE_GH = '''#!/usr/bin/env python3
 import json, os, sys
@@ -240,15 +240,25 @@ def test_a_batch_runs_the_scan_that_stops_the_librarys_releases(world):
 
 
 @needs_cargo
+@pytest.mark.parametrize("target", ["registry_rules", "converted_rules"])
 @pytest.mark.parametrize(("changed", "merges"), [({"rules/b.json": "{}\n"}, False), ({"src/modules/rules.rs": 'pub fn word() -> &\'static str { "new" }\n'}, False),
                                               ({"src/modules/beta.rs": module("beta", '"beta"')}, True)])
-def test_a_batch_that_touches_rules_or_their_engine_runs_the_shipped_rules(world, changed, merges):
+def test_a_batch_that_touches_rules_or_their_engine_runs_the_shipped_rules(world, changed, merges, target):
     """decomp-repair's engine changes were merged without tests/registry_rules.rs, one rule lost its child and every
-    release failed (2026-12-30). The target here always fails, so only a batch that runs it merges nothing."""
+    release failed; then a rule's guard did the same to tests/converted_rules.rs (2026-12-30). The target here names a
+    rule and always fails, so only a batch that runs it merges nothing."""
     (world / "pulls.json").write_text(json.dumps([pull(world, 1, {
-        **changed, "tests/registry_rules.rs": '#[test]\nfn a_rule_makes_its_child() { panic!("no child") }\n'})]))
+        **changed, f"tests/{target}.rs": '#[test]\nfn a_rule_makes_its_child() { panic!("no child from rule:b") }\n'})]))
     run("batch", "--now", code=0 if merges else 1)
     assert (world / "merged").exists() == merges
+
+
+def test_the_targets_that_run_shipped_rules_are_found_in_their_text(tmp_path):
+    for name, text in {"converted_rules": 'format!("rule:{}", x)', "propose": "registry::run", "shapes": 'join("rules/a.json")',
+                       "search": "use decomprepair_core::search;", quick.BATCH_TESTS[0]: "registry::run"}.items():
+        (tmp_path / "tests").mkdir(exist_ok=True)
+        (tmp_path / "tests" / f"{name}.rs").write_text(text)
+    assert quick.rule_tests(tmp_path) == ("converted_rules", "propose", "shapes")
 
 
 def test_a_batch_waits_for_company_but_not_forever():
