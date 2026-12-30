@@ -529,9 +529,11 @@ class Files:
                     for suffix in ('','-wal','-shm'):Path(str(base)+suffix).unlink(missing_ok=True)
 
     def recover(self):
-        # Only a registration under way has anything to recover, and it says so before it makes its file: with none,
-        # opening the home must not wait behind whoever is publishing (each judge worker opens it).
-        if not self.catalog.one('SELECT 1 FROM settings WHERE key LIKE ? LIMIT 1',PENDING+'%'):return
+        # Only a registration or a removal under way has anything to recover, and each says so before it touches the
+        # project's file: with neither, opening the home must not wait behind whoever is publishing (each judge worker
+        # opens it).
+        if not self.catalog.one('SELECT 1 FROM settings WHERE key LIKE ? OR key LIKE ? LIMIT 1',
+                                PENDING+'%','project-removal:%'):return
         with self.publication.hold():self._recover()
 
     def _recover(self):

@@ -694,7 +694,7 @@ def test_repair_baseline_category_upgrades_existing_shards_on_open(tmp_path):
 
 # Tables of files that are not the database being split (hosted packs, the match library, repair archives, ports).
 OTHER_FILES = set('''analysis_payloads archive_receipts candidates cases contents contexts files games locations meta
-occurrences port_compile port_zeroed preferred_names reviews segments solutions startup_scans texts'''.split())
+occurrences port_compile port_zeroed preferred_names reviews segments shared_texts solutions startup_scans texts'''.split())
 
 
 def test_every_table_the_app_creates_has_a_migration_rule():
