@@ -19,7 +19,9 @@ import difflib
 import json
 import re
 import time
+import weakref
 
+from .. import schema_stamp
 from ..network import Agent, NetworkError
 
 MODELS_TO_AGREE = 2
@@ -227,7 +229,7 @@ def service(net):
 class Knowledge:
     def __init__(self, net):
         self.net = net
-        self.ready = set()
+        self.ready = weakref.WeakSet()  # (a plain set kept each project open for good)
         self._prepare(net.store)
 
     def _prepare(self, store):
@@ -236,11 +238,9 @@ class Knowledge:
         if storage.ATTACH_ONLY:  # a reader process: the app makes these tables
             self.ready.add(store)
             return store
-        with store.tx() as db:
-            if store in self.ready:return store
+        def setup(db):
             for sql in SCHEMA:db.execute(sql)
-            store.after_commit(lambda: self.ready.add(store))
-        return store
+        return schema_stamp.ensure(store, self.ready, 'knowledge', ('app/knowledge.py',), setup)
 
     def _store(self, project):
         return self._prepare(self.net.project_store(project))

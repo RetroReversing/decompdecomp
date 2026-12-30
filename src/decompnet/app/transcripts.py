@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 import threading
 import time
 import uuid
@@ -241,6 +242,23 @@ class ProjectTranscripts:
         self.net = net
         self.lock = threading.RLock()
         self.stores = {net.store:Transcripts(net.store)}
+        files = getattr(net, '_project_files', None)
+        if files is not None:files.releasing.append(self.release)
+
+    def release(self, store):
+        """Close a cold project's transcript database and let go of the project's (project_files.Files.releasing),
+        unless messages wait to be written or someone is using either."""
+        if store is self.net.store or not self.lock.acquire(blocking=False):return  # busy: the next trim asks again
+        try:
+            kept = self.stores.get(store)
+            # References: `kept`, `stores` and the argument. The flush timer's is a further one, and so is a caller's.
+            if kept is None or kept._pending or sys.getrefcount(kept) > 3:return
+            # A caller may hold only its database (`for_project(...).store`): `kept`'s own, and the argument.
+            if sys.getrefcount(kept.store) > 2:return
+            del self.stores[store]
+            kept.store.close()
+        finally:
+            self.lock.release()
 
     def for_project(self, project):
         from .session_storage import prepare

@@ -749,6 +749,8 @@ class Network:
         # (agent id, function id) -> its last compile's diff rows and their legend, for last_diff
         from .repair_feedback import RepairFeedback
         self.repair_feedback = RepairFeedback(self)
+        if self._project_files is not None:
+            self._project_files.releasing.append(self.repair_feedback.release)
         self._last_diffs: OrderedDict[tuple[int, int], tuple[list, str]] = OrderedDict()
         self._last_diffs_lock = threading.Lock()
         self._generation: dict[int, int] = {}  # project id -> changes compiles depend on (bump_generation)

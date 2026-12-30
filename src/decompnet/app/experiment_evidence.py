@@ -8,8 +8,10 @@ import hashlib
 import json
 import threading
 import time
+import weakref
 from itertools import accumulate
 
+from .. import schema_stamp
 from ..repair_feedback import current_trial
 from . import trial_bookkeeping
 
@@ -23,13 +25,8 @@ SCHEMA = '''CREATE TABLE IF NOT EXISTS repair_input_effects(
 
 def prepare(net, project=None):
     store = net.project_store(project) if project is not None else net.store
-    ready = net.__dict__.setdefault('_repair_input_effects_stores',set())
-    if store in ready:return store
-    with store.tx() as db:
-        if store in ready:return store
-        db.execute(SCHEMA)
-        store.after_commit(lambda: ready.add(store))
-    return store
+    ready = net.__dict__.setdefault('_repair_input_effects_stores', weakref.WeakSet())
+    return schema_stamp.ensure(store, ready, 'repair-input-effects', ('app/experiment_evidence.py',), lambda db: db.execute(SCHEMA))
 
 
 def build_scope(net, proj, fn):

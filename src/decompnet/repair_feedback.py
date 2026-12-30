@@ -214,6 +214,9 @@ class RepairFeedback:
 
     def for_project(self, project):
         store = self.net.project_store(project)
+        return self._service(project, store)
+
+    def _service(self, project, store):
         root = self.root
         with root._lock:
             cached = root._services.get(store)
@@ -224,6 +227,13 @@ class RepairFeedback:
         service = RepairFeedback(self.net,store=store,project=pid,root=root)
         with root._lock:return root._services.setdefault(store,service)
 
+    def release(self, store):
+        """Let go of a cold project's service so its database can close (project_files.Files.releasing). It holds
+        nothing but the store: whoever still uses it keeps the store open, and the next caller makes another."""
+        root = self.root
+        if store is not root.store:
+            with root._lock:root._services.pop(store, None)
+
     def services(self, open_only=False):
         """Every project's service; with open_only, only the projects already open. Background work (the analysis
         queue) asks that way: it opened all 302 projects of a home, minutes after a start, to look for queued work,
@@ -231,12 +241,10 @@ class RepairFeedback:
         if self.project is not None:return [self]
         files = getattr(self.net, '_project_files', None)
         if open_only and files is not None:
-            with files.lock:ids = [pid for pid in files.opened if pid not in files.removed]
-            found = []
-            for pid in ids:
-                try:found.append(self.for_project(pid))
-                except (NetworkError, ValueError):continue  # removed meanwhile
-            return found
+            # The open stores themselves, not project_store(): asking for a project marks it used, and this runs after
+            # every capture and every project's opening, so no idle project was ever cold enough to close.
+            with files.lock:opened = [(pid, store) for pid, store in files.opened.items() if pid not in files.removed]
+            return [self._service(pid, store) for pid, store in opened]
         return [self.for_project(ids[0]) if ids else self for store, ids in self.net.project_stores()]
 
     def owner(self, case_id):

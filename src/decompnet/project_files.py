@@ -50,6 +50,9 @@ class Files:
         # Called once with each store as it first opens (network.py clears a dead permuter's leases there),
         # so startup needn't open every project's database to do it.
         self.on_open = []
+        # Called with a cold store before it closes: whoever keeps something per project (its transcripts, its repair
+        # service) lets go of it there. Each kept the Store itself, so once used a project could never close.
+        self.releasing = []
         self._trimmed_at = time.monotonic()
         # Which code opened projects' stores (/api/debug/memory): idle projects must stay closed, and when they
         # don't, this names the scan that opened them.
@@ -114,6 +117,11 @@ class Files:
             if slug and policy is not None and policy.active(slug):return 'active'
         except Exception:  # advisory: when in doubt, keep it open
             return 'active'
+        for release in list(self.releasing):
+            try:release(store)
+            except Exception:  # what it holds keeps the store open, below
+                import logging
+                logging.getLogger(__name__).exception('Project store release failed')
         with self.lock:
             # One reference here, one from `opened` and the argument; any more is someone else's: a Store holds none to
             # itself. What it held was measured as it opened, before, and a thread sampler (thread_cpu, lane_watch) that
