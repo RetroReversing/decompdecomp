@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from decompnet.app import draft_repairs, generation_calls, library_registry, rust_generate, rust_twins
+from decompnet.repairs import _registry
 
 ROOT = Path(__file__).resolve().parent.parent
 DEMOS = [('demo-n64', 'mips'), ('demo-ps2', 'mips'), ('demo', 'mips')]
@@ -266,6 +267,17 @@ def _rust_ready():
         pytest.skip(f'the repair library cannot be asked: {(probe or {}).get("unsupported")}')
 
 
+def _expected(call, python, rust):
+    """The answer the lane owes for `call`. The Python worker still answers `registry.run` from the last Python release of the
+    repair library, so a repair widened in Rust since (`local_weight_ladder`) differs there: the lane then owes what the
+    pinned library itself answers."""
+    args = call[1]
+    if rust == python or call[0] != 'decomprepair.registry.run':
+        return python
+    kwargs = call[2] if len(call) > 2 else {}
+    return [list(child) for child in _registry.run_json(args[0], {k: v for k, v in kwargs.items() if not k.startswith('_')})]
+
+
 @pytest.mark.parametrize('demo,arch', DEMOS)
 def test_rust_answers_equal_the_python_worker_on_demo_functions(demo, arch, monkeypatch, lanes):
     """Every call the lane process answers gives exactly the candidate list (families, sources, order) the Python worker gives."""
@@ -282,7 +294,7 @@ def test_rust_answers_equal_the_python_worker_on_demo_functions(demo, arch, monk
         assert rust is not None
         python = draft_repairs._worker_batch(request, lambda: None)['value']
         differing = [calls[index][1][0] if calls[index][0].endswith('registry.run') else calls[index][0]
-                     for index, value in rust.items() if python[index] != value]
+                     for index, value in rust.items() if _expected(calls[index], python[index], value) != value]
         assert not differing, f'{name}: {differing[:10]}'
         answered += len(rust)
         children += sum(len(value) for value in rust.values())
@@ -298,7 +310,9 @@ def test_generation_calls_library_is_unchanged_when_routed(monkeypatch, lanes):
     plain = generation_calls.library(calls)
     monkeypatch.delenv('DECOMP_RUST_GENERATE', raising=False)
     before = rust_generate.stats().get('rust_calls', 0)
-    assert generation_calls.library(calls) == plain
+    routed = generation_calls.library(calls)
+    assert len(routed) == len(plain)
+    assert [calls[i][1][:1] for i in range(len(calls)) if _expected(calls[i], plain[i], routed[i]) != routed[i]] == []
     assert rust_generate.stats().get('rust_calls', 0) > before
 
 
