@@ -140,3 +140,105 @@ def test_footprint_reads_a_live_process_and_none_for_an_ended_one():
         pytest.skip("no reader there")
     assert deep_memory.footprint(os.getpid()) > 1 << 20
     assert deep_memory.footprint(2 ** 22 + 12345) == 0
+
+
+def test_the_process_workers_are_forked_from_is_counted_but_never_stopped(parent, monkeypatch):
+    """It was often the biggest one left, so it was stopped, and every worker then started an interpreter of its own."""
+    monkeypatch.setattr(deep_memory, "ceiling_bytes", lambda: 150 << 20)
+    monkeypatch.setattr(deep_memory, "_relieve", lambda total, ceiling: None)
+    monkeypatch.setattr(deep_memory, "_start_locked", lambda: None)
+    monkeypatch.setattr(deep_memory, "_SPARED", set())
+    big = subprocess.Popen([sys.executable, "-c", HOLD.replace("300", "400")], stdout=subprocess.PIPE, text=True)
+    try:
+        assert big.stdout.readline().strip() == "ready"
+        deep_memory.watch(big, spare=True)
+        assert deep_memory.check() is None and big.poll() is None  # nothing else to stop
+        deep_memory.watch(parent)
+        assert deep_memory.check() not in (None, big.pid)  # smaller, but it can be
+        assert parent.stdout.readline().strip() == "-9" and big.poll() is None
+    finally:
+        big.kill()
+        big.wait()
+
+
+def test_new_work_waits_near_the_ceiling_and_goes_on_after_a_while(monkeypatch):
+    monkeypatch.setattr(deep_memory, "ceiling_bytes", lambda: 8 << 30)
+    used = [7 << 30]
+    monkeypatch.setattr(deep_memory, "_owner_bytes", lambda: used[0])
+    assert deep_memory.tight() and not deep_memory.tight(deep_memory.PAUSE_SHARE)
+    assert deep_memory.wait_for_room() < 0.1  # tight, but not close to it
+    used[0] = 15 << 29
+    looks = []
+
+    def check():
+        looks.append(1)
+        if len(looks) == 2:
+            used[0] = 5 << 30
+    assert 0.4 < deep_memory.wait_for_room(check) < 5 and len(looks) == 2  # until there is room
+    used[0] = 15 << 29
+    monkeypatch.setattr(deep_memory, "PAUSE_SECONDS", 0.5)
+    assert 0.4 < deep_memory.wait_for_room() < 5  # and never for good
+
+    def cancelled():
+        raise RuntimeError("stopped")
+    with pytest.raises(RuntimeError):
+        deep_memory.wait_for_room(cancelled)
+
+
+def test_a_helper_process_measures_the_app_it_belongs_to(parent, monkeypatch):
+    monkeypatch.setattr(deep_memory, "_USED", [float("-inf"), 0])
+    monkeypatch.setenv(deep_memory.OWNER_ENV, str(parent.pid))
+    assert 300 << 20 < deep_memory._owner_bytes() < 500 << 20
+    monkeypatch.setattr(deep_memory, "_USED", [float("-inf"), 0])
+    monkeypatch.setenv(deep_memory.OWNER_ENV, str(1 << 30))  # it has quit: this process's own
+    assert deep_memory._owner_bytes() > 0
+
+
+def test_a_helper_is_replaced_sooner_while_memory_is_tight(monkeypatch):
+    monkeypatch.setenv("DECOMP_HELPER_MAX_MB", "1000")
+    monkeypatch.setattr(deep_memory, "footprint", lambda pid: 600 << 20)
+    old = time.monotonic() - deep_memory.HELPER_MIN_SECONDS - 1
+    monkeypatch.setattr(deep_memory, "tight", lambda: False)
+    assert deep_memory.outgrown(7, old) == 0
+    monkeypatch.setattr(deep_memory, "tight", lambda: True)
+    assert deep_memory.outgrown(7, old) == 600 << 20
+    monkeypatch.setattr(deep_memory, "footprint", lambda pid: 300 << 20)
+    assert deep_memory.outgrown(7, old) == 0  # about what a new one starts at
+
+
+def test_tight_memory_closes_idle_projects_and_drops_their_games(tmp_path):
+    from types import SimpleNamespace
+
+    from decompnet.app.engine import RomNetwork
+    from tests.test_lazy_project_stores import upgraded
+    from tests.test_project_database_migration import close
+    net = RomNetwork(upgraded(tmp_path), tmp_path / "home", project_databases=True)
+    try:
+        assert net in deep_memory._RELIEVERS
+        net.project_activity = SimpleNamespace(active=lambda slug: slug == "second")
+        for cache in (net._syms, net._roms, net._xrefs, net._ops, net._asm_names, net._cmaps):
+            cache.update({1: "first", 2: "second"})
+        asked = []
+        net._project_files.trim_idle = asked.append
+        net.release_memory()
+        assert all(list(cache) == [2] for cache in (net._syms, net._roms, net._xrefs, net._ops, net._asm_names, net._cmaps))
+        assert asked and asked[0] < 24
+    finally:
+        close(net)
+
+
+def test_idle_proposal_workers_close_sooner_while_memory_is_tight(monkeypatch):
+    from types import SimpleNamespace
+
+    from decompnet.app import deep_proposals
+    closed = []
+    pool = deep_proposals.Pool(1)
+    try:
+        worker = SimpleNamespace(idle_since=100, close=lambda: closed.append(1), closed=SimpleNamespace(is_set=lambda: False))
+        pool.idle, pool.idle_seconds = [worker], 60
+        monkeypatch.setattr(deep_memory, "tight", lambda: False)
+        assert pool.reap_idle(now=110) == 1 and not closed
+        monkeypatch.setattr(deep_memory, "tight", lambda: True)
+        assert pool.reap_idle(now=110) == 0 and closed
+    finally:
+        pool.close()

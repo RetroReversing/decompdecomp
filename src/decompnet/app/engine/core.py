@@ -13,7 +13,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -37,6 +37,10 @@ MAX_OPS = 24
 MAX_ASM_NAMES = 24
 MAX_CMAPS = 16
 MAX_IMAGES = 16
+
+
+# Projects whose database connections stay warm when memory is tight (release_memory); MAX_HOT_STORES otherwise.
+TIGHT_STORES = 8
 
 
 def _wrong_constants(count: int) -> str:
@@ -150,6 +154,8 @@ class Core(Network):
             return
         self.find_moved_projects()
         self.progress = Progress(self)
+        from .. import deep_memory
+        deep_memory.relieves(self)
         from .. import repair_outcomes
         repair_outcomes.prepare(self.repair_feedback)
         repair_outcomes.resume(self.repair_feedback)
@@ -162,6 +168,23 @@ class Core(Network):
                 except sqlite3.OperationalError:  # never prepared: nothing queued in it
                     pass
             self._project_files.on_open.append(queued)
+
+    def release_memory(self) -> None:
+        """Memory is tight (deep_memory._relieve): close cold projects, give back the connections of those not used
+        lately, and drop what is kept of the whole game for projects nobody works in. All of it is read again when
+        asked for. The caches are bounded by how many games they hold, whatever the computer's memory."""
+        if self._project_files is not None:
+            self._project_files.trim_idle(TIGHT_STORES)
+        policy = getattr(self, 'project_activity', None)
+        if policy is None:  # nobody says which projects are in use
+            return
+        idle = {row['id'] for row in self.store.all('SELECT id, slug FROM projects') if not policy.active(row['slug'])}
+        for cache, lock in (('_syms', '_syms_lock'), ('_roms', '_roms_lock'), ('_xrefs', None), ('_ops', None),
+                            ('_asm_names', None), ('_cmaps', None)):
+            kept = getattr(self, cache, None) or {}
+            with getattr(self, lock) if lock else nullcontext():
+                for pid in idle.intersection(list(kept)):
+                    kept.pop(pid, None)
 
     def _project(self, slug: str | None):
         row = super()._project(slug)
