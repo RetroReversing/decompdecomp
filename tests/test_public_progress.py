@@ -547,6 +547,37 @@ def test_a_bundle_goes_up_once_and_comes_back_whole(tmp_path, monkeypatch):
     assert sent == []  # nothing changed: nothing sent
 
 
+def test_a_large_bundle_stays_within_the_pages_limit(tmp_path, monkeypatch):
+    """One source file holding megabytes of attempts was one part, refused with 413 ("Not an upload")."""
+    import random
+    net, keys = _bundle_net(tmp_path, monkeypatch)
+    rng = random.Random(1)
+    rows = [{"name": f"g{i}", "unit": "src/big", "vram": i, "status": "open", "matched_source": None,
+             "best_source": rng.randbytes(45_000).hex(), "best_score": 5} for i in range(30)]
+    store = net.project_store(1)
+    with store.tx() as db:
+        for r in rows:
+            db.execute("INSERT INTO functions (project_id, name, unit, vram, size, meta, status, best_score) "
+                       "VALUES (1, ?, 'src/big', ?, 4, '{}', 'open', 5)", (r["name"], r["vram"]))
+    monkeypatch.setattr(public_progress.saves, "_function_rows",
+                        lambda net, pid, sources, names: [r for r in rows if r["name"] in names])
+    sent = []
+    post = lambda url, session, body: sent.append(body) or {}
+    data = {"url": "https://x", "session": "s"}
+    public_progress.send_bundle(net, "g", data, {"id": "g"}, keys, {}, post, lambda: None)
+    assert all(sum(len(p["data"]) for p in body["parts"]) <= public_progress.BUNDLE_PART for body in sent)
+    assert sum(len(body["parts"]) for body in sent) == len(sent[-1]["keep"]) > 1
+    # One function too big even alone is left out, and said, while the rest goes up.
+    rows[0]["best_source"] = rng.randbytes(45_000).hex()
+    monkeypatch.setattr(public_progress, "BUNDLE_PART", 40_000)
+    monkeypatch.setattr(public_progress, "BUNDLE_RAW", 1)
+    said = []
+    sent.clear()
+    public_progress.send_bundle(net, "g", data, {"id": "g"}, keys, {}, post, lambda: None, said.append)
+    assert said and sent[-1]["blob"]["kind"] == "bundle"  # published, not failed
+    assert all(len(p["data"]) <= 40_000 for body in sent for p in body["parts"])
+
+
 def test_adopting_judges_every_function_here(tmp_path, monkeypatch):
     """Downloaded C counts only when this game's judge says it matches; a failing one doesn't stop the rest."""
     sha1 = "cd" * 20
