@@ -8,8 +8,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..network import NetworkError
-from ..rom import export_docs
-from ..rom.export import BUILD_STEPS, OLD_BUILD_STEP, ExportError
+from ..rom import export_docs, export_readme
+from ..rom.export import OLD_BUILD_STEP, ExportError
 from ..rom.export_process import progress_step
 from ..rom.generated_cleanup import clear_generated
 from . import bytematch, repository_sync, saves
@@ -214,7 +214,7 @@ def _export_again(net, slug, root, record, hashes, log, carry=None):
         newline = '\r\n' if '\r\n' in readme else '\n'
         if count:readme = COUNT.sub(lambda _: count[0], readme, count=1)
         if (stage/'requirements.txt').is_file():
-            readme = readme.replace(OLD_BUILD_STEP, BUILD_STEPS.replace('\n', newline))
+            readme = readme.replace(OLD_BUILD_STEP, export_readme.BUILD_STEPS.replace('\n', newline))
         (stage/'README.md').write_bytes(readme.encode('utf-8'))
         managed = {p.relative_to(stage).as_posix(): repository_sync.digest(p) for p in (stage/'src').rglob('*')
                    if p.suffix in ('.c', '.cpp') and p.relative_to(stage).as_posix() not in kept}
@@ -457,9 +457,10 @@ def prepare(net, slug, path, root, log):
         manifest = json.loads((stage/'build.json').read_text(encoding='utf-8')) if (stage/'build.json').is_file() else None
         bytematch.write_workflow(stage, manifest, slug)
         readme = stage/'README.md'
-        readme.write_text(readme.read_text(encoding='utf-8')+'\n## Open in decompdecomp\n\nOpen this repository with **New project → Open a saved project** and supply your own game copy. '
-                          'The `progress/` folder retains matches, drafts, names, notes, headers and compiler settings. '
-                          'Build files and sources live at the repository root; ROMs and extracted files are excluded by `.gitignore`.\n', encoding='utf-8')
+        if '<!-- decompdecomp:guide:start -->' not in readme.read_text(encoding='utf-8'):  # (the guide says it too)
+            readme.write_text(readme.read_text(encoding='utf-8')+'\n## Open in decompdecomp\n\nOpen this repository with **New project → Open a saved project** and supply your own game copy. '
+                              'The `progress/` folder retains matches, drafts, names, notes, headers and compiler settings. '
+                              'Build files and sources live at the repository root; ROMs and extracted files are excluded by `.gitignore`.\n', encoding='utf-8')
         ignore_path = repository_sync.inside(destination, '.gitignore')
         previous_ignore = ignore_path.read_text(encoding='utf-8') if ignore_path.is_file() else ''
         from .repository_setup import IGNORE, IGNORE_BEFORE_SPLIT

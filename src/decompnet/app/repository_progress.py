@@ -9,7 +9,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from ..network import NetworkError
-from . import repository_git, repository_sync, saves
+from . import repository_git, repository_sync, save_readme, saves
 
 CAPTURE_ATTEMPTS = 3
 
@@ -268,6 +268,7 @@ def snapshot(net, slug, root, log, *, recover=True, allow_unrelated_edits=False,
         # The root README shows the progress map and compiler (save_readme._update_root), so each checkpoint keeps it current.
         readme = root/'README.md'
         if prefix == 'progress/' and rebuildable_repository.full(root) and readme.is_file() and not readme.is_symlink():
+            save_readme.refresh_root(net, proj, root)
             paths.add('README.md')
             scaffold.setdefault('README.md', readme.read_bytes())
         # A full repository's Docs pages are at its root, beside the progress folder.

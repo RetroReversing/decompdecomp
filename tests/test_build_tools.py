@@ -6,7 +6,7 @@ import pytest
 
 from decompnet.app import build_tools, rebuildable_repository, save_readme
 from decompnet.app import repository_sync as sync
-from decompnet.rom import export
+from decompnet.rom import export, export_readme
 
 from .test_repository_sync import automatic, commit, text
 from .test_repository_sync import project as _project
@@ -138,7 +138,7 @@ def test_the_readme_gets_the_standalone_steps_once_the_build_is(tmp_path, newlin
     (tmp_path/'requirements.txt').write_text('')
     save_readme._update_root(folder, 'details', 'progress')
     result = readme.read_bytes().decode()
-    assert export.OLD_BUILD_STEP not in result and export.BUILD_STEPS.replace('\n', newline) in result
+    assert export.OLD_BUILD_STEP not in result and export_readme.BUILD_STEPS.replace('\n', newline) in result
 
 
 def test_a_build_an_unrecorded_sync_upgraded_is_still_upgraded(repository):
