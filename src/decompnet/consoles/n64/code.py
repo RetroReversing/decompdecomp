@@ -946,6 +946,9 @@ def add_segments(config: Path, workdir: Path, image: str, log=print, *, skip_rep
     found = inferred_overlays.extend_tail_wrapper(rom, found, taken)
     found, banks = inferred_overlays.split_concatenated(rom, found, getattr(log, 'check_cancel', lambda: None),
                                                        taken=taken)
+    found, extra_banks = inferred_overlays.recover_unplaced_jump_clustered(
+        rom, found, taken, getattr(log, 'check_cancel', lambda: None))
+    banks = banks | extra_banks
     found, tabled = overlay_records.rebase(found, records) if records else (found, tabled)
     from . import jump_mapping
 
