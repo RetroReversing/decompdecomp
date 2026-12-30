@@ -81,7 +81,7 @@ def finish(root, files, upstream, log):
 
 def commit_files(root, files, log, message):
     """Commit exactly `files` (sync-owned paths) and nothing else staged; the new HEAD, or the old one if unchanged."""
-    from .repository_sync import digest, inside
+    from .repository_sync import by_casefold, digest, exact, inside, respelled
     check = getattr(log, 'check_cancel', None)
     if check:check()
     paths = sorted(files)
@@ -89,19 +89,27 @@ def commit_files(root, files, log, message):
     if git(root, 'diff', '--cached', '--name-only'):
         raise NetworkError('The Git index changed during sync. Review the checkout before committing.')
     # Chunk pathspecs to stay below Windows and POSIX command-line limits.
-    chunks = [paths[offset:offset + 25] for offset in range(0, len(paths), 25)]
+    # A name that changed only in case is one file on macOS and Windows, where `git add` keeps the old spelling: a
+    # clone on Linux then lacked the file its manifest names. The old spelling leaves the index first.
+    tracked = by_casefold(filter(None, git(root, 'ls-files', '-z').split('\0')))
+    old = {p:other for p in paths if (other := respelled(root, p, tracked)) and exact(root, p)}
+    dropped = sorted(set(old.values()))
+    adding = [p for p in paths if p not in dropped]
+    chunks = [adding[offset:offset + 25] for offset in range(0, len(adding), 25)]
     try:
+        if dropped:
+            git(root, '--literal-pathspecs', 'rm', '-q', '--cached', '--', *dropped)
         for chunk in chunks:
             # These are exactly the sync's own files. An older repository's .gitignore, which allows only the files
             # known then, doesn't have newer ones (the ByteMatch workflow), and Git refused all of a chunk for one.
             git(root, '--literal-pathspecs', 'add', '-A', '-f', '--', *chunk)
     except BaseException:
         # A half-staged sync stops every later sync and automatic match commit: nothing was staged before this.
-        for chunk in chunks:
+        for chunk in [*chunks, *([dropped] if dropped else [])]:
             git(root, '--literal-pathspecs', 'reset', '-q', '--', *chunk)
         raise
     staged = set(filter(None, git(root, 'diff', '--cached', '--name-only', '-z').split('\0')))
-    if staged - set(paths) or any(digest(inside(root,p)) != value for p,value in before.items()):
+    if staged - set(paths) - set(dropped) or any(digest(inside(root,p)) != value for p,value in before.items()):
         raise NetworkError('The checkout changed while staging. Review the staged files before committing.')
     if staged:
         git(root, 'commit', '-m', message)
