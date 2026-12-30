@@ -289,6 +289,9 @@ def _first_address(path: Path) -> tuple[int | None, int | None]:
 
 def _resplit_unemitted(config, root, rows, image, excluded=()):
     """Give known non-overlapping entries swallowed by splat a new source unit."""
+    # An archived piece (gone_mark) is no function any more, and its old size can still reach into the next one: a
+    # bowling game's padding of 8 bytes kept a size of 12, which stopped the cut and the whole export at `signOf`.
+    rows = [row for row in rows if dict(row).get('gone_mark') is None]
     paths = sorted((root/'asm'/'nonmatchings').glob('**/*.s'))
     present = {(vram, rom) for path in paths for rom, vram in [_first_address(path)] if vram is not None}
     eligible = {row['name']: row for row in rows if row['name'] not in excluded

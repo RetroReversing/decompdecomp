@@ -872,6 +872,8 @@ def test_export_resplits_a_known_entry_swallowed_by_splat(tmp_path):
     config['segments'][0]['subsegments'].pop()
     rows[0]['size'] = 12  # shared or overlapping entries need boundary review
     assert not _resplit_unemitted(config,tmp_path,rows,image)[0]
+    rows[0]['gone_mark'] = 1  # an archived piece's old size overlaps nothing
+    assert _resplit_unemitted(config,tmp_path,rows,image)[0] == ['second']
 
 
 def test_nonmatching_data_uses_the_assembly_preamble(tmp_path):
