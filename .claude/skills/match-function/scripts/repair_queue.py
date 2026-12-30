@@ -98,10 +98,17 @@ def waits(request, now=None):
 
 
 def checker():
-    """The python of the matcher's session (it has decompnet), else the one running this."""
+    """The python that has decompnet: the matcher's session's, else the checkout's, else the one running this.
+
+    A matcher's shell rarely carries `setup.py env` from one command to the next, and `python3 .../repair_queue.py`
+    then ran the check with a python without decompnet: it filed every request with a traceback for a note. So the
+    session's venv is also looked for where setup.py puts it, beside the worktree these scripts are in."""
+    repo = Path(__file__).resolve().parents[4]
     session = os.environ.get("UV_PROJECT_ENVIRONMENT")
-    python = Path(session) / "bin" / "python" if session else None
-    return str(python) if python and python.exists() else sys.executable
+    places = [Path(session) if session else None,
+              repo.parent / "venv" if (repo.parent / "connection.json").exists() else None, repo / ".venv"]
+    return next((str(place / "bin" / "python") for place in places if place and (place / "bin" / "python").exists()),
+                sys.executable)
 
 
 def check(args, out):

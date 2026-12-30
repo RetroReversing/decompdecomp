@@ -160,6 +160,9 @@ def main(argv):
     for note in notes:
         print(note)
     if not answer:
+        if not any("variants judged" in note for note in notes):  # no start compiled: saying "not answered" would claim a search
+            print(f"nothing to search from ({took})")
+            return 1
         print(f"not answered by today's families ({took})")
         return 0
     how, result, source = answer
