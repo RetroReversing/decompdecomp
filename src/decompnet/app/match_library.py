@@ -54,6 +54,17 @@ CREATE TABLE IF NOT EXISTS shared_texts(hash TEXT PRIMARY KEY, text TEXT NOT NUL
 '''
 
 
+@functools.cache
+def schema_objects() -> frozenset[tuple[str, str]]:
+    """The (type, name) of every table and index SCHEMA makes, so a new one needs no version number to be noticed."""
+    db = sqlite3.connect(':memory:')
+    try:
+        db.executescript(SCHEMA)
+        return frozenset(db.execute('SELECT type,name FROM sqlite_master'))
+    finally:
+        db.close()
+
+
 def packed_text(value):
     raw=value.encode('utf-8')
     return zlib.compress(raw) if len(raw)>=512 else value
@@ -80,9 +91,25 @@ class Library:
         self._propagate_lock=threading.Lock()
         self._propagate_queue=[]
         self._propagating=False
-        # No connection is shared between threads or held open by idle projects.
-        with self.connect(write=True) as db:
-            db.executescript(SCHEMA)
+        # Writers are admitted only when there is something to make. Every process that opens the engine comes through
+        # here, judge workers included, and they only read: taking the gate at each start made a worker wait behind
+        # whatever was writing the home's library (48 s and over 5 minutes seen; a worker starts in 3-4 s).
+        if not self._set_up():
+            # No connection is shared between threads or held open by idle projects.
+            with self.connect(write=True) as db:
+                db.executescript(SCHEMA)  # IF NOT EXISTS throughout: whoever was admitted first made it
+
+    def _set_up(self) -> bool:
+        """Whether the library already has everything SCHEMA makes, read without the writer gate."""
+        try:
+            if not self.path.stat().st_size:
+                return False  # (a read now could refuse its maker the switch to WAL)
+        except FileNotFoundError:
+            return False
+        with self.connect() as db:
+            if db.execute('PRAGMA journal_mode').fetchone()[0] != 'wal':
+                return False
+            return schema_objects() <= {tuple(row) for row in db.execute('SELECT type,name FROM sqlite_master')}
 
     @contextmanager
     def connect(self,*,write=False,wait=None):

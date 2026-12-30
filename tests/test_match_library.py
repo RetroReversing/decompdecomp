@@ -1,10 +1,12 @@
 """Compact match references survive deletion; source requires an available donor project."""
 import json
+import threading
 from pathlib import Path
 
 import pytest
 
 from decompnet.app.engine import RomNetwork
+from decompnet.app.match_library import Library
 from decompnet.app.twins import Print
 from decompnet.store import Store
 
@@ -836,3 +838,55 @@ def test_a_fresh_match_is_offered_to_other_active_games(library, monkeypatch):
     with net.store.tx() as db:db.execute("UPDATE functions SET status='open' WHERE id=2")
     assert lib.offer(item['arch'], item['big'], item['fingerprint'], item['size'], item['game']) == 0
     assert seen == [2]
+
+
+def opening(net):
+    """A Library being opened on another thread: (the thread, what it made or raised)."""
+    made = []
+
+    def make():
+        try:
+            made.append(Library(net))
+        except Exception as error:
+            made.append(error)
+
+    thread = threading.Thread(target=make, daemon=True)
+    thread.start()
+    return thread, made
+
+
+def test_opening_a_set_up_library_does_not_wait_for_its_writer(library):
+    """A judge worker starts while the app is writing the library: it only reads."""
+    net, lib = library
+    with lib.writer_gate.hold():
+        thread, made = opening(net)
+        thread.join(20)
+        assert made and isinstance(made[0], Library)
+
+
+@pytest.mark.parametrize('missing', ['file', 'index'])
+def test_a_library_that_needs_its_schema_waits_for_the_writer(library, missing):
+    net, lib = library
+    if missing == 'file':
+        for suffix in ('', '-wal', '-shm'):
+            Path(str(lib.path) + suffix).unlink(missing_ok=True)
+    else:
+        with lib.connect(write=True) as db:
+            db.execute('DROP INDEX occurrences_print')
+    with lib.writer_gate.hold():
+        thread, made = opening(net)
+        thread.join(.3)
+        assert thread.is_alive() and not made
+    thread.join(20)
+    assert isinstance(made[0], Library) and made[0]._set_up()
+
+
+def test_libraries_made_at_once_all_open(library):
+    net, lib = library
+    for _ in range(20):
+        for suffix in ('', '-wal', '-shm'):
+            Path(str(lib.path) + suffix).unlink(missing_ok=True)
+        opened = [opening(net) for _ in range(4)]
+        for thread, made in opened:
+            thread.join(30)
+            assert isinstance(made[0], Library), made
