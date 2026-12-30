@@ -77,3 +77,13 @@ def test_the_time_bound_ends_the_search_and_says_so():
     answer, notes = answered.check(judge, "f", "mine", seconds=10, clock=lambda: clock.now,
                                    prover=prover({"mine": [("fam", "kid")]}, clock))
     assert answer is None and "time spent" in notes[-1]
+
+
+def test_an_ido_function_is_judged_under_the_instruction_set_its_target_shows():
+    answered = load("answered")
+    words = (0x8C820000, 0x00000000, 0x24420001, 0x03E00008, 0x00000000)  # lw; a nop before the value is used: MIPS I
+    target = b"".join(word.to_bytes(4, "big") for word in words).hex()
+    compiler = {"toolchain": "ido-7.1", "flags": ["-O2", "-mips2"]}
+    judge = types.SimpleNamespace(arch="mips", big_endian=True, compiler=compiler, request={"function": {"target": target}})
+    answered.shown_isa(judge)
+    assert judge.compiler["flags"] == ["-O2", "-mips1"] and compiler["flags"] == ["-O2", "-mips1"]
