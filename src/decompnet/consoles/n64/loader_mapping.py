@@ -125,6 +125,11 @@ def self_proven(image, taken, *, check=lambda: None):
                 and 0x1000<=rom<rom+size<=len(image) and 0x400<=size<=0x400000
                 and 0x80000400<=ram<ram+size<=0x80800000):
             triples.add((rom,rom+size,ram))
+    return _proven(image,triples,check)
+
+
+def _proven(image, triples, check=lambda: None):
+    """Those of the copies whose own calls, at the address each is loaded to, reach framed functions inside it."""
     proven=[]
     for lo,hi,ram in sorted(triples):
         check()
@@ -139,3 +144,22 @@ def self_proven(image, taken, *, check=lambda: None):
         # Most of a real bank's internal calls reach framed functions (the rest are leaves).
         if hits>=_PROOF_CALLS and hits*2>=len(targets):proven.append(((lo,hi,ram),targets&frames))
     return proven
+
+
+def bounded_copies(image, taken, *, check=lambda: None):
+    """(rom_start, rom_end, vram) of the overlays a loader is called for with constant bounds: {ROM start, ROM end,
+    load address, end of its RAM}, the linker's symbols of each overlay in turn.
+
+    A racing game has no table of its overlays, only such calls. Its overlays share their RAM, so the float constants
+    and tables after an overlay's code were read from another overlay's code and exact C judged 1. The loaded bytes
+    must fit below the RAM end, the copy's own calls must agree with its address, and no other copy may take the same
+    ROM bytes elsewhere."""
+    triples=set()
+    for _,(start,end,ram,ram_end) in _calls(image,taken):
+        check()
+        if (None not in (start,end,ram,ram_end) and not (start%4 or end%4 or ram%4 or ram_end%4)
+                and 0x1000<=start and 0x400<=end-start<=0x400000 and end<=len(image)
+                and 0x80000400<=ram and ram+end-start<=ram_end<=0x80800000):
+            triples.add((start,end,ram))
+    rows=[row for row,_ in _proven(image,triples,check)]
+    return [row for row in rows if not any(other!=row and other[0]<row[1] and row[0]<other[1] for other in rows)]

@@ -2,7 +2,7 @@
 import pytest
 
 from decompnet.consoles.n64.code import complete_gaps
-from decompnet.consoles.n64.loader_mapping import refine, self_proven, transfers
+from decompnet.consoles.n64.loader_mapping import bounded_copies, refine, self_proven, transfers
 
 
 def const(reg,value):
@@ -109,3 +109,33 @@ def test_a_copy_whose_calls_do_not_reach_frames_is_not_proven():
     assert not self_proven(bytes(shifted),taken)
     few,few_taken=one_loader_fixture(3)
     assert not self_proven(few,few_taken)
+
+
+def bounded_fixture(ram_end=0x80200600,second=None):
+    """The same bank loaded by a call that gives its ROM and RAM bounds, its .bss included."""
+    image,_=one_loader_fixture(10)
+    words=const(4,0x2000)+const(5,0x2400)+const(6,0x80200000)+const(7,ram_end)+[0x0c000800,0]
+    if second:
+        words+=const(4,second[0])+const(5,second[1])+const(6,second[2])+const(7,second[2]+0x1000)+[0x0c000800,0]
+    image=bytearray(image)
+    for i,w in enumerate(words):image[0x1000+i*4:0x1004+i*4]=w.to_bytes(4,'big')
+    return bytes(image),[(0x1000,0x1000+len(words)*4,0x80001000)]
+
+
+def test_a_loader_called_with_an_overlays_bounds_maps_it_with_its_data():
+    from decompnet import consoles
+
+    image,taken=bounded_fixture()
+    assert bounded_copies(image,taken)==[(0x2000,0x2400,0x80200000)]
+    segments=[{'rom_start':a,'rom_end':b,'vram':v} for a,b,v in taken]
+    assert consoles.get('n64').overlay_images(image,segments)==[(0x2000,0x80200000,0x80200400)]
+
+
+def test_bounds_the_bytes_or_the_overlays_own_calls_contradict_map_nothing():
+    assert bounded_copies(*bounded_fixture(ram_end=0x80200300))==[]  # more bytes than the RAM they get
+    image,taken=bounded_fixture()
+    shifted=bytearray(image)
+    shifted[0x2000:0x2400]=image[0x2004:0x2400]+bytes(4)
+    assert bounded_copies(bytes(shifted),taken)==[]
+    # the same ROM bytes proven at one address by two calls that disagree where the copy ends
+    assert bounded_copies(*bounded_fixture(second=(0x2000,0x2800,0x80200000)))==[]
