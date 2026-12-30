@@ -100,7 +100,7 @@ def public(name):
         # data.json and data/: the game's data in C (app/data_saves.py)
         # playthroughs.json and playthrough/: controller scripts (app/playthrough_saves.py)
         # docs.json (and docs/, before they moved to the root): the Docs pages (app/docs_saves.py)
-        return (str(rest) in (*saves.TOP_FILES, 'README.md', 'decompdecomp-progress.svg', 'decompdecomp-function-map.svg', 'data.json', 'playthroughs.json', 'docs.json') or
+        return (str(rest) in (*saves.TOP_FILES, 'README.md', 'decompdecomp-progress.svg', 'decompdecomp-function-map.svg', 'decompdecomp-rom-map.svg', 'data.json', 'playthroughs.json', 'docs.json') or
                 len(rest.parts) == 2 and rest.parts[0] in ('src', 'best', 'include', 'data', 'playthrough', 'docs')
                 and rest.suffix == ('.h' if rest.parts[0] == 'include' else '.json' if rest.parts[0] == 'playthrough' else '.md' if rest.parts[0] == 'docs' else '.c'))
     return False
@@ -115,7 +115,7 @@ def ignore():
             '!/include/\n/include/**\n!/include/**/\n!/include/**/*.h\n!/include/**/*.inc\n'
             '!/docs/\n/docs/*\n!/docs/*.md\n'
             '!/progress/\n/progress/*\n!/progress/decompdecomp.json\n!/progress/notes.json\n!/progress/verification.json\n!/progress/README.md\n'
-            '!/progress/decompdecomp-progress.svg\n!/progress/decompdecomp-function-map.svg\n!/progress/src/\n/progress/src/*\n!/progress/src/*.c\n'
+            '!/progress/decompdecomp-progress.svg\n!/progress/decompdecomp-function-map.svg\n!/progress/decompdecomp-rom-map.svg\n!/progress/src/\n/progress/src/*\n!/progress/src/*.c\n'
             '!/progress/best/\n/progress/best/*\n!/progress/best/*.c\n!/progress/include/\n'
             '/progress/include/*\n!/progress/include/*.h\n!/progress/data.json\n!/progress/data/\n'
             '/progress/data/*\n!/progress/data/*.c\n!/progress/playthroughs.json\n!/progress/playthrough/\n'
@@ -432,7 +432,7 @@ def prepare(net, slug, path, root, log):
     if net.progress.errors.get(slug):raise NetworkError(net.progress.errors[slug])
     destination.parent.mkdir(parents=True, exist_ok=True)
     old = saves.split_files(saves._read_owned(destination)) if (destination/saves.MANIFEST).is_file() else {}
-    for card in ('decompdecomp-progress.svg', 'decompdecomp-function-map.svg'):
+    for card in ('decompdecomp-progress.svg', 'decompdecomp-function-map.svg', 'decompdecomp-rom-map.svg'):
         if old and (destination/card).is_file():
             old[card] = (destination/card).read_text(encoding='utf-8')
     baseline = {name: repository_sync.digest(repository_sync.inside(destination, name)) for name in old}
@@ -463,8 +463,8 @@ def prepare(net, slug, path, root, log):
                               'Build files and sources live at the repository root; ROMs and extracted files are excluded by `.gitignore`.\n', encoding='utf-8')
         ignore_path = repository_sync.inside(destination, '.gitignore')
         previous_ignore = ignore_path.read_text(encoding='utf-8') if ignore_path.is_file() else ''
-        from .repository_setup import IGNORE, IGNORE_BEFORE_SPLIT
-        for block in (IGNORE, IGNORE_BEFORE_SPLIT):
+        from .repository_setup import IGNORE, IGNORE_BEFORE_ROM_MAP, IGNORE_BEFORE_SPLIT
+        for block in (IGNORE, IGNORE_BEFORE_ROM_MAP, IGNORE_BEFORE_SPLIT):
             if previous_ignore.startswith(block):previous_ignore = previous_ignore[len(block):]
         exclusions = '\n'.join(line for line in previous_ignore.splitlines() if not line.startswith('!') and line not in ('/*', '/src/*', '/best/*', '/include/*'))
         (stage/'.gitignore').write_text(ignore()+exclusions+'\n', encoding='utf-8')

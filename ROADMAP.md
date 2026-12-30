@@ -2761,6 +2761,9 @@ reuse the saved map. See [ROM Explorer](docs/ROM_EXPLORER.md) for support and li
   step at a time (the manifest's `analysis`): the repairs, the stubs set aside, then the pieces joined, never a
   stub; each step that changes code is kept only when the code still rebuilds byte for byte (on that game: 23
   tables, 390 functions, 179 pieces). Agents' `join_functions` works on PC too.
+- **The ROM map in a repository's README.** The Overview tab's ROM Map as a picture beside the progress maps, drawn from
+  ROM Explorer's saved scan at each save and checkpoint (`app/rom_map_card.py`): region types and counts, no game data.
+  A game that was never scanned has none until it is.
 - **A repository README that stays true.** An export and its published repository say which game they need (its real
   title, region, SHA-1), how to build it, what is in the folder, where the docs are and how to help, with one set of
   counts the save keeps current. Older repositories take the new page at their next save or commit; what you wrote

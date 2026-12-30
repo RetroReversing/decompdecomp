@@ -4,6 +4,7 @@ HTML comments mark the text we own. The local SVG travels with the save and need
 """
 
 import json
+import logging
 import math
 import re
 import threading
@@ -14,10 +15,14 @@ from html import escape
 from .. import consoles
 from ..network import IN_BUILD, SET_ASIDE, NetworkError
 from ..rom import export_readme
+from . import rom_map_card
 
+log = logging.getLogger(__name__)
 CARD = "decompdecomp-progress.svg"
 GRID_CARD = "decompdecomp-function-map.svg"
-CARDS = (CARD, GRID_CARD)
+ROM_CARD = rom_map_card.CARD
+CARDS = (CARD, GRID_CARD, ROM_CARD)
+ROM_ALT = "Map of the game's ROM by type of data"
 MAP_COLUMNS = 80
 MAX_TILES = 4800
 SVG_WIDTH = 880
@@ -79,7 +84,7 @@ def update(net, proj, folder, initial, details=None):
     path = folder / "README.md"
     image = folder / CARD
     grid_image = folder / GRID_CARD
-    for target in (path, image, grid_image):
+    for target in (path, image, grid_image, folder / ROM_CARD):
         # A save, a sync or an autosave writes these; a link here would write outside the progress folder.
         if target.is_symlink():
             raise NetworkError("Progress paths cannot use symbolic links. Replace the link and try again.")
@@ -96,8 +101,8 @@ def update(net, proj, folder, initial, details=None):
     if details is not None and "<!-- decompdecomp:details:start -->" in text:
         text = _replace(text, "details", details)
     text = _replace(text, "progress", progress)
-    visuals = (f"## Progress map\n\n![Decompilation completion treemap]({CARD})\n\n"
-               f"![Decompilation completion and function map]({GRID_CARD})\n\n"
+    _rom_map(net, proj, folder, full_title(proj, cfg))
+    visuals = (f"## Progress map\n\n{_pictures(folder)}\n\n"
                f"Green: matched. {_asm_key(states)}Gold: attempted. Grey: open. Red: set aside. "
                "Functions follow address, then source unit and name order.\n"
                "The images and tagged counts update on save. Keep project notes outside the hidden "
@@ -119,6 +124,49 @@ def update(net, proj, folder, initial, details=None):
     if folder.name == "progress":
         refresh_root(net, proj, folder.parent)
     _update_root(folder, details, progress, _port_progress(net, proj, folder), _asm_key(states))
+
+
+def _pictures(folder, prefix="") -> str:
+    pictures = [("Decompilation completion treemap", CARD), ("Decompilation completion and function map", GRID_CARD)]
+    if (folder / ROM_CARD).is_file():
+        pictures.append((ROM_ALT, ROM_CARD))
+    return "\n\n".join(f"![{alt}]({prefix}{name})" for alt, name in pictures)
+
+
+def _rom_map(net, proj, folder, title):
+    """The map is an extra: a scan that can't be read must not fail the save of somebody's work."""
+    try:
+        rom_map_card.refresh(net, proj, folder, title)
+    except Exception:
+        log.warning("Could not draw the ROM map of %s", proj["slug"], exc_info=True)
+
+
+def refresh_map(net, proj, folder) -> None:
+    """Bring the ROM map up to the latest scan, and show it in the READMEs that don't yet. A scan changes no count, so
+    no save follows it: a checkpoint (repository_progress.snapshot) asks for this, and finished games get theirs."""
+    targets = [(folder / "README.md", "")]
+    if folder.name == "progress" and (folder.parent / "build.json").is_file():
+        targets.append((folder.parent / "README.md", "progress/"))
+    if (folder / ROM_CARD).is_symlink():
+        return
+    _rom_map(net, proj, folder, full_title(proj, net.cfg(proj)))
+    if not (folder / ROM_CARD).is_file():
+        return
+    for path, prefix in targets:
+        if path.is_symlink() or not path.is_file():
+            continue
+        before = path.read_bytes()
+        try:
+            text = before.decode("utf-8")
+        except UnicodeError:
+            continue
+        newline = "\r\n" if "\r\n" in text else "\n"
+        found = re.search(r"<!-- decompdecomp:visuals:start -->.*?<!-- decompdecomp:visuals:end -->", text, re.S)
+        last = f"]({prefix}{GRID_CARD})"
+        if found is None or ROM_CARD in found[0] or last not in found[0]:
+            continue
+        shown = found[0].replace(last, f"{last}{newline * 2}![{ROM_ALT}]({prefix}{ROM_CARD})", 1)
+        path.write_bytes((text[:found.start()] + shown + text[found.end():]).encode("utf-8"))
 
 
 def full_title(proj, cfg) -> str:
@@ -168,8 +216,7 @@ def _update_root(folder, details, progress, port=None, asm_key=""):
         return
     text = path.read_bytes().decode("utf-8")
     newline = "\r\n" if "\r\n" in text else "\n"
-    visuals = (f"![Decompilation completion treemap](progress/{CARD})\n\n"
-               f"![Decompilation completion and function map](progress/{GRID_CARD})\n\n"
+    visuals = (f"{_pictures(folder, 'progress/')}\n\n"
                f"Green: matched. {asm_key}Gold: attempted. Grey: open. Red: set aside.")
     blocks = [(name, content) for name, content in (("details", details), ("progress", progress), ("visuals", visuals),
                                                     ("port", port)) if content is not None]
