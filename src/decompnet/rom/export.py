@@ -32,7 +32,8 @@ from .symbols import AUTO_NAME
 
 _ADDR_COMMENT = re.compile(r"/\*\s*([0-9A-F]+)\s+([0-9A-F]{8})\b")
 _BSS_COMMENT = re.compile(r"/\*\s*([0-9A-F]{8})\s*\*/\s*\.space")
-_DEFINES = re.compile(r"^\s*(?:glabel|dlabel|jlabel|alabel|ehlabel)\s+(\w+)|^\s*\.globl\s+(\w+)|^\s*(\w+):", re.M)
+# The names an assembly file gives the whole link: macro.inc's labels and .globl. A bare `name:` is local to its object.
+_DEFINES = re.compile(r"^\s*(?:glabel|dlabel|jlabel|alabel|ehlabel|\.globa?l)\s+(\w+)", re.M)
 DISCARD = ["*(.reginfo)", "*(.MIPS.abiflags)", "*(.MIPS.options)", "*(.pdr)", "*(.comment)", "*(.mdebug*)",
            "*(.gnu.attributes)", "*(.note*)", "*(.gptab.*)"]
 
@@ -92,6 +93,42 @@ def _entry_reads_available(reads, image, segments, mappings):
     return True
 
 
+def _entry_data_mappings(reads, image, segments, mappings, rom: int, vram: int) -> list[dict] | None:
+    """`mappings` with what an entry's constant reads need, or None when the image can't show them. A game can read its
+    constants at addresses no segment has (a TLB mapping: 0x0013A448 for the bytes loaded at 0x8013A448). The matcher
+    reads those where the function's own code was loaded from (app/engine/core.py, own_image), so name that for the
+    standalone judge, under the same conditions: the bytes agree and nothing loaded elsewhere lies between them."""
+    mappings = list(mappings)
+    code = [s for s in segments if s.get('type') == 'code']
+    owner = next((s for s in code if s['start'] <= rom < (s['end'] or len(image))), None)
+    for address, size, expected in reads:
+        read = [(address, size, expected)]
+        if _entry_reads_available(read, image, segments, mappings):
+            continue
+        covered = any(s['vram'] <= address and address + size <= s['vram'] + (s['end'] or len(image)) - s['start']
+                      for s in code) or any(
+            m['vram'] <= address and address + size <= m['vram'] + m['rom_end'] - m['rom_start'] for m in mappings)
+        if covered or owner is None:
+            return None
+        delta = vram - rom
+        at = (address | 0x80000000 if address < 0x80000000 <= vram else address) - delta
+        if at < 0 or at + size > len(image) or image[at:at + size] != expected:
+            return None
+        low, high = min(at, owner['start']), max(at + size, owner['end'] or len(image))
+        if any(s['start'] < high and low < (s['end'] or len(image)) and s['vram'] - s['start'] != delta for s in code):
+            return None
+        new = {'rom_start': at, 'rom_end': at + size, 'vram': address}
+        # one read can span what two earlier ones named: keep touching ranges as one
+        for old in [m for m in mappings if m['vram'] - m['rom_start'] == address - at
+                    and m['rom_start'] <= new['rom_end'] and new['rom_start'] <= m['rom_end']]:
+            mappings.remove(old)
+            start = min(old['rom_start'], new['rom_start'])
+            new = {'rom_start': start, 'rom_end': max(old['rom_end'], new['rom_end']),
+                   'vram': address - at + start}
+        mappings.append(new)
+    return mappings
+
+
 def _auto_addresses(texts, defined, segments=()) -> dict[str, int]:
     """The automatic names (func_8C000000, D_800A1234) these sources use that nothing defines, each at the address
     its name carries, so the standalone link can resolve them. `segments`: the split's segment names, any of which
@@ -108,6 +145,14 @@ def _auto_addresses(texts, defined, segments=()) -> dict[str, int]:
             if (m := AUTO_NAME.fullmatch(base)) and word not in defined:
                 found.setdefault(word, int(m.group(1), 16))
     return found
+
+
+def _assembly_definitions(texts: dict[str, str], functions) -> set[str]:
+    """The names the built assembly defines, from each file's text by its path in the tree. A function in C is compiled
+    instead of its splat file, so a label only that file has (a named datum splat placed inside its code) is defined
+    nowhere and needs its address from the symbols."""
+    unbuilt = {f["asm"] for f in functions if f["kind"] == "c"}
+    return {m[1] for path, text in texts.items() if path not in unbuilt for m in _DEFINES.finditer(text)}
 
 
 class ExportError(RuntimeError):
@@ -719,7 +764,7 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
             return row, unit, hdr, None, error
 
     entry_segments = _segments(_export_segments(split_config, known))
-    entry_mappings = cfg.get("audit_data_mappings") or []
+    entry_mappings = list(cfg.get("audit_data_mappings") or [])
     _mark_shared_delays(functions, rows, image, console)
     objects, private, as_fallback = [], [], []
     check = getattr(log, 'check_cancel', lambda: None)
@@ -759,7 +804,9 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
                 # can bind the same compiler helper name to a different address.
                 # Recompile and judge this entry every build; the builder can retain
                 # scattered original pools and other function bodies without placing them in this entry's slot.
-                if not _entry_reads_available(linked.required_data_reads, image, entry_segments, entry_mappings):
+                mapped = _entry_data_mappings(linked.required_data_reads, image, entry_segments, entry_mappings,
+                                              f['rom'], f['vram'])
+                if mapped is None:
                     as_fallback.append((f['name'], 'its constant data cannot be verified in the exported image'))
                     f['kind'] = 'asm'
                     continue
@@ -768,6 +815,7 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
                 except (ValueError,TypeError) as error:
                     as_fallback.append((f['name'],problem or str(error)));f['kind']='asm';continue
                 f['entry_only']=True
+                entry_mappings = mapped
                 if shared_delay:
                     f['shared_delay'] = shared_delay
                 bases={}
@@ -847,11 +895,10 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
             blobs.append((seg, obj, stub, f"assets/{name}.bin"))
 
     # 4. what the linker needs: segments, pieces, functions, symbols (build.py writes game.ld from it)
-    defined = set()
-    asm_texts = []
-    for path in (out / "asm").glob("**/*.s"):
-        asm_texts.append(path.read_text(errors="replace", encoding="utf-8"))
-        defined.update(next(x for x in m.groups() if x) for m in _DEFINES.finditer(asm_texts[-1]))
+    asm_by_path = {path.relative_to(out).as_posix(): path.read_text(errors="replace", encoding="utf-8")
+                   for path in (out / "asm").glob("**/*.s")}
+    asm_texts = list(asm_by_path.values())
+    defined = _assembly_definitions(asm_by_path, functions)
     defined.update(f["name"] for f in functions)
     layout = []
     for seg in segments:
