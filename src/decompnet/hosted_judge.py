@@ -382,21 +382,20 @@ def signatures_for(net, proj, fn, source, call_signatures=None):
     # A saved source can call a callee by the address name it had before the project renamed it (`func_80015F0C(0)` for
     # `allocTextNodeObject(void)`): it still links, but the name lookup above misses its matched C, and a stray argument
     # m2c gave it went unreported (200 points of an effect spawner's diff). Read those by address, under the source's name.
-    stale = {int(m[1], 16): m[0] for m in (_re.fullmatch(r"func_([0-9A-Fa-f]{8})", n) for n in names) if m}
-    stale = {vram: name for vram, name in stale.items() if name not in callees}
+    stale = call_signatures.stale_names(n for n in names if n not in callees)
     if stale:
         for r in store.all(
-                "SELECT name, vram, matched_source FROM functions WHERE project_id=? AND status='matched' AND "
+                "SELECT name, vram, unit, matched_source FROM functions WHERE project_id=? AND status='matched' AND "
                 "matched_source IS NOT NULL AND vram IN (SELECT value FROM json_each(?))", proj["id"],
                 json.dumps(sorted(stale))):
-            if (r["vram"] in stale and r["name"] != stale[r["vram"]]
-                    and (not refs.get('names') or refs['names'].get(r['vram']) == r['name'])):
-                callees[stale[r["vram"]]] = _re.sub(rf"\b{_re.escape(r['name'])}\b", stale[r["vram"]], r["matched_source"])
+            old = call_signatures.stale_name(stale, r)
+            if old and r["name"] != old and (not refs.get('names') or refs['names'].get(r['vram']) == r['name']):
+                callees[old] = _re.sub(rf"\b{_re.escape(r['name'])}\b", old, r["matched_source"])
     asm = fn["asm"] or ""
-    addresses = sorted({int(h, 16) for h in _re.findall(r"\bjal\s+func_([0-9A-Fa-f]{8})\b", asm)})
-    aliases = {f"func_{r['vram']:08X}": r["name"] for r in store.all(
-        "SELECT name, vram FROM functions WHERE project_id=? AND vram IN (SELECT value FROM json_each(?))",
-        proj["id"], json.dumps(addresses))}
+    called = call_signatures.stale_names(_re.findall(r"\bjal\s+(func_\w+)", asm))
+    aliases = {old: r["name"] for r in store.all(
+        "SELECT name, vram, unit FROM functions WHERE project_id=? AND vram IN (SELECT value FROM json_each(?))",
+        proj["id"], json.dumps(sorted(called))) if (old := call_signatures.stale_name(called, r))}
     header = net._context(proj["id"], fn["unit"])["header"]
     from . import arch as _arch
     findings = call_signatures.check(fn["name"], source, header, callees, callers, asm, aliases,
