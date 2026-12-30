@@ -60,7 +60,8 @@ Do not search the data home or project folders with `grep`/`find`: `next` alread
   code or wrong stores to lower a score.
 - `volatile` is allowed, and expected, on a hardware register's read or write, as the SDK declares it:
   `*(volatile u32 *) 0xA4600010`, or `extern volatile u32 D_A4600010;`; on the GBA and DS, I/O at 0x04000000 and
-  up: `*(volatile u16 *) 0x04000208 = 1;` (IME). A local pointer to a register may be volatile too, as the GBA SDK's
+  up: `*(volatile u16 *) 0x04000208 = 1;` (IME). On the GBA only, also the cartridge's save memory (SRAM and flash,
+  0x0E000000 to 0x0E00FFFF): `*(volatile u8 *) 0x0E005555 = 0xAA;`. A local pointer to a register may be volatile too, as the GBA SDK's
   DmaSet is written (the last read goes through the same base register):
   `volatile u32 *dma = (volatile u32 *) 0x040000D4; dma[0] = src; dma[1] = dst; dma[2] = ctl; dma[2];`
   It must start at a literal register address and only be indexed or dereferenced (no `dma++`, `dma += n` or other

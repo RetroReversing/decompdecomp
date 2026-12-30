@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from decompnet import hosted_judge, toolchains
+from decompnet import consoles, hosted_judge, toolchains
 from decompnet.app import compiler_experiments, match_brief
 from tests.test_hosted import project
 from tests.test_match_skill_setup import load
@@ -56,6 +56,38 @@ def test_volatile_on_a_hardware_register_is_ordinary_c(source):
 ])
 def test_volatile_elsewhere_is_still_refused(source):
     assert any("volatile" in f for f in haiku.faults(source))
+
+
+AGBCC = [{"toolchain": "old_agbcc", "flags": ["-O2"]}]
+SAVE_MEMORY = [
+    "void f(void) { *(volatile u8 *)0x0E005555 = 0xAA; *(volatile u8 *)0x0E002AAA = 0x55; }",
+    "extern volatile u8 D_0E00FFFF; u8 f(void) { return D_0E00FFFF; }",
+    "void f(void) { volatile u8 *p = (u8 *)0x0E005555; *p = 0xAA; }",
+]
+
+
+@pytest.mark.parametrize("source", SAVE_MEMORY)
+def test_volatile_on_the_gbas_save_memory_is_ordinary_c_on_the_gba_only(source):
+    assert haiku.faults(source, ranges=haiku.hardware(AGBCC)) == []
+    for profiles in ([OWN], [{"toolchain": "msvc-7.1", "flags": []}]):
+        assert any("volatile" in f for f in haiku.faults(source, ranges=haiku.hardware(profiles)))
+
+
+@pytest.mark.parametrize("source", [
+    "u32 f(void) { return *(volatile u32 *)0x02000000; }",  # work RAM
+    "void f(void) { *(volatile u8 *)0x0E010000 = 0; }",
+    "void f(void) { volatile u8 *p = (u8 *)0x0E005555; p++; *p = 0; }",  # it must stay on hardware
+    "void f(void) { volatile u8 *p = (u8 *)0x0E005555; p = (u8 *)0x03000000; *p = 0; }",
+])
+def test_other_volatile_is_still_refused_on_the_gba(source):
+    assert any("volatile" in f for f in haiku.faults(source, ranges=haiku.hardware(AGBCC)))
+
+
+def test_the_gbas_compilers_and_no_others_are_told_apart():
+    gba = {c.id for c in consoles.get("gba").compilers}
+    assert gba and all(haiku.GBA_COMPILER.match(cid) for cid in gba)
+    others = {c.id for console in consoles.CONSOLES if console.id != "gba" for c in console.compilers} - gba
+    assert [cid for cid in others if haiku.GBA_COMPILER.match(cid)] == []
 
 
 DMA = "volatile u32 *dma = (volatile u32 *)0x040000D4;"
