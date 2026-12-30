@@ -45,6 +45,12 @@ HELD_RANGES = ((0x80000000, 0x80800000, "RDRAM"),)
 MAX_BREAKS = 16384  # execution breakpoints one run takes (the pinned core's, checked in constant time)
 SO = "dylib" if sys.platform == "darwin" else "so"  # (not on Windows: the frontend uses dlopen)
 
+# A streamed run that has passed no retrace and sent no call for this long is a game that never starts its video: its
+# VI count can't end the run, so only the whole timeout would (15 minutes, and again with the Expansion Pak, for each
+# observation: an hour for the demo ROM's import). Real games reach retrace 120 in 2-10 s, on a loaded computer too.
+STARTUP_TIMEOUT = 90.0
+
+
 class EmulatorError(RuntimeError):
     pass
 
@@ -442,7 +448,8 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
     `first_only`: each break
     is reported once and then switched off, so thousands of them (every function of a game: app/function_trace.py) cost
     the run almost nothing; `scenes`: VIs at which every break is switched on again, to be reported once more in the
-    scene that starts there. `audio_log`: the file the audio plugin writes each buffer the game plays to, with its retrace
+    scene that starts there. A streamed run (`on_call`) that shows no sign of its video within STARTUP_TIMEOUT ends
+    as timed out. `audio_log`: the file the audio plugin writes each buffer the game plays to, with its retrace
     (audio.c; port/sound_log.py reads it). Breaks given this way reach the frontend in a file, not the environment."""
     # whoever asked for a run wants it: build it now rather than refuse. Its progress goes to stderr: a tool worker's
     # stdout carries its replies (app/tool_workers.py)
@@ -450,6 +457,9 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
     if folder is None:
         raise EmulatorError("The reversing emulator isn't installed: install mupenRE under Compilers & tools → Tools (it builds from its source).")
     env = {**os.environ, "EMU_VIS": str(vis), "EMU_MAX": str(max_hits), "EMU_FROM": str(report_from)}
+    # The frontend ends itself a minute after this timeout would have: when this process is killed, nothing else does
+    # (a game that never starts its video was left running a core for over an hour).
+    env["EMU_TIMEOUT"] = str(int(timeout) + 60)
     for key in ("EMU_INPUT", "EMU_DUMP", "EMU_WATCH", "EMU_BREAK", "EMU_BREAK_FILE", "EMU_FIRST", "EMU_SCENES", "EMU_8MB",
                 "EMU_FRAME_DUMP", "EMU_INPUT_CLOCK", "EMU_VI_FRAME_DUMP", "EMU_CALL_SOCKET", "EMU_RECORD",
                 "EMU_RECORD_PENDING", "EMU_MEMPAK", "EMU_PATCH", "EMU_WRITES"):
@@ -498,7 +508,17 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
             listing.write_text(",".join(f"{a & 0xFFFFFFFF:X}" for a in breaks))
             env["EMU_BREAK_FILE"] = str(listing)
         stream_stop, stream_errors, stream_thread, server = threading.Event(), [], None, None
+        video, last_sign = on_call is None, [time.monotonic()]  # (only a streamed run says how far it has got)
         if on_call is not None:
+            observe_call = on_call
+
+            def on_call(pc, vi, registers, ram):
+                nonlocal video
+                video = video or vi > 0
+                try:
+                    return observe_call(pc, vi, registers, ram)
+                finally:
+                    last_sign[0] = time.monotonic()
             path = str(Path(tmp) / 'calls.sock')
             server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             server.settimeout(0.2)
@@ -522,6 +542,7 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
         proc = subprocess.Popen(limits.capped([str(a) for a in argv]), cwd=tmp, env=env, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
         started, cut, last_stream_vi = time.monotonic(), False, 0
+        last_sign[0] = started
         # line by line: a run cut short keeps what it reported (a killed run's child can hold the pipe open)
         lines: queue.Queue = queue.Queue()
 
@@ -534,7 +555,9 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
         ended = False
         kept = _Output()
         while not ended:  # the run, ended early by `stop` (a user's Stop) or the timeout
-            if stop() or stream_errors or time.monotonic() - started > timeout:
+            now = time.monotonic()
+            if (stop() or stream_errors or now - started > timeout
+                    or (not video and now - last_sign[0] > STARTUP_TIMEOUT)):
                 cut = True
                 # Mark intentional shutdown before closing the socket so a
                 # partial snapshot is not mistaken for a transport failure.
@@ -554,6 +577,7 @@ def run(rom: Path, vis: int, *, inputs: str = "", dumps: dict[int, Path] | None 
                     last_stream_vi = max(last_stream_vi, retrace)
                 except (ValueError, IndexError):
                     continue
+                video = video or retrace > 0
                 if on_call_progress is not None:
                     try:
                         on_call_progress(retrace)

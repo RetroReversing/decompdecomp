@@ -3,6 +3,7 @@ a real run on the user's own ROM when the tool is installed and DECOMP_TEST_N64_
 import os
 import stat
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -529,3 +530,24 @@ def test_patches_reach_the_frontend_and_are_cleared_when_not_asked(tmp_path, mon
 def test_the_frontend_patches_code_with_the_pure_interpreter():
     source = (Path(emulator.__file__).parent / "frontend.c").read_text()
     assert "EMU_PATCH" in source and 'debugger || getenv("EMU_PATCH") ? 0 : 1' in source
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='the test frontend is a shell script')
+@pytest.mark.parametrize('video', [False, True])
+def test_a_streamed_run_of_a_game_that_never_starts_its_video_ends_early(tmp_path, monkeypatch, video):
+    """The demo ROM counts no VI, so only the whole timeout ended each observation: an hour for its import."""
+    script = tmp_path / 'mupenre-frontend'
+    script.write_text('#!/bin/sh\necho "call-progress $((120 * ' + str(int(video)) + '))" >&2\n'
+                      f'echo "$EMU_TIMEOUT" > "{tmp_path / 'limit'}"\nexec sleep 30\n')
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(emulator, 'installed', lambda: tmp_path)
+    monkeypatch.setattr(emulator, 'current', lambda folder, log=print: folder)
+    monkeypatch.setattr(emulator.limits, 'capped', lambda argv: argv)
+    monkeypatch.setattr(emulator, 'STARTUP_TIMEOUT', 0.5)
+    rom = tmp_path / 'game.z64'
+    rom.write_bytes(bytes(64))
+    started = time.monotonic()
+    run = emulator.run(rom, 300, breaks=[0x80001004], on_call=lambda *args: None, timeout=4)
+    assert run.timed_out and run.vis == 120 * video
+    assert (time.monotonic() - started > 3) == video  # one that shows its video keeps the whole timeout
+    assert (tmp_path / 'limit').read_text().strip() == '64'  # the frontend ends itself if this process is killed
