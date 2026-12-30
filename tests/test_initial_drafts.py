@@ -204,9 +204,16 @@ def test_compiler_receipt_retries_changed_inputs_but_skips_identical_failures(ne
 
 @pytest.mark.skipif(not seeds.available() or toolchains.installed('gcc-2.7.2-kmc') is None,
                     reason='needs pinned m2c and the period compiler')
-def test_callback_recovery_is_compiled_and_scored_by_the_ordinary_judge(network):  # noqa: F811
+def test_callback_recovery_is_compiled_and_scored_by_the_ordinary_judge(network, monkeypatch):  # noqa: F811
     from pathlib import Path
     net,proj,fn=network
+    # The recovery runs only for a draft that doesn't compile. m2c's fork (#10408) prints this call in a form that does,
+    # so the form its predecessor printed, a call through an int, stands in for the drafts that still don't.
+    run_m2c=seeds.run_m2c
+    def unrecovered(*args,**kwargs):
+        return run_m2c(*args,**kwargs).replace(
+            'M2C_FIELD(((unsigned char *)(&callbacks) + (arg0 * 4)), M2C_UNK (**)(), 0)();','*((arg0 * 4) + &callbacks)();')
+    monkeypatch.setattr(seeds,'run_m2c',unrecovered)
     instructions=[(0x27BDFFE8,'addiu $sp, $sp, -0x18'),(0xAFBF0014,'sw $ra, 0x14($sp)'),
                   (0x00041080,'sll $v0, $a0, 2'),(0x3C038000,'lui $v1, %hi(callbacks)'),
                   (0x24632000,'addiu $v1, $v1, %lo(callbacks)'),(0x00431021,'addu $v0, $v0, $v1'),
