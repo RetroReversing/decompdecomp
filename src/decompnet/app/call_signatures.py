@@ -275,6 +275,8 @@ def call_sites(asm, aliases=None):
     aliases = aliases or {}
     insns = _insns(asm)
     out = []
+    # a store that is loaded back from its slot saves a register: no argument of the first call it happens to precede
+    saves = {tuple(o) for m, o, _ in insns if m == 'lw' and len(o) == 2 and re.fullmatch(r'\$(?:s\d|ra|fp)', o[0])}
     for i, (mnemonic, ops, _) in enumerate(insns):
         if mnemonic != 'jal' or not ops:
             continue
@@ -282,13 +284,13 @@ def call_sites(asm, aliases=None):
         window = [insns[i + 1][:2]] if i + 1 < len(insns) else []  # before the call, the delay slot last
         if i + 1 < len(insns):
             written |= _writes(*insns[i + 1][:2])  # the delay slot
-            stacked |= _stack_arguments(*insns[i + 1][:2])
+            stacked |= set() if tuple(insns[i + 1][1]) in saves else _stack_arguments(*insns[i + 1][:2])
         for j in range(i - 1, -1, -1):
             m, o, label = insns[j]
             if _jumps(m) or (j > 0 and _jumps(insns[j - 1][0])):  # a branch, or the delay slot of one
                 break
             written |= _writes(m, o)
-            stacked |= _stack_arguments(m, o)
+            stacked |= set() if tuple(o) in saves else _stack_arguments(m, o)
             window.insert(0, (m, o))
             if label:
                 break
@@ -557,6 +559,7 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
                       'text': _unpassed_text(entry), 'registers': entry['registers'], 'held': entry['held']})
     told = {(entry['callee'], entry['line']) for entry in unpassed}  # the weaker call-site hint adds nothing there
     loaded = {}  # id(call) -> the argument positions the target sets for it
+    every_site = {}  # id(call) -> those that every site it may be sets
     temporaries, only_passed = {}, {}  # id(call) -> positions that only fed another, and that nothing but the call reads
     target_results = {}  # id(call) -> result evidence from a paired machine call
     for callee in {c['callee'] for c in c_calls}:
@@ -571,6 +574,7 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
                 paired = theirs
             loaded[id(call)] = {position for site in paired for position in site['set_args']}
             temporaries[id(call)] = {position for site in paired for position in site['spent_args']}
+            every_site[id(call)] = set.intersection(*(set(site['set_args']) for site in paired)) if paired else set()
             only_passed[id(call)] = set.intersection(*(set(site['unread_args']) for site in paired)) if paired else set()
     unread = set()
     for call in c_calls:
@@ -632,6 +636,15 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
                 f"{', '.join(map(_argument_place, past))} for this call and nothing else reads {them}: {callee} may hand "
                 f"{them} on (its own C then lacks the parameter). Pass {them}, with {callee} declared with `()` or the "
                 f"extra parameter{'s' if len(past) != 1 else ''} for this caller.")
+        if definition and definition['params'] == n and n >= len(ARG_REGS) and not definition['varargs'] \
+                and n in every_site.get(id(call), ()) \
+                and all(pointer or _one_register(kind, scalars)
+                        for kind, pointer in zip(definition['types'], definition['pointers'])):
+            # (a parameter the callee never reads leaves no trace in its own code)
+            add('stack-argument', callee, call['line'],
+                f"{where} passes {n}, as {callee}'s matched C takes, but the target also stores to "
+                f"{_argument_place(n)} for this call: it passes at least {n + 1} (the callee may not read it). Add the "
+                f"value stored there, with {callee} declared with `()` or the extra parameter for this caller.")
         if definition and definition['ret'] == 'void' and call['used']:
             result = target_results.get(id(call))
             if result is True:
