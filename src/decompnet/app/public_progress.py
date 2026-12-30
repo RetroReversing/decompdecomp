@@ -546,6 +546,7 @@ def _fill(functions: dict, mine: dict, theirs: dict, places: dict) -> None:
 
 BUNDLE_RAW = 150_000  # characters of a part's JSON before compression (about 30 KB compressed)
 BUNDLE_VERSION = 1
+BUNDLE_PART = 700_000  # compressed characters of one part: the Worker refuses a larger one (413)
 
 
 def bundle(net, slug: str, published: set[str]) -> tuple[dict[str, str], dict]:
@@ -589,6 +590,15 @@ def bundle(net, slug: str, published: set[str]) -> tuple[dict[str, str], dict]:
             headers[unit] = context["header"]
     groups: list[dict] = []
     for kind, by_file in (*files.items(), ("headers", {u: [h] for u, h in headers.items()})):
+        if kind != "headers":  # a file too big for one part (all of a game's C can be in one) splits by function
+            split = {}
+            for file, entries in by_file.items():
+                if len(json.dumps(entries)) > BUNDLE_RAW:
+                    for entry in entries:
+                        split.setdefault(f"{file}\0{entry['name']}", []).append(entry)
+                else:
+                    split[file] = entries
+            by_file = split
         total = sum(len(json.dumps(v)) for v in by_file.values())
         buckets = 1
         while total / buckets > BUNDLE_RAW:
@@ -614,9 +624,15 @@ def bundle(net, slug: str, published: set[str]) -> tuple[dict[str, str], dict]:
     return parts, manifest
 
 
-def send_bundle(net, slug: str, data: dict, game: dict, published: set[str], kept: dict, post, save) -> None:
+def send_bundle(net, slug: str, data: dict, game: dict, published: set[str], kept: dict, post, save,
+                log=print) -> None:
     """Send the parts the page doesn't have, then the list of them (the page drops parts no longer listed)."""
     parts, manifest = bundle(net, slug, published)
+    large = [digest for digest, packed in parts.items() if len(packed) > BUNDLE_PART]
+    for digest in large:  # (one header or function too big even alone: the rest still goes up)
+        log(f"  Left a part of the downloadable C out: {len(parts.pop(digest)):,} characters compressed, "
+            f"and the page takes {BUNDLE_PART:,}.")
+    manifest["parts"] = sorted(parts)
     on_page = set(kept.get("bundle_parts") or [])
     waiting, size = [], 0
     for digest in sorted(parts):
@@ -1206,7 +1222,7 @@ def publish(net, home: Path, slug: str, log, *, post=_post, is_public=_is_public
         _write(sent_path, {"url": data["url"], "functions": sent, "details": kept})
     if net.is_rom(proj) and project.get("names", True) and repo["kind"] == "none":
         send_bundle(net, slug, data, game, set(sent), kept, post,
-                    lambda: _write(sent_path, {"url": data["url"], "functions": sent, "details": kept}))
+                    lambda: _write(sent_path, {"url": data["url"], "functions": sent, "details": kept}), log)
     _progress(log, done, total)
     with _lock:
         data = settings(home)
