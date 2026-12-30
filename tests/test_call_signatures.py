@@ -437,8 +437,9 @@ def test_an_overlay_s_split_name_finds_the_renamed_callee_of_its_own_segment():
         def all(self, sql, *args):
             return [] if 'name IN' in sql and 'vram IN' not in sql or 'vram' not in sql else rows
     store = Store()
-    net = SimpleNamespace(project_store=lambda _id: store, _context=lambda *_: {'header': ''}, xrefs=lambda *_: {})
-    fn = {'name': 'f', 'vram': None, 'unit': 'u', 'asm': 'jal func_8016DF24_code_8015C000\n nop\n'}
+    net = SimpleNamespace(project_store=lambda _id: store, _context=lambda *_: {'header': ''}, xrefs=lambda *_: {
+        'called_by': {}, 'names': {0x80240000: 'f'}})  # (the callee's bank is not one of the references')
+    fn = {'name': 'f', 'vram': 0x80240000, 'unit': 'u', 'asm': 'jal func_8016DF24_code_8015C000\n nop\n'}
     source = 'void f(void) { func_8016DF24_code_8015C000(1); }'
     found = hosted_judge.signatures_for(net, {'id': 1, 'arch': 'mips'}, fn, source)
     assert [(one['kind'], one['callee']) for one in found['findings']] == [('extra-argument', 'func_8016DF24_code_8015C000')]
