@@ -138,3 +138,15 @@ def test_an_unmatched_callee_that_reads_only_float_registers_is_declared_with_fl
     # a later block may read what the entry path does not reach, and a double is not two floats
     assert declared(reads_floats + '/* 0 0 0 */ lw $v0, 0x0($a2)\n') == []
     assert declared(reads_floats.replace('c.lt.s', 'c.lt.d')) == []
+
+
+def test_a_void_callee_whose_result_the_caller_reads_is_left_to_m2c():
+    """The value of the first call is kept by the next call's delay slot: declared void, m2c gave it to the second."""
+    read = callee_prototypes.result_read
+    kept = 'jal        spawn\nori        $a2, $a2, 1\naddu       $a0, $s1, $zero\njal        other\n addu      $s2, $v0, $zero\n'
+    assert read(kept, 'spawn') and not read(kept, 'other')
+    assert read('/* 1 2 3 */  jal spawn\nnop\nsw         $v0, 0x10($sp)\n', 'spawn')
+    assert read('jal spawn\nnop\nbeqz       $v0, .L1\nnop\n', 'spawn')
+    assert not read('jal spawn\naddu $s0, $v0, $zero\nlui $v0, 1\nsw $v0, 0($s0)\n', 'spawn')  # (the slot runs before the call)
+    assert not read('jal spawn\nnop\n.L800:\naddu $s0, $v0, $zero\n', 'spawn')
+    assert not read('jal spawn\nnop\njal other\nnop\naddu $s0, $v0, $zero\n', 'spawn')

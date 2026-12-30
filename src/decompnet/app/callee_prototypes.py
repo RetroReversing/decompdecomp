@@ -191,6 +191,39 @@ def own_prototype(net, proj, fn, asm, header):
     return f'{returns} {name}({", ".join(types)});'
 
 
+_LINE = re.compile(r'^\s*(?:/\*.*?\*/\s*)?([a-z][a-z0-9.]*)(?:\s+(.*?))?\s*$')
+_WRITES_FIRST_NOT = re.compile(r'(?:sw[lr]?|s[bhd]|swc1|sdc1|b\w*|j\w*|mult\w*|div\w*|mt\w+|ctc1|c\..*|t\w*)$')
+
+
+def result_read(asm, name):
+    """Whether the code after a call of `name` reads $v0 before anything sets it: the callee hands a value back. A callee
+    matched as `void` can do that (its bytes are the same), and declaring it so made m2c give the value to the next call.
+    Read in line order up to a label, a branch or the next call's delay slot."""
+    lines = (asm or '').splitlines()
+    for at, line in enumerate(lines):
+        call = _LINE.match(line)
+        if not call or call[1] != 'jal' or call[2] != name:
+            continue
+        last = None
+        for after in lines[at + 1:]:
+            if after.rstrip().endswith(':'):
+                break
+            hit = _LINE.match(after)
+            if not hit:
+                continue
+            if last is None:  # (the call's own delay slot runs before it)
+                last = 0
+                continue
+            operation, operands = hit[1], (hit[2] or '').split(',')
+            first_is_read = bool(_WRITES_FIRST_NOT.match(operation))
+            if any(re.search(r'\$(?:v0|2)\b', o) for o in operands[0 if first_is_read else 1:]):
+                return True
+            if last or not first_is_read and re.match(r'\s*\$(?:v0|2)\b', operands[0]):
+                break
+            last = int(operation[0] in 'bj' and operation != 'break')
+    return False
+
+
 def of_callees(net, proj, fn, asm, header):
     """([prototype lines], {typedef names}) of the matched functions `fn` calls that the header doesn't declare."""
     blank = _blank(header)
@@ -210,6 +243,8 @@ def of_callees(net, proj, fn, asm, header):
                 lines.append(f"{returns} {row['name']}({', '.join(parameters)}); {CALLEE_MARK}")
             continue
         if found := prototype(row['matched_source'], row['name'], blank):
+            if found[0].startswith('void ') and not found[0].startswith('void *') and result_read(asm, row['name']):
+                continue  # (m2c reads the use instead)
             lines.append(f'{found[0]} {CALLEE_MARK}')
             needed |= found[1]
     return lines, needed
