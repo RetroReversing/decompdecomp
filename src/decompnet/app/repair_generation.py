@@ -73,7 +73,7 @@ def _bounded(function, args, kwargs):
     request_limited = False
     if state and state.deadline is not None:
         remaining = state.deadline - time.monotonic()
-        if remaining <= 0:
+        if remaining <= 0 and not getattr(function, '_prefetched_instant', False):
             state.incomplete = True
             return []
         if maximum <= 0 or remaining < maximum:
@@ -330,7 +330,13 @@ def _call_stage(function,*args,**kwargs):
         return result
     if state.deadline is not None and time.monotonic() >= state.deadline:
         state.incomplete = True
-        return []
+        # An answer the library already gave costs nothing and was paid for before the deadline: kept.
+        if not getattr(function, '_prefetched_instant', False):
+            hit = getattr(function, '_prefetched_hit', lambda *_a, **_k: NotImplemented)(*args, **kwargs)
+            if hit is NotImplemented:
+                return []
+            count(state, hit)
+            return list(hit)
     started=time.monotonic();state.generation_depth+=1
     try:
         result = list(_bounded(function, args, kwargs))

@@ -36,7 +36,10 @@ import sys
 import threading
 import time
 from collections import Counter
+from contextlib import contextmanager
 from importlib import import_module
+
+from ..repairs import _bounded as bounded
 
 log = logging.getLogger('decompdecomp')
 DISABLED = ('0', 'off', 'false', 'no')
@@ -217,6 +220,24 @@ def _compact_payload(calls, library):
     return payload
 
 
+@contextmanager
+def _until(kwargs):
+    """Ask the lane process by the routed request's own deadline: the parent's `_by`, or its search's when nearer."""
+    generation = kwargs.get('_generation')
+    found = [kwargs.get('_by'), generation.get('deadline') if isinstance(generation, dict) else None]
+    token = bounded.BY.set(min((value for value in found if value is not None), default=None))
+    try:
+        yield
+    finally:
+        bounded.BY.reset(token)
+
+
+def _seconds(by):
+    """What the lane process may spend: most of the time to the request's deadline `by` (the Python worker's rules run in
+    the rest), and short of TIMEOUT, after which every answer is lost, without one."""
+    return TIMEOUT * .9 if by is None else max(0., .7 * (by - time.monotonic()))
+
+
 def _ask(routed, check):
     """{index: value} the lane process answered of `routed`, or None when there is no lane process that can."""
     from . import rust_permuter
@@ -226,12 +247,16 @@ def _ask(routed, check):
         return None
     indices = list(routed)
     payload = _compact_payload([routed[index] for index in indices], library)
+    payload['seconds'] = _seconds(bounded.BY.get())
     reply = server.generate(payload, check, TIMEOUT)
     results = (reply or {}).get('results')
     if not isinstance(results, list) or len(results) != len(indices):
         if reply and reply.get('unsupported'):
             log.info('Rust proposal generation unsupported: %s', reply['unsupported'])
         return None
+    if reply.get('late'):
+        log.warning('Rust proposal generation stopped at its deadline: %s calls not answered; still running: %s',
+                    reply.get('unanswered'), ', '.join(map(str, reply['late'][:16])))
     answered = {index: result['value'] for index, result in zip(indices, results)
                 if isinstance(result, dict) and isinstance(result.get('value'), list)}
     _count(rust_calls=len(answered), rust_unsupported=len(indices) - len(answered), rust_ms=int(reply.get('ms') or 0))
@@ -298,16 +323,19 @@ def _route_diff_gated(request, run, check, current):
     if planned is None:
         return None
     args, kwargs, full, rust_call = planned
-    answered = _ask({0: rust_call}, check)
+    with _until(kwargs):
+        answered = _ask({0: rust_call}, check)
     if (not answered or 0 not in answered) and rust_call['name'] == 'diff_gated_repairs.proposals' and args[4].startswith('gcc-2.7.2-kmc'):
         # Older repair libraries without full KMC GCC `proposals` still have `kmc_library_blocks`.
         full = False
         rust_call = {'kind': 'dispatch', 'name': 'diff_gated_repairs.kmc_library_blocks', 'args': rust_call['args']}
-        answered = _ask({0: rust_call}, check)
+        with _until(kwargs):
+            answered = _ask({0: rust_call}, check)
     if (not answered or 0 not in answered) and rust_call['name'] == 'diff_gated_repairs.kmc_library_blocks':
         # Older repair libraries without `kmc_library_blocks` still have `measured_prefix`.
         rust_call = {'kind': 'dispatch', 'name': 'diff_gated_repairs.measured_prefix', 'args': rust_call['args'][:8]}
-        answered = _ask({0: rust_call}, check)
+        with _until(kwargs):
+            answered = _ask({0: rust_call}, check)
     if not answered or 0 not in answered:
         return None
     value = answered[0]
@@ -505,7 +533,8 @@ def _route_draft(request, run, check, current):
     if planned is None:
         return None
     args, kwargs, routed, meta = planned
-    answered = _ask(routed, check)
+    with _until(kwargs):
+        answered = _ask(routed, check)
     if not answered:
         return None
     raw_source = args[0]
@@ -548,7 +577,8 @@ def draft_proposals(args, kwargs, check):
     if planned is None:
         return None
     parsed_args, parsed_kwargs, routed, meta = planned
-    answered = _ask(routed, check)
+    with _until(parsed_kwargs):
+        answered = _ask(routed, check)
     if not answered:
         return None
     raw_source = parsed_args[0]
@@ -599,7 +629,8 @@ def route(request, run, check):
             return diff_gated
         return _route_draft(request, run, check, current)
     calls, kwargs, single, routed = planned
-    answered = _ask(routed, check)
+    with _until(kwargs):
+        answered = _ask(routed, check)
     if not answered:
         return None
     _INSIDE.active = True

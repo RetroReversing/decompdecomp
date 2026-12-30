@@ -13,6 +13,8 @@ import time
 from dataclasses import asdict
 from importlib import import_module
 
+from ..repairs import _bounded as bounded
+
 log = logging.getLogger('decompdecomp')
 IN_SERVER = False  # tests that stub a library function set this: the stub lives in their process, not the child's
 
@@ -70,7 +72,13 @@ class RemoteSymbols:
 def serve(name, args, kwargs, ask):
     """In the child: run call `name`, its `_callbacks` answered by the app through `ask`."""
     if name == 'batch':
-        return [serve(item[0], item[1], dict(item[2]) if len(item) > 2 else {}, ask) for item in args]
+        results = []
+        for at, item in enumerate(args):
+            if bounded.left() <= 0:  # the calls made keep their answers; the rest are given up together
+                bounded.late(f'Proposal calls stopped at their deadline: {at} of {len(args)} answered, next was {item[0]}')
+                return results + [[] for _ in args[at:]]
+            results.append(serve(item[0], item[1], dict(item[2]) if len(item) > 2 else {}, ask))
+        return results
     module, function = _target(name)
     callbacks = set(kwargs.pop('_callbacks', ()))
     if 'resolve' in callbacks:
@@ -109,8 +117,9 @@ def generate(name, args, kwargs, *, resolve=None, symbols=None, read_data=None):
     try:
         if IN_SERVER:
             raise ValueError('in the server')
-        request = json.dumps([list(args), {**kwargs, '_call': name, '_callbacks': callbacks}],
-                             ensure_ascii=False).encode()
+        budget = max(30, 2 * repair_generation.FAMILY_SECONDS)
+        request = json.dumps([list(args), {**kwargs, '_call': name, '_callbacks': callbacks,
+                                           '_by': time.monotonic() + .85 * budget}], ensure_ascii=False).encode()
     except (TypeError, ValueError):
         log.info('proposal call %s has inputs the subprocess cannot be sent; running it in the server', name)
         module, function = _target(name)
@@ -140,8 +149,9 @@ def library(calls):
     try:
         if IN_SERVER:
             raise ValueError('in the server')
-        request = json.dumps([[[call[0], list(call[1]), call[2] if len(call) > 2 else {}] for call in calls], {'_call': 'batch'}],
-                             ensure_ascii=False).encode()
+        budget = max(30, 2 * repair_generation.FAMILY_SECONDS)
+        request = json.dumps([[[call[0], list(call[1]), call[2] if len(call) > 2 else {}] for call in calls],
+                              {'_call': 'batch', '_by': time.monotonic() + .85 * budget}], ensure_ascii=False).encode()
     except (TypeError, ValueError):
         return [getattr(import_module(_target(call[0])[0]), _target(call[0])[1])(*call[1], **(call[2] if len(call) > 2 else {})) for call in calls]
     library_skew.ensure()

@@ -155,8 +155,16 @@ class Worker:
                 raise NetworkError('Local proposal generation failed: '+result['error'])
             from .repair_generation import report_cut_off
             report_cut_off(result.pop('cut_off',None) or ())
+            for message in result.pop('late',None) or ():
+                log.warning('%s',message)
+            if result.pop('abandoned',False):
+                self.close()  # a repair it gave up on still runs in it
             return result
-        except BaseException:
+        except BaseException as error:
+            from .draft_repairs import _ProposalDeadline
+            if isinstance(error,_ProposalDeadline):
+                log.warning('Proposal worker %s was stopped at its deadline while running %s',self.process.pid,
+                            self.last_stage() or 'its repair batch')
             self.close()
             raise
         finally:
