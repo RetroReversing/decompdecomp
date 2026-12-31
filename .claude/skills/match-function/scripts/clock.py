@@ -68,7 +68,8 @@ def measured_history(detail, since):
     valid, reasons = [], list(detail.get('reasons') or [])
     complete = detail.get('version') == 1 and detail.get('complete') is True and detail.get('since') == since
     through = detail.get('through')
-    if type(through) not in (int, float) or not math.isfinite(through) or through < since:
+    snapshot = type(through) in (int, float) and math.isfinite(through) and through >= since
+    if not snapshot:
         complete = False
     if not complete:
         reasons.append('Complete attempt and diagnostic metadata is unavailable; update the app or retry later.')
@@ -84,7 +85,7 @@ def measured_history(detail, since):
                 or 'agent' not in row or 'score' not in row
                 or row.get('kind') not in ('baseline', 'attempt', 'compiler_trial')
                 or row.get('kind') == 'baseline' and row['t'] >= since
-                or row.get('kind') != 'baseline' and not since <= row['t'] <= through
+                or row.get('kind') != 'baseline' and (not snapshot or not since <= row['t'] <= through)
                 or row['score'] is not None and (type(row['score']) not in (int, float)
                     or not math.isfinite(row['score']) or row['score'] < 0)):
             complete = False
