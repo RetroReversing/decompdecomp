@@ -1,15 +1,15 @@
 ---
-title: IDO sliding-ring decoder local byte-exact chain, publication blocked
+title: IDO sliding-ring decoder byte-exact chain, saved and independently verified
 kind: function
 compiler: IDO 5.3 / 7.1 -O2 -mips1
 evidence: observation
 date: 2026-12-31
 ---
 
-**LOCAL BYTE-EXACT / NOT SAVED.** A private 221-instruction adaptive-Huffman/LZ
-sliding-ring decoder reached byte-identical output in the local direct judge.
-Publication was blocked by the app project lock; this is not a saved project match.
-Keep the exact candidate private for resubmission after the snapshot fix is applied.
+**SAVED BYTE-EXACT / INDEPENDENTLY VERIFIED.** A private 221-instruction
+adaptive-Huffman/LZ sliding-ring decoder reached byte-identical output in the
+local direct judge, then was saved through a fresh owned trial after earlier
+publication requests failed. The coordinator independently verified the saved match.
 No game C, assembly, ROM bytes or assets are included here.
 
 The public counterpart is `DecodeD64` in
@@ -100,7 +100,18 @@ short temporary claim expired. A fresh normal owned claim then renewed throughou
 one submission, which returned only pending responses for about thirty minutes
 before the gateway timed out. The coordinator identified the app project lock as
 the publication blocker. Timeout alone did not identify the server phase or prove
-cancellation. Supported session cleanup completed; the final read-only check still
-showed the historical open score, no saved source and no remaining claim. Nothing
-was resubmitted or represented as a saved match. Private source and full receipts
-were retained for submission after the snapshot fix.
+cancellation. Supported session cleanup completed; the read-only check at that time
+still showed the historical open score, no saved source and no remaining claim.
+Those requests did not save a match, and their sessions were revoked and cleaned up.
+Private source and full receipts were retained.
+
+A later serialized publication used a new owned, renewing session and fresh exact
+trial `a031031de9361dc3aa4c`, with the unchanged final source hash above and IDO 5.3
+flags shown here. Ordinary `suggest` returned `MATCH`, saving the source, header
+and compiler flags together for this function only. Read-back confirmed `matched`,
+score 0, and the same best/matched source hash; supported cleanup revoked the new
+session and removed its worktree. The coordinator independently checked the saved
+state and all 221 instruction rows: every row agreed. A full audit of 1,383 saved
+sources completed without errors and retained the exact source hash. This later
+successful save does not change the earlier timeout evidence or establish that
+the snapshot fix was deployed.
