@@ -70,7 +70,7 @@ def for_function(net, store, fn, since):
     # New receipts carry compact scores. Only a bounded number/size of older receipts need their frozen
     # payload decoded; session measurements take priority over optional pre-session legacy baselines.
     try:
-        trials = compiler_trial_storage.work_rows(store, fn['project_id'], fn['id'], since, through,
+        trials = compiler_trial_storage.work_rows(store, fn['project_id'], fn['id'], since,
                                                   MAX_EVENTS, MAX_LEGACY_PAYLOADS)
     except (ValueError, KeyError, TypeError, sqlite3.Error):
         trials = {'baseline': None, 'current': [], 'older': []}
@@ -118,7 +118,13 @@ def for_function(net, store, fn, since):
     if baseline is not None and (not number(baseline) or baseline < 0):
         baseline = None
         reasons.append('The inherited score is invalid.')
-    owners = project_labels.names(net, (row['agent_id'] for row in events))
+    diagnostic_owners = [r['agent_id'] for r in trials['current'][:MAX_EVENTS]
+                         if number(r['created_at']) and since <= r['created_at'] <= through]
+    owners = project_labels.names(net, [r['agent_id'] for r in events] + diagnostic_owners)
+    diagnostic_counts = {}
+    for aid in diagnostic_owners:
+        if name := owners.get(aid):
+            diagnostic_counts[name] = diagnostic_counts.get(name, 0) + 1
     scores = [] if baseline is None else [{'id': 'baseline', 'kind': 'baseline', 'score': baseline,
                                           't': since - 1, 'agent': None}]
     for row in sorted(events, key=lambda row: (row['created_at'], row['kind'], str(row['id']))):
@@ -135,7 +141,8 @@ def for_function(net, store, fn, since):
     if any(pid == fn['project_id'] and fid == fn['id'] for pid, fid, _ in pending):
         reasons.append('A compiler diagnostic is still running.')
     return {'version': 1, 'function': fn['name'], 'since': since, 'through': through,
-            'scores': scores, 'complete': not reasons, 'reasons': list(dict.fromkeys(reasons))}
+            'scores': scores, 'diagnostic_counts': diagnostic_counts,
+            'complete': not reasons, 'reasons': list(dict.fromkeys(reasons))}
 
 
 def timing(history, agent, started, now=None):
@@ -152,4 +159,4 @@ def timing(history, agent, started, now=None):
             if row['agent'] == agent:
                 last = row['t']
     return {'best': best, 'inherited_best': inherited, 'quiet_minutes': max(0.0, (now - last) / 60),
-            'complete': history['complete']}
+            'recorded_diagnostics': history.get('diagnostic_counts', {}).get(agent, 0), 'complete': history['complete']}

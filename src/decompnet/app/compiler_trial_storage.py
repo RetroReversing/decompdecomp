@@ -53,7 +53,7 @@ def measurement(result):
     return (score if known else None), known
 
 
-def work_rows(store, pid, function, since, through, limit, legacy_limit):
+def work_rows(store, pid, function, since, limit, legacy_limit):
     """Bounded clock metadata and compact pre-session minima; frozen C/config payloads stay unloaded."""
     selected = ([store] if legacy_table(store) else [])
     archive = sidecar(store)
@@ -69,9 +69,12 @@ def work_rows(store, pid, function, since, through, limit, legacy_limit):
                 baseline = row['best'] if baseline is None else min(baseline, row['best'])
         fields = ('m.score,m.score_known' if compact else 'NULL AS score,NULL AS score_known')
         join = f' LEFT JOIN {MEASUREMENTS} m ON m.trial_id=t.id' if compact else ''
+        legacy = 'm.trial_id IS NULL' if compact else '1'
         query = (f'SELECT t.id,t.function_id,t.agent_id,t.created_at,{fields},'
-                 "CASE WHEN typeof(t.record)='blob' THEN p.raw_bytes ELSE length(CAST(t.record AS BLOB)) END AS record_bytes "
-                 f'FROM {TABLE} t'+join+" LEFT JOIN text_payloads p ON p.hash=lower(hex(t.record)) "
+                 f"CASE WHEN {legacy} THEN CASE WHEN typeof(t.record)='blob' THEN p.raw_bytes "
+                 'ELSE length(CAST(t.record AS BLOB)) END ELSE 0 END AS record_bytes '
+                 f'FROM {TABLE} t'+join+f" LEFT JOIN text_payloads p ON p.hash=CASE WHEN {legacy} "
+                 "AND typeof(t.record)='blob' THEN lower(hex(t.record)) END "
                  'WHERE t.project_id=? AND t.function_id=? ')
         for row in source.all(query+'AND (t.created_at>=? OR t.created_at IS NULL) '
                               'ORDER BY t.created_at DESC,t.id DESC LIMIT ?', pid, function, since, limit + 1):
@@ -104,7 +107,7 @@ def sidecar(store, *, create=False):
         return opened
 
 
-def rows(store, pid, *, function=None, trial_ids=None, newest=None, metadata_only=False):
+def rows(store, pid, *, function=None, trial_ids=None, newest=None):
     conditions, args = ['project_id=?'], [pid]
     if function is not None:
         conditions.append('function_id=?')
@@ -112,8 +115,7 @@ def rows(store, pid, *, function=None, trial_ids=None, newest=None, metadata_onl
     if trial_ids is not None:
         conditions.append('id IN (SELECT value FROM json_each(?))')
         args.append(json.dumps(sorted(trial_ids)))
-    fields = 'id,function_id,agent_id,created_at' if metadata_only else 'id,function_id,agent_id,record,created_at'
-    query = f'SELECT {fields} FROM {TABLE} WHERE ' + ' AND '.join(conditions)
+    query = f'SELECT id,function_id,agent_id,record,created_at FROM {TABLE} WHERE ' + ' AND '.join(conditions)
     query += ' ORDER BY created_at DESC,id DESC'
     if newest is not None:
         query += ' LIMIT ?'

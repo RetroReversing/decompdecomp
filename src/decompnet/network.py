@@ -2948,6 +2948,7 @@ class Network:
             clock = timing(history, owner['name'] if owner else None, start)
             status.update(clock_best=clock['best'], clock_history_complete=clock['complete'],
                           clock_history_note='; '.join(history['reasons']),
+                          recorded_diagnostics=clock['recorded_diagnostics'],
                           quiet_minutes=clock['quiet_minutes'] if clock['complete'] else None)
         status["handoff"] = handoff_due(status)
         status["handoff_clock"] = handoff_clock_ran_out(status)

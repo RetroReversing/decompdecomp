@@ -206,9 +206,27 @@ def test_server_timed_release_uses_the_same_owned_diagnostic_progress(tmp_path, 
     assert net.store.one('SELECT COUNT(*) n FROM claims')['n'] == 1
     now[0] = START + 89 * 60 + 1
     assert net.stall_status(fn['id'], agent.id, project_id=fn['project_id'])['handoff_clock']
-    assert net.release_function(agent, 'f', '', 'game').startswith('Released f')
+    assert net.release_function(agent, 'f', 'Handing off the documented remaining work.', 'game').startswith('Released f')
+    note = net.store.one('SELECT text FROM notes ORDER BY id DESC LIMIT 1')['text']
+    assert note.startswith('[Released with no scored attempts; compiler diagnostics are recorded separately.]')
     assert net._function('f', 'game')['best_score'] == 29375
     assert net._function('f', 'game')['status'] == 'open'
+
+
+def test_someone_elses_diagnostic_does_not_remove_the_zero_work_release_warning(tmp_path, monkeypatch):
+    monkeypatch.setattr(function_work_history.time, 'time', lambda: START + 90 * 60)
+    net, _ = _game(tmp_path, [('f', 100, 'open')])
+    agent, _ = net.local_agent('me')
+    other, _ = net.local_agent('other')
+    net.claim_row(agent, 'game', 'f')
+    with net.store.tx() as db:
+        db.execute('UPDATE claims SET claimed_at=?', (START,))
+    fn = net._function('f', 'game')
+    saved_trial(net, fn, other, 'other', START + 60, {'score': 18, 'exact': False})
+    net.add_note(agent, 'game', 'Documenting remaining work without claiming an unmeasured result.', 'f')
+    assert net.release_function(agent, 'f', 'Handing off the documented work.', 'game').startswith('Released f')
+    note = net.store.one('SELECT text FROM notes ORDER BY id DESC LIMIT 1')['text']
+    assert note.startswith('[Released without compiling it once; notes not checked by a compile.]')
 
 
 def test_incomplete_diagnostic_evidence_never_opens_the_server_timed_gate(tmp_path, monkeypatch):
