@@ -533,6 +533,7 @@ def _compilable(source: str | None, name='', asm='', header='', toolchain=None, 
         source = denormal_floats_as_words(source)
         source = ido_pointer_steps(source)
         source = ido_address_comparisons(source)
+        source = ido_pointer_comparisons(source, header)
     source = pointer_bits_as_float(source, name)
     source = declare_written_arguments(source, name)
     source = own_call_arguments(source, name, asm)
@@ -611,6 +612,122 @@ def ido_address_comparisons(source: str) -> str:
             return m[0]
         return f"(u8 *) {local} {operator} (u8 *) &{symbol}"
     return re.sub(r"(?<![\w.>\]\)*&])(\w+)[ \t]*([!=<>]=|<(?!<)|(?<![->])>(?!>))[ \t]*&(\w+)(?![\w\[.]|->)", cast, source)
+
+
+_INTEGER = r"(?:s8|u8|s16|u16|s32|u32|M2C_UNK(?:8|16|32)?|int|long|short|char)"
+_FLOATING = ("f32", "f64", "float", "double")
+# one spelling per width, signedness aside: `s32 *` and `&D` with `extern M2C_UNK D` are one type to IDO
+_WIDTHS = {"u8": "s8", "M2C_UNK8": "s8", "char": "s8", "u16": "s16", "M2C_UNK16": "s16", "short": "s16",
+           "u32": "s32", "M2C_UNK": "s32", "M2C_UNK32": "s32", "int": "s32", "long": "s32"}
+# what ends an operand of == or != on either side: `&&`, `||`, a lone `=`, a comma, `;`, `?`, `:` or a brace
+_OPERAND_END = re.compile(r"&&|\|\||(?<![=!<>+\-*/&|^])=(?!=)|[,;?:{}]")
+
+
+def _declared_types(text: str) -> tuple[dict, dict]:
+    """({name: type}, {function: whether it returns a pointer}) of the plain declarations in C. A type is an integer
+    type's name, "float" or "pointer to T"; anything else is left out."""
+    names, returns = {}, {}
+    for m in re.finditer(r"(?m)^[ \t]*(?:(?:extern|static|volatile|const|struct)[ \t]+)*([A-Za-z_]\w*)\b([ \t\*]*)"
+                         r"\b([A-Za-z_]\w*)[ \t]*(\[[^\]\n]*\])?[ \t]*(?=[;,)=(])", text):
+        kind, stars, name, array = m.groups()
+        if kind in ("return", "goto", "else", "case", "typedef"):
+            continue
+        if text[m.end():m.end() + 1] == "(":
+            returns[name] = "*" in stars
+            continue
+        if stars.count("*") or array:
+            names[name] = f"pointer to {_WIDTHS.get(kind, kind)}{'*' * max(0, stars.count('*') - (not array))}"
+        elif re.fullmatch(_INTEGER, kind):
+            names[name] = _WIDTHS.get(kind, kind)
+        elif kind in _FLOATING:
+            names[name] = "float"  # (so a header's same-named field can't make a float local look like a pointer)
+    for m in re.finditer(r"(?<=[(,])[ \t]*([A-Za-z_]\w*)\b([ \t\*]*)\b([A-Za-z_]\w*)[ \t]*(?=[,)])", text):
+        kind, stars, name = m.groups()
+        if "*" in stars:
+            names[name] = f"pointer to {_WIDTHS.get(kind, kind)}{'*' * (stars.count('*') - 1)}"
+        elif re.fullmatch(_INTEGER, kind):
+            names[name] = _WIDTHS.get(kind, kind)
+        elif kind in _FLOATING:
+            names[name] = "float"  # (so a header's same-named field can't make a float local look like a pointer)
+    for m in re.finditer(r"\(\*[ \t]*([A-Za-z_]\w*)\)[ \t]*\(", text):
+        names[m[1]] = "pointer to code"
+    return names, returns
+
+
+def _operand_type(text: str, names: dict, returns: dict) -> str | None:
+    """An integer type's name, "pointer to T" or None (unknown, a constant, a float) for one side of a comparison."""
+    text = text.strip()
+    while text.startswith("(") and m2cfix._closing(text, 1) == len(text):
+        text = text[1:-1].strip()
+    if re.fullmatch(r"[A-Za-z_]\w*", text):
+        return names.get(text)
+    if re.fullmatch(r"&[A-Za-z_]\w*", text):
+        kind = names.get(text[1:])
+        if kind is None:
+            return "pointer to code"
+        return "pointer to " + (kind.removeprefix("pointer to ") + "*" if kind.startswith("pointer to ") else kind)
+    call = re.match(r"([A-Za-z_]\w*)\(", text)
+    if not call or m2cfix._closing(text, call.end()) != len(text):
+        return None
+    if call[1] == "M2C_FIELD":
+        parts = m2cfix._split_top_level(text[call.end():-1])
+        field = re.fullmatch(r"\s*([A-Za-z_]\w*)\s*(\*+)\s*", parts[1]) if len(parts) == 3 else None
+        if not field:
+            return None
+        if len(field[2]) > 1:
+            return f"pointer to {_WIDTHS.get(field[1], field[1])}{field[2][2:]}"
+        return _WIDTHS.get(field[1], field[1]) if re.fullmatch(_INTEGER, field[1]) else None
+    return "pointer to result" if returns.get(call[1]) else None
+
+
+def _operand(text: str, at: int, step: int) -> tuple[int, int]:
+    """The span of the operand that ends (step -1) or starts (step 1) at `at`, within its parentheses."""
+    depth, k = 0, at
+    while 0 <= (k if step > 0 else k - 1) < len(text):
+        here = k if step > 0 else k - 1
+        if text[here] in "([":
+            if step < 0 and not depth:
+                break
+            depth += 1 if step > 0 else -1
+        elif text[here] in ")]":
+            if step > 0 and not depth:
+                break
+            depth += -1 if step > 0 else 1
+        elif not depth and (_OPERAND_END.match(text, here) or step < 0 and _OPERAND_END.match(text, max(0, here - 1))):
+            break
+        k += step
+    start, end = (at, k) if step > 0 else (k, at)
+    while start < end and text[start].isspace():
+        start += 1
+    while end > start and text[end - 1].isspace():
+        end -= 1
+    return start, end
+
+
+def ido_pointer_comparisons(source: str, header: str = "") -> str:
+    """IDO stops at `==` and `!=` between a pointer and an integer, or two pointers of different types ("Unacceptable
+    operand of == or !="). m2c compares an object pointer with the word a field holds (`if (arg0 != M2C_FIELD(&state,
+    s32 *, 0xC))`): 15 of 145 open functions of one game drafted to C that didn't compile for this alone. Both sides
+    become words, which compare the same values; a comparison IDO accepts, or with a side of unknown type, stays."""
+    if "==" not in source and "!=" not in source:
+        return source
+    names, returns = _declared_types(header)
+    own_names, own_returns = _declared_types(source)
+    names.update(own_names)
+    returns.update(own_returns)
+    edits = []
+    for m in re.finditer(r"[=!]=", source):
+        left, right = _operand(source, m.start(), -1), _operand(source, m.end(), 1)
+        a, b = (_operand_type(source[s:e], names, returns) for s, e in (left, right))
+        pointers = [span for span, kind in ((left, a), (right, b)) if kind and kind.startswith("pointer to ")]
+        if not a or not b or a == b or not pointers or "float" in (a, b):
+            continue
+        if len(pointers) == 2 and "pointer to void" in (a, b):
+            continue
+        edits += pointers
+    for start, end in sorted(set(edits), reverse=True):
+        source = f"{source[:start]}(s32) {source[start:end]}{source[end:]}"
+    return source
 
 
 def declare_written_arguments(source: str, name: str) -> str:
