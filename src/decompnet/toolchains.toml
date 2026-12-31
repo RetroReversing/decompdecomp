@@ -2267,6 +2267,19 @@ file = "gcc-papermario-d97824ffc7517675646960442b3f512a473e4404.tar.gz"
 subdir = "gcc-papermario-d97824ffc7517675646960442b3f512a473e4404"
 drop = ["testsuite"]
 
+["egcs-1.1.0-mips"]
+name = "EGCS 1.1.0 (gcc 2.91.57) for N64"
+kind = "tool"
+license = "GPL-2.0-or-later"
+source = "https://gcc.gnu.org/pub/gcc/old-releases/egcs/egcs-1.1b.tar.bz2"
+description = "Road Rash 64's compiler (RR64_Decomp), built from source on a Mac at install (needs Xcode's command line tools). It writes assembly for SN's asn64."
+[["egcs-1.1.0-mips".parts]]
+url = "https://gcc.gnu.org/pub/gcc/old-releases/egcs/egcs-1.1b.tar.bz2"
+sha256 = "c62c34cf622cd9b696b199251408ae7eac06dab53b12149d6910b50199b20ff7"
+subdir = "egcs-1.1b"
+build = "egcs-1.1.0"
+platforms = ["macos-x86_64", "macos-arm64"]
+
 ["egcs-1.1.2-source"]
 name = "EGCS 1.1.2 (gcc 2.91.66) source"
 kind = "tool"

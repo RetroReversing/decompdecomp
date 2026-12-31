@@ -1093,6 +1093,14 @@ from what is there. The files 1.0 built with KMC GCC instead of SN's 2.8.1 are c
 - For functions that don't match yet the targets carry no read-only data, so a wrong constant can score 100%.
 - Jump tables are not checked. Run on macOS.
 
+## Road Rash 64 from MistakenMuffins/RR64_Decomp
+
+It imports by repository address and sets up from your USA ROM (`forks/rr64kit.py`, `forks/rr64_unit.py`): the app
+builds egcs 1.1.0 from its official source on a Mac, assembles with SN's asn64, and measures against objects kept only
+from a build that equals the ROM byte for byte. Run on macOS (Apple Silicon). What's left:
+- Linux and Windows: the compiler is only built on a Mac.
+- The libraries (libultra, audio, SN's debug stub) stay assembly, as in the repository, and aren't listed.
+
 ## Decompkit public imports
 
 A public N64 decomp checked by Decompkit manifests (`config/decompkit.toml`, a verifier instead of a per-file build)
