@@ -257,6 +257,8 @@ def run(program: Program, seed: int, arity, *, rom=None, devices=(), fixed=(),
                     lo = hi = 0
             elif fn == 27:
                 lo, hi = (a // b, a % b) if b else (0, 0)
+            elif fn == 45 and not (rs and rt):
+                v = a | b  # (daddu with $zero: the move -mips3 compilers write; other 64-bit arithmetic isn't run)
             elif fn in (32, 33):
                 v = a + b
             elif fn in (34, 35):
@@ -518,3 +520,35 @@ def difference(target: Trace, other: Trace, returns: str | None) -> str | None:
     else:
         same = True
     return None if same else 'result'
+
+
+def differences(target: Trace, other: Trace, returns: str | None) -> frozenset:
+    """Every place `other` does something else than the target on one input, where `difference` names the first: two
+    sources as often wrong are told apart by one being wrong everywhere the other is, and elsewhere besides."""
+    first = difference(target, other, returns)
+    if first is None:
+        return frozenset()
+    a, b = target, other
+    if a.final is None or b.final is None or len(a.events) != len(b.events) or first == 'order of volatile accesses':
+        return frozenset({first})
+    found = set()
+
+    def written(was, now, *where):
+        """Each byte of memory the two left differently."""
+        was, now = dict(was), dict(now)
+        found.update((*where, address) for address in was.keys() | now.keys() if was.get(address) != now.get(address))
+
+    for n, (x, y) in enumerate(zip(a.events, b.events)):
+        if x == y or x[0] != 'call':
+            continue
+        for k in (1, 3, 4):
+            if x[k] != y[k]:
+                found.add((n, k))
+        for j in range(max(len(x[2]), len(y[2]))):  # (argument by argument)
+            if x[2][j:j + 1] != y[2][j:j + 1]:
+                found.add((n, 2, j))
+        written(x[5], y[5], n)
+    written(a.final[0], b.final[0])
+    if difference(Trace([], ((), *a.final[1:]), 0), Trace([], ((), *b.final[1:]), 0), returns):
+        found.add('result')
+    return frozenset(found)

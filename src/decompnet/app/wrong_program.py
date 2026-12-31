@@ -6,10 +6,14 @@ call or an argument gone). Every later step and every agent then started from th
 replaces a best, both are compared with the target (`refusal`):
 
 - where the console's code is run (`Console.runs_code`, arch/mips_run.py), the target, the best and the source run on
-  the same made-up inputs: the source may not differ from the target on more of them than the best does;
+  the same made-up inputs: the source may not differ from the target on more of them than the best does, nor in every
+  place the best does and in others besides (a best already wrong on every input still protects what it gets right);
 - where that gives no verdict (an instruction it can't follow, data nothing places, a console that isn't run), their
   listings are counted: the source may not be further from the target's calls, stores and unaligned copies than the best
-  is. Unaligned copies are counted after the inputs too: one into the frame may not show on them.
+  is. Unaligned copies are counted after the inputs too: one into the frame may not show on them;
+- after either, on MIPS where the code is run, their call sites are read (`dropped_arguments`): the source may not leave
+  out an argument the target certainly passes and the best passes. The run can't tell, since a callee it can't see
+  into reads as many arguments as the best hands it, and a counted listing sees the call and not what it takes.
 
 A fault in any of this is no verdict: the attempt is recorded and the search goes on.
 
@@ -77,14 +81,19 @@ def refusal(net, proj, fn, best: str | None, source: str) -> str | None:
         draft = fn['seed']
         if not draft or draft in (best, source) or not runs or not (had := compiled(draft)):
             return None
-        return behaviour(net, proj, fn, reader, had, new, draft, source, only_right=True) or None
+        verdict = behaviour(net, proj, fn, reader, had, new, draft, source, only_right=True)
+        if verdict is None:
+            return None
+        return verdict or dropped_arguments(net, proj, fn, reader, had, new, draft, source)
     if runs:
         verdict = behaviour(net, proj, fn, reader, had, new, best, source)
         if verdict:
             return verdict
         if verdict == '':  # (no further from the target on the inputs; a copy gone from the frame may not show there)
-            return further(net, proj, fn, reader, had, new, only='unaligned')
-    return further(net, proj, fn, reader, had, new)
+            return (further(net, proj, fn, reader, had, new, only='unaligned')
+                    or dropped_arguments(net, proj, fn, reader, had, new, best, source))
+    return further(net, proj, fn, reader, had, new) or (
+        dropped_arguments(net, proj, fn, reader, had, new, best, source) if runs else None)
 
 
 @_no_verdict
@@ -128,25 +137,35 @@ def behaviour(net, proj, fn, reader, had: bytes, new: bytes, best: str, source: 
         def once(program, seed):
             return run(program, seed, arity, rom=rom, devices=console.device_ranges, fixed=fixed, limit=limit)
 
-        targets, wrong, found, steps = [], 0, None, 0
+        targets, made, wrong, found, steps = [], [], 0, None, 0
         for seed in range(SEEDS):
             targets.append(once(target, seed))
-            made = once(candidate, seed)
-            what = difference(targets[seed], made, returns)
+            made.append(once(candidate, seed))
+            what = difference(targets[seed], made[seed], returns)
             if what:
                 wrong, found = wrong + 1, found or what
             # counted, not timed: a loaded computer must come to the same verdict
-            steps += targets[seed].steps + made.steps
+            steps += targets[seed].steps + made[seed].steps
             if steps > STEPS and seed + 1 >= ENOUGH:
                 break
         tried = len(targets)
         if not found:
             return '' if tried >= ENOUGH else None
-        had_wrong = 0
+        differences = reader.interpreter.differences
+        # `more`: the first place only the source is wrong, while it is wrong wherever the best is
+        had_wrong, everywhere, more = 0, True, None
         for seed in range(tried):
-            had_wrong += bool(difference(targets[seed], once(parent, seed), returns))
-            if had_wrong >= (1 if only_right else wrong):
-                return ''  # (the best is as far from the target as this is, or is no draft to hold on to)
+            had = once(parent, seed)
+            had_wrong += bool(difference(targets[seed], had, returns))
+            if only_right:
+                if had_wrong:
+                    return ''  # (no draft to hold on to)
+                continue
+            was, now = differences(targets[seed], had, returns), differences(targets[seed], made[seed], returns)
+            everywhere = everywhere and was <= now
+            more = more or (difference(targets[seed], made[seed], returns) if now - was else None)
+        if had_wrong >= wrong and not (everywhere and more):
+            return ''  # (the best is as far from the target as this is)
         return f'does something else than the target ({found}; {wrong} of {tried} inputs, the best {had_wrong})'
     except reader.interpreter.Unsupported:
         return None
@@ -177,6 +196,59 @@ def further(net, proj, fn, reader, had: bytes, new: bytes, only: str | None = No
     totals = distances(wanted, before, after)
     worse = sorted(category for category, (was, now) in totals.items() if now > was and only in (None, category))
     return f"is further from the target's {', '.join(worse)}" if worse else None
+
+
+@_no_verdict
+def dropped_arguments(net, proj, fn, reader, had: bytes, new: bytes, best: str, source: str) -> str | None:
+    """What `new` no longer passes a function that the target certainly passes and `had` does, or None."""
+    symbols, console = net.symbols(proj['id']), net.console(proj)
+    big = bool(proj['big_endian'])
+
+    def sites(function):
+        words = [int.from_bytes(function.code[i:i + 4], 'big' if big else 'little')
+                 for i in range(0, len(function.code) - 3, 4)]
+        callees, jumps = {}, {}
+        relocs = {r.offset // 4: r for r in function.relocs if r.type == 4}
+        for i, word in enumerate(words):
+            op, reloc = word >> 26, relocs.get(i)
+            if op == 3 and reloc:
+                address = symbols.resolve(console.overlay_binding(reloc.symbol))
+                callees[i] = reloc.symbol if address is None else address + 4 * reloc.addend
+            elif op == 0 and word & 63 == 9:
+                callees[i] = 'indirect'
+            elif op == 2:  # (a jump within the function; to anywhere else it is a tail call)
+                inside = reloc is None or reloc.symbol in (fn['name'], '.text')
+                index = reloc.addend if reloc else (word & 0x3FFFFFF) - (fn['vram'] >> 2 & 0x3FFFFFF)
+                if inside and 0 <= index < len(words):
+                    jumps[i] = index
+                elif reloc:
+                    callees[i] = symbols.resolve(reloc.symbol) or reloc.symbol
+        return words, jumps, callees
+
+    compiled = [elfobj.extract_function(obj, fn['name']) for obj in (had, new)]
+    if None in compiled:
+        return None
+    wanted = reader.call_arguments.passed(*sites(console.target_object(dict(fn), net.cfg(proj), symbols)))
+    if wanted is None:
+        return None
+
+    def passes(function, text):
+        """What a source passes each callee: the more of what it writes and what its code sets up (one 64-bit
+        argument is written once and takes two slots; a pointer call has only its code)."""
+        found = reader.call_arguments.unread(*sites(function))
+        if found is None:
+            return None
+        written = _arities(text, symbols.resolve)
+        return {callee: max(count, written.get(callee, 0)) for callee, count in found.items()}
+
+    before, after = passes(compiled[0], best), passes(compiled[1], source)
+    if before is None or after is None:
+        return None
+    for callee, count in sorted(wanted.items(), key=str):
+        if callee in before and callee in after and after[callee] < min(count, before[callee]):
+            return (f'passes a function it calls {after[callee]} arguments, where the target passes at least {count} '
+                    f'and the best {before[callee]}')
+    return None
 
 
 def distances(wanted, before, after) -> dict:
