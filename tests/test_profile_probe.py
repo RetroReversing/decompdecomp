@@ -1585,6 +1585,15 @@ def test_a_kmc_function_whose_moves_are_daddu_leads_with_gcc_281_under_its_own_f
                for p in profile_probe.plan(N64, facts(own=KMC_O1, words=[ADDU_S1_A0, JR, NOP])))
     assert all(p['family'] != 'gcc281_assembler'
                for p in profile_probe.plan(N64, facts(own=SN, words=[DADDU_S1_A0, JR, NOP])))
+    # then with split addresses, so that half of a symbol's load can fill a delay slot
+    split = [*KMC_O1['flags'], '-msplit-addresses']
+    assert ('gcc-2.8.1-pm', split, 'gcc281_split_addresses', True) == tuple(
+        plan[1].get(k) for k in ('toolchain', 'flags', 'family', 'lead'))
+    moved = {'toolchain': 'gcc-2.8.1-pm', 'flags': list(KMC_O1['flags'])}
+    assert any(p['family'] == 'gcc281_split_addresses'
+               for p in profile_probe.plan(N64, facts(own=moved, words=[DADDU_S1_A0, JR, NOP])))
+    for words, own in (([ADDU_S1_A0, JR, NOP], KMC_O1), ([DADDU_S1_A0, JR, NOP], SN)):
+        assert all(p['family'] != 'gcc281_split_addresses' for p in profile_probe.plan(N64, facts(own=own, words=words)))
 
 
 @pytest.mark.parametrize('words,judged', [([LW_T0, USE_T0], True), ([], False)])

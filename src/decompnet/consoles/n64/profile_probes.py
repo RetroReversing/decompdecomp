@@ -15,7 +15,9 @@ game needed a profile of its own, and each had a tell in the target:
 - register copies written as `daddu rd, rs, $zero` (no `addu`/`or` move), on a function whose own pack is KMC GCC
   2.7.2: its GNU as 2.6 writes addu under `-mgp32`, gcc-2.8.1-pm's assembler writes daddu, so `gcc-2.8.1-pm` with the
   function's own flags (two KMC games had 9,047 such open functions and no match among them; 585 of one game's 2,615
-  open functions were exact that way with their saved C);
+  open functions were exact that way with their saved C), and then with `-msplit-addresses` added: without it that
+  compiler leaves a `lw` or `la` of a symbol whole, so nothing of it fills the delay slot of a `jal` (in one game 252
+  open functions scored 1 under KMC, the moves alone, and 160 under the plain flags; most of them were exact with it);
 - a symbol's address whose halves the compiler wrote itself (`splits_symbol_addresses`), on a function whose own pack
   always leaves addresses to the assembler (KMC GCC 2.7.2, gcc-2.8.1-pm, SN 2.7.2's 0001 build): SN GCC 2.8.1, then
   SN 2.7.2's 0006 build. Hardly any C under the function's own pack can be exact (5 of 113,057 matched ones), so these
@@ -61,6 +63,8 @@ SN_272_FLAGS = (['-G8', '-mips2', '-O2'], ['-G0', '-mips3', '-O2', '-mgas', '-me
 SN_281_FLAGS = ['-G0', '-mips3', '-O2', '-mgas', '-meb', '-mcpu=VR4300', '-mhard-float', '-mfp64']
 KMC_LIBRARY_FLAGS = ['-G0', '-mips3', '-O2', '-mgp32', '-mfp32']
 NO_SPLIT = '-mno-split-addresses'
+SPLIT = '-msplit-addresses'
+SPLIT_FAMILY = 'gcc281_split_addresses'
 FORCE_ADDR = '-fforce-addr'
 AS0004 = 'sn-n64-272-0001-as0004'  # 0001's compiler, 0004's assembler: the one that writes `ldc1`
 # the pack's flag sets, in the order to judge them: the game's own, then the two older SN 2.7.2 ones
@@ -159,6 +163,10 @@ def probes(facts) -> list[dict]:
         out.append({'toolchain': PM_281, 'flags': list(facts.own.get('flags') or ()), 'family': 'gcc281_assembler',
                     'lead': True, 'why': 'its target copies registers with `daddu rd, rs, $zero`, which KMC GCC 2.7.2\'s '
                                          'assembler never writes (it writes addu) and gcc-2.8.1-pm\'s does'})
+    if own in (KMC, PM_281) and rules.moves_with_daddu(facts.words) and SPLIT not in (facts.own.get('flags') or ()):
+        out.append({'toolchain': PM_281, 'flags': [*(facts.own.get('flags') or ()), SPLIT], 'family': SPLIT_FAMILY,
+                    'lead': True, 'why': 'its target copies registers with `daddu`, which gcc-2.8.1-pm\'s assembler writes, '
+                                         'and with split addresses one half of a load can fill a delay slot as GCC 2.7.2 does'})
     flags = list(facts.own.get('flags') or ())
     if own == KMC and '-O2' in flags and rules.frame_release_before_nop(facts.words):
         for toolchain in reversed(SN_272):
