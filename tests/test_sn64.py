@@ -128,7 +128,7 @@ def test_asn278_native_fallback(tmp_path, monkeypatch, native_result):
     assert obj.read_bytes() == b'LNK\x02object'
 
 
-@pytest.mark.parametrize('native_result', ['output', 'empty', 'failure', 'missing'])
+@pytest.mark.parametrize('native_result', ['output', 'empty', 'failure', 'missing', 'null bytes'])
 def test_cpp281_native_fallback(tmp_path, monkeypatch, native_result):
     import hashlib
 
@@ -151,13 +151,15 @@ def test_cpp281_native_fallback(tmp_path, monkeypatch, native_result):
             output.write_bytes(b'int n;\r\n')
         elif native_result == 'empty':
             output.touch()
+        elif native_result == 'null bytes':  # part of a long nested macro lost
+            output.write_bytes(b'int \0\0\0;\r\n')
         elif native_result == 'failure':
             output.write_bytes(b'partial')
             raise subprocess.CalledProcessError(125, argv)
 
     sn64.preprocess(cpp, runner, output, ['-P'], run)
     expected = [[native, cpp]]
-    if native_result in ('failure', 'missing'):
+    if native_result in ('failure', 'missing', 'null bytes'):
         expected.append([runner, cpp])
     assert calls == expected
     assert output.read_bytes() == (b'' if native_result == 'empty' else b'int n;\r\n')
