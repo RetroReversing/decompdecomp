@@ -30,8 +30,14 @@ def save_trial(net, fn, key, record):
     with store.tx() as db:
         if legacy and not compiler_trial_storage.legacy_table(project):
             compiler_trial_storage.install_table(db, legacy=True)
-        db.execute('INSERT OR IGNORE INTO compiler_trial_evidence VALUES(?,?,?,?,?,?)',
-                   (key, fn['project_id'], fn['id'], record['agent'], json.dumps(record), time.time()))
+        inserted = db.execute('INSERT OR IGNORE INTO compiler_trial_evidence VALUES(?,?,?,?,?,?)',
+                              (key, fn['project_id'], fn['id'], record['agent'], json.dumps(record), time.time())).rowcount
+        compiler_trial_storage.install_measurements(db)
+        if inserted:
+            score, known = compiler_trial_storage.measurement(record.get('result'))
+            db.execute(f'INSERT OR IGNORE INTO {compiler_trial_storage.MEASUREMENTS} '
+                       'SELECT id,project_id,function_id,agent_id,?,?,created_at FROM compiler_trial_evidence WHERE id=?',
+                       (score, int(known), key))
 
 
 def run(net,agent,slug,function,revision,trials):

@@ -5,69 +5,105 @@ deciding whether a worker has stopped improving. Reading this metadata never pre
 """
 import json
 import math
+import sqlite3
 import time
 
 from . import compiler_trial_storage, project_labels
 
 MAX_EVENTS = 10000
+MAX_LEGACY_PAYLOADS = 64
+MAX_LEGACY_BYTES = 4 * 1024 * 1024
 
 
 def number(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
-def read(net, slug, name, since):
-    """Return an unsampled baseline and bounded session events; missing evidence cannot authorize hand-off."""
+def session_start(since):
     try:
         since = float(since)
     except (TypeError, ValueError):
         raise ValueError('Give a finite session start time.') from None
     if not math.isfinite(since) or since < 0:
         raise ValueError('Give a finite session start time.')
+    return since
+
+
+def read(net, slug, name, since):
+    """Return saved metadata without entering the function-detail/draft/judge paths."""
+    since = session_start(since)
     fn = net._function(name, slug)
     store = net.project_store(fn['project_id'])
+    return for_function(net, store, fn, since)
+
+
+def for_function(net, store, fn, since):
+    """The same bounded measurement timeline for the metadata API and server hand-off gate."""
+    since = session_start(since)
     through = time.time()
     pending_at_start = tuple(getattr(net, '_compiler_experiments_running', {}))
     reasons, events = [], []
     baseline = store.one('SELECT MIN(score) AS best FROM attempts WHERE function_id=? AND created_at<? '
                          'AND score>=0', fn['id'], since)['best']
-    attempts = store.all('SELECT id,agent_id,score,created_at FROM attempts WHERE function_id=? '
+    if baseline is not None and not number(baseline):
+        baseline = None
+        reasons.append('The pre-session attempt baseline is invalid.')
+    attempts = store.all('SELECT id,agent_id,score,score_before,created_at FROM attempts WHERE function_id=? '
                          'AND (created_at>=? OR created_at IS NULL) ORDER BY id LIMIT ?',
                          fn['id'], since, MAX_EVENTS + 1)
     if len(attempts) > MAX_EVENTS:
         reasons.append('The session attempt history exceeds the metadata limit.')
     for row in attempts[:MAX_EVENTS]:
-        if not number(row['created_at']):
-            reasons.append('An attempt has no completion time.')
+        if not number(row['created_at']) or not since <= row['created_at'] <= through:
+            reasons.append('An attempt has no completion time in the snapshot window.')
             continue
         events.append(dict(row, kind='attempt'))
+    if baseline is None:
+        inherited = next((r['score_before'] for r in attempts
+                          if number(r['score_before']) and r['score_before'] >= 0), None)
+        if inherited is not None:
+            baseline = inherited
+        elif not attempts:
+            # With no scored submission in this window the saved best still predates its diagnostics.
+            baseline = dict(fn).get('best_score')
 
-    # This reader already handles both the old project table and the durable per-project sidecar.
-    # Do not expose the record's source, header, configuration or rendered compiler output.
+    # New receipts carry compact scores. Only a bounded number/size of older receipts need their frozen
+    # payload decoded; session measurements take priority over optional pre-session legacy baselines.
     try:
-        trials = compiler_trial_storage.rows(store, fn['project_id'], function=fn['id'], metadata_only=True)
-    except (ValueError, KeyError, TypeError):
-        trials = []
+        trials = compiler_trial_storage.work_rows(store, fn['project_id'], fn['id'], since, through,
+                                                  MAX_EVENTS, MAX_LEGACY_PAYLOADS)
+    except (ValueError, KeyError, TypeError, sqlite3.Error):
+        trials = {'baseline': None, 'current': [], 'older': []}
         reasons.append('Saved compiler diagnostic metadata is unavailable.')
-    for row in trials:
+    if trials['baseline'] is not None and (not number(trials['baseline']) or trials['baseline'] < 0):
+        reasons.append('The pre-session diagnostic baseline is invalid.')
+    elif trials['baseline'] is not None:
+        baseline = trials['baseline'] if baseline is None else min(baseline, trials['baseline'])
+    if len(trials['current']) > MAX_EVENTS:
+        reasons.append('The session diagnostic history exceeds the metadata limit.')
+    decoded, remaining = 0, MAX_LEGACY_BYTES
+    for row, current in ([(r, True) for r in trials['current'][:MAX_EVENTS]]
+                         + [(r, False) for r in trials['older']]):
         at = row['created_at']
-        if not number(at):
-            reasons.append('A compiler diagnostic has no completion time.')
+        if not number(at) or current and not since <= at <= through:
+            reasons.append('A compiler diagnostic has no completion time in the snapshot window.')
             continue
-        current = at >= since
-        try:
-            saved = compiler_trial_storage.rows(store, fn['project_id'], function=fn['id'], trial_ids={row['id']})
-            record = json.loads(saved[0]['record'])
-            result = record['result']
-            if (not isinstance(result, dict) or 'score' not in result or result.get('pending')
-                    or type(result.get('exact')) is not bool):
-                raise ValueError('No completed structured result')
-            score = 0 if result.get('exact') is True else result['score']
-            if score is not None and (not number(score) or score < 0):
-                raise ValueError('Invalid score')
-        except (ValueError, TypeError, KeyError, IndexError):
-            # Old PROJECT diagnostics were prose only. They cannot be parsed into evidence, but an ancient
-            # unsupported record must not make every future session permanently incomplete.
+        score, known = row['score'], row['score_known']
+        if known is None:
+            size = row['record_bytes']
+            if (decoded >= MAX_LEGACY_PAYLOADS or type(size) is not int or size < 0 or size > remaining):
+                if current:
+                    reasons.append('The session diagnostic payload budget is incomplete.')
+                continue
+            decoded += 1
+            remaining -= size
+            try:
+                saved = compiler_trial_storage.rows(store, fn['project_id'], function=fn['id'], trial_ids={row['id']})
+                score, known = compiler_trial_storage.measurement(json.loads(saved[0]['record'])['result'])
+            except (ValueError, TypeError, KeyError, IndexError, sqlite3.Error):
+                known = False
+        if not known:
+            # Timestamped legacy/unsupported evidence outside this claim does not poison future claims.
             if current:
                 reasons.append('A session compiler diagnostic has no completed structured score.')
             continue
@@ -76,10 +112,12 @@ def read(net, slug, name, since):
                            'created_at': at, 'kind': 'compiler_trial'})
         elif score is not None:
             baseline = score if baseline is None else min(baseline, score)
-
     if len(events) > MAX_EVENTS:
         events = events[:MAX_EVENTS]
         reasons.append('The session measurement history exceeds the metadata limit.')
+    if baseline is not None and (not number(baseline) or baseline < 0):
+        baseline = None
+        reasons.append('The inherited score is invalid.')
     owners = project_labels.names(net, (row['agent_id'] for row in events))
     scores = [] if baseline is None else [{'id': 'baseline', 'kind': 'baseline', 'score': baseline,
                                           't': since - 1, 'agent': None}]
@@ -98,3 +136,20 @@ def read(net, slug, name, since):
         reasons.append('A compiler diagnostic is still running.')
     return {'version': 1, 'function': fn['name'], 'since': since, 'through': through,
             'scores': scores, 'complete': not reasons, 'reasons': list(dict.fromkeys(reasons))}
+
+
+def timing(history, agent, started, now=None):
+    """Strict improvements over every earlier known measurement, credited only to the original owner."""
+    now = min(time.time() if now is None else now, history['through'])
+    before = [r['score'] for r in history['scores'] if r['t'] < started and r['score'] is not None]
+    best = min(before) if before else None
+    inherited, last = best, started
+    for row in sorted(history['scores'], key=lambda row: row['t']):
+        if row['t'] < started or row['score'] is None:
+            continue
+        if best is None or row['score'] < best:
+            best = row['score']
+            if row['agent'] == agent:
+                last = row['t']
+    return {'best': best, 'inherited_best': inherited, 'quiet_minutes': max(0.0, (now - last) / 60),
+            'complete': history['complete']}

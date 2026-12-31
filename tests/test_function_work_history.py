@@ -24,6 +24,7 @@ def saved_trial(net, fn, agent, key, at, result):
     selected = store if compiler_trial_storage.legacy_table(store) else compiler_trial_storage.sidecar(store)
     with selected.tx() as db:
         db.execute('UPDATE compiler_trial_evidence SET created_at=? WHERE id=?', (at, key))
+        db.execute(f'UPDATE {compiler_trial_storage.MEASUREMENTS} SET created_at=? WHERE trial_id=?', (at, key))
 
 
 @pytest.mark.parametrize('mode', ['rom', 'fork'])
@@ -110,15 +111,132 @@ def test_metadata_reads_sidecar_and_legacy_trials_only_from_the_selected_project
 
 def test_missing_diagnostic_payload_only_blocks_the_applicable_session(tmp_path, monkeypatch):
     net, _ = _game(tmp_path, [('f', 10, 'open')])
-    metadata = [{'id': 'missing', 'created_at': START - 1, 'agent_id': 1}]
-    def rows(*a, metadata_only=False, **k):
-        if metadata_only:
-            return metadata
+    metadata = [{'id': 'missing', 'created_at': START - 1, 'agent_id': 1,
+                 'score': None, 'score_known': None, 'record_bytes': 100}]
+    def rows(*a, **k):
         raise ValueError('saved payload missing')
     monkeypatch.setattr(compiler_trial_storage, 'rows', rows)
+    monkeypatch.setattr(compiler_trial_storage, 'work_rows', lambda *a: {
+        'baseline': None, 'current': [r for r in metadata if r['created_at'] >= START],
+        'older': [r for r in metadata if r['created_at'] < START]})
     assert function_work_history.read(net, 'game', 'f', START)['complete']
     metadata[0]['created_at'] = START + 1
     assert not function_work_history.read(net, 'game', 'f', START)['complete']
+
+
+def test_legacy_payload_work_is_bounded_before_any_source_or_header_is_decoded(tmp_path, monkeypatch):
+    net, _ = _game(tmp_path, [('f', 10, 'open')])
+    agent, _ = net.local_agent('me')
+    monkeypatch.setattr(function_work_history, 'MAX_EVENTS', 3)
+    monkeypatch.setattr(function_work_history, 'MAX_LEGACY_PAYLOADS', 1)
+    monkeypatch.setattr(function_work_history, 'MAX_LEGACY_BYTES', 100)
+    metadata = [{'id': str(i), 'created_at': START + i, 'agent_id': agent.id,
+                 'score': None, 'score_known': None, 'record_bytes': 100} for i in range(4)]
+    monkeypatch.setattr(compiler_trial_storage, 'work_rows', lambda *a: {
+        'baseline': None, 'current': metadata, 'older': []})
+    decoded = []
+    def rows(*a, **k):
+        decoded.append(k['trial_ids'])
+        return [{'record': json.dumps({'result': {'score': 18, 'exact': False}})}]
+    monkeypatch.setattr(compiler_trial_storage, 'rows', rows)
+    data = function_work_history.read(net, 'game', 'f', START)
+    assert not data['complete'] and len(decoded) == 1
+    metadata[0]['record_bytes'] = 101
+    decoded.clear()
+    function_work_history.read(net, 'game', 'f', START)
+    assert decoded == [{'1'}]  # The oversized first receipt was rejected before a payload read.
+
+
+def test_future_measurements_make_snapshot_incomplete_instead_of_negative_quiet_time(tmp_path, monkeypatch):
+    net, _ = _game(tmp_path, [('f', 10, 'open')])
+    agent, _ = net.local_agent('me')
+    fn = net._function('f', 'game')
+    saved_trial(net, fn, agent, 'future', START + 120, {'score': 18, 'exact': False})
+    monkeypatch.setattr(function_work_history.time, 'time', lambda: START + 60)
+    with net.store.tx() as db:
+        db.execute('INSERT INTO attempts(function_id,agent_id,score,created_at) VALUES(1,?,1,?)', (agent.id, START + 120))
+    data = function_work_history.read(net, 'game', 'f', START)
+    assert not data['complete'] and not data['scores']
+
+
+def test_compact_trial_limit_never_reads_frozen_payloads_and_keeps_preclaim_minimum(tmp_path, monkeypatch):
+    net, _ = _game(tmp_path, [('f', 10, 'open')])
+    agent, _ = net.local_agent('me')
+    fn = net._function('f', 'game')
+    saved_trial(net, fn, agent, 'baseline', START - 1, {'score': 1, 'exact': False})
+    for i in range(5):
+        saved_trial(net, fn, agent, str(i), START + i, {'score': 18, 'exact': False})
+    monkeypatch.setattr(function_work_history, 'MAX_EVENTS', 3)
+    monkeypatch.setattr(compiler_trial_storage, 'rows', lambda *a, **k: pytest.fail('decoded a compact receipt'))
+    data = function_work_history.read(net, 'game', 'f', START)
+    assert not data['complete'] and len(data['scores']) <= 4
+    assert data['scores'][0]['score'] == 1
+
+
+@pytest.mark.parametrize('mode', ['rom', 'fork'])
+def test_server_timed_release_uses_the_same_owned_diagnostic_progress(tmp_path, monkeypatch, mode):
+    from decompnet.app import agent_tokens
+    now = [START + 45 * 60]
+    monkeypatch.setattr(function_work_history.time, 'time', lambda: now[0])
+    net, _ = _game(tmp_path, [('f', 100, 'open')])
+    agent, _ = net.local_agent('me')
+    with net.store.tx() as db:
+        db.execute('UPDATE projects SET config=?', (json.dumps({'kind': mode, 'platform': 'nds' if mode == 'fork' else 'n64'}),))
+        db.execute('UPDATE functions SET best_score=29375')
+    net.claim_row(agent, 'game', 'f')
+    fn = net._function('f', 'game')
+    with net.store.tx() as db:
+        db.execute('UPDATE claims SET claimed_at=?,expires_at=?', (START, START + 200 * 60))
+    saved_trial(net, fn, agent, 'diagnostic', START + 44 * 60, {'score': 18, 'exact': False})
+    for name in ('_compile', '_seed_for'):
+        monkeypatch.setattr(net, name, lambda *a, **k: pytest.fail('release clock tried to compile or prepare'))
+    monkeypatch.setattr(net, '_rom_release_exempt', lambda *a: None)
+    monkeypatch.setattr(net.forks, 'release_exempt', lambda *a: None)
+    monkeypatch.setattr(net.forks, 'release_hints', lambda *a: [])
+    monkeypatch.setattr(agent_tokens, 'next_action', lambda *a, **k: 'Review measured inputs.')
+    net.add_note(agent, 'game', 'Measured alternatives; next experiment remains documented.', 'f')
+    status = net.stall_status(fn['id'], agent.id, project_id=fn['project_id'])
+    assert status['quiet_minutes'] == 1 and status['clock_best'] == 18
+    assert status['compiles'] == status['no_better'] == 0
+    assert not status['handoff'] and not status['handoff_clock']
+    api = function_work_history.read(net, 'game', 'f', START)
+    helper = load().clock(api['scores'], agent.name, START, now=api['through'])
+    assert helper['since_improvement_min'] == status['quiet_minutes']
+    assert net.release_function(agent, 'f', '', 'game').startswith('Not released yet')
+    assert net.store.one('SELECT COUNT(*) n FROM claims')['n'] == 1
+    now[0] = START + 89 * 60 + 1
+    assert net.stall_status(fn['id'], agent.id, project_id=fn['project_id'])['handoff_clock']
+    assert net.release_function(agent, 'f', '', 'game').startswith('Released f')
+    assert net._function('f', 'game')['best_score'] == 29375
+    assert net._function('f', 'game')['status'] == 'open'
+
+
+def test_incomplete_diagnostic_evidence_never_opens_the_server_timed_gate(tmp_path, monkeypatch):
+    now = START + 90 * 60
+    monkeypatch.setattr(function_work_history.time, 'time', lambda: now)
+    net, _ = _game(tmp_path, [('f', 100, 'open')])
+    agent, _ = net.local_agent('me')
+    net.claim_row(agent, 'game', 'f')
+    with net.store.tx() as db:
+        db.execute('UPDATE claims SET claimed_at=?', (START,))
+    fn = net._function('f', 'game')
+    saved_trial(net, fn, agent, 'legacy', START + 60, 'score 18; legacy prose is not evidence')
+    status = net.stall_status(fn['id'], agent.id, project_id=fn['project_id'])
+    assert not status['clock_history_complete'] and status['quiet_minutes'] is None
+    assert not status['handoff_clock'] and not status['handoff']
+
+
+def test_shared_server_timing_matches_helper_strict_owner_and_tie_semantics():
+    events = [{'score': 100, 't': START - 1, 'agent': 'other', 'kind': 'baseline'},
+              {'score': 18, 't': START + 10 * 60, 'agent': 'me', 'kind': 'compiler_trial'},
+              {'score': 18, 't': START + 40 * 60, 'agent': 'me', 'kind': 'compiler_trial'},
+              {'score': 20, 't': START + 42 * 60, 'agent': 'me', 'kind': 'attempt'},
+              {'score': 1, 't': START + 44 * 60, 'agent': 'other', 'kind': 'compiler_trial'}]
+    history = {'scores': events, 'complete': True, 'through': START + 45 * 60}
+    server = function_work_history.timing(history, 'me', START, now=history['through'])
+    helper = load().clock(events, 'me', START, now=history['through'])
+    assert server['best'] == helper['best'] == 1
+    assert server['quiet_minutes'] == helper['since_improvement_min'] == 35
 
 
 @pytest.mark.parametrize('result', [

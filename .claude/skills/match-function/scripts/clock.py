@@ -83,6 +83,8 @@ def measured_history(detail, since):
                 or isinstance(row.get('t'), bool) or not math.isfinite(row['t'])
                 or 'agent' not in row or 'score' not in row
                 or row.get('kind') not in ('baseline', 'attempt', 'compiler_trial')
+                or row.get('kind') == 'baseline' and row['t'] >= since
+                or row.get('kind') != 'baseline' and not since <= row['t'] <= through
                 or row['score'] is not None and (type(row['score']) not in (int, float)
                     or not math.isfinite(row['score']) or row['score'] < 0)):
             complete = False

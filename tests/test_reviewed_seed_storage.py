@@ -91,3 +91,22 @@ def test_interrupted_trial_move_leaves_records_readable_and_can_resume(scoped, m
     assert compiler_trial_storage.migrate(project, Log()) == 1
     assert len(compiler_trial_storage.rows(project, 1, function=10)) == 65
     assert project.one('SELECT COUNT(*) FROM text_payloads')[0] == 0
+
+
+def test_compact_measurements_move_with_the_original_trial_owner_and_completion_time(scoped, monkeypatch):
+    from decompnet.app import compiler_trial_storage, function_work_history
+    from tests.test_large_text_storage import Log
+
+    net, stores = scoped
+    project = stores[1]
+    with project.tx() as db:
+        compiler_trial_storage.install_table(db, legacy=True)
+        db.execute('INSERT INTO compiler_trial_evidence VALUES(?,1,10,1,?,20)',
+                   ('measured', json.dumps({'result': {'score': 18, 'exact': False}, 'source': 'private source'})))
+        db.execute(f'INSERT INTO {compiler_trial_storage.MEASUREMENTS} VALUES(?,1,10,1,18,1,20)', ('measured',))
+    assert compiler_trial_storage.migrate(project, Log()) == 1
+    monkeypatch.setattr(compiler_trial_storage, 'rows', lambda *a, **k: (_ for _ in ()).throw(AssertionError('payload read')))
+    data = function_work_history.read(net, 'first', 'same_name', 10)
+    assert data['complete']
+    assert data['scores'] == [{'id': 'measured', 'kind': 'compiler_trial', 'score': 18, 't': 20, 'agent': 'worker'}]
+    assert project.one(f'SELECT COUNT(*) FROM {compiler_trial_storage.MEASUREMENTS}')[0] == 0

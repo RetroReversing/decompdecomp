@@ -76,6 +76,10 @@ def test_the_session_file_names_slug_function_agent_and_start(tmp_path, monkeypa
     {'complete': True, 'version': 1, 'since': START, 'scores': [], 'scores_sampled': True},
     {'complete': True, 'version': 1, 'since': START, 'scores': [{}]},
     {'complete': True, 'version': 1, 'since': START, 'through': START + 90 * MIN, 'scores': [{}]},
+    {'complete': True, 'version': 1, 'since': START, 'through': START + 90 * MIN,
+     'scores': [dict(row(18, 91), kind='compiler_trial')]},
+    {'complete': True, 'version': 1, 'since': START, 'through': START + 90 * MIN,
+     'scores': [dict(row(18, -1), kind='compiler_trial')]},
     {'complete': True, 'version': 1, 'since': START, 'scores': [], 'pending': True}])
 def test_incomplete_or_old_api_never_authorizes_handoff_or_calls_the_full_function(payload, monkeypatch, capsys):
     module = load()
