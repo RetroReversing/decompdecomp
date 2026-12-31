@@ -163,6 +163,11 @@ class Judge:
     def score(self, source):
         return self.judge(source).get("score")
 
+    def score_under(self, source, toolchain, flags):
+        """The score of `source` built with another compiler and exactly these flags; nothing is kept of it."""
+        request = dict(self.request, source=source, compiler={"toolchain": toolchain, "flags": list(flags)})
+        return self.ask(request).get("score")
+
     def rows(self, source):
         """(score, rows): the exact score and every row of the judge's diff, (marker, target, candidate) each; the
         rows say which of the target's instructions differ (prove_chain.py's row-coverage combinations)."""

@@ -10,9 +10,10 @@ writes down what it found and stops there, and a few builders work through the l
                                            put a repair on the list; prints its id. REPORT.md: the symptom in the diff, what
                                            each edit did to the score, the compiler profile, why a JSON rule can't say it
                                            [--kind KIND] [--needs NAME] [--shape NAME]: what it needs, when you know (below)
-                                           It first runs today's families from a fresh draft and from before.c (answered.py,
-                                           at most 150 s, one compile at a time): when they already reach it, nothing is
-                                           filed (exit 3, the C is beside REPORT.md). When the check can't run or finds
+                                           It first compiles after.c under the few other compiler profiles and runs today's
+                                           families from a fresh draft and from before.c (answered.py, at most 150 s, one
+                                           compile at a time): when one of those reaches it, nothing is filed (exit 3, the C
+                                           is beside REPORT.md, and any other profile to save it under is named). When the check can't run or finds
                                            nothing, the request is filed with a note of it. --anyway files without checking
     repair_queue.py list [--all] [--kind KIND]   what waits and who builds what (--all: finished ones too)
     repair_queue.py groups [--kind KIND]   the waiting requests that need the same thing, the largest group first

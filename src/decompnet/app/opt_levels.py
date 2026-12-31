@@ -26,6 +26,9 @@ SIZE_LEVEL_MIXED = ('gcc3-gba', 'agbcc', 'old_agbcc')
 # the levels -g3 is tried at besides the function's own, the most used first. -O3 too: a 9-instruction pass-through wrapper
 # was exact only under `-g3 -O3` (its `-O3` alone 205, `-g3 -O2` 305)
 IDO_G3_LEVELS = ('-O2', '-O1', '-O3')
+# IDO's two versions: the one a function's settings name may not be the one that built it (quake: three open functions
+# whose C was exact under ido-5.3 and 40 to 815 off under ido-7.1)
+SIBLING_IDO = {'ido-5.3': 'ido-7.1', 'ido-7.1': 'ido-5.3'}
 
 
 def family(toolchain: str) -> str:
@@ -105,6 +108,21 @@ def size_twin(toolchain: str, flags) -> list[str] | None:
     if other is None or family(toolchain) not in SIZE_LEVEL_MIXED:
         return None
     return [other if LEVEL.fullmatch(f) else f for f in flags]
+
+
+def twin_profiles(toolchain: str, flags, words) -> list[tuple[str, list[str]]]:
+    """The few other (toolchain, flags) worth one compile each on C that isn't exact under the function's settings:
+    for IDO the other version, and the other instruction set where the target's code doesn't settle it
+    (ido_unshown_isa); for a compiler whose games mix -O2 and -Os, the other of the two (size_twin). [] for the rest:
+    a GCC version has many relatives and no one other, which is the compiler comparison's work, not a single compile."""
+    flags = flags.split() if isinstance(flags, str) else list(flags)
+    other = SIBLING_IDO.get(toolchain)
+    out = [(other, flags)] if other else []
+    if swapped := ido_unshown_isa(toolchain, flags, words):
+        out += [(tc, swapped) for tc in (toolchain, other) if tc]
+    if sized := size_twin(toolchain, flags):
+        out.append((toolchain, sized))
+    return out
 
 
 def variants(toolchain: str, flags) -> list[list[str]]:

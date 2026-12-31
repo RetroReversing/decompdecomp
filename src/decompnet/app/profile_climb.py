@@ -23,12 +23,13 @@ import re
 import time
 from collections import Counter
 
+from .opt_levels import SIBLING_IDO
+
 PROFILES_MEASURED = 6  # profiles measured on the current C before choosing one to climb under
 CLIMB_SHARE = 4  # at most this fraction of the remaining compile allowance (1/4) goes to the climb
 CLIMB_MAX = 400  # ... and never more than this many compiles
 RANDOM_PER_ROUND = 24  # random rewrites tried after each round of local proposals
 CHAIN_SHARE = 2  # a floating-point profile's repair chain may use at most this fraction (1/2) of the climb's compiles
-SIBLING_IDO = {'ido-5.3': 'ido-7.1', 'ido-7.1': 'ido-5.3'}
 CHAIN_LEAD_MAX = 640  # compiles of the chain under a profile the probe chose: CHAIN_STEPS batches of 160, about a round each
 CHAIN_STEPS = 4  # ... in at most this many steps of best-child greedy search
 CHAIN_CHILDREN = 100  # ... judging at most this many children a step

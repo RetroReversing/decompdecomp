@@ -87,3 +87,62 @@ def test_an_ido_function_is_judged_under_the_instruction_set_its_target_shows():
     judge = types.SimpleNamespace(arch="mips", big_endian=True, compiler=compiler, request={"function": {"target": target}})
     answered.shown_isa(judge)
     assert judge.compiler["flags"] == ["-O2", "-mips1"] and compiler["flags"] == ["-O2", "-mips1"]
+
+
+class Twins(Judge):
+    """A judge that also scores a source under another compiler profile."""
+
+    def __init__(self, scores, under, draft=""):
+        super().__init__(scores, draft)
+        self.under = under
+
+    def score_under(self, source, toolchain, flags):
+        return self.under.get((source, toolchain, tuple(flags)))
+
+
+OTHER = [("ido-5.3", ["-O2", "-mips1"]), ("ido-7.1", ["-O2", "-mips2"])]
+
+
+def test_after_c_that_is_exact_under_another_profile_is_answered_and_the_profile_named():
+    answered = load("answered")
+    judge = Twins({"mine": 90, "after": 815}, {("after", "ido-5.3", ("-O2", "-mips1")): 0})
+    (how, score, source), notes = answered.check(judge, "f", "mine", "after", twins=OTHER, prover=prover({}))
+    assert (score, source) == (0, "after")
+    assert "ido-5.3 -O2 -mips1" in how and "it scores 815" in how
+    assert "suggest(function='f', compiler='ido-5.3', flags='-O2 -mips1'" in notes[-1] and "never a range" in notes[-1]
+
+
+def test_without_after_c_the_before_c_is_compiled_under_the_other_profiles():
+    answered = load("answered")
+    judge = Twins({}, {("mine", "ido-7.1", ("-O2", "-mips2")): 0})
+    answer, _ = answered.check(judge, "f", "mine", twins=OTHER, prover=prover({}))
+    assert answer[2] == "mine" and "does not compile" in answer[0]
+
+
+def test_only_closer_under_another_profile_is_said_and_the_search_goes_on():
+    answered = load("answered")
+    judge = Twins({"mine": 90, "after": 815, "kid": 100}, {("after", "ido-5.3", ("-O2", "-mips1")): 40,
+                                                           ("after", "ido-7.1", ("-O2", "-mips2")): 900,
+                                                           ("mine", "ido-5.3", ("-O2", "-mips1")): 0})
+    answer, notes = answered.check(judge, "f", "mine", "after", twins=OTHER, prover=prover({"mine": [("fam", "kid")]}))
+    assert answer is None  # before.c is not tried when there is an after.c
+    assert any("after.c scores 40 with ido-5.3 -O2 -mips1" in note and "scores 815" in note for note in notes)
+    assert any("before.c (90): " in note and "variants judged" in note for note in notes)
+
+
+def test_c_already_exact_under_its_own_settings_is_not_compiled_elsewhere():
+    answered = load("answered")
+    judge = Judge({"mine": 90, "after": 0})  # (no score_under: it must not be asked)
+    answer, _ = answered.check(judge, "f", "mine", "after", twins=OTHER, prover=prover({}))
+    assert answer is None
+
+
+def test_the_profiles_tried_are_the_other_ido_version_and_the_level_of_a_mixed_compiler():
+    from decompnet.app import opt_levels
+    flags = ["-O2", "-G", "0", "-mips1"]
+    words = [0x8C880000, 0, 0x01000821]  # lw $t0; nop; a use of it: -mips1, so the set is settled
+    assert opt_levels.twin_profiles("ido-7.1", flags, words) == [("ido-5.3", flags)]
+    other = ["-O2", "-G", "0", "-mips2"]
+    assert opt_levels.twin_profiles("ido-5.3", flags, []) == [("ido-7.1", flags)]
+    assert ("agbcc", ["-Os"]) in opt_levels.twin_profiles("agbcc", ["-O2"], [])
+    assert opt_levels.twin_profiles("gcc-2.7.2-kmc", other, words) == []
