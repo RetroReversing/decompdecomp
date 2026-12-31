@@ -161,7 +161,10 @@ def keep_compilers(proposed: dict, current: dict, functions: list, starts: list[
 class CompilerMixin:
     # Settings: auto-adjust compiler. A suggested compiler is applied without asking once it's proven (a function's
     # C matches with it) or three agents agree on it (see suggest)
-    auto_compiler = True
+    # The app's global "apply agreed compiler changes" switch, which the server sets. None in every worker process,
+    # which reads the home's settings instead: Autopilot's child passed on a function, always true, and the children
+    # nobody told took the default, on (compiler changes applied themselves although the user had turned them off).
+    auto_compiler = None
 
     AGREE = 3
 
@@ -947,7 +950,15 @@ class CompilerMixin:
         whose agents keep finding quirks, like Ridge Racer V, wants it off while another wants it on), else the app's
         older global one, which projects without their own keep."""
         own = self.cfg(proj).get("auto_compiler")
-        return self.auto_compiler if own is None else bool(own)
+        if own is not None:
+            return bool(own)
+        if self.auto_compiler is not None:
+            return bool(self.auto_compiler)
+        home = getattr(self, "workspace", None)  # (none: a bare mixin, with no settings to read)
+        if home is None:
+            return True
+        from ..support import Settings
+        return Settings(home / ".decomp" / "settings.json").auto_compiler
 
     def compiler_answer(self, slug: str, check_now: bool = False, *, display_only=False) -> dict:
         with self.progress.view() if hasattr(self,'progress') else nullcontext():

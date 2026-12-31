@@ -38,6 +38,15 @@ def test_agent_local_pass_settings_can_be_disabled_and_validate_budgets(app):
     assert response.status_code==200 and not net.agent_local_repairs['enabled']
 
 
+def test_a_changed_setting_reaches_the_workers_started_after_it(app):
+    from decompnet.app import autopilot_worker
+    client, net, *_ = app
+    headers = {'X-Decomp': '1'}
+    for on in (False, True):
+        assert client.post('/api/settings', json={'auto_compiler': on}, headers=headers).status_code == 200
+        assert autopilot_worker._settings(net)['auto_compiler'] is on
+
+
 def test_code_audit_job_is_scoped_to_its_project(app, monkeypatch):
     from decompnet.app import rom_gap_audit
 
