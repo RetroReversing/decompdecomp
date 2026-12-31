@@ -10,6 +10,9 @@ from .link import DataMismatch, LinkResult
 from .match import _Linker, compiler_library_name
 
 overlay_linker = ContextVar("mips_overlay_linker", default=None)
+# The overlay (module) judge's rules, as `VERSION` in gateway/src/mips_uso.rs: a gateway with others does not judge
+# modules (desktop_judge.py, hosted_judge.py); uso_match.py does.
+USO_VERSION = 2
 
 project_inputs: ContextVar[bool] = ContextVar("mips_verifier_project_inputs", default=False)
 

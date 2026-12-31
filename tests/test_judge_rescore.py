@@ -4,7 +4,11 @@ The N64 module judge refused every call into the resident program; with the fix,
 exact, but Autopilot trusts a saved score and never judged it again. The games and objects here are homemade words.
 """
 import json
+import os
+import re
+import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +16,8 @@ import pytest
 from decompnet import __version__, consoles, toolchains
 from decompnet.app import constant_recheck, judge_rescore
 from decompnet.app.engine import RomNetwork
+from decompnet.rom.desktop_judge import RustJudge
+from decompnet.rom.verifier_link import USO_VERSION
 from tests.test_rom_jump_table import (
     SHF_ALLOC,
     SHF_EXECINSTR,
@@ -186,3 +192,52 @@ def test_a_whole_autopilot_run_judges_saved_c_before_anything_else(game):
     game.net._autopilot_work('game', [], state, 1, None)
     assert game.row(fid)['status'] == 'matched' and state['state'] == 'done' and state['matched'] == 1
     assert game.net.cfg(game.proj())['autopilot']['rejudge_matched'] == 1
+
+
+def _gateway(tmp_path, version):
+    """A stand-in gateway whose overlay judge refuses everything, as one from before a judge fix refuses this call.
+    `version` None: from before it could say which overlay rules it has."""
+    if os.name == 'nt':
+        pytest.skip('the stand-in gateway is a script')
+    says = {'error': 'unknown desktop judge operation'} if version is None else {'result': version}
+    program = tmp_path / f'gateway-{version}'
+    program.write_text(f"""#!{sys.executable}
+import json, sys
+for line in sys.stdin:
+    action = json.loads(line)['action']
+    reply = {{'result': 5}} if action == 'ping' else {says!r} if action == 'uso_version' else (
+        {{'result': {{'problems': ['the stand-in refuses'], 'seen': action}}}})
+    print(json.dumps(reply), flush=True)
+""")
+    program.chmod(0o755)
+    return program
+
+
+@pytest.mark.parametrize('version', [None, USO_VERSION - 1])
+def test_an_older_gateway_does_not_use_up_the_recheck(game, tmp_path, monkeypatch, version):
+    """A source install without its own build runs a published gateway, which can have older module rules."""
+    monkeypatch.setenv('DECOMP_MCP_GATEWAY', str(_gateway(tmp_path, version)))
+    fid = game.add(NAME, 'exact', 1)
+    assert judge_rescore.run(game.net, game.proj(), judge_rescore.pending(game.net, game.proj())) == (1, 0)
+    assert game.row(fid)['status'] == 'matched'
+
+
+@pytest.mark.parametrize('version', [None, USO_VERSION])
+def test_only_module_verdicts_are_kept_from_an_older_gateway(tmp_path, version):
+    judge = RustJudge(_gateway(tmp_path, version))
+    try:
+        link = judge.link_overlay(OBJECTS['exact'], NAME, TARGET, {})
+        batch = judge._exchange('judge_mips_batch', {'overlay': {}})
+        rom = judge._exchange('judge_mips_batch', {'overlay': None})
+        assert rom['seen'] == 'judge_mips_batch' and judge.available  # all other judging stays in Rust
+        if version is None:
+            assert link is None and batch is None
+        else:
+            assert link.problems == ['the stand-in refuses'] and batch['seen'] == 'judge_mips_batch'
+    finally:
+        judge.close()
+
+
+def test_the_rust_and_python_module_rules_have_one_version():
+    rust = (Path(__file__).parents[1] / 'gateway/src/mips_uso.rs').read_text()
+    assert int(re.search(r'pub const VERSION: u64 = (\d+);', rust)[1]) == USO_VERSION

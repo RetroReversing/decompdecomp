@@ -101,6 +101,7 @@ class RustJudge:
         self.process = None
         self.project_key = None
         self.available = True
+        self.judges_modules = False
 
     def close(self):
         process, self.process = self.process, None
@@ -155,9 +156,19 @@ class RustJudge:
                     self.available = False
                     self.close()
                     return None
+                # Modules have rules of their own: an older gateway still judges everything else. Its verdict would
+                # also be recorded as final by the one-time recheck of saved C (app/judge_rescore.py).
+                try:
+                    version = self._request("uso_version", {})
+                except KeyError:  # (a gateway from before it could say)
+                    version = None
+                self.judges_modules = version == verifier_link.USO_VERSION
         except (OSError, ValueError, KeyError):
             self.available = False
             self.close()
+            return None
+        if not self.judges_modules and (action == "link_uso" or isinstance(request, dict)
+                                        and request.get("overlay") is not None):
             return None
         try:
             return self._request(action, request, lookup)
