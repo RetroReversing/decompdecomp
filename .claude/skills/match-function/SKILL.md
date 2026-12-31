@@ -1618,8 +1618,11 @@ For each manual step that moved the score, answer: **could the permuter have don
   **`add` first asks whether the request is needed at all** (`answered.py`, run by it): a fresh draft and your
   BEFORE.c, each through every family for a few steps, one compile at a time, at most 150 s (8 to 110 s on the six
   requests it was built from, all of which today's families already answered: their matchers had searched the families
-  by name and tested only their own edited C). "already answered" (exit 3): nothing was filed, and the C that reached
-  it is in `REPORT.answered.c`: submit that. Add `--anyway` only when the request is about something else (say what:
+  by name and tested only their own edited C). It also compiles AFTER.c (without one, BEFORE.c) once under the other
+  IDO version, the other instruction set where the target doesn't settle it, or -Os for -O2 where games mix them
+  (`opt_levels.twin_profiles`). "already answered" (exit 3): nothing was filed, and the C that reached
+  it is in `REPORT.answered.c`: submit that. When it names another compiler profile, save that as the function's own
+  with the `suggest` call it gives (no ranges). "closer under another profile" is only a note on the filed request. Add `--anyway` only when the request is about something else (say what:
   e.g. the app never takes that step by itself). When the check can't run or finds nothing in its time, the request
   is filed with a note of it. It doesn't count against your judge slot twice: don't run another judge beside it.
   Decide in this order, and say in the PR (or the report) which one applied:
