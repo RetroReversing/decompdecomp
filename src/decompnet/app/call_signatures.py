@@ -15,7 +15,7 @@ spelling of the code around such a call; the fix was the call. This compares, fo
   writing it is a parameter, so a call that passes fewer is missing one, even when this caller's target sets nothing
   at the `jal` (the value was already in the register: `Arch.call_argument_holders` names what left it there).
 
-Each finding names the concrete edit. Pure but for `unmatched_listings`: the worker (hosted_judge `signatures`)
+Each finding names the mismatch and, where supported, an edit. Argument count alone does not locate an extra argument. Pure but for `unmatched_listings`: the worker (hosted_judge `signatures`)
 gathers the sources. A lead, not
 a verdict: make the edit and judge it. MIPS target reading only (`jal`, `$a0`-`$a3`, `$v0`); other processors get
 the C-only checks (prototype against matched definition and callers), and no verdict on a callee's own code until
@@ -605,23 +605,29 @@ def check(name, source, header='', callee_sources=None, caller_sources=None, asm
                     + (f"Pass `{whole}`" if whole else f"Pass the one `{kind}` value they come from")
                     + ", and declare the prototype.")
             elif n > definition['params']:
-                extra = call['args'][definition['params']:]
                 kept = [_argument_place(p) for p in range(definition['params'], n)
                         if p in loaded[id(call)] and p not in temporaries[id(call)]]
                 if kept:
-                    # The matched callee ignores the argument, but this caller's code loads it: dropping it loses
-                    # those instructions, so the exact source passes it.
+                    # Preserve the target's register evidence without assuming the source positions align.
                     add('extra-argument-loaded', callee, call['line'],
                         f"{where} passes {n} argument{'s' if n != 1 else ''}; {callee}'s matched C takes "
-                        f"{definition['params']}, but the target sets {', '.join(kept)} just before the call: keep the "
-                        f"argument unless it only still held a temporary there (declare {callee} with the extra "
-                        f"parameter, or with `()`, for this caller)."
+                        f"{definition['params']}, but the target sets {', '.join(kept)} just before the call. "
+                        "Those register positions do not identify which source argument is extra. Compare the "
+                        "matched parameter types with the caller's integer and floating-point argument registers "
+                        "before removing or retaining a source argument."
                         + _spent_text(definition['params'], n, temporaries[id(call)]))
                 else:
+                    # A live FP value can be guessed as a leading argument before genuine pointer arguments.
+                    # Truncation discards a real trailing pointer (Brush report 1798686096-0570).
+                    advice = (f"drop {', '.join(f'`{a}`' for a in call['args'])} from the call and the prototype"
+                              if definition['params'] == 0 else
+                              "argument count alone does not identify which source argument is extra. Compare the "
+                              "matched parameter types with the caller's integer and floating-point argument registers; "
+                              "an incidental leading floating-point value can precede real pointer arguments. "
+                              "Do not assume the trailing argument should be dropped")
                     add('extra-argument', callee, call['line'],
                         f"{where} passes {n} argument{'s' if n != 1 else ''}; {callee}'s matched C takes "
-                        f"{definition['params']}: drop {', '.join(f'`{a}`' for a in extra)} from the call and the "
-                        f"prototype (an m2c guess from a register that only still held a value).")
+                        f"{definition['params']}: {advice}.")
             else:
                 add('missing-argument', callee, call['line'],
                     f"{where} passes {n}; {callee}'s matched C takes {definition['params']}: add the missing "
