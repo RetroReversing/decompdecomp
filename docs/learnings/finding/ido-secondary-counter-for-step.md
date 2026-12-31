@@ -18,19 +18,19 @@ This generic synthetic C illustrates the source change; it is not extracted game
 ```c
 int phase = 0;
 for (row = 0; row < rows; row++) {
-    output[row].shade = phase % bands;
+    output->shade = phase % bands;
     phase++;
     for (axis = 0; axis < 2; axis++) {
-        output[row].sample[axis] = sample_value();
+        output->sample[axis] = sample_value();
     }
 }
 
 /* After: only the existing increment moves. */
 int phase = 0;
 for (row = 0; row < rows; row++, phase++) {
-    output[row].shade = phase % bands;
+    output->shade = phase % bands;
     for (axis = 0; axis < 2; axis++) {
-        output[row].sample[axis] = sample_value();
+        output->sample[axis] = sample_value();
     }
 }
 ```
