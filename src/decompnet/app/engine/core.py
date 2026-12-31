@@ -280,6 +280,17 @@ class Core(Network):
         # saved bests scored under older penalties: rescored first, so none blocks a better source (score_version.py)
         rescored = score_version.refresh(self, row, log)
         rescored_said = f"{rescored} saved best score{'' if rescored == 1 else 's'} updated to this version's scoring"
+        # and saved C that a judge fix could affect, judged again (judge_rescore.py): before helpers claim it
+        from .. import judge_rescore
+
+        def stopped():
+            getattr(log, 'check_cancel', lambda: None)()
+            return False
+        matched, updated = judge_rescore.run(
+            self, row, judge_rescore.pending(self, row), stopped=stopped,
+            progress=lambda done, _: getattr(log, 'progress', lambda value: None)(
+                {"phase": "Judging saved C again", "done": done}))
+        rejudged = [judge_rescore.said(matched, updated)] if matched or updated else []
         restored = 0
         if self.is_rom(row) and row['arch'] == 'mips':
             # Boundary decisions saved before they carried the split's data references dropped them (boundary_repairs
@@ -303,7 +314,7 @@ class Core(Network):
             reconsidered = assembly_reconsideration.run(self, row, log)
             # (self-retiring too: the judge's stricter constant check needs no new package version)
             wrong = self._recheck_constants(row, log) if self.cfg(row).get(constant_recheck.KEY) != constant_recheck.REVISION else 0
-            said = [rescored_said] if rescored else []
+            said = ([rescored_said] if rescored else []) + rejudged
             if wrong:
                 said.append(_wrong_constants(wrong))
             if restored:
@@ -322,7 +333,7 @@ class Core(Network):
         last = self.project_store(row['id']).one("SELECT COALESCE(MAX(id), 0) AS id FROM events WHERE project_id=?", row["id"])["id"]
         self.console(row).on_start(self, slug, log=log)
         # what the console's work did, it said in the feed ("8 pieces of functions ... joined"): in the answer too
-        done = [rescored_said] if rescored else []
+        done = ([rescored_said] if rescored else []) + rejudged
         if dropped:
             done.append(f"{dropped} compiler range{'' if dropped == 1 else 's'} outside the game taken out")
         if restored:

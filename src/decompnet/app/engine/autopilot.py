@@ -244,6 +244,29 @@ class AutopilotMixin:
             return False
         return True
 
+    def _autopilot_rejudge(self, proj, state):
+        """Saved C that a judge fix could affect, judged again before anything else looks at it (judge_rescore.py)."""
+        from .. import judge_rescore
+        try:
+            stored = self.project_row(proj['slug'], sync=False)
+            todo = [] if state['stop'].is_set() else judge_rescore.pending(self, stored)
+            if not todo:
+                return
+            state.update(phase='rejudge', rejudge_total=len(todo), rejudge_done=0, rejudge_matched=0)
+            state['_pending'] = set(todo)  # (some are about to match: agents take them last)
+
+            def progress(done, matched):
+                state['matched'] += matched - state['rejudge_matched']
+                state.update(rejudge_done=done, rejudge_matched=matched)
+            with compiler.throughput_slots(state['_foreground'].is_set()):
+                judge_rescore.run(self, stored, todo, stopped=state['stop'].is_set, progress=progress)
+        except (NetworkError, ForkError) as error:
+            logging.getLogger("decompdecomp").info("autopilot judging saved C again: %s", error)
+        except Exception as error:
+            logging.getLogger("decompdecomp").warning("autopilot: judging saved C again in %s", proj['slug'], exc_info=True)
+            state["errors"] = state.get("errors", 0) + 1
+            state["error"] = f"{type(error).__name__}: {error}"[:200]
+
     def _autopilot_work(self, slug, ids, state, workers, try_one):
         from .. import library_round, maintenance
         from ..autopilot_timing import Timings, database_reads
@@ -269,6 +292,7 @@ class AutopilotMixin:
                     state['no_drafts'] = str(error)
                 ids = [r['id'] for r in self.project_store(proj['id']).all(
                     "SELECT id FROM functions WHERE project_id=? AND status='open' ORDER BY n_insns, id", proj['id'])]
+        self._autopilot_rejudge(proj, state)
         state["phase"] = "twins"
         try:  # identical code first: free, and it takes those functions off the drafts' list
             if slug not in self.links and not state["stop"].is_set():  # (a room member's matches come from the host)
@@ -416,10 +440,11 @@ class AutopilotMixin:
                 cfg["autopilot"] = {k: state.get(k) for k in ("total", "tried", "matched", "near", "twins", "started_at",
                                                               "finished_at", "no_drafts", "repair_total", "repair_done", "repair_matched", "profiles_total",
                                                               "profiles_done", "profiles_matched", "timings", "errors", "error",
-                                                              "library_round")}
+                                                              "library_round", "rejudge_total", "rejudge_done",
+                                                              "rejudge_matched")}
                 db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
-            drafts = state["matched"] - state.get("twins", 0)
-            if drafts:  # (twins announce their own)
+            drafts = state["matched"] - state.get("twins", 0) - state.get("rejudge_matched", 0)
+            if drafts:  # (twins and C judged again announce their own)
                 with self.project_store(proj['id']).tx() as db:
                     method='machine drafts and saved-source repairs' if state.get('repair_matched') else 'machine drafts'
                     if state.get('profiles_matched'):

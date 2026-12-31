@@ -134,7 +134,10 @@ A console works in one of two modes:
 2. Change the part you need in that folder. A fact about the processor, not the console (how MIPS code is read),
    goes in `arch/<processor>.py`. Something every console of a mode needs goes in `rom/` or `forks/`.
 3. Run its tests: `uv run pytest tests/test_consoles.py -q -k <id>`, and its own file (`tests/test_ps2.py`, ...).
-4. When a feature reaches the console, tick its column in ROADMAP.md's table. A feature you build for one console
+4. A fix to the judge that changes its verdict on C already saved raises the console's `judge_revision`, and
+   `judge_fix` says which functions it could affect: the app judges their saved C again once (`app/judge_rescore.py`).
+   Without it Autopilot keeps trusting the old scores and finds none of the new matches.
+5. When a feature reaches the console, tick its column in ROADMAP.md's table. A feature you build for one console
    should reach the others too (see "Every console gets every feature" above).
 
 ### Adding a console

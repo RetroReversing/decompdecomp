@@ -982,6 +982,11 @@ function renderAutopilot(ov) {
     if (!(Number(progress.total) > 0)) $('apSub').textContent += ' · Total not yet known';
     $('apSub').textContent += ` · ${(tw?.matched || 0).toLocaleString()} verified matches${perm}`;
     $("apBtn").textContent = "Stop";
+  } else if (running && ap.phase === 'rejudge') {
+    $("apTitle").textContent = `Autopilot: judging saved C again · ${(ap.rejudge_matched || 0).toLocaleString()} matched`;
+    $("apSub").textContent = `The judge was fixed, so saved C it may now accept is checked once first: ${(ap.rejudge_done || 0).toLocaleString()} of ${(ap.rejudge_total || 0).toLocaleString()}. ${autopilotErrors(ap)}Agents work alongside it.${perm}`;
+    updateWorkProgress({_workBar: $('apBar'), _workStatus: {textContent: ''}}, {phase: 'Judging saved C again', done: ap.rejudge_done || 0, total: ap.rejudge_total || 0});
+    $("apBtn").textContent = "Stop";
   } else if (running && ap.phase === 'repairs') {
 
     $("apTitle").textContent = `Autopilot: repairing saved C · ${ap.matched.toLocaleString()} matched for free`;
