@@ -599,15 +599,10 @@ def register(app: App) -> None:
             if 'iterative_threads' in data:  # nothing or 0: as many as the computer can spare
                 settings.data['iterative_threads'] = max(0, int(data['iterative_threads'] or 0))
             if any(key in data for key in ('reuse_auto', 'reuse_seconds', 'reuse_attempts', 'iterative_enabled', 'iterative_seconds', 'iterative_attempts', 'iterative_threads')):
-                net.cascades.configure(settings.data.get('reuse_auto', True), settings.data.get('reuse_seconds', 120),
-                                       settings.data.get('reuse_attempts', 128), settings.data.get('iterative_enabled', False),
-                                       settings.data.get('iterative_seconds', 120), settings.data.get('iterative_attempts', 128),
-                                       settings.data.get('iterative_threads', 0))
+                net.cascades.configure_from(settings.data)
             for key, maximum in [('permuter_max_insns', 100000), ('permuter_seconds', 3600), ('permuter_max_turns', 1000)]:
                 if key in data:
                     settings.data[key] = max(1, min(maximum, int(data[key])))
-            if any(key in data for key in ('permuter_max_insns', 'permuter_seconds', 'permuter_max_turns')):
-                net.permuter.configure(settings.data)
             if "saved_recheck_minutes" in data:  # 0: check unchanged saved matches again on every sync
                 settings.data["saved_recheck_minutes"] = data["saved_recheck_minutes"]
                 net.progress.recheck_minutes = settings.data["saved_recheck_minutes"]
@@ -650,7 +645,9 @@ def register(app: App) -> None:
                 return fail(ValueError("Could not save the recheck setting. Check the app data folder's permissions and try again."))
             if pause_key in data:
                 net.progress.matched_rechecks_paused = settings.data[pause_key]
-                net.permuter.configure(settings.data)
+            # Every worker process started from now is told these settings (autopilot_worker._settings): told only
+            # of the permutation budgets, they ran on what the app had started with.
+            net.permuter.configure(settings.data)
             return JSONResponse(settings.public())
         try:
             return await app.call(save_settings)

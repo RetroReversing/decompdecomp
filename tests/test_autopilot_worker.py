@@ -12,6 +12,7 @@ import pytest
 
 from decompnet import toolchains
 from decompnet.app import autopilot_worker, restore_effects
+from decompnet.app.engine import RomNetwork
 
 from .test_rom import built  # noqa: F401  (fixture that builds the demo ROM)
 
@@ -351,3 +352,35 @@ def test_a_match_waits_out_shared_metadata_another_task_is_building(monkeypatch)
     net.on_match = busy_once
     assert autopilot_worker.handle(net, _state(), {"kind": "match", "pid": 7, "fid": 3}) is False
     assert calls == [3, 3] and net.matches == [("game", 3, None, True)]
+
+
+def _save_settings(home, settings):
+    (home / ".decomp").mkdir(exist_ok=True)
+    (home / ".decomp" / "settings.json").write_text(json.dumps(settings))  # where the app keeps them
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_the_child_keeps_the_apps_compiler_switch(tmp_path, saved):
+    """It was set to a function there, which auto_adjusts took for on."""
+    settings = {"auto_compiler": saved}
+    _save_settings(tmp_path, settings)
+    net = RomNetwork(tmp_path / "decomp.db", tmp_path)
+    autopilot_worker.configure(net, settings)
+    assert net.auto_adjusts({"config": "{}"}) is saved
+    assert net.auto_adjusts({"config": json.dumps({"auto_compiler": not saved})}) is not saved
+
+
+def test_a_worker_nobody_told_reads_the_saved_compiler_switch(tmp_path):
+    """The tool and permuter workers set nothing, and applied compiler changes the user had turned off."""
+    net = RomNetwork(tmp_path / "decomp.db", tmp_path)
+    assert net.auto_adjusts({"config": "{}"})
+    _save_settings(tmp_path, {"auto_compiler": False})
+    assert not net.auto_adjusts({"config": "{}"})
+    net.auto_compiler = True  # (the app's own engine, told by Settings)
+    assert net.auto_adjusts({"config": "{}"})
+
+
+def test_the_child_gets_the_cross_game_and_permuter_budgets(tmp_path):
+    net = RomNetwork(tmp_path / "decomp.db", tmp_path)
+    autopilot_worker.configure(net, {"iterative_enabled": True, "reuse_seconds": 11, "permuter_seconds": 7})
+    assert net.cascades.iterative_enabled and net.cascades.seconds == 11 and net.permuter.seconds == 7

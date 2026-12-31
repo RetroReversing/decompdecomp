@@ -211,10 +211,7 @@ def build(net: RomNetwork, home: Path, port: int, secret: str, *, headless: bool
         # itself into this version again (README: Coming from an older version)
         settings.data.update(auto_update=False, check_updates=False)
         settings.save()
-    net.cascades.configure(settings.data.get('reuse_auto', True), settings.data.get('reuse_seconds', 120),
-                           settings.data.get('reuse_attempts', 128), settings.data.get('iterative_enabled', False),
-                           settings.data.get('iterative_seconds', 120), settings.data.get('iterative_attempts', 128),
-                           settings.data.get('iterative_threads', 0))
+    net.cascades.configure_from(settings.data)
     net.permuter.configure(settings.data)
     workers.configure(net.permuter.parent_threads(settings.data.get("worker_threads")))
     net.permuter.set_background_paused(settings.data.get("background_permuter_paused", False))

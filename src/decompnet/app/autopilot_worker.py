@@ -255,7 +255,8 @@ def configure(net, settings: dict) -> None:
         pass
     workers.configure(settings.get("worker_threads"))
     net.autopilot_enabled = bool(settings.get("autopilot", True))
-    net.auto_compiler = lambda: bool(settings.get("auto_compiler", True))
+    net.cascades.configure_from(settings)  # reuse budgets and "additional local repairs", for the cross-game pass
+    net.permuter.configure(settings)  # the permutation budgets its repair pass runs on
     configure_local_repairs(net, settings)
 
 

@@ -45,6 +45,13 @@ class Cascade:
                 if self.active:
                     self.active.stop.set()
 
+    def configure_from(self, settings):
+        """configure() from the app's saved settings."""
+        self.configure(settings.get('reuse_auto', True), settings.get('reuse_seconds', 120),
+                       settings.get('reuse_attempts', 128), settings.get('iterative_enabled', False),
+                       settings.get('iterative_seconds', 120), settings.get('iterative_attempts', 128),
+                       settings.get('iterative_threads', 0))
+
     def pause(self, slug):
         with self.lock:
             self.paused.add(slug)
