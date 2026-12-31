@@ -221,7 +221,7 @@ def of_callees(net, proj, fn, asm, header):
                 lines.append(f"{returns} {row['name']}({', '.join(parameters)}); {CALLEE_MARK}")
             continue
         if found := prototype(row['matched_source'], row['name'], blank):
-            if found[0].startswith('void ') and not found[0].startswith('void *') and result_read(asm, row['name'], proj.get('arch', 'mips')):
+            if found[0].startswith('void ') and not found[0].startswith('void *') and result_read(asm, row['name'], proj['arch']):
                 continue  # (m2c reads the use instead)
             lines.append(f'{found[0]} {CALLEE_MARK}')
             needed |= found[1]

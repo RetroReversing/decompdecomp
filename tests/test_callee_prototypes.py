@@ -1,3 +1,4 @@
+import sqlite3
 from types import SimpleNamespace
 
 from decompnet import seeds
@@ -43,7 +44,7 @@ def test_only_matched_callees_the_header_does_not_declare():
             return Store()
 
     asm = 'jal        spawn\nnop\njal        known\njal        outer\n'
-    lines, types = callee_prototypes.of_callees(Net(), {'id': 1}, {'name': 'outer'}, asm,
+    lines, types = callee_prototypes.of_callees(Net(), {'id': 1, 'arch': 'mips'}, {'name': 'outer'}, asm,
                                                 HEADER + 'void known(s32);\n')
     assert lines == ['void spawn(f32); ' + seeds.CALLEE_MARK]
     assert types == {'f32'}
@@ -66,7 +67,7 @@ def test_a_pass_through_stub_takes_the_libm_prototype_it_forwards_to():
         def project_store(self, project):
             return Store()
 
-    lines, _ = callee_prototypes.of_callees(Net(), {'id': 1}, {'name': 'outer'}, 'jal f32Sqrt\njal go\n', HEADER)
+    lines, _ = callee_prototypes.of_callees(Net(), {'id': 1, 'arch': 'mips'}, {'name': 'outer'}, 'jal f32Sqrt\njal go\n', HEADER)
     assert lines == ['float f32Sqrt(float); ' + seeds.CALLEE_MARK]  # an unknown forwarded function: m2c's own guess
 
 
@@ -167,6 +168,25 @@ def test_float_result_evidence_respects_overwrites_and_control_flow():
     assert not read('jal length\nnop\nb label\nnop\nmov.s $f12, $f0\n', 'length')
     assert not read('jal length\nnop\nlabel:\nmov.s $f12, $f0\n', 'length')
     assert read('jal length\nnop\naddu $s0, $2, $zero\n', 'length')
+
+
+def test_a_void_callee_is_checked_for_a_project_row_as_the_store_gives_it():
+    """The app passes a sqlite3.Row, which has no .get: asking it for one ended every draft of a function that calls a
+    matched void function, and the brief fell back to the stored draft without saying so."""
+    db = sqlite3.connect(':memory:')
+    db.row_factory = sqlite3.Row
+    project = db.execute("SELECT 1 AS id, 'mips' AS arch").fetchone()
+
+    class Store:
+        def all(self, *args):
+            return [{'name': 'stop', 'matched_source': 'void stop(int a) { helper(a); }'}]
+
+    class Net:
+        def project_store(self, project):
+            return Store()
+
+    lines, _ = callee_prototypes.of_callees(Net(), project, {'name': 'outer'}, 'jal stop\nnop\n', '')
+    assert lines == [f'void stop(int); {CALLEE_MARK}']
 
 
 def test_float_consumption_prevents_matched_void_prototype_injection():
