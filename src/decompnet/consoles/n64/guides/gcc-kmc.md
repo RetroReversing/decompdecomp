@@ -27,6 +27,10 @@ pseudos). Before using them on this compiler:
 
 ## Recheck the same C before changing a close candidate
 
+- A `nop` before a function's first `mul.s`, `mul.d` or `mult` is the assembler's, not your C's: it depends on whether
+  another function came before in the file. The app compiles a function whose target starts with a bare multiply as if
+  one did, so submit the function alone, with no neighbour in front. A name starting with `_` keeps the `nop`: rename it
+  (docs/learnings/finding/kmc-gas-multiply-nop-is-toggled-by-the-label-before.md).
 - If the target fills jump, call, or return delay slots and the current build leaves
   `nop`s, try omitting `-g` or `-g3` with the other flags fixed. One N64 candidate went
   from score 600 to exact without a source edit. A second recovered three switch-arm

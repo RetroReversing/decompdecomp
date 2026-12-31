@@ -346,9 +346,10 @@ def prepare(net, slug, name, profile=None):
         if profile is None:
             cfg, invocation = Network._invocation(proj, fn)
         else:  # (what `_judge_with` compiles with: the profile alone, at its timeout)
-            from ..project import compiler_config
+            from ..project import compiler_config, place_function
             invocation = compiler_config(Path(proj['root']), {'compiler': {'toolchain': profile['toolchain'],
                                                                            'flags': list(profile['flags']), 'timeout': 20}})
+            place_function(invocation, profile, fn['target'])
     except Exception as error:  # noqa: BLE001 - a setup problem is the app's to report when it judges
         return _declined(f'the compiler is not set up ({error})')
     mode = compiler._sandbox_mode(invocation)

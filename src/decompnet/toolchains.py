@@ -72,6 +72,8 @@ class Toolchain:
     pip_extra: list[str] = field(default_factory=list)  # extra requirements for a git tool's environment
     requires_java: int = 0  # minimum Java version (Ghidra)
     prelude: str = ""  # C put before every file it compiles: works around a compiler's own bugs (see toolchains.toml)
+    # C put before a function that wasn't its file's first, where the compiler tells the two apart (position_prelude)
+    after_function: str = ""
     intrinsics: str = ""  # pinned module providing fixed compiler intrinsic templates
     runtime_from: str = ""  # another profile of the same pinned compiler installation
     # A compiler made of installed ones' files, with nothing of its own to download: {"base": id, "take": {id:
@@ -298,21 +300,41 @@ def get(tid: str) -> Toolchain:
 
 
 
-def source_prelude(tc, source: str) -> str:
+def _starts_with_multiply(code: bytes, big_endian: bool) -> bool:
+    """Whether MIPS code starts with what an assembler's `mul...` or `dmul...` line makes (mul.s, mul.d, mult, dmultu)."""
+    word = int.from_bytes(code[:4], "big" if big_endian else "little")
+    if word >> 26 == 0:
+        return word & 0x3F in (0x18, 0x19, 0x1C, 0x1D)
+    return word >> 26 == 0x11 and (word >> 21) & 0x1F in (0x10, 0x11) and word & 0x3F == 2
+
+
+def position_prelude(tc, target: bytes | None) -> str:
+    """The C that has `tc` compile a function as one with another before it in its file, when the function's own bytes
+    say it was: they start with a multiply, where KMC's assembler starts a file's first function with a `nop`.
+    A function that does start with that `nop` was its file's first, and is compiled alone as always.
+
+    Every compile that is judged against a function's bytes, and every file an export writes, takes it from here. The
+    bytes are still the compiler's own and compared whole: nothing is skipped."""
+    after = getattr(tc, "after_function", "")
+    return after if after and target and _starts_with_multiply(target, tc.arch == "mips") else ""
+
+
+def source_prelude(tc, source: str, target: bytes | None = None) -> str:
     """Carry used fixed intrinsics into portable C exports, including direct compiler builds.
 
     The app injects these templates itself; an exported Makefile/build.py may invoke the period
     compiler directly. Include only templates referenced by the source/context so unrelated
-    checkpoints keep their existing headers and source lines.
+    checkpoints keep their existing headers and source lines. `target` is the function's bytes (position_prelude).
     """
     import importlib
     intrinsic = getattr(tc, 'intrinsics', '')
-    if not intrinsic:return tc.prelude
+    prelude = tc.prelude + position_prelude(tc, target)
+    if not intrinsic:return prelude
     module = importlib.import_module(intrinsic)
     header = module.header_for(source) if hasattr(module,'header_for') else module.header()
     provided = set(re.findall(r'^#define[ \t]+([A-Za-z_]\w*)', header, re.M))
     used = set(re.findall(r'[A-Za-z_]\w*', source))
-    return tc.prelude + (header if provided & used else '')
+    return prelude + (header if provided & used else '')
 
 
 def compiler_family(tid: str) -> str:

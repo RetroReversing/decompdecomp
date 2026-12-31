@@ -56,7 +56,7 @@ def write_near_misses(net, proj, out: Path, functions, rows, headers, units, cfg
         include = f"common_{unit}.h" if unit else "common.h"
         compiler = compiler_for(cfg, row["vram"], row)
         try:
-            prelude = toolchains.source_prelude(toolchains.get(compiler["toolchain"]), source + "\n" + headers[unit])
+            prelude = toolchains.source_prelude(toolchains.get(compiler["toolchain"]), source + "\n" + headers[unit], row["target"])
         except toolchains.ToolchainError:
             prelude = ""
         head = [f"/* {f['name']} (0x{f['vram']:08X}): does NOT match yet. Score {score}; 0 matches, lower is closer.",

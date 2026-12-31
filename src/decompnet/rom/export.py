@@ -836,7 +836,7 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
             src = out / "src" / folder / f"{f['name']}.{'cpp' if compiled.language == 'c++' else 'c'}"  # as it compiled
             src.parent.mkdir(parents=True, exist_ok=True)
             include = "common.h" if not unit else f"common_{unit}.h"
-            prelude = toolchains.source_prelude(toolchains.get(compiler_for(cfg, row["vram"], row)["toolchain"]), row["matched_source"]+"\n"+hdr)
+            prelude = toolchains.source_prelude(toolchains.get(compiler_for(cfg, row["vram"], row)["toolchain"]), row["matched_source"]+"\n"+hdr, row["target"])
             src.write_text(exported_source(prelude, include, row["matched_source"]), encoding="utf-8")
             f["kind"] = "c"
             f["inline_asm"] = (row["inline_asm"] or 0) > 0  # exact, but not matched in C (asm_type.py)
@@ -868,7 +868,7 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
             src = out / 'src' / (row.get('source_folder') or f"uso_{placement['section']:X}") / f"{row['name']}.{'cpp' if compiled.language == 'c++' else 'c'}"
             src.parent.mkdir(parents=True, exist_ok=True)
             compiler = compiler_for(cfg, row['vram'], row)
-            prelude = toolchains.source_prelude(toolchains.get(compiler['toolchain']), row['matched_source'] + "\n" + hdr)
+            prelude = toolchains.source_prelude(toolchains.get(compiler['toolchain']), row['matched_source'] + "\n" + hdr, row['target'])
             include = f'common_{unit}.h' if unit else 'common.h'
             src.write_text(exported_source(prelude, include, row['matched_source']), encoding='utf-8')
             overlays.append({'name': row['name'], 'c': src.relative_to(out).as_posix(),

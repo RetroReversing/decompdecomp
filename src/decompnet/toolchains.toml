@@ -42,6 +42,10 @@ platforms = ["wsl-x86_64"]
 compiler_source = "gcc-2.7.2-kmc-source"
 intrinsics = "decompnet.arch.mips_debug_break"
 name = "GCC 2.7.2 (KMC-compatible) + binutils 2.6"
+# Its assembler rewrites the text before it parses it (gas/input-file.c, read_asm): a multiply whose last label or
+# blank line at the start of a line isn't cancelled gets a `nop`, and what cancels it for a function is the end label
+# (`.Lfe1:`) of the function before. This is that label, which adds no bytes and no symbol.
+after_function = "__asm__(\"\\n.Lafter_function:\");\n"
 platform = "N64"
 arch = "mips"
 license = "GPL-2.0"
