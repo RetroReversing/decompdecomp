@@ -93,6 +93,17 @@ def test_the_low_half_of_an_address_is_paired_in_the_order_of_the_relocation_tab
     assert program.words[1] & 0xffff == 0x800B
 
 
+def test_a_call_to_a_static_function_beside_this_one_is_no_verdict():
+    from decompnet.arch import mips_load
+
+    section = [{'st_shndx': 1, 'st_info': {'type': 'STT_SECTION'}}]
+    itself = word(0x0C000000, 0)  # jal to the file's offset 0, where this function starts
+    mips_load._patch_code(itself, [(0, 4, 0)], section, 1, 0, START, None)
+    assert itself.calls == {0: START}
+    with pytest.raises(mips_run.Unsupported):  # jal to offset 0x40: its static helper, not inlined here
+        mips_load._patch_code(word(0x0C000010, 0), [(0, 4, 0)], section, 1, 0, START, None)
+
+
 def test_only_device_registers_keep_their_order():
     # lui $t0,hi ; lw $t1,0($t0) ; lw $t2,4($t0) ; jr $ra, and the same two loads the other way round
     for high, same in ((0x8020, True), (0xA440, False)):

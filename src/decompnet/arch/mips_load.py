@@ -112,7 +112,9 @@ def _patch_code(program, relocs, symbols, index, start, vram, address, place=Non
         if kind == 4:  # R_MIPS_26
             addend = (word & 0x3ffffff) << 2
             local = symbols[k]['st_shndx'] == index and symbols[k]['st_info']['type'] == 'STT_SECTION'
-            program.calls[i] = (vram + addend - start if local else address(k) + addend) & M32
+            if local and addend != start:  # a static function beside this one: the run has no address or body for it
+                raise Unsupported('calls a function of its own')
+            program.calls[i] = (vram if local else address(k) + addend) & M32
         elif kind == 5:  # HI16: its value waits for the LO16
             highs.append((i, k))
         elif kind == 6:  # LO16
