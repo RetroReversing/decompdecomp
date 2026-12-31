@@ -125,7 +125,7 @@ def shortlist(net, proj, fn, toolchain: str, flags: list[str], sources: list[str
     sources = [canonical_source(fn, source) for source in sources]
     header = net._context(proj["id"], fn["unit"])["header"]
     invocation = compiler_config(Path(proj["root"]), {"compiler": {"toolchain": toolchain, "flags": flags, "timeout": 60}})
-    place_function(invocation, {"toolchain": toolchain}, fn["target"])
+    place_function(invocation, {"toolchain": toolchain}, fn)
     invocation.inline_asm = asm_allowance.limit(net, proj, fn)
     target = halfwords(net._target_obj(fn, proj).code, ())
     out: list[list] = [[None, None] for _ in sources]

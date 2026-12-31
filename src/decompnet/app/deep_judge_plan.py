@@ -349,7 +349,7 @@ def prepare(net, slug, name, profile=None):
             from ..project import compiler_config, place_function
             invocation = compiler_config(Path(proj['root']), {'compiler': {'toolchain': profile['toolchain'],
                                                                            'flags': list(profile['flags']), 'timeout': 20}})
-            place_function(invocation, profile, fn['target'])
+            place_function(invocation, profile, fn)
     except Exception as error:  # noqa: BLE001 - a setup problem is the app's to report when it judges
         return _declined(f'the compiler is not set up ({error})')
     mode = compiler._sandbox_mode(invocation)

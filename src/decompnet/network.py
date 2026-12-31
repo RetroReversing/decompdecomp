@@ -1345,7 +1345,7 @@ class Network:
             raise NetworkError(str(error)) from error
         identity = dict(fn) if fn is not None else {}
         c = cfg['compiler']
-        place_function(invocation, c, identity.get('target'))
+        place_function(invocation, c, fn)
         if 'toolchain' in c and not c.get('ro_paths') and not any(
                 flag.startswith(('-I','-include','-imacros','/I','/FI')) for flag in c.get('flags',[])):
             # The compiler's own settings, not the whole project config: rooms, saves, prepared evidence and

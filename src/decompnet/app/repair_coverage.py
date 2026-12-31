@@ -77,7 +77,7 @@ def verify(feedback, example):
     if (set(profile) - {'toolchain', 'flags', 'timeout'} or not toolchains.installed(profile['toolchain'])):
         return None
     invocation = compiler_config(Path(proj['root']), {'compiler': profile})
-    place_function(invocation, profile, fn['target'])
+    place_function(invocation, profile, fn)
     if list(invocation.cmd) != settings['effective_command']:
         return None
     deadline = time.monotonic() + SECONDS

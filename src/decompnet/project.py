@@ -245,8 +245,9 @@ def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
     )
 
 
-def place_function(invocation: CompilerConfig, compiler: dict, target: bytes | None) -> None:
-    """Have `invocation` compile a function with these bytes in its file's place (toolchains.position_prelude)."""
+def place_function(invocation: CompilerConfig, compiler: dict, fn) -> None:
+    """Have `invocation` compile `fn` (its row, or None) in its file's place (toolchains.position_prelude)."""
+    target = dict(fn).get("target") if fn is not None else None
     if target and "toolchain" in compiler and not compiler.get("cmd"):
         invocation.prelude += toolchains.position_prelude(toolchains.get(compiler["toolchain"]), target)
 

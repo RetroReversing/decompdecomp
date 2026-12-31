@@ -96,7 +96,7 @@ def capture(net, proj, fn, source, *, on_compile, rows=()):
     profile = compiler_for(net.cfg(proj),fn['vram'], fn)
     # Capture is isolated, supports only installed native GCC, and must reproduce the ordinary
     # object's allocated output. The caller charges both builds to its existing search allowance.
-    result = compiler_diagnostics.diagnose(profile,header,source,fn['name'],on_compile=on_compile,target=fn['target'])
+    result = compiler_diagnostics.diagnose(profile,header,source,fn['name'],on_compile=on_compile,fn=fn)
     evidence = ({'allocation':result.get('allocation',{}),'value_trace':result.get('value_trace',{})}
                 if result.get('output_unchanged') and not result.get('skipped') else
                 {'skipped':result.get('skipped') or 'Diagnostic output changed; evidence ignored.'})

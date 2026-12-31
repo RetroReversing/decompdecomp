@@ -132,7 +132,7 @@ def driver_cc1_words(cfg):
     return [*([runner] if runner else []), words[words.index('--cc') + 1], '-quiet', *flags, 'IN.i', '-o', 'OUT.s']
 
 
-def diagnose(profile, header, source, name, *, root='.', baseline_obj=None, on_compile=lambda: None, excerpts=(), excerpt_chars=EXCERPT_CHARS, extra_flags=(), keep_files=False, target=None):
+def diagnose(profile, header, source, name, *, root='.', baseline_obj=None, on_compile=lambda: None, excerpts=(), excerpt_chars=EXCERPT_CHARS, extra_flags=(), keep_files=False, fn=None):
     tid = profile.get('toolchain','')
     if not tid or 'cmd' in profile or not toolchains.installed(tid):
         return {'skipped':'Diagnostics require an already installed pinned compiler; nothing is downloaded.'}
@@ -140,7 +140,7 @@ def diagnose(profile, header, source, name, *, root='.', baseline_obj=None, on_c
     if not (tid.startswith('gcc-') or tc.family=='gcc' or tc.pass_dumps) or (tc.driver and not tc.pass_dumps):
         return {'skipped':'Phase capture currently supports native GCC drivers only.'}
     cfg = compiler_config(Path(root),{'compiler':{'toolchain':tid,'flags':profile.get('flags',[])}})
-    place_function(cfg,{'toolchain':tid},target)
+    place_function(cfg,{'toolchain':tid},fn)
     if cfg.wsl or cfg.linux_vm or ('gcc' not in Path(cfg.cmd[0]).name.lower() and not tc.pass_dumps):
         return {'skipped':'This compiler adapter/runtime does not expose native GCC dump files.'}
     if baseline_obj is None:

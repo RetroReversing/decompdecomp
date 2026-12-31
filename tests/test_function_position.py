@@ -48,7 +48,7 @@ def test_the_label_gives_the_code_the_function_has_after_another(tmp_path, sourc
 
     def code(text, target=None):
         cfg = compiler_config(tmp_path, {"compiler": compiler})
-        place_function(cfg, compiler, target)
+        place_function(cfg, compiler, {"target": target})
         built = compile_source(cfg, "", text)
         assert built.ok, built.log
         return extract_function(built.obj, "f").code

@@ -952,7 +952,7 @@ class JudgeMixin:
         header = self._context(proj["id"], fn["unit"])["header"]
         settings = {"toolchain": toolchain, "flags": flags, "timeout": 20}
         invocation = compiler_config(Path(proj['root']), {'compiler': settings})
-        place_function(invocation, settings, fn['target'])
+        place_function(invocation, settings, fn)
         invocation.inline_asm = asm_allowance.limit(self, proj, fn)
         invocation.identity = (proj['id'], fn['id'], fn['name'], fn['target'], fn['relocs'])
         result = compile_source(invocation, header, canonical_source(fn, source))

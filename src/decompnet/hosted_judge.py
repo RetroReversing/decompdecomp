@@ -436,7 +436,7 @@ def preprocess_report(net, request: dict) -> dict:
     if not tid or "cmd" in profile or not toolchains.installed(tid):
         return {"error": "this function's compiler isn't a pinned, installed one; nothing is downloaded"}
     cfg = compiler_config(Path(proj["root"]), {"compiler": {"toolchain": tid, "flags": profile.get("flags", [])}})
-    place_function(cfg, {"toolchain": tid}, fn["target"])
+    place_function(cfg, {"toolchain": tid}, fn)
     header = net._context(proj["id"], fn["unit"])["header"]
     tc = toolchains.get(tid)
     if tc.driver and tc.pass_dumps:
@@ -444,7 +444,7 @@ def preprocess_report(net, request: dict) -> dict:
         # reads, which the diagnostic compile keeps with the pass dumps.
         from .app import compiler_diagnostics
         result = compiler_diagnostics.diagnose(profile, header, source, fn["name"], root=proj["root"], keep_files=True,
-                                               target=fn["target"])
+                                               fn=fn)
         if "files" not in result or "i" not in result["files"]:
             return {"error": result.get("skipped") or "the compile left no preprocessed file", "log": result.get("error", "")}
         return {"text": result["files"]["i"], "cc1": compiler_diagnostics.driver_cc1_words(cfg), "log": ""}
