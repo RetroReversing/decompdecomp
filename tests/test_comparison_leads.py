@@ -25,11 +25,12 @@ class Store:
         if 'compiler_tests' in sql:
             assert "status='open'" in sql
             return [{'function_id': fid, 'result': text} for fid, text in self.results.items()]
-        return [{'id': fid} for fid in sorted(self.sizes, key=self.sizes.get)]  # (smallest first, as the query orders)
+        return [{'id': fid, 'vram': fid, 'name': f'func_{fid}', 'rom_offset': fid, 'target': b''}
+                for fid in sorted(self.sizes, key=self.sizes.get)]  # (smallest first, as the query orders)
 
 
 def net(store):
-    return SimpleNamespace(project_store=lambda pid: store)
+    return SimpleNamespace(project_store=lambda pid: store, cfg=lambda proj: {'compiler': {'toolchain': 'ido-7.1'}})
 
 
 PROJ = {'id': 1}

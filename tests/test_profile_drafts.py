@@ -20,10 +20,13 @@ from decompnet.app import (
     profile_attempts,
     profile_drafts,
 )
+from decompnet.app.engine import RomNetwork
 from decompnet.app.engine.compilers import CompilerMixin
+from tests.test_loading import tiny_game
 
 SN = {'toolchain': 'sn-n64-281', 'flags': '-G0 -mips3 -O2 -mgas -meb -mcpu=VR4300 -mhard-float -mfp64'.split()}
 KMC = {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-G0', '-mips3', '-O2']}
+JR, NOP = 0x03E00008, 0
 LWC1 = lambda reg: (0x31 << 26) | (1 << 21) | (reg << 16)  # noqa: E731  lwc1 $fN, 0($at)
 ADD_S = lambda fd, fs, ft: (0x11 << 26) | (16 << 21) | (ft << 16) | (fs << 11) | (fd << 6)  # noqa: E731
 EVEN_FLOATS = struct.pack('>4I', LWC1(2), LWC1(4), ADD_S(0, 2, 4), 0x03E00008)  # a target that only uses even floats
@@ -556,3 +559,59 @@ def test_record_rewrites_are_judged_under_the_projects_other_profiles(monkeypatc
     assert judged[-1] == ('-mfp64', 'R')
     (_, feedback), = store.trials.values()
     assert feedback['best']['text'] == 'typed_draft of the saved C'
+
+
+# --- functions whose code contradicts their flag ----------------------------------------------------------------------
+
+LW_T0, USE_T0 = 0x8D080000, 0x25090001  # lw $t0, 0($t0); addiu $t1, $t0, 1: -mips1 waits a nop between the two
+
+
+def _ido_game(tmp_path):
+    """Four functions built with IDO -mips2 by default; the third waits for its load as only -mips1 code does, and is
+    the largest."""
+    net = RomNetwork(tmp_path / 'app.db', tmp_path)
+    proj = tiny_game(net)
+    config = {'kind': 'rom', 'platform': 'n64', 'big_endian': True, 'rom': {'file': 'game.rom'},
+              'compiler': {'toolchain': 'ido-7.1', 'flags': ['-O2', '-mips2']}}
+    refuted = struct.pack('>4I', LW_T0, NOP, USE_T0, JR)
+    ids = [r['id'] for r in net.store.all('SELECT id FROM functions ORDER BY id')]
+    with net.store.tx() as db:
+        db.execute('UPDATE projects SET config=?, big_endian=1', (json.dumps(config),))
+        db.execute('UPDATE functions SET target=?, n_insns=9 WHERE id=?', (refuted, ids[2]))
+    return net, net._project(proj['slug']), ids
+
+
+def test_the_pass_looks_first_at_functions_whose_code_contradicts_their_flag(tmp_path):
+    net, proj, ids = _ido_game(tmp_path)
+    assert profile_drafts.open_functions(net, proj) == [ids[2], ids[0], ids[1], ids[3]]
+    assert profile_drafts.contradicted(net, proj, ids) == [ids[2]]
+    assert profile_drafts.contradicted(net, proj, ids[:2]) == []
+
+
+@pytest.mark.parametrize('stop', [False, True])
+def test_an_autopilot_run_ends_with_those_functions_under_the_other_profiles(tmp_path, monkeypatch, stop):
+    """The drafter's pass only runs while the project is on screen; a run of Autopilot, asked for, finishes it."""
+    net, proj, ids = _ido_game(tmp_path)
+    monkeypatch.setattr(net.twins, 'full_pass', lambda *a, **kw: SimpleNamespace(matched=0))
+    seen = []
+
+    def run_one(net, agent, proj, fn, used, cancelled):
+        seen.append(fn['id'])
+        return 'matched'
+    monkeypatch.setattr(profile_drafts, 'run_one', run_one)
+    state = dict(state='running', tried=0, matched=0, near=0, twins=0, stop=threading.Event(),
+                 _foreground=threading.Event())
+    state['_foreground'].set()
+
+    def draft(agent, project, fid):
+        if stop:
+            state['stop'].set()
+        return 'far'
+    net._autopilot_work(proj['slug'], ids, state, (1, 1), draft)
+    if stop:
+        assert seen == [] and state['state'] == 'stopped'
+    else:
+        assert seen == [ids[2]] and state['phase'] == 'profiles' and state['state'] == 'done'
+        assert (state['profiles_total'], state['profiles_done'], state['profiles_matched']) == (1, 1, 1)
+        assert state['matched'] == 1 and state['tried'] == 4
+        assert net.cfg(net._project(proj['slug']))['autopilot']['profiles_done'] == 1

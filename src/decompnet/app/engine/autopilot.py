@@ -323,13 +323,15 @@ class AutopilotMixin:
                     state["error"] = f"{type(error).__name__}: {error}"[:200]
             finally:
                 if acquired:background.release()
-            counter='repair_done' if state['phase']=='repairs' else 'tried'
+            counter={'repairs':'repair_done','profiles':'profiles_done'}.get(state['phase'],'tried')
             with queue_lock:
                 state[counter] = state.get(counter,0)+1
                 if outcome in ("match", "near"):
                     state[{"match": "matched", "near": "near"}[outcome]] += 1
                     if state['phase']=='repairs' and outcome=='match':
                         state['repair_matched']=state.get('repair_matched',0)+1
+                    if state['phase']=='profiles' and outcome=='match':
+                        state['profiles_matched']=state.get('profiles_matched',0)+1
 
         from ..autopilot_claims import Batch
         from ..autopilot_claims import scope as claim_scope
@@ -374,6 +376,27 @@ class AutopilotMixin:
                         with Executor(max_workers=min(count,len(repairs)),purpose='Autopilot saved-source repair',
                                       project=slug,stop=state['stop'].set) as pool:
                             list(pool.map(lambda _: lane(),range(min(count,len(repairs)))))
+                from .. import profile_drafts
+                if not state['stop'].is_set() and profile_drafts.supported(self, proj):
+                    # No pass above can match a function whose code shows the other instruction set than its flags, and
+                    # the background drafter only judges other profiles while its project is on screen: the run does.
+                    proj=self.project_store(proj['id']).one('SELECT * FROM projects WHERE id=?',proj['id'])
+                    others=profile_drafts.contradicted(self,proj,ids)
+                    if others:
+                        state.update(phase='profiles',profiles_total=len(others),profiles_done=0)
+                        state["_pending"] = set(others)
+                        remaining=iter(others)
+                        used=profile_drafts.used_profiles(self,proj)
+
+                        def try_one(agent, proj, fid):
+                            fn=self.project_store(proj['id']).one('SELECT * FROM functions WHERE id=?',fid)
+                            if fn is None:
+                                return 'skip'
+                            outcome=profile_drafts.run_one(self,agent,proj,fn,used,state['stop'].is_set)
+                            return 'match' if outcome=='matched' else 'skip'
+                        with Executor(max_workers=min(count,len(others)),purpose='Autopilot drafts under other profiles',
+                                      project=slug,stop=state['stop'].set) as pool:
+                            list(pool.map(lambda _: lane(),range(min(count,len(others)))))
         finally:
             state["_pending"] = set()
             state["state"] = "stopped" if state["stop"].is_set() else "done"
@@ -382,12 +405,15 @@ class AutopilotMixin:
             with self.project_store(proj['id']).tx() as db:
                 cfg = json.loads(db.execute("SELECT config FROM projects WHERE id=?", (proj["id"],)).fetchone()["config"])
                 cfg["autopilot"] = {k: state.get(k) for k in ("total", "tried", "matched", "near", "twins", "started_at",
-                                                              "finished_at", "no_drafts", "repair_total", "repair_done", "repair_matched", "timings", "errors", "error")}
+                                                              "finished_at", "no_drafts", "repair_total", "repair_done", "repair_matched", "profiles_total",
+                                                              "profiles_done", "profiles_matched", "timings", "errors", "error")}
                 db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
             drafts = state["matched"] - state.get("twins", 0)
             if drafts:  # (twins announce their own)
                 with self.project_store(proj['id']).tx() as db:
                     method='machine drafts and saved-source repairs' if state.get('repair_matched') else 'machine drafts'
+                    if state.get('profiles_matched'):
+                        method += ', under other compiler profiles too'
                     self._event(db, proj["id"], agent.id, "autopilot",
                                 f"{drafts} of {state['tried']} functions matched from {method}")
 
