@@ -27,6 +27,8 @@ _LOCK = threading.Lock()
 ROOT = '\x00ROOT\x00'
 TOOL = '\x00TOOL\x00'
 STEPS = ('cpp', 'cccp', 'cc1', 'as')
+# dash starts faster than macOS's bash as sh. None on Windows: the steps are launched one by one.
+SHELL = None if os.name == 'nt' else next((s for s in ('/bin/dash', '/bin/sh') if os.access(s, os.X_OK)), None)
 PROBE = '''typedef struct { int a; short b; float c; double d; } S;
 extern S table[]; extern int g(int, ...);
 static int h(unsigned char *p, int n) { int s = 0; while (n--) s += *p++ << (n & 7); return s; }
@@ -161,10 +163,25 @@ class _Done:
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
 
 
+def _as_one(commands):
+    """The steps as one shell command where there is a shell, so that they share one launch and one sandbox.
+
+    Each launch costs what a small compile does: on macOS every step started `sandbox-exec` of its own (about 8 ms of
+    CPU, against about 40 ms for KMC's cpp, cc1 and as together), and the app's side of a launch (wrap, spawn,
+    watch, collect) holds its interpreter, which Autopilot's lanes wait for. The last step takes the shell's place,
+    so how it ends is what is reported. A step whose program is gone keeps the steps apart: it fails to launch, not
+    as C that doesn't compile."""
+    if len(commands) < 2 or SHELL is None or not all(os.access(argv[0], os.X_OK) for argv in commands):
+        return commands
+    script = [shlex.join(argv) for argv in commands]
+    script[-1] = 'exec ' + script[-1]
+    return [[SHELL, '-c', ' && '.join(script)]]
+
+
 def _run(plan, root, timeout, run=None):
     out, err = [], []
-    for step in plan:
-        argv = [word.replace(ROOT, root) for word in step]
+    commands = [[word.replace(ROOT, root) for word in step] for step in plan]
+    for argv in commands if run is None else _as_one(commands):
         proc = (run(argv) if run is not None else
                 subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=timeout))
         out.append(proc.stdout or '')

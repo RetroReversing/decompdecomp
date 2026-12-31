@@ -1,5 +1,7 @@
 """Old GCC's steps without its driver: only where a probe proves the same object, and the same results after."""
 import os
+import signal
+import subprocess
 
 import pytest
 
@@ -62,3 +64,36 @@ def test_agbcc_runs_without_its_shell_and_builds_the_same_objects(tmp_path, monk
     assert results['1'][0][0] and results['1'][-1] == (False, None)
     learned = [plan for template, plan in direct_gcc._PLANS.items() if template[0] == '/bin/sh' and plan]
     assert learned and all([os.path.basename(step[0]) for step in plan][0] == 'cc1' for plan in learned)
+
+
+def _launches(plan, root):
+    """(the result of running `plan` as a compile does, the commands launched)."""
+    launched = []
+
+    def execute(argv):
+        launched.append(argv)
+        return subprocess.run(argv, cwd=root, capture_output=True, text=True, timeout=30)
+    return direct_gcc.run(plan, str(root), execute), launched
+
+
+@pytest.mark.skipif(direct_gcc.SHELL is None, reason='no shell: the steps are launched one by one')
+def test_the_steps_share_one_launch_and_report_as_the_failing_step(tmp_path):
+    sh = '/bin/sh'
+    say = [sh, '-c', 'echo "out $1"; echo "err $1" >&2; : > "$2"', 'say']
+    plan = [[*say, 'one two', f'{direct_gcc.ROOT}/func.i'], [*say, "it's", f'{direct_gcc.ROOT}/func.s']]
+    done, launched = _launches(plan, tmp_path)
+    assert len(launched) == 1
+    assert (done.returncode, done.stdout, done.stderr) == (0, "out one two\nout it's\n", "err one two\nerr it's\n")
+    assert not (tmp_path / 'func.i').exists() and not (tmp_path / 'func.s').exists()
+    after = [*say, 'late', f'{direct_gcc.ROOT}/late']
+    done, launched = _launches([[sh, '-c', 'exit 33'], after], tmp_path)
+    assert done.returncode == 33 and len(launched) == 1 and not (tmp_path / 'late').exists()
+    done, _ = _launches([after, [sh, '-c', 'kill -SEGV $$']], tmp_path)
+    assert done.returncode == -signal.SIGSEGV  # the last step takes the shell's place
+
+
+@pytest.mark.skipif(direct_gcc.SHELL is None, reason='no shell: the steps are launched one by one')
+def test_a_missing_step_program_still_fails_to_launch(tmp_path):
+    """Run as one command it would be C that "doesn't compile" (exit 127), which is kept as the function's verdict."""
+    with pytest.raises(FileNotFoundError):
+        _launches([['/bin/sh', '-c', ':'], [str(tmp_path / 'gone'), 'x']], tmp_path)
