@@ -120,6 +120,9 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
 - `id` and every family are lower-case names. A rule is saved as `<id>.json`; adding the same id again replaces it, which
   is how you correct one. An id of a rule the library ships is refused.
 - `gate` (optional) makes the rule do nothing unless the target's assembly has one of the listed instructions.
+  An entry `{"not_one_branch_per_condition": true}` makes a rule that drops a condition do nothing where the target has
+  exactly as many conditional branches as the body states conditions (`if`, `while`, `for` with a test, `case`, `?`,
+  both logical operators): each condition has its branch there, and one would be left without.
 - `sites` (at most 10, each with at most 4 `where` guards): `match` is a Python regular expression (multi-line) run
   with comments and strings blanked, on the part `"in"` names: the function's `body` (the default), its `signature` (the parameter list), the `declarations` before its
   definition (externs, prototypes), its `return_type` (the definition up to its name), or `helpers` (the bodies of the
