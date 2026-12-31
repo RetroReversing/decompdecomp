@@ -188,7 +188,10 @@ def run_with_fallback(native, original, runner, output, arguments, run, magic=b'
         try:
             run([native, original, *arguments])
             if magic is None:
-                if output.is_file():
+                # The recompiled build of GCC 2.8.1's preprocessor can lose part of a long nested macro and write null
+                # bytes in its place (display list macros in two N64 games: "parse error at null character" stopped
+                # their exports). The original program expands the same file correctly.
+                if output.is_file() and b'\0' not in output.read_bytes():
                     return
             elif output.stat().st_size > len(magic):
                 with output.open('rb') as result:

@@ -691,8 +691,10 @@ const NATIVE_ASN_HASHES: &[&str] = &[ASN278_SHA256, ASN256_0001_SHA256, ASN_0004
 
 fn valid_native_output(output: &Path, magic: Option<&[u8]>) -> bool {
     let Some(magic) = magic else {
-        // A translation unit with no enabled tokens can preprocess to an empty file.
-        return output.is_file();
+        // The recompiled build of GCC 2.8.1's preprocessor can lose part of a long nested macro and write null bytes
+        // in its place (display list macros in two N64 games: "parse error at null character" stopped their exports).
+        // The original program expands the same file correctly.
+        return fs::read(output).is_ok_and(|text| !text.contains(&0));
     };
     let Ok(mut file) = File::open(output) else {
         return false;
@@ -1355,6 +1357,17 @@ mod tests {
         assert!(result.is_ok());
         assert!(Instant::now() < deadline);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn preprocessed_text_with_null_bytes_is_not_valid() {
+        let output = std::env::temp_dir().join(format!("decomp_sn64_null_{}.i", std::process::id()));
+        for (text, valid) in [(&b"int n;\r\n"[..], true), (b"", true), (b"_g->w0 = (\0\0\0);\r\n", false)] {
+            fs::write(&output, text).unwrap();
+            assert_eq!(valid_native_output(&output, None), valid);
+        }
+        fs::remove_file(&output).unwrap();
+        assert!(!valid_native_output(&output, None));
     }
 
     #[test]
