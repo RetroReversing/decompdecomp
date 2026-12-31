@@ -1059,6 +1059,8 @@ def _install(tid: str, *, accept_license: bool, force: bool, log, linux: bool | 
                 _build_agbcc_arm_patched(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "agbcp-patched":
                 _build_agbcp_patched(archive, dest, part.get("subdir"), log)
+            elif part.get("build") == "egcs-1.1.0":
+                _build_egcs_1_1_0(archive, dest, part.get("subdir"), log)
             elif part.get("build") == "egcs-gba-cpp":
                 _build_egcs_gba_cpp(archive, dest, part, log)
                 pinned.append({"url": part["egcs_url"], "sha256": part["egcs_sha256"]})
@@ -2626,6 +2628,95 @@ def _place(files: dict[str, Path], dest: Path, what: str) -> None:
         (dest / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(built, dest / name)
         (dest / name).chmod(0o755)
+
+
+_EGCS_110_VARARGS_SUFFIXES = (".c", ".h", ".y", ".def")
+_EGCS_110_STRUCT_HOOK = "/* Target machine storage layout */\n"
+# Big-endian by default and functions in named sections, as the game's build script adds (RR64_Decomp's
+# tools/build_egcs.sh, after decompals/old-gcc).
+_EGCS_110_EDITS = {
+    "obstack.h": (("   *((void **)__o->next_free)++ = ((void *)datum);\t\t\t\\\n",
+                   "   *((void **)__o->next_free) = ((void *)datum);\t\t\t\\\n"
+                   "   __o->next_free += sizeof (void *);\t\\\n"),),
+    "config/mips/mips.h": (
+        ("/* Default target_flags if no switches are specified  */\n",
+         "#define TARGET_ENDIAN_DEFAULT MASK_BIG_ENDIAN\n\n"
+         "/* Default target_flags if no switches are specified  */\n"),
+        (_EGCS_110_STRUCT_HOOK, r"""#define ASM_OUTPUT_SECTION_NAME(F, DECL, NAME, RELOC) \
+do { \
+  extern FILE *asm_out_text_file; \
+  if ((DECL) && TREE_CODE (DECL) == FUNCTION_DECL) \
+    fprintf (asm_out_text_file, "\t.section %s,\"ax\",@progbits\n", (NAME)); \
+  else if ((DECL) && DECL_READONLY_SECTION (DECL, RELOC)) \
+    fprintf (F, "\t.section %s,\"a\",@progbits\n", (NAME)); \
+  else \
+    fprintf (F, "\t.section %s,\"aw\",@progbits\n", (NAME)); \
+} while (0)
+
+""" + _EGCS_110_STRUCT_HOOK),
+    ),
+}
+# What the compiler that rebuilds Road Rash 64 byte for byte writes for this: a build with other constants isn't
+# installed (a 64-bit host once wrote doubles as zeros).
+_EGCS_110_PROBE = """\
+extern int out[]; extern float call(int, float);
+double scale(double x) { return x * 240.0 + 1024.0; }
+float small(float x) { return x * 3e38f - 0.1f; }
+int pick(int c) {
+  switch (c) { case 1: return (int) call(5, 1.5f); case 2: return out[9]; case 3: return 2; case 4: return -88;
+               case 5: return out[c] / 7; case 9: return 4; default: return c % 10; }
+}
+"""
+_EGCS_110_PROBE_ASM = "e9a3648039976806dd415aceba2ae1d03e773c3fd8902d968b6b2cfd17b40cb2"
+_EGCS_110_PROBE_FLAGS = ("-S", "-O2", "-mips2", "-mcpu=r4300", "-mno-abicalls", "-fno-PIC", "-G1",
+                         "-msplit-addresses")
+
+
+def _build_egcs_1_1_0(archive: Path, dest: Path, subdir: str | None, log) -> None:
+    """EGCS 1.1.0 (gcc 2.91.57, big-endian MIPS) from the official egcs-1.1b source, for the Mac this runs on:
+    its driver, preprocessor and compiler. It writes assembly; the game's own assembler (SN's asn64) does the rest."""
+    what = "EGCS 1.1.0"
+    _need_build_tools(what)
+    with tempfile.TemporaryDirectory(prefix="decomp-egcs110-") as tmp:
+        root_ = Path(tmp)
+        source = root_ / "source"
+        source.mkdir()
+        _extract(archive, source, subdir)
+        gcc = source / "gcc"
+        for folder in (gcc, source / "libiberty"):
+            for file in folder.rglob("*"):
+                if file.is_file() and file.suffix in _EGCS_110_VARARGS_SUFFIXES:
+                    data = file.read_bytes()
+                    if b"include <varargs.h>" in data:
+                        file.write_bytes(data.replace(b"include <varargs.h>", b"include <stdarg.h>"))
+        _edit_exactly(gcc, {}, _EGCS_110_EDITS, what)
+        # generators called through unprototyped pointers, and doubles copied through 64-bit slots
+        _edit_exactly(gcc, {}, {name: _EGCS_1124_EDITS[name] for name in ("expr.h", "expr.c")}, what)
+        _edit_exactly(gcc, {}, _PSX_CONST_DOUBLE_EDITS, what)
+        _edit_exactly(source, {}, _BINUTILS_295_EDITS, what)
+        header = source / "decomp-arm64-varargs.h"
+        header.write_text(_GCC_PM_VARARGS, encoding="latin-1")
+        _date_generated(source, ("gcc/c-parse.c", "gcc/c-parse.h", "gcc/cexp.c"), what)
+        jobs = "-j" + str(min(6, os.cpu_count() or 1))
+        quiet = _GNU_MODERN_QUIET + " -Wno-deprecated-non-prototype -fno-strict-aliasing -fwrapv -fcommon"
+        for folder in ("libiberty", "gcc"):
+            # a 32-bit host's description: the compiler then does its arithmetic as it did on one
+            _old_gnu_build(source / folder, [["./configure", "--target=mips-linux-gnu", "--prefix=/opt/cross",
+                                              "--with-gnu-as", "--host=i386-pc-linux", "--build=i386-pc-linux"]],
+                           quiet, what, log)
+        _old_gnu_build(source, [
+            ["/usr/bin/make", "-C", "libiberty", "CC=/usr/bin/clang", f"CFLAGS={quiet}"],
+            ["/usr/bin/make", jobs, "-C", "gcc", "xgcc", "cc1", "cpp", "CC=/usr/bin/clang",
+             f"CFLAGS=-O1 {quiet} -include {header}",
+             f"HOST_CFLAGS=$(INTERNAL_CFLAGS) $(X_CFLAGS) $(T_CFLAGS) {quiet}"],
+        ], quiet, what, log)
+        _place({"gcc": gcc / "xgcc", "cc1": gcc / "cc1", "cpp": gcc / "cpp"}, dest, what)
+        (root_ / "probe.c").write_text(_EGCS_110_PROBE, encoding="utf-8")
+        res = subprocess.run([str(dest / "gcc"), f"-B{dest}/", *_EGCS_110_PROBE_FLAGS, "probe.c", "-o", "probe.s"],
+                             cwd=root_, capture_output=True, text=True, errors="replace", timeout=60)
+        if res.returncode or _sha256(root_ / "probe.s") != _EGCS_110_PROBE_ASM:
+            raise ToolchainError(f"The native {what} doesn't write the original compiler's code; not installing it.\n"
+                                 + res.stderr[-2000:])
 
 
 def _build_egcs_1_1_2_4(archive: Path, dest: Path, part: dict, log) -> None:
