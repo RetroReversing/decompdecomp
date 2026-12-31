@@ -4,6 +4,8 @@ import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from decompnet import hosted_judge
 from decompnet.app import call_signatures as cs
 from tests.test_hosted import project
@@ -41,12 +43,13 @@ def kinds(findings):
     return {(f["kind"], f["callee"]) for f in findings}
 
 
-def test_a_stray_argument_the_callees_matched_c_never_takes_is_named_with_the_edit():
+def test_an_arity_mismatch_does_not_claim_which_argument_is_extra():
     unset = ASM.replace("lui $a1, 0x8000", "nop")
     found = cs.check("f", SOURCE, "", CALLEES, {"c": "void c(void) { f(1, 2); }"}, unset)
     assert ("extra-argument", "helper") in kinds(found)
     stray = next(f for f in found if f["kind"] == "extra-argument")
-    assert "drop `sCursor` from the call and the prototype" in stray["text"] and stray["line"] == 2
+    assert "does not identify which source argument is extra" in stray["text"] and stray["line"] == 2
+    assert "drop `sCursor`" not in stray["text"]
     assert ("prototype", "helper") in kinds(found)  # the header/source prototype disagrees with the matched C
     assert ("void-result-used", "tick") in kinds(found)
     assert ("result-unused", "get") in kinds(found)  # the target stores $v0 after `jal get`
@@ -57,7 +60,9 @@ def test_an_argument_the_target_loads_for_the_call_is_not_advised_away():
     found = cs.check("f", SOURCE, "", CALLEES, {}, ASM)  # `lui $a1` sits in helper's delay slot
     assert ("extra-argument", "helper") not in kinds(found)
     kept = next(f for f in found if f["kind"] == "extra-argument-loaded")
-    assert "the target sets $a1 just before the call: keep the argument" in kept["text"] and "drop" not in kept["text"]
+    assert "the target sets $a1 just before the call" in kept["text"]
+    assert "do not identify which source argument is extra" in kept["text"]
+    assert "drop" not in kept["text"]
 
 
 def test_a_fifth_argument_the_target_stores_to_the_outgoing_area_is_not_advised_away():
@@ -182,7 +187,8 @@ def test_a_callee_with_an_array_pointer_or_function_pointer_parameter_still_has_
               "void f(u8 *buf, s32 count) {\n    draw(buf, 1, 2, count);\n    each(0, 1);\n}\n")
     found = cs.check("f", source, "", callee)
     assert ("extra-argument", "draw") in kinds(found) and ("prototype", "draw") in kinds(found)
-    assert "drop `count`" in next(f for f in found if f["kind"] == "extra-argument")["text"]
+    assert "Do not assume the trailing argument should be dropped" in next(
+        f for f in found if f["kind"] == "extra-argument")["text"]
     assert not any(f["callee"] == "each" for f in found)  # two parameters, two arguments
     assert cs.prototypes(callee["draw"])["draw"]["params"] == 3
     assert "cb" not in cs.prototypes(callee["each"])  # the call inside the body is not a declaration
@@ -474,3 +480,18 @@ def test_a_stack_argument_past_the_matched_callee_s_parameters_is_told_and_a_sav
     saved = saved.replace('    lw $s1, 0x18($sp)\n', '    lw $s1, 0x18($sp)\n    lw $s0, 0x14($sp)\n')
     assert [one for one in cs.check('f', source, callee_sources={'g': five}, asm=saved) if one['kind'] == 'stack-argument'] == []
     assert cs.call_sites(saved)[0]['set_args'] == []  # (the prologue's saves are no arguments of h)
+
+
+@pytest.mark.parametrize("pointer_count", [1, 4])
+def test_live_leading_fp_guess_does_not_discard_a_real_pointer(pointer_count):
+    params = ", ".join(f"float *p{i}" for i in range(pointer_count))
+    args = ", ".join(["live_fp"] + [f"&v{i}" for i in range(pointer_count)])
+    source = f"void f(void) {{ helper({args}); }}"
+    matched = {"helper": f"void helper({params}) {{ p0[0] = 1; }}"}
+    setup = "\n".join(f"move $a{i}, $s{i}" for i in range(pointer_count))
+    asm = f"glabel f\nadd.s $f12, $f4, $f6\n{setup}\njal helper\nnop\n"
+    found = cs.check("f", source, "", matched, {}, asm)
+    finding = next(f for f in found if f["kind"] == "extra-argument")
+    assert "leading floating-point value" in finding["text"]
+    assert "does not identify which source argument is extra" in finding["text"]
+    assert f"drop `&v{pointer_count - 1}`" not in finding["text"]
