@@ -33,7 +33,8 @@ ido-5.3 -O2 -mips1 -G 0 -non_shared -Xcpluscomm -Wab,-r4300_mul -woff 649,838,71
 
 The app then returned exact for the frozen child and saved its source, header and profile together.
 Read-only inspection confirmed matched score 0 and identical full hashes for the persisted best and
-matched source. The exact source SHA-256 is
+matched source. A separate coordinator judge then reread the saved source under the persisted
+IDO 5.3 profile and completed with exit 0: matched best 0, all **386 instruction rows equal**. The exact source SHA-256 is
 `3acd15d8965001c3be294a3661abefd86e1020e13481abbe84e53590a9982c6f`;
 the controlled parent is `1c22274421ebe45c81235598ab80a5849ca7d19511df015f4a80d739281ec020`.
 The result identifies the carrier choice in this fixed declaration block and profile. It does not
