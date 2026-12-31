@@ -3,7 +3,7 @@ title: IDO WESS track initialization needs native ABI and source order
 kind: function
 compiler: ido-5.3 -O2 -mips1
 evidence: verified
-date: 2026-12-26
+date: 2026-12-31
 ---
 
 A 179-instruction WESS track initializer matched the public `filltrackstat`
