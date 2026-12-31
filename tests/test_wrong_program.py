@@ -100,6 +100,9 @@ def test_a_call_to_a_static_function_beside_this_one_is_no_verdict():
     itself = word(0x0C000000, 0)  # jal to the file's offset 0, where this function starts
     mips_load._patch_code(itself, [(0, 4, 0)], section, 1, 0, START, None)
     assert itself.calls == {0: START}
+    jump = word(0x08000002, 0, 0x03E00008, 0)  # j to its own third instruction
+    mips_load._patch_code(jump, [(0, 4, 0)], section, 1, 0, START, None)
+    assert jump.calls == {0: START + 8}
     with pytest.raises(mips_run.Unsupported):  # jal to offset 0x40: its static helper, not inlined here
         mips_load._patch_code(word(0x0C000010, 0), [(0, 4, 0)], section, 1, 0, START, None)
 
