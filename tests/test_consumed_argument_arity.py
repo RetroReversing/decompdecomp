@@ -1,4 +1,9 @@
-"""The deep pass drops an argument m2c passed from a register the target only stored or compared before the call."""
+"""The deep pass drops an argument the target cannot be passing, and keeps one its argument register still holds.
+
+Until decomp-repair 0.6.1323 a value the target stored from $a0 before the call was dropped as m2c's leftover. In 4,239
+matched functions such a value was a real argument 501 times against 125 (decomp-repair #8713), so it is kept now: the
+drop is offered only when the register can't hold the argument.
+"""
 from decompnet.app import draft_repairs
 
 SOURCE = '''void put(void);
@@ -20,13 +25,16 @@ ASM = '''glabel f
 '''
 
 
-def test_a_stored_leftover_argument_is_dropped():
-    # Three N64 functions were exact once m2c's leftover $a0 (a byte just stored, a switch's selector) was no longer
-    # passed to a callee that takes fewer arguments (decomp-repair 0.5.30, target_call_arity).
-    labels = {}
-    texts = draft_repairs.variants(SOURCE, 'f', 'mips', ASM, labels=labels, limit=None)
-    dropped = [t for t in texts if '    put();' in t]
-    assert dropped and labels.get(dropped[0]) == 'target_call_arity'
+def _offers(source, asm):
+    return draft_repairs.variants(source, 'f', 'mips', asm, limit=None)
+
+
+def test_an_argument_outside_the_argument_registers_is_dropped():
+    assert any('    put();' in t for t in _offers(SOURCE, ASM.replace('$a0', '$v0')))
+
+
+def test_a_stored_value_still_in_the_argument_register_is_kept():
+    assert not any('put();' in t for t in _offers(SOURCE, ASM))
 
 
 MULTI = '''void put(void);
@@ -56,7 +64,11 @@ MULTI_ASM = '''glabel f
 
 
 def test_a_stray_argument_is_dropped_at_every_callee_together():
-    # A leftover argument passed to several one-argument callees: each callee alone scored the same as the draft,
-    # only all of them together were exact (decomp-repair 0.5.345, target_call_arity merged child).
-    texts = draft_repairs.variants(MULTI, 'f', 'mips', MULTI_ASM, limit=None)
+    # A leftover argument passed to several callees: each callee alone scored the same as the draft, only all of them
+    # together were exact (decomp-repair 0.5.345).
+    texts = _offers(MULTI, MULTI_ASM.replace('$a0', '$v0'))
     assert any('put();' in t and 'other();' in t for t in texts)
+
+
+def test_no_callee_loses_an_argument_its_register_holds():
+    assert not any('put();' in t or 'other();' in t for t in _offers(MULTI, MULTI_ASM))
