@@ -180,6 +180,27 @@ def signature(head: str) -> Signature | None:
     return Signature(ret, opening[1], params or "void", None if None in names else tuple(names), variadic)
 
 
+_OPTION_READ = re.compile(r'\brecomp_get_config_(u32|double|string)\s*\(\s*"([^"\n]*)"\s*\)')
+
+
+def option_problems(text: str, options) -> list[str]:
+    """What is wrong with how a source file reads its mod's options (options.py): an option the manifest doesn't
+    declare, or a text read as a number and the reverse. N64Recomp's runtime answers both with 0 or no text and says
+    nothing, so they are caught here. A key the C works out as it runs isn't checked."""
+    clean, declared, problems = code_only(text), {o.id: o for o in options}, []
+    for found in _OPTION_READ.finditer(clean):
+        getter, option = found[1], declared.get(found[2])
+        where = f"line {clean.count(chr(10), 0, found.start()) + 1}: "
+        if option is None:
+            problems.append(f"{where}it reads the option {found[2]!r}, which the mod doesn't declare "
+                            "([[manifest.config_options]])")
+        elif (getter == "string") != (option.type == "String"):
+            problems.append(f"{where}{option.id} is a {option.type}: read it with " + (
+                "recomp_get_config_string" if option.type == "String" else
+                "recomp_get_config_double" if option.type == "Number" else "recomp_get_config_u32"))
+    return problems
+
+
 def _string(argument: str) -> str:
     return argument.strip().strip('"')
 

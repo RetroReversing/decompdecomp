@@ -930,6 +930,10 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
         "write_mod_file": ("Mod helpers: write one file of the mod you hold, whole; answers with the checks on the mod.",
                            s(mod=st("mod id", True), name=st("file name: .c goes in src/, .h in include/", True),
                              source=st("the file's whole text", True), folder=st("src or include, when the name doesn't say"))),
+        "write_mod_options": ("Mod helpers: set what the player can change of the mod you hold without a rebuild, all "
+                              "of its options at once; answers with the checks on the mod.",
+                              s(mod=st("mod id", True),
+                                options=st("[[manifest.config_options]] TOML tables, or empty for none", True))),
         "delete_mod_file": ("Mod helpers: delete one file of the mod you hold.",
                             s(mod=st("mod id", True), name=st("file name", True), folder=st("src or include"))),
         "finish_mod": ("Mod helpers: record that the mod is written from its spec; refused while a check fails.",

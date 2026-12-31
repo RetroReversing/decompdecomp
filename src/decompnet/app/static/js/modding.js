@@ -61,6 +61,7 @@ function modsListHtml(data) {
         <div class="small muted">${esc(mod.short_description || summary)}${mod.short_description ? ` · ${summary}` : ""}</div></div>
       ${spec}
       ${state}
+      ${mod.options?.length ? `<button type="button" class="ghost small-btn" data-mod-options="${id}">Options</button>` : ""}
       <button type="button" class="ghost small-btn" data-mod-edit="${id}">Edit</button>
       <details class="agent-menu"><summary aria-label="More actions for ${esc(mod.display_name)}" title="Export and delete">⋮</summary><div class="agent-menu-items">
         ${data.build ? `<button type="button" data-mod-build="${id}"${modsBuildJob ? " disabled" : ""}>Build for ${esc(data.recomp)} (.nrm)</button>` : ""}
@@ -70,6 +71,62 @@ function modsListHtml(data) {
       </div></details>
     </div>`;
   }).join("");
+}
+
+/* A player's options of one mod, in the side drawer. `hidden_from` and `disabled_from` are N64Recomp's: the option is
+   hidden or held while another one has one of the values they match. */
+function modsOptionHeld(option, options, key) {
+  const rule = option[key], other = rule && options.find((item) => item.id === rule.id);
+  if (!other) return false;
+  return other.type === "Bool" ? other.value === rule.matches : (Array.isArray(rule.matches) ? rule.matches : [rule.matches]).includes(other.value);
+}
+function modsOptionHtml(option, index, options) {
+  if (modsOptionHeld(option, options, "hidden_from")) return "";
+  const held = modsOptionHeld(option, options, "disabled_from") ? " disabled" : "", at = `data-option="${index}"${held}`;
+  const field = option.type === "Bool" ? `<input type="checkbox" ${at}${option.value ? " checked" : ""}>`
+    : option.type === "Enum" ? `<select ${at}>${option.choices.map((choice) => `<option value="${esc(choice)}"${choice === option.value ? " selected" : ""}>${esc(choice)}</option>`).join("")}</select>`
+    : option.type === "Number" ? `<input type="number" ${at} min="${option.min}" max="${option.max}" step="${option.step || "any"}" value="${option.value}">`
+    : `<input ${at} maxlength="255" value="${esc(option.value)}">`;
+  const range = option.type === "Number" ? ` ${option.min} to ${option.max}${option.percent ? " %" : ""}.` : "";
+  return `<label class="field${option.type === "Bool" ? " mods-switch" : ""}">${esc(option.name)} ${field}<span class="muted small">${esc(option.description)}${range}</span></label>`;
+}
+function openModsOptions(slug, id) {
+  const mod = modsData?.mods.find((item) => item.id === id);
+  if (!mod) return;
+  let options = mod.options, saving = false;
+  const body = dialog(`${mod.display_name}: options`, `<p>What you choose is used the next time the mod asks for it, also in a game that is running: nothing is rebuilt. An update of the mod keeps it.</p>
+    <div class="mods-options" data-options="fields"></div>
+    <button class="ghost" type="button" data-options="reset">Back to the mod's defaults</button>
+    <p role="status" data-options="status"></p>`, "mods-options");
+  const part = (name) => body.querySelector(`[data-options="${name}"]`);
+  const fields = part("fields"), status = part("status"), reset = part("reset");
+  const inputs = () => [...fields.querySelectorAll("[data-option]")];
+  const draw = () => {
+    fields.innerHTML = options.map((option, index) => modsOptionHtml(option, index, options)).join("");
+    reset.disabled = options.every((option) => option.value === option.default);
+    inputs().forEach((input) => input.onchange = () => {
+      const option = options[Number(input.dataset.option)];
+      const value = option.type === "Bool" ? input.checked : option.type === "Number" ? (input.value === "" ? "" : Number(input.value)) : input.value;
+      keep(`Saving ${option.name}…`, [[option.id, value]]);
+    });
+  };
+  const keep = async (label, changes) => {
+    if (saving) return;
+    saving = true; reset.disabled = true; inputs().forEach((input) => { input.disabled = true; });
+    status.dataset.state = "running"; status.textContent = label;
+    try {
+      for (const [option, value] of changes) options = (await api("/api/mods", { method: "POST", body: { slug, action: "option", id, option, value } })).options;
+      status.dataset.state = ""; status.textContent = "Saved.";
+    } catch (error) { status.dataset.state = "error"; status.textContent = error.message; }
+    finally {
+      saving = false;
+      mod.options = options;
+      if (S.slug === slug) { const now = modsData?.mods.find((item) => item.id === id); if (now) now.options = options; }
+      draw();
+    }
+  };
+  reset.onclick = () => keep("Going back to the defaults…", options.filter((option) => option.value !== option.default).map((option) => [option.id, null]));
+  draw();
 }
 
 /* What a mod does, one row per use of the API; headings sort it. */
@@ -148,11 +205,18 @@ async function openModsEditor(slug, id, keep = null) {
   $("modDescription").value = m.description; $("modAuthors").value = m.authors.join(", "); $("modGameId").value = m.game_id;
   $("modDependencies").value = m.dependencies.join(", ");
   $("modEditorStatus").textContent = ""; $("modEditorStatus").dataset.state = "";
+  $("modOptions").value = detail.options || ""; $("modOptionsStatus").textContent = ""; $("modOptionsStatus").dataset.state = "";
+  showModsOptionsCount();
   $("modSpec").value = detail.spec;
   $("modSpecStatus").dataset.state = "";
   showModsSpec();
   showModsFile();
   renderModsEditorChecks();
+}
+
+function showModsOptionsCount() {
+  const count = ($("modOptions").value.match(/^\s*\[\[manifest\.config_options\]\]/gm) || []).length;
+  $("modOptionsCount").textContent = count ? `(${count})` : "";
 }
 
 /* A helper is writing a mod while a mods helper works in this project and the mod's spec waits: the server knows
@@ -240,6 +304,7 @@ function wireModsList(slug) {
     await modsBusy(outcome, "Opening the mod", () => openModsEditor(slug, button.dataset.modEdit));
     if (!$("modEditor").hidden) $("modEditor").scrollIntoView({ block: "nearest" });
   });
+  list.querySelectorAll("[data-mod-options]").forEach((button) => button.onclick = () => openModsOptions(slug, button.dataset.modOptions));
   list.querySelectorAll("[data-mod-problems]").forEach((button) => button.onclick = () => {
     const mod = modsData.mods.find((item) => item.id === button.dataset.modProblems);
     dialog(`${mod.display_name}: what stops it`, `<p>A mod with a problem is left out of the build whole, so the game never runs with half of one.</p>${modsProblemsHtml(mod.problems)}`);
@@ -529,6 +594,15 @@ $("modSaveDetails").onclick = async () => {
     description: $("modDescription").value, authors: $("modAuthors").value, game_id: $("modGameId").value, dependencies: $("modDependencies").value };
   const ok = await modsBusy(status, "Saving the details", () => api("/api/mods", { method: "POST", body: { slug, action: "save", id: open.id, manifest } }));
   if (ok !== undefined && S.slug === slug) { await refreshMods(slug).catch(() => {}); status.textContent = "Details saved."; $("modEditorTitle").textContent = `${manifest.display_name || open.id} (${open.id})`; }
+};
+$("modSaveOptions").onclick = async () => {
+  const slug = S.slug, open = modsOpen.get(slug), status = $("modOptionsStatus"), text = $("modOptions").value;
+  if (!open) return;
+  const ok = await modsBusy(status, "Saving the options", async () => {
+    await api("/api/mods", { method: "POST", body: { slug, action: "save", id: open.id, options: text } });
+    if (S.slug === slug) await refreshMods(slug);
+  });
+  if (ok !== undefined && S.slug === slug) { showModsOptionsCount(); status.textContent = "Options saved. Players change them with the mod's Options button and in the port's own menu."; }
 };
 $("modNewFile").onclick = async () => {
   const slug = S.slug, open = modsOpen.get(slug), status = $("modEditorStatus");

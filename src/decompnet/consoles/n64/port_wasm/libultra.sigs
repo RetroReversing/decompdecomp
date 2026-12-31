@@ -138,3 +138,5 @@ __osGetTLBPageMask	i32	i32
 osUnmapTLB	void	i32
 port_fiber_swap	void	ptr, ptr, ptr
 port_fiber_reset	void	ptr
+decomp_mod_option_number	double	ptr, double
+decomp_mod_option_text	i32	ptr, ptr, i32

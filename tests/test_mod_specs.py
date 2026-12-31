@@ -237,7 +237,7 @@ def test_mod_helpers_get_their_tools_and_no_others_and_the_prompt_is_written(tmp
 
     net, _ = project(tmp_path)
     assert mod_agents.TASK in agents.NOT_MATCHING and mod_agents.REQUIRED <= mod_agents.TOOLS
-    own = {"claim_mod", "get_mod", "write_mod_file", "delete_mod_file", "finish_mod", "release_mod"}
+    own = {"claim_mod", "get_mod", "write_mod_file", "write_mod_options", "delete_mod_file", "finish_mod", "release_mod"}
     assert own <= mod_agents.TOOLS and own <= set(tools.HANDLERS) and own <= tool_policy.OTHER_TASKS
     assert mod_agents.TOOLS <= set(tools.HANDLERS)  # every tool they are told of exists
     assert "mods" in tools.GUIDES and "RECOMP_PATCH" in tools.guide_text("mods")

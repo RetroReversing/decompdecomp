@@ -1045,6 +1045,27 @@
           <label class="field">Needs these mods (ids, comma separated) <input id="modDependencies" class="mono" maxlength="400"></label>
           <button id="modSaveDetails" class="ghost" type="button">Save details</button>
         </details>
+        <details class="mods-details" id="modOptionsPanel"><summary>Options players can change <span id="modOptionsCount"></span></summary>
+          <p class="muted small">Declare what a player may change without rebuilding the game: a switch (Bool), a choice (Enum), a number or a text. They are written as N64Recomp's mod.toml has them, and the mod's C reads one with <code>recomp_get_config_u32("wide")</code>, <code>_double</code> or <code>_string</code> after <code>#include "recompconfig.h"</code>.</p>
+          <label class="field">Options <textarea id="modOptions" class="mono" rows="12" spellcheck="false" autocomplete="off" placeholder='[[manifest.config_options]]
+id = "aspect"
+name = "Picture shape"
+description = "How wide the picture is drawn."
+type = "Enum"
+options = [ "16:9", "21:9" ]
+default = "16:9"
+
+[[manifest.config_options]]
+id = "speed"
+name = "Text speed"
+type = "Number"
+min = 1
+max = 8
+step = 1
+default = 2'></textarea></label>
+          <button id="modSaveOptions" class="ghost" type="button">Save options</button>
+          <p id="modOptionsStatus" role="status"></p>
+        </details>
       </div>
     </section>
     <details class="panel settings-disclosure" id="modNewPanel"><summary class="panel-head"><h2>New mod</h2></summary><div class="pad">

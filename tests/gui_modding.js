@@ -124,6 +124,38 @@ const listing = mods => ({mods, notes:[], recomp:'N64Recomp', play:true, build:t
   assert.match($('modNewStatus').textContent, /Removed "Fast here"\./); assert.doesNotMatch($('modNewFrom').innerHTML, /optgroup/);
   for (const field of ['modNewSpec', 'modNewName', 'modNewShort', 'modNewFrom']) $(field).value = '';
 
+  // Options: a mod that has some gets a button; the drawer keeps each choice at once, holds the fields while it is
+  // saved, shows an error beside them, and follows the manifest's hidden_from and disabled_from.
+  assert.doesNotMatch(context.modsListHtml(listing([mod])), /data-mod-options/);
+  const aspect = {id:'aspect', name:'Shape', type:'Enum', description:'How wide.', default:'16:9', value:'16:9', choices:['16:9', '21:9']};
+  const speed = {id:'speed', name:'Speed', type:'Number', description:'', default:2, value:3, min:1, max:8, step:1, choices:[],
+    hidden_from:{id:'aspect', matches:['21:9']}};
+  const wide = {id:'wide', name:'Wide', type:'Bool', description:'', default:false, value:false, choices:[], disabled_from:{id:'aspect', matches:['16:9']}};
+  const optioned = {...mod, options:[aspect, speed, wide]};
+  assert.match(context.modsListHtml(listing([optioned])), /data-mod-options="fast">Options</);
+  const listed = context.refreshMods('game'); calls.at(-1).resolve(listing([optioned])); await listed;
+  const inputs = [aspect, speed, wide].map((option, index) => ({...node(), dataset:{option:String(index)}}));
+  const realDialog = context.dialog;
+  context.dialog = (...given) => { const body = realDialog(...given); body.querySelector('[data-options="fields"]').querySelectorAll = () => inputs; return body; };
+  context.openModsOptions('game', 'fast'); context.dialog = realDialog;
+  const optionPart = name => drawer.parts.get(`[data-options="${name}"]`);
+  assert.equal(drawer.title, 'Fast: options'); assert.equal(optionPart('reset').disabled, false);
+  assert.match(optionPart('fields').innerHTML, /<option value="16:9" selected>/); assert.match(optionPart('fields').innerHTML, /type="number" data-option="1" min="1" max="8" step="1" value="3"/);
+  assert.match(optionPart('fields').innerHTML, /type="checkbox" data-option="2" disabled/);
+  inputs[0].value = '21:9'; inputs[0].onchange(); const optionCalls = calls.length;
+  assert.equal(optionPart('status').textContent, 'Saving Shape…'); assert.ok(inputs.every(input => input.disabled));
+  assert.deepEqual({...calls.at(-1).options.body}, {slug:'game', action:'option', id:'fast', option:'aspect', value:'21:9'});
+  inputs[2].checked = true; inputs[2].onchange(); assert.equal(calls.length, optionCalls);
+  calls.at(-1).resolve({id:'fast', options:[{...aspect, value:'21:9'}, speed, wide]}); await flush();
+  assert.equal(optionPart('status').textContent, 'Saved.'); assert.doesNotMatch(optionPart('fields').innerHTML, /Speed/);
+  assert.doesNotMatch(optionPart('fields').innerHTML, /disabled/);
+  inputs[1].value = '99'; inputs[1].onchange(); calls.at(-1).reject(Error('Speed: a number from 1 to 8')); await flush();
+  assert.equal(optionPart('status').dataset.state, 'error'); assert.match(optionPart('status').textContent, /1 to 8/);
+  optionPart('reset').onclick(); assert.equal(calls.at(-1).options.body.value, null); assert.equal(calls.at(-1).options.body.option, 'aspect');
+  calls.at(-1).resolve({id:'fast', options:[aspect, speed, wide]}); await flush();
+  assert.equal(calls.at(-1).options.body.option, 'speed'); calls.at(-1).resolve({id:'fast', options:[aspect, {...speed, value:2}, wide]}); await flush();
+  assert.equal(optionPart('reset').disabled, true);
+
   // A click says what it is doing before its request, holds the controls, and ignores a second click.
   $('modNewId').value = 'second';
   const creating = $('modCreate').onclick();

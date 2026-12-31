@@ -60,6 +60,27 @@ static PortSetting port_settings[] = {
 static struct { int open, row; unsigned changed; } port_menu;
 static struct { int x, y, w, h; } ps_panel; /* where ps_draw put the panel, for a renderer that copies only that */
 
+/* Rows of the window's own, listed before the GAME section: the options of the mods built into the game
+   (mod_options.h). They keep themselves, in a file of their own; NULL: none. */
+static struct {
+    int (*count)(void);
+    int (*row)(int i, char *section, size_t section_size, char *label, size_t label_size, char *value, size_t value_size);
+    void (*step)(int i, int direction);
+} ps_extra;
+#define PS_MAX_ROWS 96
+
+static int ps_extras(void) {
+    int n = ps_extra.count ? ps_extra.count() : 0;
+    return n < PS_MAX_ROWS - PS_ROWS ? n : PS_MAX_ROWS - PS_ROWS; /* (Resume and Quit are always listed) */
+}
+
+/* What the row at a place on screen is: a built-in setting's index, or -1 - i for the window's row i. */
+static int ps_at(int row, int extras) {
+    int before = 0;
+    while (before < PS_ROWS && port_settings[before].type != PS_ACTION) before++;
+    return row < before ? row : row < before + extras ? -1 - (row - before) : row - extras;
+}
+
 static PortSetting *ps_find(const char *key) {
     for (int i = 0; i < PS_ROWS; i++)
         if (port_settings[i].key && !strcmp(port_settings[i].key, key)) return &port_settings[i];
@@ -113,14 +134,18 @@ static int ps_save(const char *path) {
 /* One key or button. Returns what the window should do (PS_RESUME closes the menu, PS_QUIT quits); port_menu.changed
    has a bit per row that changed so the window applies only those. */
 static int ps_input(int nav) {
-    PortSetting *s = &port_settings[port_menu.row];
+    int extras = ps_extras(), total = PS_ROWS + extras;
+    if (port_menu.row >= total) port_menu.row = total - 1;
+    int at = ps_at(port_menu.row, extras);
+    PortSetting *s = at < 0 ? NULL : &port_settings[at];
     if (nav == PS_BACK) { port_menu.open = 0; return PS_RESUME; }
-    if (nav == PS_UP) port_menu.row = (port_menu.row + PS_ROWS - 1) % PS_ROWS;
-    else if (nav == PS_DOWN) port_menu.row = (port_menu.row + 1) % PS_ROWS;
+    if (nav == PS_UP) port_menu.row = (port_menu.row + total - 1) % total;
+    else if (nav == PS_DOWN) port_menu.row = (port_menu.row + 1) % total;
+    else if (!s) ps_extra.step(-1 - at, nav == PS_LEFT ? -1 : 1);
     else if (s->type == PS_CHOICE && (nav == PS_LEFT || nav == PS_RIGHT || nav == PS_ACCEPT)) {
         int step = nav == PS_LEFT ? s->count - 1 : 1;
         s->value = (s->value + step) % s->count;
-        port_menu.changed |= 1u << port_menu.row;
+        port_menu.changed |= 1u << at;
     } else if (s->type == PS_ACTION && nav == PS_ACCEPT) {
         if (s->action == PS_RESUME) port_menu.open = 0;
         return s->action;
@@ -179,22 +204,35 @@ static int ps_text(uint8_t *rgba, int w, int h, int x, int y, int s, const char 
 /* What the panel lists: a row's words, whichever model supplies them (the built-in rows below, or recomp-ui's menu
    through recomp_ui.h). `heading` starts a group (built-in rows only), `value` is "" for a row with none. */
 typedef struct { char label[96], value[96], heading[32]; int current; } PsRow;
-#define PS_MAX_ROWS 40
 static int (*ps_rows_hook)(PsRow *out, int max, char *title, int title_size); /* NULL: the built-in rows */
 
 static int ps_rows(PsRow *out, int max, char *title, int title_size) {
     if (ps_rows_hook) return ps_rows_hook(out, max, title, title_size);
     snprintf(title, (size_t)title_size, "SETTINGS");
-    for (int i = 0; i < PS_ROWS && i < max; i++) {
-        PortSetting *r = &port_settings[i];
-        snprintf(out[i].label, sizeof out[i].label, "%s", r->label);
-        out[i].value[0] = 0;
-        if (r->type == PS_CHOICE) snprintf(out[i].value, sizeof out[i].value, "< %s >", r->values[r->value]);
-        out[i].heading[0] = 0;
-        if (i == 0 || strcmp(r->section, port_settings[i - 1].section)) snprintf(out[i].heading, sizeof out[i].heading, "%s", r->section);
-        out[i].current = i == port_menu.row;
+    int extras = ps_extras(), n = 0;
+    char section[32] = "";
+    for (; n < PS_ROWS + extras && n < max; n++) {
+        int at = ps_at(n, extras);
+        char mine[32] = "", value[64] = "";
+        if (at < 0) {
+            char label[25]; /* what the panel's width has room for beside a value */
+            if (!ps_extra.row(-1 - at, mine, sizeof mine, label, sizeof label, value, sizeof value)) label[0] = 0;
+            value[12] = 0;
+            snprintf(out[n].label, sizeof out[n].label, "%.*s", 24 - (int)strlen(value), label);
+        } else {
+            PortSetting *r = &port_settings[at];
+            snprintf(mine, sizeof mine, "%s", r->section);
+            snprintf(out[n].label, sizeof out[n].label, "%s", r->label);
+            if (r->type == PS_CHOICE) snprintf(value, sizeof value, "%s", r->values[r->value]);
+        }
+        out[n].value[0] = 0;
+        if (value[0]) snprintf(out[n].value, sizeof out[n].value, "< %s >", value);
+        out[n].heading[0] = 0;
+        if (strcmp(mine, section)) snprintf(out[n].heading, sizeof out[n].heading, "%s", mine);
+        snprintf(section, sizeof section, "%s", mine);
+        out[n].current = n == port_menu.row;
     }
-    return PS_ROWS < max ? PS_ROWS : max;
+    return n;
 }
 
 /* The menu over a w by h picture: everything outside the panel stays clear (alpha 0) so the game shows through. */

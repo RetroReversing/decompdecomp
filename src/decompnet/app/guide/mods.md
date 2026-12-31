@@ -37,6 +37,32 @@ Rules the checks hold you to:
 - The runtime's functions (`recomp_printf`…) and events (`recomp_on_init`) do nothing when the mod is built into
   the decomp's own C. Don't make the mod depend on them.
 
+## Options: what the player can change
+
+Anything the user or a player may want another value of (a ratio, a speed, a switch for half of the mod) is an
+option, not a `#define`: it changes while the game runs, with no build. Declare all of the mod's options at once
+with `write_mod_options`, in N64Recomp's manifest format:
+
+```toml
+[[manifest.config_options]]
+id = "aspect"
+name = "Picture shape"
+description = "How wide the picture is drawn."
+type = "Enum"                  # a choice; Bool (a switch), Number (min, max, step, precision, percent) or String
+options = ["16:9", "21:9"]
+default = "16:9"
+```
+
+Read one with `#include "recompconfig.h"`, which declares the functions (don't import them yourself):
+
+- `recomp_get_config_u32("id")`: a Bool's 0 or 1, an Enum's choice counted from 0, a whole Number;
+- `recomp_get_config_double("id")`: a Number with a fraction;
+- `recomp_get_config_string("id")`: a String (a `char *`); give it to `recomp_free_config_string` when done.
+
+Read it where it is used, each time, so a change shows at once. A value that can only be taken at start (a buffer's
+size) says so in its description. The checks refuse a read of an id the mod doesn't declare. The default is what the
+spec asks for.
+
 ## Finding what to change
 
 A spec names a behaviour, not functions. Find the functions in this project:
@@ -55,7 +81,8 @@ If what the spec needs isn't matched yet, say which functions in `release_mod`: 
 
 ## Writing it
 
-- Put constants the user may want to change (`#define`) at the top with a comment each.
+- What the user may want to change is an option (above). Constants that follow from the game stay `#define`s with a
+  comment each.
 - One short comment per change saying what it is for: the user reads and edits this file.
 - Change as little as does the job. A mod that replaces twenty functions is twenty places to be wrong.
 - Every `write_mod_file` answers with the checks. A compile error names the file and line: fix it and write again.

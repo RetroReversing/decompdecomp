@@ -25,6 +25,9 @@ as long in real time as they did.
 - Keep the game's speed. Prefer the smallest change that does: if the game scales by a frame time value, set it for
   the new rate. If it does not, run the game's update step every second frame and draw every frame, or halve the
   per-frame amounts where they are applied. Say in the summary which of these was done.
+- Make the rate an option of the mod (`write_mod_options`): an Enum with id `frame_rate`, choices `Original` and
+  `60`, default `60`, read where the frame is paced. The two must play at the same speed; if the change can't be
+  undone while the game runs, say in its description that it applies at the next start.
 - Leave alone what is counted in real time already (the audio driver, anything timed by the console's clock).
 
 ## Done when

@@ -111,6 +111,8 @@ void port_rt64_features(uint32_t flags) { (void)flags; }
 #ifdef _WIN32 /* no SDL3 here yet (ROADMAP.md): PORT_WINDOW falls back to the browser view */
 int port_sdl_start(void) { return 0; }
 const char *port_sdl_rom(void) { return NULL; }
+void port_sdl_menu_rows(int (*count)(void), int (*row)(int, char *, size_t, char *, size_t, char *, size_t),
+                        void (*step)(int, int)) { (void)count; (void)row; (void)step; }
 void port_sdl_pump(void) {}
 void port_sdl_tick(void) {}
 void port_sdl_frame(const uint8_t *rgb, int w, int h) { (void)rgb; (void)w; (void)h; }
@@ -274,7 +276,15 @@ static void load_settings(void) {
     ps_load(settings_path);
     load_gamepad_db();
     const char *library = getenv("PORT_RECOMP_UI"); /* recomp-ui's menu model in place of settings.h's own (recomp_ui.h) */
-    if (library && *library && !rui_start(library)) fprintf(stderr, "settings menu: the built-in one\n");
+    if (ps_extra.count) { /* the mods' options are rows of the built-in menu: recomp-ui's rows are made once, from its own */
+    } else if (library && *library && !rui_start(library)) fprintf(stderr, "settings menu: the built-in one\n");
+}
+/* Rows the host adds to the menu (live.c: the options of the mods built in), before the window opens. */
+void port_sdl_menu_rows(int (*count)(void), int (*row)(int, char *, size_t, char *, size_t, char *, size_t),
+                        void (*step)(int, int)) {
+    ps_extra.count = count;
+    ps_extra.row = row;
+    ps_extra.step = step;
 }
 static void menu_toggle(void) {
     pthread_mutex_lock(&menu_lock);

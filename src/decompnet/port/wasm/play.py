@@ -504,6 +504,11 @@ def play(net, slug: str, log=print, *, adapter: Path | None = None, compare: boo
     from ...consoles.n64.code import RUNTIME_ENTRIES
     env = {**os.environ, "PORT_LIVE": str(port), "PORT_SAVE": str(out / "game.eep"), "PORT_SRAM": str(out / "game.sra"),
            "PORT_FLASH": str(out / "game.fla"), "PORT_ENTRIES": str(rom.parent / RUNTIME_ENTRIES)}
+    env.pop("PORT_MOD_OPTIONS", None)
+    env.pop("PORT_MOD_VALUES", None)
+    if mods is not None:  # what a player can change of the mods built in, without a build
+        from ...app import mods as project_mods
+        env.update(project_mods.option_environment(net, slug, out))
     if memory := (cfg.get("rom") or {}).get("memory_size"):  # the console the game was meant for (host.c console_memory)
         env["PORT_MEMSIZE"] = str(memory)
     if compare:  # parked before each retrace until the viewer lets it go on, in virtual time so the game is idle there

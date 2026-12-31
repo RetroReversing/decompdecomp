@@ -26,6 +26,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ... import limits
+from ...mods import options
 from . import recomp
 
 NAME = "N64Recomp"
@@ -201,7 +202,8 @@ def build(manifest, sources: dict[str, str], headers: dict[str, str], *, symbols
         work = Path(tmp)
         for folder in ("src", "include", "template", "game", "build", "out"):
             (work / folder).mkdir()
-        for folder, texts in (("src", sources), ("include", headers), ("template", {"modding.h": MODDING_H}),
+        template = {"modding.h": MODDING_H, options.HEADER: headers.get(options.HEADER, options.HEADER_TEXT)}
+        for folder, texts in (("src", sources), ("include", headers), ("template", template),
                               ("game", {GAME_HEADER: game_header} if game_header else {})):
             for name, text in texts.items():
                 (work / folder / name).write_text(text, encoding="utf-8")

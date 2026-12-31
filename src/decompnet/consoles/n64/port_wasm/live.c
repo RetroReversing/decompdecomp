@@ -19,6 +19,8 @@
 #include <sys/stat.h>
 #endif
 
+#include "mod_options.h"
+
 #include <pthread.h>
 #ifdef _WIN32 /* Winsock: the same calls, with sockets of their own type and a start-up */
 #include <winsock2.h>
@@ -49,6 +51,8 @@ static size_t frame_size;
 static int window; /* PORT_WINDOW: window/sdl.c has the calls below */
 int port_sdl_start(void);
 const char *port_sdl_rom(void);
+void port_sdl_menu_rows(int (*count)(void), int (*row)(int, char *, size_t, char *, size_t, char *, size_t),
+                        void (*step)(int, int));
 void port_sdl_pump(void);
 void port_sdl_tick(void);
 void port_sdl_frame(const uint8_t *rgb, int w, int h);
@@ -89,7 +93,8 @@ static const char page[] =
     "p{text-align:center;margin:3px}</style></head><body><canvas id=c width=320 height=240></canvas>"
     "<canvas id=ddr width=760 height=84></canvas>"
     "<p>Arrows steer &middot; X: A &middot; Z: B &middot; Enter: Start &middot; Space: Z &middot; Q/W: L/R &middot; "
-    "I/J/K/L: C buttons &middot; or a gamepad &middot; <button id=snd>Sound on</button> <button id=fs>Full screen</button> <button id=ddrBtn>Hide inputs</button></p>"
+    "I/J/K/L: C buttons &middot; or a gamepad &middot; <button id=snd>Sound on</button> <button id=fs>Full screen</button> <button id=ddrBtn>Hide inputs</button> <button id=modBtn hidden aria-expanded=false>Mod options</button></p>"
+    "<div id=mods hidden style='width:min(92vw,560px);margin:8px auto;padding:10px 14px;background:#161b26;border:1px solid #263042;border-radius:8px'></div>"
     "<p id=rec style='color:#ff6b6b;font-weight:600;display:none'></p><p id=s></p><script>\n"
     "const c=document.getElementById('c'),g=c.getContext('2d'),s=document.getElementById('s');let last=-1,shown=0,t0=performance.now();\n"
     "const keys={ArrowUp:0x0800,ArrowDown:0x0400,ArrowLeft:0x0200,ArrowRight:0x0100,KeyX:0x8000,KeyZ:0x4000,KeyC:0x4000,"
@@ -106,8 +111,9 @@ static const char page[] =
     "if(cx>0.5)b|=0x0001;if(cx<-0.5)b|=0x0002;if(cy>0.5)b|=0x0004;if(cy<-0.5)b|=0x0008;}"
     "const q='b='+b+'&x='+x+'&y='+y;if(q!=sent){sent=q;fetch('/input?'+q,{method:'POST'}).catch(()=>{});}}\n"
     "setInterval(send,16);addEventListener('gamepadconnected',e=>{s.dataset.pad=e.gamepad.id;});\n"
-    "addEventListener('keydown',e=>{if(e.code in keys){e.preventDefault();if(!down.has(e.code)){down.add(e.code);send();}}});\n"
-    "addEventListener('keyup',e=>{if(e.code in keys){e.preventDefault();down.delete(e.code);send();}});\n"
+    "const typing=e=>/^(INPUT|SELECT)$/.test(e.target.tagName||'');\n" /* a mod option's own field has the keys */
+    "addEventListener('keydown',e=>{if(!typing(e)&&e.code in keys){e.preventDefault();if(!down.has(e.code)){down.add(e.code);send();}}});\n"
+    "addEventListener('keyup',e=>{if(!typing(e)&&e.code in keys){e.preventDefault();down.delete(e.code);send();}});\n"
     "addEventListener('blur',()=>{down.clear();send();});\n"
     "async function loop(){try{const r=await fetch('/frame?after='+last);const b=new Uint8Array(await r.arrayBuffer());"
     "if(b.length>12){const d=new DataView(b.buffer),w=d.getUint32(0,true),h=d.getUint32(4,true);last=d.getUint32(8,true);"
@@ -147,6 +153,21 @@ static const char page[] =
     "      d.state===1?('\\u25cf Recording playthrough \\u00b7 VI '+d.vi+' (replaying existing script \\u2014 press any button to take over)'):\n"
     "      ('\\u25cf Recording playthrough \\u00b7 VI '+d.vi+' (recording your inputs \\u2014 close window or Stop & save when done)');}}\n"
     "catch(e){}setTimeout(recPoll,33);}recPoll();\n"
+    /* the options of the mods built in (mod_options.c): each change is kept at once and the game reads it as it runs */
+    "const modBtn=document.getElementById('modBtn'),mods=document.getElementById('mods');\n"
+    "function modField(o,i){const row=document.createElement('label');row.style.cssText='display:flex;gap:12px;align-items:center;justify-content:space-between;margin:6px 0';\n"
+    "  const n=document.createElement('span');n.textContent=o.name;row.title=o.about;let f;\n"
+    "  if(o.type==='Enum'){f=document.createElement('select');for(const c of o.choices){const p=document.createElement('option');p.textContent=p.value=c;f.append(p);}f.value=o.value;}\n"
+    "  else{f=document.createElement('input');if(o.type==='Bool'){f.type='checkbox';f.checked=o.value==='true';}\n"
+    "    else{f.value=o.value;if(o.type==='Number'){f.type='number';f.min=o.min;f.max=o.max;f.step=o.step||'any';}else f.maxLength=255;}}\n"
+    "  const e=document.createElement('span');e.setAttribute('role','status');e.style.color='#ff6b6b';\n"
+    "  f.onchange=async()=>{const v=o.type==='Bool'?String(f.checked):f.value;e.textContent='';f.disabled=true;let ok=false;\n"
+    "    try{ok=await(await fetch('/mod-option?i='+i+'&v='+encodeURIComponent(v),{method:'POST'})).text()==='ok';}catch(x){}\n"
+    "    f.disabled=false;if(ok)f.blur();else e.textContent='Not a value this option takes';};row.append(n,e,f);return row;}\n"
+    "async function modLoad(){const list=await(await fetch('/mod-options')).json();mods.replaceChildren();let was='';\n"
+    "  list.forEach((o,i)=>{if(o.mod!==was){was=o.mod;const h=document.createElement('b');h.textContent=o.mod;mods.append(h);}mods.append(modField(o,i));});return list.length;}\n"
+    "modBtn.onclick=async()=>{const open=mods.hidden;if(open)try{await modLoad();}catch(x){return;}mods.hidden=!open;if(open)mods.scrollIntoView({block:'nearest'});modBtn.setAttribute('aria-expanded',open);};\n"
+    "modLoad().then(n=>{modBtn.hidden=!n;}).catch(()=>{});\n"
     "function drawPill(x,y,w,h,col,lbl,glow){\n"
     "  dg.save();if(glow){dg.shadowColor=col;dg.shadowBlur=10;}dg.fillStyle=col;dg.beginPath();dg.roundRect(x,y,Math.max(w,22),h,4);dg.fill();\n"
     "  dg.fillStyle='#090d14';dg.font='bold 10px system-ui';dg.textAlign='center';dg.textBaseline='middle';dg.fillText(lbl,x+Math.max(w,22)/2,y+h/2+0.5);dg.restore();}\n"
@@ -271,6 +292,23 @@ static void *serve(void *arg) {
         } else if (!strncmp(req, "GET /script", 11)) {
             const char *s = port_input_script_text();
             reply(fd, "text/plain; charset=utf-8", s, strlen(s));
+        } else if (!strncmp(req, "GET /mod-options", 16)) {
+            size_t size = 0;
+            char *text = port_mod_options_json(&size);
+            reply(fd, "application/json", text ? text : "[]", text ? size : 2);
+            free(text);
+        } else if (!strncmp(req, "POST /mod-option?", 17)) { /* i: which; v: its value, percent-encoded */
+            const char *i = strstr(req, "i="), *v = strstr(req, "&v=");
+            char value[512];
+            size_t n = 0;
+            for (v = v ? v + 3 : ""; *v && *v != ' ' && *v != '&' && n + 1 < sizeof value; v++) {
+                unsigned c = (unsigned char)*v;
+                if (*v == '%' && v[1] && v[2] && sscanf(v + 1, "%2x", &c) == 1) v += 2;
+                value[n++] = (char)c;
+            }
+            value[n] = 0;
+            int ok = i && port_mod_option_choose(atoi(i + 2), value);
+            reply(fd, "text/plain", ok ? "ok" : "no", 2);
         } else if (!strncmp(req, "POST /input", 11)) {
             const char *b = strstr(req, "b="), *x = strstr(req, "x="), *y = strstr(req, "y=");
             pthread_mutex_lock(&live_lock);
@@ -337,6 +375,7 @@ void port_live_start(void) {
     started = 1;
     const char *p = getenv("PORT_LIVE");
     if (getenv("PORT_WINDOW")) {
+        if (port_mod_options()) port_sdl_menu_rows(port_mod_options, port_mod_option, port_mod_option_step);
         if (port_sdl_start()) {
             window = 1;
             if (!getenv("PORT_RT64")) return;
