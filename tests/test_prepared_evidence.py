@@ -188,6 +188,40 @@ def test_explicit_pair_keeps_body_separate_and_only_publishes_exact_bundle(monke
     assert not net.store.one('SELECT * FROM claims')
 
 
+@pytest.mark.parametrize('route',['pair','review'])
+def test_a_save_that_waits_eight_minutes_for_the_compiler_keeps_its_claim(monkeypatch,route):
+    """On a computer busy with agents almost half of one game's exact saves outlived a 60 s hold, and their finished
+    verdicts were thrown away."""
+    import time
+    from types import SimpleNamespace
+
+    from decompnet import scoring, toolchains
+    from decompnet.app.permute import Permuter
+    from decompnet.rom import export
+    net,proj,fn=prepared_net();net.is_rom=lambda p:True;net.fork_slug=lambda s:None
+    net.project_row=lambda slug:net.store.one('SELECT * FROM projects WHERE id=1')
+    net._function=lambda *args:net.store.one('SELECT * FROM functions WHERE id=1')
+    net.local_agent=lambda name:(Agent(1,'autopilot',None),'');net.permuter=Permuter(net)
+    settings={'toolchain':'ido-5.3','flags':['-O3']};source='int f(void){return 1;}'
+    item={**settings,'source':source,'header':'new types','exact':True,'inputs':evidence.digest(net,proj,fn)}
+    with net.store.tx() as db:
+        db.execute('DELETE FROM claims')
+        db.execute('INSERT INTO reuse_trials(function_id,signature,outcome,reason,feedback) VALUES(1,?,?,?,?)',
+                   ('local-source-profile-v2:key','0','test',json.dumps(item)))
+    clock=time.time
+    def compile(p,h,s,f):
+        monkeypatch.setattr(time,'time',lambda:clock()+8*60)
+        return SimpleNamespace(ok=True,obj=b'synthetic',effective_settings={'compiler':settings})
+    net._compile=compile;net._evaluate=lambda *args:(object(),True,[]);net._target_obj=lambda *args:object()
+    monkeypatch.setattr(toolchains,'installed',lambda *args:True)
+    monkeypatch.setattr(export,'_single_definition',lambda *args:True)
+    monkeypatch.setattr(scoring,'diff',lambda *args:SimpleNamespace(score=0,rows=[],bytes_match=True))
+    if route=='pair':result=evidence.try_pair(net,proj,'f',source,'new types',lambda line:None,settings)
+    else:result=evidence.apply(net,proj,'local-source-profile-v2:key',lambda line:None)
+    assert result['matched'] and net.store.one('SELECT status FROM functions')['status']=='matched'
+    assert not net.store.one('SELECT * FROM claims')
+
+
 def test_explicit_refresh_rejudges_complete_stale_evidence_against_current_inputs(monkeypatch):
     from types import SimpleNamespace
 

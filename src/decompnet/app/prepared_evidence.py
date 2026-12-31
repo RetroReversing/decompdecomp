@@ -6,6 +6,12 @@ import time
 from ..network import NetworkError
 from . import source_preparation as prep
 
+# How long a function is held while exact C for it is rechecked and saved. The checks wait for compiler slots and
+# project locks: on a computer busy with agents a save took 3 to 8 minutes, and a 60 s hold (180 s with its spare)
+# ran out under almost half of one game's exact saves, whose finished verdicts were then thrown away. The hold is
+# released as soon as the save ends, so a long one costs nothing.
+SAVE_HOLD_SECONDS = 15 * 60
+
 
 def digest(net, proj, fn):
     from .permuter_inputs import build_state
@@ -101,7 +107,7 @@ def apply(net, proj, key, log, refresh=False, include_assembly=False, agent=None
             or (not refresh and item['inputs']!=digest(net,proj,fn))):
         raise NetworkError('This prepared bundle is stale or not exact. Run preparation again.')
     if agent is None:agent,_=net.local_agent('autopilot')
-    if not net.permuter._hold(agent,fn,count_turn=False,seconds=60):
+    if not net.permuter._hold(agent,fn,count_turn=False,seconds=SAVE_HOLD_SECONDS):
         raise NetworkError('This function is being worked on. Wait until it is released.')
     try:
         starting_digest=digest(net,proj,fn)
@@ -147,7 +153,7 @@ def try_pair(net, proj, function, source, header, log, settings=None):
     if toolchains.installed(settings['toolchain']) is None:
         raise NetworkError('Install this compiler in Compilers & tools before submitting a source/header pair.')
     agent,_=net.local_agent('autopilot')
-    if not net.permuter._hold(agent,fn,count_turn=False,seconds=60):
+    if not net.permuter._hold(agent,fn,count_turn=False,seconds=SAVE_HOLD_SECONDS):
         raise NetworkError('This function is being worked on. Wait until it is released.')
     try:
         proj=net.project_row(proj['slug']);fn=net._function(function,proj['slug'])
