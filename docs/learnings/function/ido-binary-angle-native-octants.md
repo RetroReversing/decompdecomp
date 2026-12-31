@@ -30,10 +30,12 @@ double pair `(1.0, value)` and uses the same conversion. The index helper
 divides two doubles, scales by 2048, converts to an integer and clamps values
 above 2048; it is not an integer fixed-point helper.
 
-The existing backing object is 8208 bytes. Reading it in place established a
-2049-word nondecreasing table from zero through the binary angle for 45 degrees,
-followed by 12 zero alignment bytes. Those bytes are not additional lookup
-entries. For finite coordinates, the octant branches feed the helper
+The catalog boundary spans 8208 bytes. Reading it in place established that the
+first 2049 logically indexed words are nondecreasing, from zero through the
+binary angle for 45 degrees. The next 12 bytes are zero, consistent with
+alignment; no additional used indices were established. The original C
+object's extent and ownership of those trailing bytes remain unproven.
+For finite coordinates, the octant branches feed the helper
 nonnegative magnitudes with numerator no greater than denominator and a
 nonzero denominator. Its indices therefore lie in 0..2048. The native
 both-zero case returns zero before dividing, and its sign comparisons and
