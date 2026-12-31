@@ -591,7 +591,9 @@ class AutopilotMixin:
                 if store_order(self,agent,proj,fn):return 'match'
                 fn = store.one('SELECT * FROM functions WHERE id=?', fid)  # (the climb or a probe may have saved a better one)
                 from ..library_round import run as library_round
-                return 'match' if fn['status'] == 'open' and library_round(self,agent,proj,fn) else 'skip'
+                if fn['status'] == 'open' and library_round(self,agent,proj,fn):return 'match'
+                from .. import refused_calls  # (last: only exact C is kept of what the library's call guard refused)
+                return 'match' if refused_calls.run(self,agent,proj,store.one('SELECT * FROM functions WHERE id=?', fid)) else 'skip'
             if not _draft_pipeline.get() and return_repair(self, agent, proj, fn):
                 return 'match'
             ctx = self._context(proj["id"], fn["unit"])
@@ -901,6 +903,9 @@ class AutopilotMixin:
                 # The pipeline's scored drafts get this in the saved-source pass, after every function has a first draft.
                 from ..twin_fit_autopilot import run as twin_fit
                 if twin_fit(self, agent, proj, fn):
+                    return 'match'
+                from .. import refused_calls
+                if refused_calls.run(self, agent, proj, store.one('SELECT * FROM functions WHERE id=? AND project_id=?', fid, proj['id'])):
                     return 'match'
             return min(outcomes or ['fail'], key=("match", "near", "far", "skip", "fail").index)
         finally:
