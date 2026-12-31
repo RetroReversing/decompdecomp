@@ -46,10 +46,10 @@ def refresh(net, row, log=print) -> int:
     def rescore(fn):
         own = compiler_for(cfg, fn["vram"], fn)
         try:
-            _, diff, _ = net._judge_with(row, fn, own["toolchain"], list(own["flags"]), net._source_of(fn))
+            exact, diff, _ = net._judge_with(row, fn, own["toolchain"], list(own["flags"]), net._source_of(fn))
         except Exception:  # (one function's trouble keeps its old score, as it would without the change)
             return fn, None
-        return fn, diff.score if diff is not None else None
+        return fn, None if diff is None else diff.score if exact or diff.score else 1
 
     changed = 0
     with net._pool.group("Saved best rescoring", row["slug"]) as pool:

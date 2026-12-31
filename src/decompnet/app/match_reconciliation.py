@@ -74,6 +74,9 @@ def candidates(net, proj, fn, records, current_header=False):
         from .repository_candidates import contexts
         for header in contexts(net,proj,fn):
             add(function_names.canonical_source(fn,fn['matched_source']),header,'saved exact source')
+    if fn['best_score']==0 and fn['best_source']:
+        current=net._context(proj['id'],fn['unit'])['header']
+        add(function_names.canonical_source(fn,fn['best_source']),current,'best attempt at score 0, freshly judged')
     from .repository_sync import source_text
     abi=match_bundle.abi(proj,json.loads(proj['config']))
     target = match_bundle.digest(fn['target'] or b'')
@@ -103,16 +106,14 @@ def candidates(net, proj, fn, records, current_header=False):
     return out[:8]
 
 
-def _open_with_history(pid, records, names=None, *, automatic=False):
+def _open_with_history(pid, records, names=None):
     """The query for the open functions candidates() can offer something for: earlier matched C, a recorded exact
-    match at the address, or an exact attempt (and, for an automatic resume, the match a check kept as the best
-    attempt). A big game has hundreds of open functions with none; reading and inspecting each one took 80 s of a
+    match at the address, or an exact attempt, or a best attempt at score 0 (the match a check kept, or one that
+    turned exact when its saved score was made again under new compiler settings). A big game has hundreds of open functions with none; reading and inspecting each one took 80 s of a
     2.5-minute recovery of 3 functions."""
-    kept = ''
+    kept = ' OR (f.best_score=0 AND f.best_source IS NOT NULL)'
     if names is not None:
         kept = ' OR f.best_source IS NOT NULL'
-    elif automatic:
-        kept = ' OR (f.best_score=0 AND f.best_source IS NOT NULL)'
     only=" AND f.name IN (SELECT value FROM json_each(?))" if names is not None else ""
     sql=("SELECT f.* FROM functions f WHERE f.project_id=? AND f.status='open' AND f.gone_mark IS NULL"+only+" AND (f.matched_source IS NOT NULL"
          " OR f.vram IN (SELECT value FROM json_each(?))"
@@ -212,7 +213,7 @@ def run(net, slug, seconds, attempts, log, names=None, *, automatic=False):
             records=bank(net,proj,addresses)
             with store.tx(wait=checkpoint) as db:db.execute(SCHEMA)
             visits={r['function_id']:r for r in store.all('SELECT * FROM reconcile_visits')}
-            rows=store.all(*_open_with_history(proj['id'], records, names, automatic=automatic))
+            rows=store.all(*_open_with_history(proj['id'], records, names))
             if automatic:
                 from ..read_cache import patiently
                 from .boundary_repairs import blocked

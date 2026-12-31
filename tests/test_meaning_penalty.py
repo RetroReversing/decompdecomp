@@ -132,6 +132,19 @@ def test_saved_bests_scored_under_old_penalties_are_rescored_once(monkeypatch):
     assert not score_version.stale(net, row) and score_version.refresh(net, row) == 0
 
 
+@pytest.mark.parametrize("exact,saved", [(True, 0), (False, 1)])
+def test_a_rescored_best_is_zero_only_when_it_links_exactly(monkeypatch, exact, saved):
+    """Every instruction can agree while the data doesn't: stored as 0, it read as a match nobody had recorded."""
+    from types import SimpleNamespace
+
+    from decompnet.app import score_version
+    monkeypatch.setattr("decompnet.project.compiler_for", lambda cfg, vram, fn: {"toolchain": "t", "flags": []})
+    net = _net({"kind": "rom"}, [(1, 6, "a", 0, "open", "data", 40)], {})
+    net._judge_with = lambda *a: (exact, SimpleNamespace(score=0), "")
+    score_version.refresh(net, {"id": 6, "slug": "game"}, log=lambda *_: None)
+    assert net.store.all("SELECT best_score FROM functions")[0]["best_score"] == saved
+
+
 def test_fork_projects_keep_objdiffs_scores():
     from decompnet.app import score_version
     assert not score_version.stale(_net({"kind": "fork"}, [], {}), {"id": 6, "slug": "game"})

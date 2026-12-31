@@ -540,6 +540,11 @@ class AutopilotMixin:
         try:
             from ..return_repair_autopilot import run as return_repair
             if repair_only:
+                # A best at score 0 on an open function was never judged as a match (a new compiler setting scored it
+                # again and it turned exact): judge it before looking for anything else.
+                if (fn['best_score'] == 0 and fn['best_source']
+                        and self._try_quietly(agent, proj, fn, self._source_of(fn), exact_only=True)['matched']):
+                    return 'match'
                 if return_repair(self,agent,proj,fn):return 'match'
                 from ..twin_fit_autopilot import run as twin_fit
                 if twin_fit(self,agent,proj,fn):return 'match'
