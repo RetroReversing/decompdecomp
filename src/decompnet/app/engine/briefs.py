@@ -15,6 +15,7 @@ import re
 import struct
 import threading
 import time
+from contextlib import contextmanager
 
 from ... import arch, classes, consoles, kits, m2c_shared_hi, m2c_types, seeds, similarity, toolchains
 from ...arch import arm_frames
@@ -22,6 +23,7 @@ from ...network import NetworkError, state_text
 from ...project import compiler_for
 from ...read_cache import ReadPending, patiently
 from ...rom import gp_data, match, raw_pairs, split
+from ...store import rows_of as _rows
 from .. import function_data, inlined_drafts
 from ..lost_labels import lost_labels
 from .common import _ADDRESS, _AUTO_TOKEN
@@ -718,20 +720,41 @@ class BriefMixin:
             unknown = (function['name'] if chosen is None and any(
                 s['vram'] <= function['vram'] < s['vram']+s['rom_end']-s['rom_start'] for s in ambiguous) else None)
             key = ('bank_xrefs', chosen, unknown)
-            if key not in base:
-                rows = self.project_store(proj['id']).all(
-                    "SELECT name, vram, rom_offset, size, relocs FROM functions WHERE project_id=? AND gone_mark IS NULL",
-                    proj['id'])
-                base[key] = scoped_xrefs.build(segments, rows, function)
+            if (held := base.get(key)) is not None:
+                return held
+            with self._one_build('xrefs', proj['id']):
+                if (held := base.get(key)) is not None:
+                    return held
+                rows = _rows(self.project_store(proj['id']), ('name', 'vram', 'rom_offset', 'size', 'relocs'),
+                             "SELECT * FROM functions WHERE project_id=? AND gone_mark IS NULL", proj['id'])
+                built = base[key] = scoped_xrefs.build(segments, rows, function)
                 keys = [k for k in base if isinstance(k, tuple) and k[0] == 'bank_xrefs']
                 for old in keys[:-8]:
                     del base[old]
-            return base[key]
+                return built
         if (known := self._xrefs.get(proj["id"])) is not None:
             from .core import _lru_touch
             _lru_touch(self._xrefs, proj["id"])
             return known
-        funcs = self.project_store(proj['id']).all("SELECT id, name, vram, size, relocs FROM functions WHERE project_id=?", proj["id"])
+        with self._one_build('xrefs', proj['id']):
+            if (known := self._xrefs.get(proj["id"])) is not None:
+                return known
+            return self._build_xrefs(proj)
+
+    @contextmanager
+    def _one_build(self, what: str, project_id: int):
+        """One build at a time of something read from the whole game, the others waiting for its result: Autopilot's
+        lanes all asked at once, and 18 builds of the same cross-references each waited on the interpreter for the
+        others. Not inside a write transaction, which must not wait on a thread that may need the writer."""
+        if getattr(getattr(self.project_store(project_id), '_local', None), 'in_tx', False):
+            yield
+            return
+        with self.__dict__.setdefault('_build_locks', {}).setdefault((what, project_id), threading.Lock()):
+            yield
+
+    def _build_xrefs(self, proj) -> dict:
+        funcs = _rows(self.project_store(proj['id']), ('id', 'name', 'vram', 'size', 'relocs'),
+                      "SELECT * FROM functions WHERE project_id=?", proj["id"])
         starts = {f["vram"] for f in funcs}
         calls, called_by, uses, used_by, used_by_ids = {}, {}, {}, {}, {}
         for f in funcs:
@@ -1087,13 +1110,21 @@ class BriefMixin:
         """(vram, size) -> mnemonics of every function, cached until the game's layout changes (renames keep
         addresses; splits change sizes). Every brief read every function's code again to find out (50 ms on a large
         PS2 game); now that's only after a split or a cut, and only new functions are decoded."""
-        cpu = self.console(proj).cpu_variant
         layout = self._layout_key(proj)
         known = self._ops.get(proj["id"])
         if known and known[0] == layout:
             from .core import _lru_touch
             _lru_touch(self._ops, proj["id"])
             return known[1]
+        with self._one_build('ops', proj['id']):
+            layout = self._layout_key(proj)
+            known = self._ops.get(proj["id"])
+            if known and known[0] == layout:
+                return known[1]
+            return self._build_rom_ops(proj, layout, known)
+
+    def _build_rom_ops(self, proj, layout, known):
+        cpu = self.console(proj).cpu_variant
         cache = dict(known[1]) if known else {}  # a new dict: a reader of the old one never sees it change
         rows = self.project_store(proj['id']).all("SELECT vram, size, target FROM functions WHERE project_id=? AND target IS NOT NULL", proj["id"])
         live = set()
