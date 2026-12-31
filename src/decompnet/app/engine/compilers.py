@@ -1625,8 +1625,9 @@ class CompilerMixin:
             def rescore(fn):
                 source = sources[fn['id']]
                 own = compiler_for(cfg, fn["vram"], fn)
-                _, diff, _ = self._judge_with(trial, fn, own["toolchain"], list(own["flags"]), source) if source else (False, None, "")
-                return fn['id'], diff.score if diff is not None else None, fn['name']
+                exact, diff, _ = self._judge_with(trial, fn, own["toolchain"], list(own["flags"]), source) if source else (False, None, "")
+                # (0 is for what links exactly: every instruction can agree while the data doesn't)
+                return fn['id'], None if diff is None else diff.score if exact or diff.score else 1, fn['name']
 
             report({'phase':'Updating saved scores', 'done':0, 'total':len(unscored), 'affected':len(affected)})
             # Use a purpose-owned judge group; agents keep seeing the old settings until every result is validated.
@@ -1699,9 +1700,10 @@ class CompilerMixin:
                 if not source:
                     continue
                 own = compiler_for(cfg, fn["vram"], fn)
-                _, diff, _ = self._judge_with(fresh, fn, own["toolchain"], list(own["flags"]), source)
+                exact, diff, _ = self._judge_with(fresh, fn, own["toolchain"], list(own["flags"]), source)
+                score = None if diff is None else diff.score if exact or diff.score else 1
                 with store.tx() as db:
-                    db.execute("UPDATE functions SET best_score=? WHERE id=?", (diff.score if diff is not None else None, fid))
+                    db.execute("UPDATE functions SET best_score=? WHERE id=?", (score, fid))
         report({'phase':'Compiler settings saved', 'done':1, 'total':1, 'affected':len(affected)})
         log("Compiler checks passed; settings and scores saved.")
         return [fn["name"] for fn in affected if fn["status"] != "open" and fn["name"] in broken_names]

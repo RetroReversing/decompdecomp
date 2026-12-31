@@ -582,11 +582,10 @@ def test_only_open_functions_with_earlier_exact_c_are_read_and_inspected():
                    "SELECT id,NULL,0,1,1,'int c;',0 FROM functions WHERE name='exact_attempt'")
         db.execute("INSERT INTO attempts(function_id,agent_id,score,compiled,context_version,source,created_at) "
                    "SELECT id,NULL,0,0,1,'int d;',0 FROM functions WHERE name='nothing'")  # (never compiled)
-    def names(*args, **kwargs):
-        return {row['name'] for row in net.store.all(*recovery._open_with_history(pid, *args, **kwargs))}
-    assert names({0x400: []}) == {'old_match', 'exact_attempt', 'recorded'}
-    # An automatic resume of named functions also tries the match a check kept as the best attempt.
-    assert names({}, automatic=True) == {'old_match', 'exact_attempt', 'kept_best'}
+    def names(*args):
+        return {row['name'] for row in net.store.all(*recovery._open_with_history(pid, *args))}
+    # A best at score 0 counts: saved scores made again under new settings turned exact with no exact attempt.
+    assert names({0x400: []}) == {'old_match', 'exact_attempt', 'recorded', 'kept_best'}
     assert names({}, {'kept_best', 'old_match', 'nothing', 'done'}) == {'kept_best', 'old_match'}
 
 
@@ -642,3 +641,16 @@ def test_automatic_recovery_reaches_older_distinct_exact_source():
     current = dict(fn, best_source=None, matched_source=None)
     candidates = recovery.candidates(net, proj, current, {}, current_header=True)
     assert [(source, header) for source, header, _ in candidates] == [(repeated, active), (older, active)]
+
+
+def test_a_best_at_score_zero_is_offered_to_check_again():
+    net, proj, fn = prepared_net()
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET matched_source=NULL, best_source='int f(void){return 2;}', best_score=0")
+    fn = net.store.one('SELECT * FROM functions')
+    found = recovery.candidates(net, proj, fn, {})
+    assert any('return 2' in source and origin.startswith('best attempt at score 0') for source, _, origin in found)
+    with net.store.tx() as db:
+        db.execute('UPDATE functions SET best_score=5')
+    found = recovery.candidates(net, proj, net.store.one('SELECT * FROM functions'), {})
+    assert not any(origin.startswith('best attempt at score 0') for _, _, origin in found)

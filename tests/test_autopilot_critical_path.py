@@ -159,3 +159,24 @@ def test_an_autopilot_pass_that_fails_on_every_function_says_so(tmp_path,monkeyp
     assert state['errors']==len(ids) and "no attribute 'get'" in state['error']
     assert net.autopilot_status(proj['slug']) is None or net.autopilot_status(proj['slug'])['errors']==len(ids)
     assert any('internal error' in record.message for record in caplog.records)
+
+
+@pytest.mark.parametrize('exact', [True, False])
+def test_the_saved_source_pass_judges_a_best_at_score_zero_first(tmp_path, monkeypatch, exact):
+    """A saved score made again under new settings turned exact, and no pass recorded the match."""
+    net = RomNetwork(tmp_path/'app.db', tmp_path)
+    proj = tiny_game(net)
+    fid = net.store.one('SELECT id FROM functions')['id']
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET best_source='int f(void){return 1;}', best_score=0 WHERE id=?", (fid,))
+    judged = []
+
+    def judge(agent, project, fn, source, **kwargs):
+        judged.append(kwargs)
+        return {'matched': exact}
+    monkeypatch.setattr(net, '_try_quietly', judge)
+    later = []
+    monkeypatch.setattr('decompnet.app.return_repair_autopilot.run', lambda *a: later.append(1) or True)
+    agent, _ = net.local_agent('autopilot')
+    assert net._autopilot_repair_one(agent, proj, fid) == 'match'
+    assert judged == [{'exact_only': True}] and bool(later) is not exact
