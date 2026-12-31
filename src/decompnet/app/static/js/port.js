@@ -156,6 +156,10 @@ function renderPortReadiness(report) {
       + `${new Date(behaviour.at * 1000).toLocaleString()})`));
     if (behaviour.examples.length) facts.append(portRow("  differ", behaviour.examples.join("; ")
       + (behaviour.differs > behaviour.examples.length ? "; ..." : "")));
+    const varied = behaviour.variations;
+    if (varied) facts.append(portRow("  with changed arguments and fields", `${varied.ran.toLocaleString()} variations of `
+      + `${varied.functions.toLocaleString()} functions' calls run, ${varied.inconclusive.toLocaleString()} can't be compared; `
+      + `${varied.differing.length.toLocaleString()} functions differ on one, maybe with values the game never passes`));
   }
   const recomp = report.recomp;
   if (recomp) {
@@ -346,6 +350,8 @@ function portSteps(report) {
           + (behaviour.differs ? `, ${behaviour.differs} differ` : "")
           + (behaviour.inconclusive ? `, ${behaviour.inconclusive} can't be compared` : "")
           + `; ${behaviour.not_reached.toLocaleString()} not reached in ${behaviour.settings.vis} ${behaviour.unit || "VIs"}`,
+      drawer: behaviour?.variations?.differing.length ? { label: `${behaviour.variations.differing.length} differ when varied`,
+        title: "Show the functions that differ once their recorded call is changed", open: () => openBehaviourVariations(behaviour.variations) } : null,
       buttons: report.behaviour_available ? ["portBehaviour", "portBehaviourStop", "portBehaviourSettings"] : [],
       logs: ["portBehaviourLog"] },
     { title: "Game state matches the console", stage: "verify", eta: "~1–3 min", pct: state ? pct(state.frames - state.differing_frames, state.frames) : null,

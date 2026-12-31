@@ -1513,6 +1513,10 @@ The ROM's own code is run at three points in a frame first: a result that change
 the call is **inconclusive**, not different. So is a call that waits for an interrupt, which a replay never takes. On the
 homemade demo, the matched C agreed on all 28 functions that could be compared (4 were inconclusive, 1 not reached), and
 one changed constant in one function was reported with the calls that show it. The call hints read the same recordings.
+A call that agrees is run again with changed arguments and fields, as on the N64 (docs/N64RECOMP.md, "Variations"): with
+no recovered struct layouts for ARM yet, only the fields the function itself reads through its arguments change. A
+variation the ROM's own code can't finish is inconclusive. The variations were tested with a stand-in for the replay, not
+yet on a game.
 Not measured on a full game. Comparing an open candidate (`compare_candidate_behaviour`) isn't there yet.
 
 ## GBA: checking your C

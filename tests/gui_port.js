@@ -239,19 +239,21 @@ const report={console:'Nintendo 64',recompiler:{name:'N64Recomp',about:'Looks fo
    assert.equal(step.children[1].children[0].children[1].textContent,'71%','5 of 7 functions without a disagreeing call');}
   {const t=setup();t.c.S.tab='porting';const follow=deferred(),cancels=[];t.c.followJob=()=>follow.promise;t.c.updateWorkProgress=()=>{};
    const checked={...report,behaviour_available:true,behaviour:{same:1200,differs:3,not_reached:800,errors:2,checked:2005,
-     at:1,settings:{vis:2700,input:''},examples:['func_8001C444: $v0: recompiled 00000800, decompiled 00000000']}};
+     at:1,settings:{vis:2700,input:''},examples:['func_8001C444: $v0: recompiled 00000800, decompiled 00000000'],
+     variations:{functions:900,ran:3600,inconclusive:40,differing:[{name:'pick',seed:1,variation:3,changed:['a1 5 -> 37'],found:['$v0: x']}]}}};
    t.c.reply=async(url,opts)=>{if(url==='/api/behaviour-check')return {job:'b1'};if(url==='/api/job/cancel'){cancels.push(opts.body.id);return {};}return checked;};
    await t.run('loadPortReadiness()');
    const rows=t.c.$('portFacts').children.map(r=>r.children[0].textContent+r.children[1].textContent);
    assert.ok(rows.some(r=>r.startsWith('Behaves like the original: 1,200 the same, 3 differ, 800 not reached, 2 couldn')),rows.join('\n'));
    assert.ok(rows.some(r=>r.includes('func_8001C444: $v0: recompiled 00000800, decompiled 00000000; ...')));
+   assert.ok(rows.some(r=>r.includes("3,600 variations of 900 functions' calls run, 40 can't be compared; 1 functions differ on one")),rows.join('\n'));
    const step=t.c.$('portSteps').children.map(c=>c.children[1]).find(c=>c&&c.children[0].children[0].textContent==='Behaves like the original');
    assert.equal(step.children[0].children[0].textContent,'Behaves like the original');
    assert.equal(step.children[0].children[1].textContent,'100%','1,200 of 1,203 compared');
    assert.ok(step.children.some(c=>c.children&&c.children.includes(t.c.$('portBehaviour'))),'Check behaviour sits in its step');
-   t.c.$('portBehaviourVis').value='2700';t.c.$('portBehaviourInput').value='20:A';
+   t.c.$('portBehaviourVis').value='2700';t.c.$('portBehaviourInput').value='20:A';t.c.$('portBehaviourVariations').value='0';
    const checking=t.run('checkBehaviour()');for(let i=0;i<6;i++)await Promise.resolve();
-   assert.equal(JSON.stringify(t.bodies[t.calls.indexOf('/api/behaviour-check')]),'{"slug":"a","vis":2700,"input":"20:A"}');
+   assert.equal(JSON.stringify(t.bodies[t.calls.indexOf('/api/behaviour-check')]),'{"slug":"a","vis":2700,"input":"20:A","variations":0}');
    assert.equal(t.c.$('portBehaviour').disabled,true,'one check at a time');assert.equal(t.c.$('portBehaviourStop').hidden,false);
    await t.run('stopBehaviour()');assert.deepEqual(cancels,['b1'],'Stop cancels the check');
    follow.resolve({});await checking;

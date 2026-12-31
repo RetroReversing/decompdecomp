@@ -77,3 +77,6 @@ console, run through the original's instructions and its decompiled C as another
 what differs (the result: $v0, or r0 on the GBA; memory). A difference is the C doing something the original doesn't once another
 compiler builds it: put its declarations, types or return right while it still matches, then ask again. Port
 readiness lists the functions the user's last Check behaviour found differing: start with those.
+Calls that agree are run again with changed arguments and fields (`variations`, the same for the same `seed`). A
+"variation ... differs" names the values changed: look at the branch they reach and at the function's callers. If no
+caller can pass them, leave the C alone; if one can, it is a bug the recorded calls missed.
