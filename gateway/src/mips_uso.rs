@@ -50,6 +50,21 @@ fn binding(name: &str) -> Option<&str> {
     Some(BINDING.captures(name)?.get(1)?.as_str())
 }
 
+/// The `jal` in `word` with the address `name` states, when that is the target's word: a module calls the resident
+/// program with a plain `jal` the loader has no record for, named by the call's field (`func_00CD40`).
+fn resident_call(word: &[u8], target: &[u8], at: usize, name: &str) -> Option<[u8; 4]> {
+    let digits = name.strip_prefix("func_").or_else(|| name.strip_prefix("D_"))?;
+    if !matches!(digits.len(), 6 | 8) || !digits.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F')) {
+        return None;
+    }
+    if word != (3u32 << 26).to_be_bytes() {
+        return None;
+    }
+    let address = u32::from_str_radix(digits, 16).ok()?;
+    let linked = (3u32 << 26 | (address >> 2 & 0x03ff_ffff)).to_be_bytes();
+    (target.get(at..at + 4)? == linked).then_some(linked)
+}
+
 fn range(data: &[u8], start: usize, size: usize) -> Option<&[u8]> {
     data.get(start..start.checked_add(size)?)
 }
@@ -538,6 +553,7 @@ fn verify(obj: &[u8], name: &str, target: &[u8], info: Metadata) -> Option<Value
     patches.extend(overlay.data(&object, &raw));
     patches.extend(overlay.pool(&object, code, entry, &raw, &info)?);
     let mut linked = code.to_vec();
+    let mut emitted = code.to_vec();
     let mut candidate = Vec::new();
     let mut problems = Vec::new();
     if info.relocs.is_none() {
@@ -546,6 +562,23 @@ fn verify(obj: &[u8], name: &str, target: &[u8], info: Metadata) -> Option<Value
     let mut seen = HashSet::new();
     for (reloc, symbol) in &raw {
         let at = reloc.offset;
+        if reloc.kind == 4
+            && reloc.value == 0
+            && !reloc.rela
+            && symbol.section == 0
+            && info.relocs.is_some()
+            && !overlay.expected.contains_key(&at)
+            && !patches.contains_key(&at)
+            && !seen.contains(&at)
+        {
+            if let Some(call) = resident_call(range(code, at, 4)?, target, at, symbol.name) {
+                // Not a relocation of the module: the cartridge holds the address itself, so the object does too.
+                emitted.get_mut(at..at + 4)?.copy_from_slice(&call);
+                linked.get_mut(at..at + 4)?.copy_from_slice(&call);
+                seen.insert(at);
+                continue;
+            }
+        }
         let (name, offset) = if symbol.section == 0 {
             explicit
                 .get(symbol.name)
@@ -608,7 +641,7 @@ fn verify(obj: &[u8], name: &str, target: &[u8], info: Metadata) -> Option<Value
     let instructions_exact = linked == target;
     let exact = instructions_exact && problems.is_empty();
     Some(
-        json!({"code": hex(code), "linked": hex(&linked), "relocs": candidate,
+        json!({"code": hex(&emitted), "linked": hex(&linked), "relocs": candidate,
                 "problems": problems, "instructions_exact": instructions_exact, "exact": exact}),
     )
 }

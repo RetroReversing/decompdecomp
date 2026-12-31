@@ -26,6 +26,9 @@ def local_alias(section, index, offset):
     return f'{alias(section, index)}_text_{offset:X}'
 
 
+# A name that states its own address: a module calls the resident program with a plain `jal`, which the loader has no
+# record for, and the listing names the callee by the call's field (`func_00CD40` for 0x8000CD40).
+_RESIDENT = re.compile(r'(?:func|D)_([0-9A-F]{6}|[0-9A-F]{8})')
 _REFERENCE = re.compile(r'(uso_[0-9A-F]+_sym_[0-9]+(?:_text_[0-9A-F]+)?)__ref[1-9][0-9]*')
 _BINDING = re.compile(r'uso_[0-9A-F]+_sym_[0-9]+(?:_text_[0-9A-F]+)?')
 _DATA_BINDING = re.compile(r'(uso_[0-9A-F]+_sym_[0-9]+)_data_([0-9A-F]+)__ref([1-9][0-9]*)')
@@ -35,6 +38,16 @@ _EXPLICIT_BINDING = re.compile(r'decomp_overlay_bind_([A-Za-z_]\w*)')
 def separate_reference(binding, number):
     """Give the compiler a distinct name that resolves to the same loader record."""
     return f'{binding}__ref{number}' if _BINDING.fullmatch(binding) else binding
+
+
+def _resident_call(code, target, at, name):
+    """The `jal` at `at` with the address `name` states, when that is the target's word; else None."""
+    found = _RESIDENT.fullmatch(name)
+    word = int.from_bytes(code[at:at + 4], 'big')
+    if not found or word != 3 << 26:
+        return None
+    linked = (word | (int(found[1], 16) >> 2 & _CALL_MASK)).to_bytes(4, 'big')
+    return linked if linked == target[at:at + 4] else None
 
 
 def binding(name):
@@ -397,6 +410,14 @@ def link(obj, name, target, info):
         symbol = item['symtab'].get_symbol(item['symidx'])
         binding, offset = (explicit.get(symbol.name, (symbol.name, 0)) if symbol['st_shndx'] == 'SHN_UNDEF'
                            else (symbol.name, 0))
+        if (kind == 4 and at not in expected and at not in seen and not item['rela']
+                and symbol['st_shndx'] == 'SHN_UNDEF' and info['relocs'] is not None
+                and (call := _resident_call(code, target, at, symbol.name))):
+            # Not a relocation of the module: the cartridge holds the address itself, so the object does too.
+            code = code[:at] + call + code[at + 4:]
+            linked[at:at + 4] = call
+            seen.add(at)
+            continue
         if at in pool or at in defined_data or at in explicit_offsets:
             value = (pool[at] if at in pool else defined_data[at] if at in defined_data else explicit_offsets[at])
             candidate.append(Reloc(at, kind, alias(section, expected[at][1]), value))
