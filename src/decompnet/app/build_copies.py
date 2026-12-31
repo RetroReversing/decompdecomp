@@ -22,9 +22,11 @@ from pathlib import Path
 _WRAP = re.compile(r'\A#include "decompdecomp_sync_[0-9a-f]+\.h"\n#line 1 "func\.c"\n')
 _SYNC_HEADER = re.compile(r'"decompdecomp_sync_[0-9a-f]+\.h"')
 # What rom/export.exported_source puts first: the compiler's own prelude (toolchains.source_prelude: the EE compiler's
-# alignment, the guarded DECOMP_ intrinsics) and the header. Every file of a repository's first export has it, and
-# taken for a difference, a new repository kept a second copy of every match in progress/src/.
-_EXPORT = re.compile(r'\A(?:__asm__\("\.text\\n\.align 3"\);\n)?(?:#ifndef DECOMP_\w+\n(?:#.*\n)*)?'
+# alignment, KMC's label for a function that wasn't its file's first, the guarded DECOMP_ intrinsics) and the header.
+# Every file of a repository's first export has it, and taken for a difference, a new repository kept a second copy of
+# every match in progress/src/.
+_EXPORT = re.compile(r'\A(?:__asm__\("\.text\\n\.align 3"\);\n)?(?:__asm__\("\\n\.Lafter_function:"\);\n)?'
+                     r'(?:#ifndef DECOMP_\w+\n(?:#.*\n)*)?'
                      r'#include "(common(?:_\w+)?\.h)"\n\n')
 _lock = threading.Lock()
 _index_cache: dict[str, tuple] = {}

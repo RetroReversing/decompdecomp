@@ -40,7 +40,7 @@ from .asm_type import HAS_ASM, IN_C
 from .candidate_work import trial
 from .compiler import compile_source
 from .elfobj import FunctionObj, Reloc, extract_function
-from .project import compiler_config, compiler_for, settings
+from .project import compiler_config, compiler_for, place_function, settings
 from .release_receipts import operation as release_operation
 from .request_timing import build as timed_build
 from .store import Store
@@ -1345,6 +1345,7 @@ class Network:
             raise NetworkError(str(error)) from error
         identity = dict(fn) if fn is not None else {}
         c = cfg['compiler']
+        place_function(invocation, c, fn)
         if 'toolchain' in c and not c.get('ro_paths') and not any(
                 flag.startswith(('-I','-include','-imacros','/I','/FI')) for flag in c.get('flags',[])):
             # The compiler's own settings, not the whole project config: rooms, saves, prepared evidence and

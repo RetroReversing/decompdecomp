@@ -245,6 +245,13 @@ def compiler_config(root: Path, cfg: dict) -> CompilerConfig:
     )
 
 
+def place_function(invocation: CompilerConfig, compiler: dict, fn) -> None:
+    """Have `invocation` compile `fn` (its row, or None) in its file's place (toolchains.position_prelude)."""
+    target = dict(fn).get("target") if fn is not None else None
+    if target and "toolchain" in compiler and not compiler.get("cmd"):
+        invocation.prelude += toolchains.position_prelude(toolchains.get(compiler["toolchain"]), target)
+
+
 def _own_config(root: Path, c: dict, own: kits.OwnCompiler) -> CompilerConfig:
     """A compiler in the user's own kit copy (kits.OwnCompiler), run where it is: its exe through the runner it needs
     (wibo for a Windows program off Windows), its copy mounted read-only in the sandbox, the copy's headers searched

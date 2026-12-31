@@ -504,34 +504,6 @@ def _reload_units(net, proj, fn, source, rows):
     return [unit(_sources(chain[-count:]) + [source], fn['name']) for count in range(1, len(chain) + 1)]
 
 
-_MULTIPLY = re.compile(r'mul\.[sd]$')
-
-
-def leading_multiply(net, proj, fn, asm) -> bool:
-    """Whether the target starts with a float multiply built by a GNU assembler (not IDO's). KMC's gas puts the
-    VR4300 workaround's `nop` before a `mul.s` whose previous instruction it does not know, which is only the first of
-    an object: a function compiled alone gets one its original file, with a function in front, never had."""
-    from ..project import compiler_for
-    ops = _mnemonics(asm)
-    if not ops or not _MULTIPLY.match(ops[0]) or dict(proj).get('arch') != 'mips' or fn['vram'] is None:
-        return False
-    own = compiler_for(net.cfg(proj), fn['vram'], fn)
-    return not own.get('cmd') and not str(own.get('toolchain') or '').startswith('ido-')
-
-
-def nearest_predecessor(net, proj, fn):
-    """The function ending where `fn` starts, with its matched C or else its saved best (only the assembler's view of
-    its last instruction matters here, not its bytes), or None."""
-    rows = net.project_store(proj['id']).all(
-        'SELECT name,vram,size,status,matched_source,best_source FROM functions WHERE project_id=? AND vram<? '
-        'AND vram>=? ORDER BY vram DESC LIMIT ?', proj['id'], fn['vram'], fn['vram'] - 0x4000, 1)
-    if not rows or rows[0]['vram'] + rows[0]['size'] != fn['vram']:
-        return None
-    row = dict(rows[0])
-    text = row.get('matched_source') or row.get('best_source')
-    return {**row, 'matched_source': text} if text and find(text, row['name']) else None
-
-
 def _placed(net, proj, fn, asm):
     """The predecessors before a dead epilogue, as (chain, counts): how many of the nearest to put in front, those that
     start the unit where the file started first."""
@@ -588,9 +560,8 @@ def profiled(net, proj, fn, source, asm):
 
 def variants(net, proj, fn, source, asm, rows=()):
     """[(family, unit)] with matched predecessors in front of `source`: a called one where the diff `rows` show a global
-    saved over its call, the nearest (matched or not) before a leading float multiply (leading_multiply), and the last
-    one, two and three before a dead epilogue or (IDO -O1) where one side loads a just-stored float again. `asm` is the target's text
-    (repair_asm.current)."""
+    saved over its call, and the last one, two and three before a dead epilogue or (IDO -O1) where one side loads a
+    just-stored float again. `asm` is the target's text (repair_asm.current)."""
     if not find(source, fn['name']):
         return []
     out, seen = [], set()
@@ -603,10 +574,6 @@ def variants(net, proj, fn, source, asm, rows=()):
         add(text)
     for text in _reload_units(net, proj, fn, source, rows):
         add(text)
-    # A 15-instruction vector length of an N64 game (KMC GCC 2.7.2) was one leading `nop` off alone and exact with its
-    # neighbour's C in front, though that neighbour was still open.
-    if leading_multiply(net, proj, fn, asm) and (before := nearest_predecessor(net, proj, fn)):
-        add(unit([before['matched_source'], source], fn['name']))
     chain, counts = _placed(net, proj, fn, asm)
     for count in counts:
         add(unit(_sources(chain[-count:]) + [source], fn['name']))

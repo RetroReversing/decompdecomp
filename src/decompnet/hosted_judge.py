@@ -423,7 +423,7 @@ def match_brief_report(net, request: dict) -> dict:
 def preprocess_report(net, request: dict) -> dict:
     """A candidate preprocessed exactly as the app's compile does it, and the cc1 command to dump its passes."""
     from . import compiler, toolchains
-    from .project import compiler_config, compiler_for
+    from .project import compiler_config, compiler_for, place_function
     found = lookup(net, request)
     if isinstance(found, dict):
         return found
@@ -436,13 +436,15 @@ def preprocess_report(net, request: dict) -> dict:
     if not tid or "cmd" in profile or not toolchains.installed(tid):
         return {"error": "this function's compiler isn't a pinned, installed one; nothing is downloaded"}
     cfg = compiler_config(Path(proj["root"]), {"compiler": {"toolchain": tid, "flags": profile.get("flags", [])}})
+    place_function(cfg, {"toolchain": tid}, fn)
     header = net._context(proj["id"], fn["unit"])["header"]
     tc = toolchains.get(tid)
     if tc.driver and tc.pass_dumps:
         # A driver-run compiler (SN's, under wibo) has no `-E`: its own preprocessor step leaves the .i the compile
         # reads, which the diagnostic compile keeps with the pass dumps.
         from .app import compiler_diagnostics
-        result = compiler_diagnostics.diagnose(profile, header, source, fn["name"], root=proj["root"], keep_files=True)
+        result = compiler_diagnostics.diagnose(profile, header, source, fn["name"], root=proj["root"], keep_files=True,
+                                               fn=fn)
         if "files" not in result or "i" not in result["files"]:
             return {"error": result.get("skipped") or "the compile left no preprocessed file", "log": result.get("error", "")}
         return {"text": result["files"]["i"], "cc1": compiler_diagnostics.driver_cc1_words(cfg), "log": ""}

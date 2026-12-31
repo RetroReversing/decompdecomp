@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .. import scoring, toolchains
 from ..compiler import compile_source
-from ..project import compiler_config
+from ..project import compiler_config, place_function
 from ..repair_changes import TOKEN, without_comments
 from ..repair_comparison import complete_snapshot, differences
 from ..repair_feedback import _settings
@@ -77,6 +77,7 @@ def verify(feedback, example):
     if (set(profile) - {'toolchain', 'flags', 'timeout'} or not toolchains.installed(profile['toolchain'])):
         return None
     invocation = compiler_config(Path(proj['root']), {'compiler': profile})
+    place_function(invocation, profile, fn)
     if list(invocation.cmd) != settings['effective_command']:
         return None
     deadline = time.monotonic() + SECONDS

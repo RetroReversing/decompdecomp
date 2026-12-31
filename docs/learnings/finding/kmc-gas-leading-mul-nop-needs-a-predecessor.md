@@ -7,6 +7,10 @@ date: 2026-12-22
 families: sqrtf_nan_fallback, matched_predecessor_context
 ---
 
+Superseded: the app now gives such a function its place in the file by itself, so no predecessor is needed
+(`finding/kmc-gas-multiply-nop-is-toggled-by-the-label-before.md`, which also has the exact rule). Submit the function
+alone. What follows is how it was matched before.
+
 What the function (or case) looked like and the exact compiler and flags:
 
 A 15-instruction N64 float leaf (`gcc-2.7.2-kmc -G0 -mips3 -mgp32 -mfp32 -O2`) returning the length of a 2D vector:

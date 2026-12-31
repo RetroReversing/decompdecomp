@@ -67,7 +67,8 @@ def diagnose(net, proj, fn, source, passes, excerpt_chars=compiler_diagnostics.E
             raise NetworkError(f"{result['skipped']} {result.get('error', '')}".strip())
         return result, profile
     result = compiler_diagnostics.diagnose(profile, header, source, fn['name'], root=proj['root'], excerpts=passes,
-                                           excerpt_chars=excerpt_chars, extra_flags=extra_flags, keep_files=keep_files)
+                                           excerpt_chars=excerpt_chars, extra_flags=extra_flags, keep_files=keep_files,
+                                           fn=fn)
     if result.get('skipped'):
         raise NetworkError(f"{result['skipped']} compiler_passes needs a pinned, installed GCC-family compiler "
                            f"(this function's is {profile.get('toolchain') or 'a custom command'}); use compile_variants "

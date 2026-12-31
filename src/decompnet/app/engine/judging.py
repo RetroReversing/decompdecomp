@@ -945,13 +945,14 @@ class JudgeMixin:
         the cases whose compiled table entry differs, when every instruction is exact and only the table's data is not)."""
         self._last_judge_checks = {}
         from ...compiler import compile_source
-        from ...project import compiler_config
+        from ...project import compiler_config, place_function
         from .. import compiler_flags
         if rejected := compiler_flags.known(self,toolchain,flags):
             return False,None,rejected
         header = self._context(proj["id"], fn["unit"])["header"]
         settings = {"toolchain": toolchain, "flags": flags, "timeout": 20}
         invocation = compiler_config(Path(proj['root']), {'compiler': settings})
+        place_function(invocation, settings, fn)
         invocation.inline_asm = asm_allowance.limit(self, proj, fn)
         invocation.identity = (proj['id'], fn['id'], fn['name'], fn['target'], fn['relocs'])
         result = compile_source(invocation, header, canonical_source(fn, source))
