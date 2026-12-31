@@ -331,6 +331,10 @@ A rule is a JSON object. This is the library's own `abs_idiom` rule, four sites 
 - Escape every backslash in the JSON string (`\\s`, `\\t`, `\\(`). A pattern that repeats a repeated group, like `(a+)+`,
   is refused, and so is one over 2,000 characters.
 
+A child never takes from a call an argument the target may pass it: the engine reads the listing's argument registers
+and outgoing stack words and drops such a child, so a rule that only removes arguments may make none. (Library releases
+before this run such a child.)
+
 The tool tries the rule on `function`'s current C and saves it only when it makes at least one child there; its answer
 shows what each child changes. Then try a child with `compile_variants`. A rule that only proposes the right C on one
 function is still worth saving if the shape is a compiler idiom; one that mentions a single variable name is not.
