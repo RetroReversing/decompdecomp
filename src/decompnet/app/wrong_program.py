@@ -5,11 +5,13 @@ from drafts that behaved like the target, most did not (another variable stored,
 call or an argument gone). Every later step and every agent then started from that C. So before a machine worker's source
 replaces a best, both are compared with the target (`refusal`):
 
-- where the processor has an interpreter (arch/mips_run.py), the target, the best and the source run on the same made-up
-  inputs: the source may not differ from the target on more of them than the best does;
-- where that gives no verdict (an instruction it can't follow, no interpreter for the processor), their listings are
-  counted: the source may not be further from the target's calls, stores and unaligned copies than the best is. Unaligned
-  copies are counted after the inputs too: one into the frame may not show on them.
+- where the console's code is run (`Console.runs_code`, arch/mips_run.py), the target, the best and the source run on
+  the same made-up inputs: the source may not differ from the target on more of them than the best does;
+- where that gives no verdict (an instruction it can't follow, data nothing places, a console that isn't run), their
+  listings are counted: the source may not be further from the target's calls, stores and unaligned copies than the best
+  is. Unaligned copies are counted after the inputs too: one into the frame may not show on them.
+
+A fault in any of this is no verdict: the attempt is recorded and the search goes on.
 
 Where there is no best to protect (none yet, or one that no longer compiles) the machine draft stands for it, but only
 while the draft does what the target does on every input: a wrong draft protects nothing, and then anything may.
@@ -17,7 +19,8 @@ while the draft does what the target does on every input: a wrong draft protects
 Matches are never affected, and a refused source is still an attempt in the function's history: the search that made it goes
 on from it as before. Models' and the user's own submissions are theirs and are saved as they were.
 
-ROM mode. A project's build can't compile a second source beside the one on disk, so project mode has no check (ROADMAP).
+ROM mode on MIPS. A project's build can't compile a second source beside the one on disk, so project mode has no check
+(ROADMAP).
 """
 from __future__ import annotations
 
@@ -28,8 +31,9 @@ import re
 
 from .. import arch as processors
 from .. import elfobj
-from ..network import NetworkError
+from ..network import AmbiguousRead
 from ..project import compiler_for
+from .function_names import canonical_source
 
 SEEDS = 200       # (at 24, most wrong sources that passed differed on a few inputs in a hundred)
 STEPS = 300_000   # instructions of the target and the source for one judgement: past them, fewer inputs
@@ -37,6 +41,19 @@ ENOUGH = 6        # inputs a judgement needs before it says "the same"
 _log = logging.getLogger('decompdecomp')
 
 
+def _no_verdict(check):
+    """No fault in the check may cost an attempt, fail a save or stop a search: it is logged, and there is no verdict."""
+    @functools.wraps(check)
+    def guarded(*args, **kw):
+        try:
+            return check(*args, **kw)
+        except Exception:  # noqa: BLE001
+            _log.warning('%s', check.__name__, exc_info=True)
+            return None
+    return guarded
+
+
+@_no_verdict
 def refusal(net, proj, fn, best: str | None, source: str) -> str | None:
     """Why `source` must not replace `best` as this function's best attempt, or None. `best`: None when it has none."""
     reader = processors.get(proj['arch'])
@@ -47,23 +64,21 @@ def refusal(net, proj, fn, best: str | None, source: str) -> str | None:
         return None
 
     def compiled(text):
-        result = net._compile(proj, context['header'], text, fn)
+        result = net._compile(proj, context['header'], canonical_source(fn, text), fn)
         return result.obj if result.ok else None
 
-    try:
-        context = net._context(proj['id'], fn['unit'])
-        new = compiled(source)
-        if not new:
-            return None
-        had = compiled(best) if best else None
-        if not had:  # (the machine draft stands in, where it does what the target does)
-            draft = fn['seed']
-            if not draft or draft in (best, source) or reader.interpreter is None or not (had := compiled(draft)):
-                return None
-            return behaviour(net, proj, fn, reader, had, new, draft, source, only_right=True) or None
-    except NetworkError:
+    runs = reader.interpreter is not None and net.console(proj).runs_code
+    context = net._context(proj['id'], fn['unit'])
+    new = compiled(source)
+    if not new:
         return None
-    if reader.interpreter is not None:
+    had = compiled(best) if best else None
+    if not had:  # (the machine draft stands in, where it does what the target does)
+        draft = fn['seed']
+        if not draft or draft in (best, source) or not runs or not (had := compiled(draft)):
+            return None
+        return behaviour(net, proj, fn, reader, had, new, draft, source, only_right=True) or None
+    if runs:
         verdict = behaviour(net, proj, fn, reader, had, new, best, source)
         if verdict:
             return verdict
@@ -72,40 +87,46 @@ def refusal(net, proj, fn, best: str | None, source: str) -> str | None:
     return further(net, proj, fn, reader, had, new)
 
 
+@_no_verdict
 def behaviour(net, proj, fn, reader, had: bytes, new: bytes, best: str, source: str,
               only_right: bool = False) -> str | None:
     """What `new` does that the target and `had` don't; '' when it is no worse; None when they can't be run.
     `only_right`: '' unless `had` does what the target does on every input tried."""
     run, difference, load = reader.interpreter.run, reader.interpreter.difference, reader.load_compiled
-    symbols, cfg = net.symbols(proj['id']), net.cfg(proj)
-    gp = cfg.get('gp') or 0
+    symbols, console = net.symbols(proj['id']), net.console(proj)
+    gp = net.cfg(proj).get('gp') or 0
     big = bool(proj['big_endian'])
-    console = net.console(proj)
-    registers = 8 if '-mabi=eabi' in (console.as_flags or ()) else 4
     arities = _arities(best, symbols.resolve)
     returns = _returns(best, fn['name'])
-    volatile = 'volatile' in best or 'volatile' in source
     read = net.reader(proj, fn)
+    own_image = getattr(read, 'own_image', None)  # (constants no segment maps, loaded with the code: as the judge)
 
     @functools.lru_cache(maxsize=1 << 10)
     def rom(address, size):
         try:
-            return read(address, size)
-        except (NetworkError, OSError):
-            return None
-
-    def arity(callee):
-        return arities.get(callee, 4)
+            got = read(address, size)
+        except AmbiguousRead:
+            got = None
+        return got if got is not None or own_image is None else own_image(address, size)
 
     try:
         code = fn['target']
         words = [int.from_bytes(code[i:i + 4], 'big' if big else 'little') for i in range(0, len(code) - 3, 4)]
+        addresses = {r[0] // 4: r[2] for r in json.loads(fn['relocs'] or '[]') if len(r) >= 3 and r[1] != 4}
         target = reader.interpreter.Program(words, fn['vram'], big, gp=gp)
-        candidate = load(new, fn['name'], fn['vram'], symbols.resolve, gp)
-        parent = load(had, fn['name'], fn['vram'], symbols.resolve, gp)
+        game = words, addresses, rom
+        # what the target loads as a float is one value to a source that reads it as an integer too
+        fixed = {address + n: byte for i, address in addresses.items() if i < len(words) and words[i] >> 26 in (49, 53)
+                 for n, byte in enumerate(rom(address, 8 if words[i] >> 26 == 53 else 4) or b'')}
+        candidate = load(new, fn['name'], fn['vram'], symbols.resolve, gp, game)
+        parent = load(had, fn['name'], fn['vram'], symbols.resolve, gp, game)
+        limit = max(reader.interpreter.STEPS, 4 * len(words))  # (a longer build of a long function is no endless loop)
+
+        def arity(callee):
+            return arities.get(callee, 4)
 
         def once(program, seed):
-            return run(program, seed, arity, register_args=registers, rom=rom, volatile=volatile)
+            return run(program, seed, arity, rom=rom, devices=console.device_ranges, fixed=fixed, limit=limit)
 
         targets, wrong, found, steps = [], 0, None, 0
         for seed in range(SEEDS):
@@ -129,36 +150,30 @@ def behaviour(net, proj, fn, reader, had: bytes, new: bytes, best: str, source: 
         return f'does something else than the target ({found}; {wrong} of {tried} inputs, the best {had_wrong})'
     except reader.interpreter.Unsupported:
         return None
-    except Exception:  # noqa: BLE001 - a fault here must not cost the attempt: it is no verdict
-        _log.warning('behaviour check of %s', fn['name'], exc_info=True)
-        return None
 
 
+@_no_verdict
 def further(net, proj, fn, reader, had: bytes, new: bytes, only: str | None = None) -> str | None:
     """What `new`'s listing has further from the target's than `had`'s does, or None. `only`: in that category alone."""
-    symbols = net.symbols(proj['id'])
+    symbols, console = net.symbols(proj['id']), net.console(proj)
     big = bool(proj['big_endian'])
 
     def name_of(name):
         if isinstance(name, int):
             return name
+        name = console.overlay_binding(name)
         found = symbols.resolve(name)
         return name if found is None else found
 
-    def counted(code, refs):
-        return reader.listing_effects(code, refs, name_of, big, fn['vram'])
+    def counted(function):
+        return reader.listing_effects(function.code, {r.offset: (r.type, r.symbol, r.addend) for r in function.relocs},
+                                      name_of, big, fn['vram'])
 
-    try:
-        wanted = counted(fn['target'], {int(r[0]): (int(r[1]), int(r[2]), 0)
-                                        for r in json.loads(fn['relocs'] or '[]') if len(r) >= 3})
-        compiled = [elfobj.extract_function(obj, fn['name']) for obj in (had, new)]
-        if None in compiled:
-            return None
-        before, after = (counted(found.code, {r.offset: (r.type, r.symbol, r.addend) for r in found.relocs})
-                         for found in compiled)
-    except Exception:  # noqa: BLE001 - no verdict
-        _log.warning('listing check of %s', fn['name'], exc_info=True)
+    # both sides by symbol and addend, so that an overlay's records, which have no address yet, compare too
+    compiled = [elfobj.extract_function(obj, fn['name']) for obj in (had, new)]
+    if None in compiled:
         return None
+    wanted, before, after = map(counted, [console.target_object(dict(fn), net.cfg(proj), symbols), *compiled])
     totals = distances(wanted, before, after)
     worse = sorted(category for category, (was, now) in totals.items() if now > was and only in (None, category))
     return f"is further from the target's {', '.join(worse)}" if worse else None
@@ -173,9 +188,15 @@ def distances(wanted, before, after) -> dict:
     return totals
 
 
+def _code(source: str) -> str:
+    """`source` without its comments, strings and attributes."""
+    return re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|__attribute__\s*\(\((?:[^()]|\([^()]*\))*\)\)', ' ',
+                  source, flags=re.S)
+
+
 def _arities(source: str, resolve) -> dict:
     """How many arguments `source` passes each function it calls, by the callee's address (the fewest of its calls)."""
-    text = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"', ' ', source, flags=re.S)
+    text = _code(source)
     out: dict = {}
     for m in re.finditer(r'\b([A-Za-z_]\w*)\s*\(', text):
         name = m[1]
@@ -200,7 +221,7 @@ def _arities(source: str, resolve) -> dict:
 
 def _returns(source: str, name: str) -> str | None:
     """The function's result as the source declares it, for `difference`: None when void."""
-    found = re.search(r'^[ \t]*((?:[A-Za-z_]\w*[ \t\n*]+)+)' + re.escape(name) + r'\s*\(', source, flags=re.M)
+    found = re.search(r'^[ \t]*((?:[A-Za-z_]\w*[ \t\n*]+)+)' + re.escape(name) + r'\s*\(', _code(source), flags=re.M)
     if found is None:
         return 'int'
     words = found[1].split()
@@ -220,6 +241,7 @@ def _returns(source: str, name: str) -> str | None:
     return 'int'
 
 
+@_no_verdict
 def checked(net, fn, agent, score, source: str) -> str | None:
     """For the recorder (engine/judging.py): the best that `source`, at `score`, does something else than and so must not
     replace ('' for a function that has none and gets none), or None (it may)."""

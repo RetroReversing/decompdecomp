@@ -1,11 +1,11 @@
 """A machine-made source that does something else than the best it would replace isn't saved as the best
-(app/wrong_program.py, arch/mips_run.py, mips_load.py, listing_effects.py). The game here is invented."""
+(app/wrong_program.py, arch/mips_run.py, mips_load.py, mips_effects.py). The game here is invented."""
 import json
 import struct
 
 import pytest
 
-from decompnet import arch, toolchains
+from decompnet import arch, consoles, toolchains
 from decompnet.app import wrong_program
 from decompnet.app.engine import RomNetwork
 from decompnet.arch import mips_run
@@ -13,9 +13,10 @@ from decompnet.elfobj import extract_function
 from decompnet.rom.symbols import Symbol
 
 START = 0x80001000
-ADDRESSES = {'D_A': 0x80100000, 'D_B': 0x80100010, 'play': 0x80002000, 'stop': 0x80002100}
+ADDRESSES = {'D_A': 0x80100000, 'D_B': 0x80100010, 'play': 0x80002000, 'stop': 0x80002100, 'say': 0x80002200,
+             'D_S': START + 0x100}  # (a string the game holds, inside its one segment)
 HEADER = ('typedef int s32; typedef short s16; typedef unsigned char u8; typedef float f32;\n'
-          'extern s32 D_A, D_B;\nvoid play(s32, s32);\nvoid stop(s32);\n')
+          'extern s32 D_A, D_B;\nextern char D_S[];\nvoid play();\nvoid stop(s32);\nvoid say(const char *, s32);\n')
 TRUTH = 'void f(s32 a, s32 b) {\n    if (a > 2) {\n        D_A = a;\n        play(b, 0xA0);\n    } else {\n        stop(b);\n    }\n    D_B = a + 4;\n}\n'
 RIGHT = TRUTH.replace('a > 2', '2 < a').replace('a + 4', '4 + a')
 OTHER_VARIABLE = TRUTH.replace('D_A = a', 'D_A = b')
@@ -97,7 +98,7 @@ def test_only_device_registers_keep_their_order():
     for high, same in ((0x8020, True), (0xA440, False)):
         forth = word(0x3C080000 | high, 0x8D090000, 0x8D0A0004, 0x03E00008, 0x01491021)
         back = word(0x3C080000 | high, 0x8D0A0004, 0x8D090000, 0x03E00008, 0x01491021)
-        a, b = (mips_run.run(p, 0, lambda c: 0, volatile=True) for p in (forth, back))
+        a, b = (mips_run.run(p, 0, lambda c: 0, devices=consoles.get('n64').device_ranges) for p in (forth, back))
         assert (mips_run.difference(a, b, 'int') is None) is same
 
 
@@ -114,20 +115,6 @@ def test_what_is_left_in_a_float_register_is_no_argument_where_a0_is_set_up():
 def test_an_instruction_it_cannot_follow_is_no_verdict():
     with pytest.raises(mips_run.Unsupported):
         run(jr_ra(0x0085102D))  # daddu
-
-
-@pytest.mark.parametrize('name,code,callees', [
-    # str r0,[r1]; bl 0x8000010 ; str r0,[sp]; bx lr
-    ('arm', struct.pack('<4I', 0xE5810000, 0xEB000001, 0xE58D0000, 0xE12FFF1E), 1),
-    ('ppc', struct.pack('>4I', 0x90640000, 0x48000009, 0x90610008, 0x4E800020), 1),
-])
-def test_calls_and_stores_outside_the_frame_are_counted_on_arm_and_powerpc(name, code, callees):
-    read = arch.get(name).listing_effects
-    counted = read(code, {}, lambda symbol: symbol, name == 'ppc', 0x8000000)
-    assert sum(n for key, n in counted.items() if key[0] == 'call') == callees
-    assert sum(n for key, n in counted.items() if key[0] == 'store') == 1
-    named = read(code, {4: (1, 'play', 0)}, lambda symbol: symbol, name == 'ppc', 0x8000000)
-    assert named['call', 'play'] == 1
 
 
 def test_an_unaligned_copy_that_is_gone_is_further_from_the_target():
@@ -157,7 +144,7 @@ def game(tmp_path):
            'compiler': {'toolchain': 'gcc-2.7.2-kmc', 'flags': ['-G0', '-mips3', '-mgp32', '-mfp32', '-O2']},
            'rom': {'file': 'rom.z64', 'sha1': 'homemade-wrong-program'},
            'segments': [{'name': 'main', 'rom_start': 0, 'rom_end': 0x200, 'vram': START}]}
-    (tmp_path / 'rom.z64').write_bytes(bytes(0x200))
+    (tmp_path / 'rom.z64').write_bytes(bytes(0x100) + b'%d items\0'.ljust(0x100, b'\0'))
     with net.store.tx() as db:
         pid = db.execute('INSERT INTO projects(slug,name,root,arch,big_endian,config) VALUES(?,?,?,?,?,?)',
                          ('wrong', 'Wrong', str(tmp_path), 'mips', 1, json.dumps(cfg))).lastrowid
@@ -247,3 +234,117 @@ def test_a_function_without_a_best_gets_none_that_does_something_else_than_its_d
     assert not row()['best_source'] and row()['best_score'] is None
     net._record(row(), autopilot, 900, RIGHT, 1)
     assert row()['best_score'] == 900
+
+
+NAMED = 'void f(s32 a) {\n    say(D_S, a);\n}\n'
+SPELLED = NAMED.replace('D_S', '"%d items"')
+
+
+def built(net, proj, fn, source):
+    """`fn` with `source`'s code as its target, every address the source names by symbol."""
+    result = net._compile(proj, HEADER, source, fn)
+    assert result.ok, result.log
+    program = arch.get('mips').load_compiled(result.obj, 'f', START, ADDRESSES.get)
+    words = [w & 0xfc000000 | program.calls[i] >> 2 & 0x3ffffff if i in program.calls else w
+             for i, w in enumerate(program.words)]
+    target = struct.pack(f'>{len(words)}I', *words)
+    relocs = [[r.offset, r.type, ADDRESSES[r.symbol]] for r in extract_function(result.obj, 'f').relocs]
+    with net.project_store(proj['id']).tx() as db:
+        db.execute('UPDATE functions SET target=?,size=?,n_insns=?,relocs=? WHERE id=?',
+                   (target, len(target), len(words), json.dumps(relocs), fn['id']))
+    return net.project_store(proj['id']).one('SELECT * FROM functions WHERE id=?', fn['id'])
+
+
+def test_a_string_of_the_objects_own_is_the_games_where_the_bytes_are(game):
+    net, proj, fn = game
+    fn = built(net, proj, fn, NAMED)
+    other = SPELLED.replace('%d', '%x')
+    assert wrong_program.refusal(net, proj, fn, NAMED, SPELLED) is None
+    assert 'arguments' in wrong_program.refusal(net, proj, fn, SPELLED, other)
+    assert 'arguments' in wrong_program.refusal(net, proj, fn, NAMED, other)
+
+
+def test_a_variable_of_the_objects_own_is_where_the_target_has_its(game):
+    net, proj, fn = game
+    fn = built(net, proj, fn, 'void f(s32 a) {\n    D_B = D_A;\n    D_A = a;\n}\n')
+    static = 'void f(s32 a) {\n    static s32 count;\n    D_B = count;\n    count = a;\n}\n'
+    assert wrong_program.refusal(net, proj, fn, static, 'void f(s32 a) {\n    D_B = D_A;\n    D_A = a;\n}\n') is None
+    assert wrong_program.refusal(net, proj, fn, static, static.replace('count = a', 'count = a + 1'))
+
+
+def test_constants_no_segment_maps_are_read_as_the_judge_reads_them(game, monkeypatch):
+    net, proj, fn = game
+    # lui $at,0x8009; lwc1 $f0,0($at); lui $at,0x8010; swc1 $f0,0($at); jr $ra; nop
+    words = (0x3C018009, 0xC4200000, 0x3C018010, 0xE4200000, 0x03E00008, 0)
+    fn = dict(fn, target=struct.pack('>6I', *words),
+              relocs=json.dumps([[0, 5, 0x80090000], [4, 6, 0x80090000], [8, 5, 0x80100000], [12, 6, 0x80100000]]))
+
+    def read(address, size):
+        return None
+
+    read.own_image = lambda address, size: struct.pack('>f', 2.5) if address == 0x80090000 else None
+    monkeypatch.setattr(net, 'reader', lambda *args: read)
+    right = 'void f(void) {\n    *(f32 *) &D_A = 2.5f;\n}\n'
+    assert 'writes' in wrong_program.refusal(net, proj, fn, right, right.replace('2.5f', '3.5f'))
+    # read as an integer it is the same constant
+    moved = 'void f(void) {\n    D_A = *(s32 *) 0x80090000;\n}\n'
+    assert wrong_program.refusal(net, proj, fn, right, moved) is None
+
+
+@pytest.mark.parametrize('part', ['reader', 'symbols', 'project_store'])
+def test_a_fault_in_the_check_neither_loses_the_attempt_nor_fails_the_save(game, monkeypatch, part):
+    net, proj, fn = game
+    autopilot, _ = net.local_agent('autopilot')
+
+    def broken(*args):
+        raise OSError('disk read failed')
+
+    if part == 'project_store':  # (only the check's own reading of the database)
+        monkeypatch.setattr(wrong_program, 'refusal', broken)
+    else:
+        monkeypatch.setattr(net, part, broken)
+    with net.project_store(proj['id']).tx() as db:
+        db.execute('UPDATE functions SET best_source=?,best_score=900 WHERE id=?', (TRUTH, fn['id']))
+    fn = net.store.one('SELECT * FROM functions WHERE id=?', fn['id'])
+    assert wrong_program.checked(net, fn, autopilot, 100, OTHER_VARIABLE) is None
+    if part != 'project_store':
+        assert wrong_program.refusal(net, proj, fn, TRUTH, OTHER_VARIABLE) is None
+
+
+@pytest.mark.parametrize('source', [
+    'void f(s32 a) {',
+    '/* 0x80001000 */ void f(s32 a) {',
+    'void // nothing comes back\nf(s32 a) {',
+    '__attribute__((section(".late"))) void f(s32 a) {',
+    'static __attribute__((noinline))\nvoid /* it saves */ f(s32 a) {',
+])
+def test_the_result_is_read_past_comments_and_attributes(source):
+    assert wrong_program._returns(source, 'f') is None
+
+
+def test_a_nan_is_one_nan_and_a_float_moved_to_a0_leaves_no_float_argument():
+    # mtc1 $a0,$f2 ; mtc1 $a1,$f4 ; mul.s $f0,$f2,$f4 ; swc1 $f0,0($a2), and the factors the other way round
+    one, two = (jr_ra(0x44841000, 0x44852000, mul, 0xE4C00000) for mul in (0x46041002, 0x46022002))
+    for seed in range(40):
+        assert run(one, seed).final == run(two, seed).final
+    assert mips_run._bits(float('nan')) == 0x7fbfffff
+    # lui $t0,0xbf80 ; mtc1 $t0,$f12 ; mfc1 $a0,$f12 ; jal ; nop: the value is the integer argument
+    moved = jr_ra(0x3C08BF80, 0x44886000, 0x44046000, 0x0C000800, 0)
+    assert run(moved).events[0][3] == (None, None)
+
+
+def test_only_an_address_the_code_spells_out_is_a_devices():
+    device = consoles.get('n64').device_ranges
+    made = (mips_run.value(mips_run.rnd(seed, 'x')) for seed in range(20000))
+    assert not any(first <= v < past for v in made for first, past in device)
+
+
+def test_an_overlays_reference_is_its_loader_record():
+    assert consoles.get('n64').overlay_binding('uso_1F_sym_3__ref2') == 'uso_1F_sym_3'
+    assert consoles.get('n64').overlay_binding('D_8005FED0') == 'D_8005FED0'
+
+
+def test_a_fault_in_the_interpreter_still_leaves_the_listing_to_decide(game, monkeypatch):
+    net, proj, fn = game
+    monkeypatch.setattr(mips_run, 'run', lambda *args, **kw: 1 / 0)
+    assert 'call' in wrong_program.refusal(net, proj, fn, TRUTH, NO_CALL)

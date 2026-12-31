@@ -55,9 +55,6 @@ from . import (
     x86,
     x86_fields,
 )
-from . import (
-    listing_effects as effects,
-)
 
 # What decompdecomp's readers can do with a processor's code (each is a module of its own that reads MIPS, and some
 # x86):
@@ -95,7 +92,6 @@ class Arch:
     # the interpreter (arch/mips_run.py: Program, run, difference, Unsupported) and its loader of a compiled object
     # (object bytes, name, address, resolve, gp) -> Program (MIPS only, the others ROADMAP), and a listing's calls and
     # stores counted, (code, refs by byte offset, name_of, big_endian, address) -> Counter, for code that isn't run
-    # (not x86: its ROM games are none, and a project can't compile a second source; ROADMAP)
     interpreter: Any = None
     load_compiled: Callable[..., Any] | None = None
     listing_effects: Callable[..., Any] | None = None
@@ -206,9 +202,9 @@ ARCHES = [
          object_draft_assembly=mips_object_drafts.assembly, gcc_asm_reason=mips_gcc_leaf.reason, register_names=_MIPS_REGISTERS, interpreter=mips_run, load_compiled=mips_load.load,
          listing_effects=mips_effects.read),
     Arch("ppc", "PowerPC", ppc.CAPSTONE, ppc.RELOC_MASKS, ppc.asm_reason, is_padding=ppc.is_padding,
-         register_names=_PPC_REGISTERS, listing_effects=effects.ppc_effects),
+         register_names=_PPC_REGISTERS),
     Arch("ppc64", "PowerPC64", ppc64.CAPSTONE, ppc64.RELOC_MASKS, ppc64.asm_reason, features=frozenset({BOUNDARIES}), is_padding=ppc.is_padding, code_shape=ppc.code_shape,
-         register_names=_PPC_REGISTERS, listing_effects=effects.ppc64_effects),
+         register_names=_PPC_REGISTERS),
     Arch("x86", "x86", x86.CAPSTONE, x86.RELOC_MASKS, features=frozenset({CLASSES, STRUCTS}),
          field_accesses=x86_fields.read_facts, float_operands=x86.float_operands, method_draft=x86.method_draft, is_padding=x86.is_padding,
          register_names=_X86_REGISTERS),
@@ -217,12 +213,11 @@ ARCHES = [
     Arch("arm", "ARM", arm.CAPSTONE, arm.RELOC_MASKS, arm.asm_reason, features=frozenset({BOUNDARIES}), is_padding=arm.arm_is_padding, debugger=arm_debugger,
          call_hints=arm_call_hints.summarize, call_hint_lines=arm_call_hints.lines,
          boundary_facts=arm_flow.arm_boundary_facts, code_shape=arm.code_shape, asm_forms=arm_forms,
-         register_names=_ARM_REGISTERS, listing_effects=effects.arm_effects),
+         register_names=_ARM_REGISTERS),
     Arch("thumb", "Thumb", arm.THUMB_CAPSTONE, arm.THUMB_RELOC_MASKS, arm.asm_reason,
          features=frozenset({BOUNDARIES}), is_padding=arm.thumb_is_padding,
          call_hints=arm_call_hints.summarize, call_hint_lines=arm_call_hints.lines,
-         boundary_facts=arm_flow.thumb_boundary_facts, code_shape=arm.code_shape, asm_forms=arm_forms, register_names=_ARM_REGISTERS,
-         listing_effects=effects.thumb_effects),
+         boundary_facts=arm_flow.thumb_boundary_facts, code_shape=arm.code_shape, asm_forms=arm_forms, register_names=_ARM_REGISTERS),
 ]
 _BY_ID = {a.id: a for a in ARCHES}
 UNKNOWN = Arch("", "an unknown processor", {})

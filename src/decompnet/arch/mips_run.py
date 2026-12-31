@@ -66,7 +66,8 @@ def rnd(*parts) -> int:
 
 
 def value(h: int) -> int:
-    """A word of memory or an argument: often a small number, often a pointer into an arena, sometimes anything."""
+    """A word of memory or an argument: often a small number, often a pointer into an arena, sometimes anything
+    (but no address in KSEG1: only an address the code itself spells out is a device's)."""
     kind, rest = h % 20, h >> 5
     if kind < 6:
         return rest % 4
@@ -80,7 +81,7 @@ def value(h: int) -> int:
         return (0x3f800000, 0x40000000, 0xbf800000, 0x42c80000)[rest % 4]
     if kind < 17:
         return rest % 3 * 0x80808080 & M32
-    return (h * 2654435761) & M32
+    return (h * 2654435761) & 0xdfffffff
 
 
 @functools.lru_cache(maxsize=1 << 15)
@@ -90,6 +91,8 @@ def _unwritten(seed: int, index: int, epoch: int) -> int:
 
 
 def _bits(x: float) -> int:
+    if x != x:
+        return 0x7fbfffff  # (the processor's own NaN: which operand's payload Python keeps depends on their order)
     try:
         return struct.unpack('>I', struct.pack('>f', x))[0]
     except (OverflowError, ValueError):
@@ -100,16 +103,13 @@ def _float(word: int) -> float:
     return struct.unpack('>f', struct.pack('>I', word & M32))[0]
 
 
-def _hardware(a: int) -> bool:
-    """Whether `a` is a device register (the N64's RCP and PIF, through KSEG1), where the order of accesses is what the code does.
-    A compiler may swap two plain accesses to RAM, even in a function that declares something volatile."""
-    return 0xA4000000 <= a < 0xA4900000 or 0xBFC00000 <= a < 0xBFC00800
-
-
-def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None, volatile: bool = False,
+def run(program: Program, seed: int, arity, *, rom=None, devices=(), fixed=(),
         limit: int = STEPS) -> Trace:
     """One call of `program` on the inputs of `seed`. `arity(callee)`: how many arguments that call passes.
-    `rom(address, size) -> bytes | None` answers float constants and the function's own jump tables."""
+    `rom(address, size) -> bytes | None` answers float constants and the function's own jump tables. `devices`: the
+    (first, past the end) addresses of the console's device registers, where the order of accesses is what the code does
+    (a compiler may swap two plain accesses to RAM).
+    `fixed`: {byte address: byte} of the game's constants, whatever width reads them."""
     words, calls, base, big, gp = program.words, program.calls, program.base, program.big, program.gp
     end = base + 4 * len(words)
     R, F = [0] * 32, [0] * 32
@@ -120,9 +120,9 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
     epoch = count = 0
     events: list = []
     own_a0 = False  # (whether the code set $a0 up since the last call)
-    written = {4, 5, 6, 7} | set(range(8, register_args + 4))
+    written = {4, 5, 6, 7}
     R[28], R[29], R[31] = gp, STACK, RET
-    for i in range(register_args):
+    for i in range(4):
         R[4 + i] = value(rnd(seed, 'a', i))
     for r in (12, 13, 14, 15):
         F[r] = _bits((rnd(seed, 'f', r & ~1) % 9) - 3.0)
@@ -130,7 +130,7 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
         R[r] = rnd('poison', r)
     for r in range(20, 32):
         F[r] = rnd('fpoison', r)
-    for off in range(0 if register_args > 4 else 16, 80, 4):
+    for off in range(16, 80, 4):
         word = value(rnd(seed, 'sa', off))
         for j, byte in enumerate(word.to_bytes(4, 'big' if big else 'little')):
             stack[STACK + off + j] = byte
@@ -139,6 +139,9 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
         return STACK - 0x8000 <= a < STACK + 0x100
 
     blank = {4: 0, 5: M32}.get(seed % 6)  # (some inputs: memory all one value, so a search loop runs to its end)
+
+    def device(a):
+        return any(first <= a < past for first, past in devices)
 
     def load(a, n):
         a &= M32
@@ -151,10 +154,12 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
                 got[j] = over[b]
             elif b in static:
                 got[j] = static[b]
+            elif b in fixed:
+                got[j] = fixed[b]
             else:  # (bytes of one word agree, whichever width reads them)
                 word = _unwritten(seed, b >> 2, epoch) if blank is None else blank
                 got[j] = word >> 8 * (3 - (b & 3) if big else b & 3) & 255
-        if volatile and _hardware(a):
+        if devices and device(a):
             events.append(('load', a, n))
         return int.from_bytes(got, 'big' if big else 'little')
 
@@ -173,14 +178,14 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
             v = _STACK_WORD
         for j, byte in enumerate(v.to_bytes(n, 'big' if big else 'little')):
             (over if outside else stack)[(a + j) & M32] = byte
-        if volatile and _hardware(a):
+        if devices and device(a):
             events.append(('store', a, n, v))
 
     def double(i):
         return struct.unpack('>d', struct.pack('>II', F[i | 1], F[i & ~1]))[0]
 
     def set_double(i, x):
-        F[i | 1], F[i & ~1] = struct.unpack('>II', struct.pack('>d', x))
+        F[i | 1], F[i & ~1] = struct.unpack('>II', struct.pack('>d', x)) if x == x else (0x7ff7ffff, 0xffffffff)
 
     def seen(v):
         return 'SP' if in_stack(v) else v
@@ -355,6 +360,7 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
             if fmt == 0:
                 R[rt] = F[fs]
                 written.add(rt)
+                own_a0 = own_a0 or rt == 4
             elif fmt == 4:
                 F[fs] = R[rt]
                 written.add(32 + fs)
@@ -386,8 +392,10 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
                     z = math.sqrt(x) if x >= 0 else math.nan
                 elif fn == 5:
                     z = abs(x)
-                elif fn == 6:
-                    z = x
+                elif fn == 6:  # (a move copies the bits, whatever they are)
+                    F[fd] = F[fs]
+                    if fmt == 17:
+                        F[fd | 1], F[fd & ~1] = F[fs | 1], F[fs & ~1]
                 elif fn == 7:
                     z = -x
                 elif fn in (12, 13, 14, 15, 36):
@@ -440,15 +448,14 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
         pending = None
         name = what if kind == 'call' else ('pointer', seen(what))
         passed = arity(what if kind == 'call' else None)
-        args = [seen(R[4 + k]) if 4 + k in written else None for k in range(min(passed, register_args))]
-        first = R[29] + (16 if register_args == 4 else -4 * register_args)
-        args += [seen(load(first + 4 * (k - 4 if register_args == 4 else k), 4)) for k in range(register_args, passed)]
+        args = [seen(R[4 + k]) if 4 + k in written else None for k in range(min(passed, 4))]
+        args += [seen(load(R[29] + 4 * k, 4)) for k in range(4, passed)]
         # a float travels in $f12 only when the first argument is one, and then nothing is put in $a0: with $a0 set up
         # (or no arguments), what is in $f12 is a value left there.
         floats = tuple(F[r] if 32 + r in written and passed and not own_a0 else None for r in (12, 14))
         own_a0 = False
         pointed = []
-        for k in range(min(passed, register_args)):
+        for k in range(min(passed, 4)):
             a = R[4 + k]
             if 4 + k in written and in_stack(a):
                 window = tuple(stack.get(a + j) for j in range(8))
@@ -461,7 +468,7 @@ def run(program: Program, seed: int, arity, *, register_args: int = 4, rom=None,
         over.clear()
         static.clear()
         epoch += 1
-        for k in range(min(passed, register_args)):  # what the callee writes through a pointer to our frame
+        for k in range(min(passed, 4)):  # what the callee writes through a pointer to our frame
             a = R[4 + k]
             if 4 + k in written and in_stack(a):
                 word = value(rnd(seed, 'out', name, count, k))

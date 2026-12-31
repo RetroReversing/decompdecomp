@@ -37,6 +37,12 @@ def separate_reference(binding, number):
     return f'{binding}__ref{number}' if _BINDING.fullmatch(binding) else binding
 
 
+def binding(name):
+    """The loader record a name of `separate_reference` stands for."""
+    found = _REFERENCE.fullmatch(name)
+    return found[1] if found else name
+
+
 def data_reference(binding, offset, number):
     """Name an explicit zero-initialized object within a loader symbol."""
     if re.fullmatch(r'uso_[0-9A-F]+_sym_[0-9]+', binding) and 0 <= offset < 0x8000 and number > 0:
