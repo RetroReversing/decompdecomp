@@ -6,12 +6,15 @@ evidence: observation
 date: 2026-12-31
 ---
 
-**LOCAL BYTE-EXACT / NOT SAVED.** A 446-instruction N64 particle-trail function reached
+**SAVED EXACT after the initial local-only record.** A 446-instruction N64 particle-trail function reached
 score 0 in the attach-only local judge. A coordinator independently reran the frozen
 source with the same complete profile and also obtained byte-identical output.
-An ordinary app diagnostic subsequently returned EXACT, but publication is pending:
-neither diagnostic nor this entry credits a saved project match. No game C, assembly,
-ROM bytes or assets are included here.
+An ordinary app diagnostic subsequently returned EXACT. The original save request
+then completed with MATCH after 1,017 seconds of collecting the same pending call;
+no duplicate save was sent. Read-only verification confirmed matched score 0, both
+persisted source hashes equal to the exact child below, and its complete IDO 5.3
+profile. This supersedes the earlier LOCAL BYTE-EXACT / NOT SAVED status. No game C,
+assembly, ROM bytes or assets are included here.
 
 The public counterpart is `R_RocketTrail` in
 [Quake's WinQuake/r_part.c](https://github.com/id-Software/Quake/blob/bf4ac424ce754894ac8f1dae6a3981954bc9852d/WinQuake/r_part.c#L537).
