@@ -11,7 +11,9 @@ use crate::mips_elf::{Elf, Reloc, Symbol};
 use crate::mips_link::bytes;
 use crate::mips_rom::hex;
 
-pub const VERSION: u64 = 1;
+/// The overlay verdict's rules: raise it, with `USO_VERSION` in rom/verifier_link.py, whenever they change, so that
+/// Python judges instead of an older gateway. 2: a module's call into the resident program (#10910).
+pub const VERSION: u64 = 2;
 type Entry = (usize, usize, usize);
 type Fields = HashMap<usize, i64>;
 type Site = (usize, u8, i64);
