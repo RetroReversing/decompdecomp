@@ -233,21 +233,30 @@ def dropped_arguments(net, proj, fn, reader, had: bytes, new: bytes, best: str, 
         return None
 
     def passes(function, text):
-        """What a source passes each callee: the more of what it writes and what its code sets up (one 64-bit
-        argument is written once and takes two slots; a pointer call has only its code)."""
+        """What a source passes each callee at each call: the more of what it writes and what its code sets up (one
+        64-bit argument is written once and takes two slots; a pointer call has only its code)."""
         found = reader.call_arguments.unread(*sites(function))
         if found is None:
             return None
         written = _arities(text, symbols.resolve)
-        return {callee: max(count, written.get(callee, 0)) for callee, count in found.items()}
+        return {callee: [max(count, written.get(callee, 0)) for count in counts] for callee, counts in found.items()}
 
     before, after = passes(compiled[0], best), passes(compiled[1], source)
     if before is None or after is None:
         return None
-    for callee, count in sorted(wanted.items(), key=str):
-        if callee in before and callee in after and after[callee] < min(count, before[callee]):
-            return (f'passes a function it calls {after[callee]} arguments, where the target passes at least {count} '
-                    f'and the best {before[callee]}')
+    for callee, target in sorted(wanted.items(), key=str):
+        if callee not in before or callee not in after:
+            continue
+        was, now = before[callee], after[callee]
+        # Call by call where all three call it as often (fewest first: blocks may be laid out in another order), so
+        # one call that lost an argument does not hide behind another of the same callee that passes more. Where a
+        # call was merged or copied they don't pair, and only the most passed at any call is compared.
+        if not len(target) == len(was) == len(now):
+            target, was, now = target[-1:], was[-1:], now[-1:]
+        for count, had, has in zip(target, was, now):
+            if has < min(count, had):
+                return (f'passes a function it calls {has} arguments, where the target passes at least {count} '
+                        f'and the best {had}')
     return None
 
 
