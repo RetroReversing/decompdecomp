@@ -34,8 +34,8 @@ from . import build as native
 TARGET = ["-target", "arm-linux-gnueabihf.2.28", "-mcpu=cortex_a7"]
 # The program's own address, clear of the game's memory (mem32.c maps up to 0x12000000 and 0x80000000-0x80800000)
 IMAGE_BASE = 0x40000000
-FLAGS = ["-O2", "-g0", "-fno-strict-aliasing", "-fwrapv", "-fno-delete-null-pointer-checks", "-DPORT_MEM32=1",
-         "-DPORT_MIYOO=1", "-Wno-everything"]
+FLAGS = ["-O2", "-g0", "-ffp-contract=off", "-fno-strict-aliasing", "-fwrapv",
+         "-fno-delete-null-pointer-checks", "-DPORT_MEM32=1", "-DPORT_MIYOO=1", "-Wno-everything"]
 STEPS = (*native.STEPS, "Building for the Miyoo Mini")
 
 

@@ -26,7 +26,8 @@ from ...network import NetworkError
 from . import build as native
 
 TARGET = ["-target", "aarch64-linux-gnu.2.28"]
-FLAGS = ["-O2", "-g0", "-fno-strict-aliasing", "-fwrapv", "-fno-delete-null-pointer-checks", "-Wno-everything"]
+FLAGS = ["-O2", "-g0", "-ffp-contract=off", "-fno-strict-aliasing", "-fwrapv",
+         "-fno-delete-null-pointer-checks", "-Wno-everything"]
 STEPS = (*native.STEPS, "Building for the Retroid Pocket")
 
 

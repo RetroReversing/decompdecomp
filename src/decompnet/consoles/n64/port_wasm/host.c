@@ -27,6 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "console_floats.h"
 #include "game.h"
 #include "rt64/adapter.h"
 #define DPC_BASE 0xA4100000u /* the RDP's command registers: start, end, current, status, clock, busy counters */
@@ -391,6 +392,7 @@ static PortThread *wake_one(uint32_t mq) {
 static void *host_entry(void *arg) {
     PortThread *me = arg;
     self = me;
+    console_float_mode(CONSOLE_FCSR);
     wasm_rt_init_thread();
     pthread_mutex_lock(&lock);
     wait_turn(me);
@@ -1262,7 +1264,8 @@ void w2c_env_osSpTaskLoad(struct w2c_env *e, u32 task) { (void)e; (void)task; }
 
 /* The MIPS builtins the matched C reaches the R4300's coprocessor 0 and FPU with (the compiler's, for code that
    reads Status or Count): answered here, as the console's CPU would. */
-static uint32_t cop0_status = 0x3000FF01u, cop0_compare, fcsr = 0x01000800u;
+static uint32_t cop0_status = 0x3000FF01u, cop0_compare;
+static _Thread_local uint32_t fcsr = CONSOLE_FCSR; /* each game thread has its own, as libultra keeps it */
 u32 w2c_env_0x5F_builtin_mips_read_status(struct w2c_env *e) { (void)e; return cop0_status; }
 uint32_t port_cop0_status(void) { return cop0_status; } /* recompiled code's frames start from it (recomp.py) */
 void port_cop0_status_set(uint32_t v) { cop0_status = v; }
@@ -1300,7 +1303,7 @@ u32 w2c_env_0x5F_builtin_mips_read_count(struct w2c_env *e) { /* Count runs at h
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint32_t)((uint64_t)t.tv_sec * 46875000u + (uint64_t)t.tv_nsec * 46875u / 1000000u);
 }
-u32 w2c_env_0x5F_builtin_mips_exchange_fcsr(struct w2c_env *e, u32 v) { (void)e; uint32_t old = fcsr; fcsr = v; return old; }
+u32 w2c_env_0x5F_builtin_mips_exchange_fcsr(struct w2c_env *e, u32 v) { (void)e; uint32_t old = fcsr; fcsr = v; console_float_mode(v); return old; }
 u32 w2c_env_0x5F_builtin_mips_live_return_address(struct w2c_env *e) { (void)e; return 0; } /* none in wasm */
 u32 w2c_env_0x5F_builtin_mips_debug_break(struct w2c_env *e) { (void)e; return 0; } /* a debugger's breakpoint */
 
@@ -1832,8 +1835,8 @@ f32 w2c_env_fabsf(struct w2c_env *e, f32 x) { (void)e; return fabsf(x); }
    inputs like 0.99999994f into 0.5, doubling normalized bone quaternions). */
 f64 w2c_env_sin(struct w2c_env *e, f64 x) { (void)e; return sin(x); }
 f64 w2c_env_cos(struct w2c_env *e, f64 x) { (void)e; return cos(x); }
-f32 w2c_env_sinf(struct w2c_env *e, f32 x) { (void)e; return sinf(x); }
-f32 w2c_env_cosf(struct w2c_env *e, f32 x) { (void)e; return cosf(x); }
+f32 w2c_env_sinf(struct w2c_env *e, f32 x) { (void)e; return console_sinf(x); }
+f32 w2c_env_cosf(struct w2c_env *e, f32 x) { (void)e; return console_cosf(x); }
 f64 w2c_env_floor(struct w2c_env *e, f64 x) { (void)e; return floor(x); }
 f32 w2c_env_floorf(struct w2c_env *e, f32 x) { (void)e; return floorf(x); }
 f64 w2c_env_ceil(struct w2c_env *e, f64 x) { (void)e; return ceil(x); }
@@ -2805,6 +2808,7 @@ int main(int argc, char **argv) {
     /* as the console's boot does: the game's code and data from the cartridge at their addresses, and the values
        the boot leaves in low memory for libultra */
     if (!boot_memory()) return 3;
+    console_float_mode(CONSOLE_FCSR); /* the boot code, or the one call, runs on this thread */
     if (getenv("PORT_CALL")) return port_call((uint32_t)strtoul(getenv("PORT_CALL"), NULL, 16));
     wasm_rt_trap_t trap = wasm_rt_impl_try();
     if (trap) { fprintf(stderr, "boot stopped: %s\n", wasm_rt_strerror(trap)); return 3; }
