@@ -534,6 +534,7 @@ def run(search, agent, proj, fn, source, header, own) -> bool:
     try:
         planned = trials(search.net, proj, fn, source, header, own)
     except Exception:  # noqa: BLE001 - evidence reading only decides whether to judge anything
+        search.check()  # (a Stop ends the search: it was logged as a fault, and the search went on to its next step)
         logging.getLogger('decompdecomp').exception('library units could not be built for %s', fn['name'])
         return False
     if planned:

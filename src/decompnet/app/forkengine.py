@@ -34,6 +34,7 @@ from .. import (
     arch,
     asm_allowance,
     asm_evidence,
+    atomic_files,
     classes,
     coffobj,
     consoles,
@@ -218,7 +219,7 @@ def _rewrite(path: Path, text: str) -> None:
         tmp.write_bytes(data)
         if mode is not None:
             os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        atomic_files.replace(tmp, path)  # (Windows refuses while a build reads it: an undo then left the trial's C)
     finally:
         tmp.unlink(missing_ok=True)
 

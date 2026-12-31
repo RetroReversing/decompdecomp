@@ -349,7 +349,12 @@ def _symbol_lines(net, proj, rows=None, excluded=(), segments=(), unsized=()) ->
     back (split.merge_switch_cases: a PSP game's GCC and EE-GCC 3.2 load jump tables that way), so splat must too."""
     syms = net.symbols(proj["id"])
     if rows is None:
-        rows = net.project_store(proj['id']).all("SELECT name, vram, size FROM functions WHERE project_id=?", proj["id"])
+        rows = net.project_store(proj['id']).all("SELECT name, vram, size, gone_mark FROM functions WHERE project_id=?",
+                                                 proj["id"])
+    # An archived piece is out of the build: at the address of a function that is in it, the two read as overlapping
+    # functions without a ROM bank and the export stopped.
+    built = {r["vram"] for r in rows if dict(r).get("gone_mark") is None}
+    rows = [r for r in rows if dict(r).get("gone_mark") is None or r["vram"] not in built]
     funcs = {r["vram"] for r in rows}
     counts = {}
     for row in rows:
@@ -642,6 +647,11 @@ def _data_in_c(net, proj, out: Path, layout: list, objects: list, image: bytes, 
     return placed
 
 
+def _by_place(rows) -> dict:
+    """{(vram, rom_offset): row}. Of an archived piece and a function of the build at one address, the function."""
+    return {(r["vram"], r["rom_offset"]): r for r in sorted(rows, key=lambda r: r["gone_mark"] is None)}
+
+
 def _export_headers(net, project_id, units):
     """An interrupted import can leave a unit without a saved header."""
     return {unit: context['header'] if context is not None else ''
@@ -722,8 +732,8 @@ def export_rom(net, slug: str, out: Path, console, log=print, *, sources=None) -
         ld.rename(out / f"splat-{ld.name}")
 
     # 2. which function is where, and which are matched
-    rows = {(r["vram"], r["rom_offset"]): r for r in net.project_store(proj['id']).all("SELECT * FROM functions WHERE project_id=?", proj["id"])
-            if r["name"] not in excluded}
+    rows = _by_place(r for r in net.project_store(proj['id']).all("SELECT * FROM functions WHERE project_id=?", proj["id"])
+                     if r["name"] not in excluded)
     sources = sources or {}
     rows = {address: dict(row) | ({"matched_source": sources[row['id']]['source'], "status": "matched"}
                                 if row['id'] in sources else {}) for address, row in rows.items()}

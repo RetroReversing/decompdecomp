@@ -72,6 +72,25 @@ def patient(*, attempts: int | None = None, check_cancel=None):
         _patience.scope = before
 
 
+def patience():
+    """This thread's patience, for `resumed` in a thread that works for it."""
+    return getattr(_patience, 'scope', None)
+
+
+@contextmanager
+def resumed(scope):
+    """The patience of the thread that handed this work over (`patience()` there), or none.
+
+    A job's own thread waited for shared metadata, but the threads it fans its trials out to did not: the
+    identical-code search of every game ended on the first trial whose game was still being read."""
+    before = patience()
+    _patience.scope = scope
+    try:
+        yield
+    finally:
+        _patience.scope = before
+
+
 def patiently(read, *, attempts: int | None = None, check_cancel=None, what: str = 'shared metadata'):
     """`read()`, asked again while another thread is still building a cache entry it needs (ReadPending).
 

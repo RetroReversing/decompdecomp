@@ -15,7 +15,7 @@ from concurrent.futures import Future
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from .. import compiler
+from .. import compiler, read_cache
 from ..network import NetworkError
 from . import thread_lanes
 
@@ -159,6 +159,8 @@ class Executor(_BaseExecutor):
             for future in futures:future.cancel()
 
     def submit(self, fn, /, *args, **kwargs):
+        patience = read_cache.patience()  # of the job that hands the work over: its threads wait as it does
+        if patience is not None:patience = patience[0], None if self.always_run else self.check_cancel
         with _LOCK:
             self.pending += 1
             _ACTIVE[self.key] = self
@@ -167,7 +169,8 @@ class Executor(_BaseExecutor):
             with _LOCK:self.thread_ids.add(tid)
             token = _CHECK.set(self.check_cancel)
             try:
-                with owner(self.project, self.stop, self.check_cancel), compiler.cancellable(self.check_cancel):
+                with owner(self.project, self.stop, self.check_cancel), compiler.cancellable(self.check_cancel), \
+                        read_cache.resumed(patience):
                     if not self.always_run:self.check_cancel()
                     result = fn(*args, **kwargs)
                     self.check_cancel()
