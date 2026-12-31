@@ -13,6 +13,7 @@ import pytest
 
 import decomprepair
 from decompnet.app import deep_permuter, draft_repairs, library_registry
+from decompnet.repairs import _registry as rust_registry
 from decomprepair import identical_arm_collapse_repairs, registry
 
 SRC = pathlib.Path(__file__).resolve().parents[1] / 'src' / 'decompnet'
@@ -47,8 +48,13 @@ def test_every_library_variants_module_is_reached():
 def test_every_declared_repair_is_runnable_and_known_to_agents():
     declared = registry.all()
     assert declared
+    supplied = set(library_registry.draft_context(SOURCE, 'f', '', 'mips', '', ()))
     for repair in declared:
-        assert registry.problems(repair) == []
+        # a module written in Rust alone is the pinned library's, which may take context the installed package's own list
+        # predates (`rows`): it is checked by the library's list, and what matters is that the app supplies every key
+        checker = rust_registry if repair.rust_only else registry
+        assert checker.problems(repair) == []
+        assert set(repair.needs) <= supplied, repair.module
         assert set(repair.families) <= set(draft_repairs.AGENT_FAMILIES)
     assert {item.module for item in library_registry.runnable('draft', 'mips', unlimited=True)} == {
         item.module for item in declared
@@ -393,10 +399,20 @@ s32 walk(u32 id)
 def test_the_voice_chain_walk_steps_are_proposed_and_known_to_agents():
     """A voice-chain walk went 1705 -> 1330 -> 905 -> 0 by sinking an assignment past its guard, writing the default as the
     else arm the guard jumps into, and making the dead parameter the loop's carrier with the body's reload split off; an
-    address spelled `idx * 4` kept hoisting its symbol until it was `idx << 2` (decomprepair 0.5.645)."""
+    address spelled `idx * 4` kept hoisting its symbol until it was `idx << 2` (decomprepair 0.5.645).
+
+    The sink is no longer offered on the walk itself: the library (decomp-repair #8493) leaves a local that is read later
+    where it is when another statement gives it another value, since the `continue` path would skip the assignment. It is
+    offered where every write gives the local the same constant and one is made at the function's top, before the block."""
     labels = {}
     draft_repairs.variants(_WALK, 'walk', 'mips', labels=labels, limit=None)
-    assert {'assignment_guard_sink', 'default_arm_goto', 'index_shift_spelling'} <= set(labels.values())
+    assert {'default_arm_goto', 'index_shift_spelling'} <= set(labels.values())
+    one_value = (_WALK.replace('found = node;', 'found = 0;').replace('found = NULL;', 'found = 0;')
+                 .replace('head = -1;', 'head = -1;\n    found = 0;', 1))
+    assert one_value != _WALK
+    sunk = {}
+    draft_repairs.variants(one_value, 'walk', 'mips', labels=sunk, limit=None)
+    assert 'assignment_guard_sink' in set(sunk.values())
     chained = {}
     guarded = next(text for text, label in labels.items() if label == 'default_arm_goto')
     draft_repairs.variants(guarded, 'walk', 'mips', labels=chained, limit=None)
