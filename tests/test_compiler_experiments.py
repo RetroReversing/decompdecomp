@@ -18,7 +18,9 @@ def test_revision_profile_pairs_are_diagnostic_cached_and_scoped(tmp_path,monkey
     net.claim_row(a,'game','f');_,rev=agent_tokens.candidate(net,a,'game','f');calls=[]
     monkeypatch.setattr(net,'_toolchain_named',lambda cfg,c:c)
     def check(agent,slug,function,compiler,flags,source,keep_match=True,structured=False):
-        calls.append((compiler,flags,source,keep_match));return 'profile: score 20, not a match'
+        assert structured is True
+        calls.append((compiler,flags,source,keep_match))
+        return {'score':20,'exact':False,'text':'profile result; display wording is not a score API'}
     monkeypatch.setattr(net,'try_compiler',check)
     trials=[{'compiler':'fake','flags':'-O2','old':'return 1','new':'return 2'}, {'compiler':'fake','flags':'-O1'}]
     result=compiler_experiments.run(net,a,'game','f',rev,trials)
@@ -27,9 +29,14 @@ def test_revision_profile_pairs_are_diagnostic_cached_and_scoped(tmp_path,monkey
     trial=re.search(r'trial_id=(\w+)',result)[1]
     saved=json.loads(compiler_experiments.retrieve(net,a,'game','f',trial))
     assert saved['flags']=='-O2' and saved['source']==calls[0][2]
+    from decompnet.app import compiler_trial_storage
+    original = compiler_trial_storage.rows(net.project_store('game'), 1, trial_ids={trial})[0]
     again=compiler_experiments.run(net,a,'game','f',rev,trials)
     assert ('cached diagnostic' in again) == (mode=='rom')
     assert len(calls)==(2 if mode=='rom' else 4)
+    same = compiler_trial_storage.rows(net.project_store('game'), 1, trial_ids={trial})[0]
+    assert same['created_at'] == original['created_at'] and same['agent_id'] == a.id
+    assert saved['result'] == {'score':20,'exact':False,'text':'profile result; display wording is not a score API'}
     assert net._session_diagnostic_compiles[a.id]==len(calls)  # Cached results are not new compilation progress.
     shared=json.loads(compiler_experiments.retrieve(net,b,'game','f',trial))
     assert shared['source']==saved['source'] and 'Historical diagnostic' in shared['verification']

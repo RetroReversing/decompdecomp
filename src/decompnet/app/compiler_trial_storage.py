@@ -49,7 +49,7 @@ def sidecar(store, *, create=False):
         return opened
 
 
-def rows(store, pid, *, function=None, trial_ids=None, newest=None):
+def rows(store, pid, *, function=None, trial_ids=None, newest=None, metadata_only=False):
     conditions, args = ['project_id=?'], [pid]
     if function is not None:
         conditions.append('function_id=?')
@@ -57,7 +57,8 @@ def rows(store, pid, *, function=None, trial_ids=None, newest=None):
     if trial_ids is not None:
         conditions.append('id IN (SELECT value FROM json_each(?))')
         args.append(json.dumps(sorted(trial_ids)))
-    query = f'SELECT id,function_id,record,created_at FROM {TABLE} WHERE ' + ' AND '.join(conditions)
+    fields = 'id,function_id,agent_id,created_at' if metadata_only else 'id,function_id,agent_id,record,created_at'
+    query = f'SELECT {fields} FROM {TABLE} WHERE ' + ' AND '.join(conditions)
     query += ' ORDER BY created_at DESC,id DESC'
     if newest is not None:
         query += ' LIMIT ?'

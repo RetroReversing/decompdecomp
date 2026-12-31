@@ -32,6 +32,21 @@ def test_quick_route_bypasses_full_function_analysis(app, monkeypatch):  # noqa:
     assert data['source'] == 'saved C' and data['details_pending']
 
 
+def test_work_history_route_reads_only_saved_metadata(app, monkeypatch):  # noqa: F811
+    client, net, _ = app
+    from decompnet.app import function_work_history
+    seen = []
+    def read(selected, slug, name, since):
+        seen.append((selected is net, slug, name, since))
+        return {'version': 1, 'complete': True, 'scores': []}
+    monkeypatch.setattr(function_work_history, 'read', read)
+    monkeypatch.setattr(net, 'function_detail', lambda *a, **k: (_ for _ in ()).throw(AssertionError('full analysis')))
+    monkeypatch.setattr(net, 'function_preview', lambda *a, **k: (_ for _ in ()).throw(AssertionError('preview')))
+    response = client.get('/api/function-work-history?slug=game&name=f&since=123')
+    assert response.status_code == 200 and response.json()['complete']
+    assert seen == [(True, 'game', 'f', '123')]
+
+
 def test_preview_does_not_generate_drafts_or_scan_history(tmp_path, monkeypatch):
     from .test_claims import _game
     net, _ = _game(tmp_path, [('f', 40, 'open')])

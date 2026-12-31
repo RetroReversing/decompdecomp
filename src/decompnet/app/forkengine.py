@@ -4924,7 +4924,7 @@ class ForkEngine:
                 self.net._event(db, fn["project_id"], agent.id, "rematch", fn["name"])
 
     def try_compiler(self, agent: Agent, slug: str, function: str, compiler: str, flags: str = "",
-                     source: str = "", keep_match: bool = True) -> str:
+                     source: str = "", keep_match: bool = True, structured: bool = False) -> str | dict:
         """A function's C built with another of its console's compilers, where the project lets each source file have
         its own (Console.file_compiler: a DS game mixes CodeWarrior versions, issue #23). Judged as an attempt that
         isn't kept: a version it matches with stays the file's, committed, and only when the file's other matched
@@ -4961,7 +4961,14 @@ class ForkEngine:
         if not source:
             raise NetworkError(f"{fn['name']} has no attempt yet: pass the C as source")
         linked = fp.source_is_linked(unit)
-        tried, kept, changed = [], None, False
+        def outcome(text, result):
+            if not structured:
+                return text
+            exact = bool(result.get('exact', result.get('matched', False)))
+            return {'text': text, 'exact': exact,
+                    'score': 0 if exact else result.get('held_score', result.get('score'))}
+
+        tried, kept, changed, last_result = [], None, False, {}
         until = time.monotonic() + TRY_ALL_SECONDS
         held = self._hold_for_try(slug, function, agent)  # a function nobody holds is held only while it's tried
         try:
@@ -4977,20 +4984,21 @@ class ForkEngine:
                                 rel = console.set_file_compiler(fp, unit.source, c)
                             changed = True
                         res = self._attempt(agent, slug, function, source, keep=False, quiet=0, **({"diagnostic":True} if not keep_match else {}))
+                        last_result = res
                         if c != own and (not res["matched"] or not keep_match):  # (a kept match needs no hand-off)
                             profile_attempts.keep(self.net, proj, fn, c, console.file_flags(fp, unit.source),
                                                   res.get("held_score", res["score"]), source)
                         if res["matched"] and c == own:
-                            return f"{c}: {res['text']}\nThat's {unit.source}'s own compiler: nothing to switch."
+                            return outcome(f"{c}: {res['text']}\nThat's {unit.source}'s own compiler: nothing to switch.", res)
                         if res["matched"]:
                             if not keep_match:
-                                return f"{c}: {res['text']}\nDiagnostic only; the original file compiler is restored."
+                                return outcome(f"{c}: {res['text']}\nDiagnostic only; the original file compiler is restored.", res)
                             kept = c
                             self.net.bump_generation(proj["id"])  # (earlier compiles of the file aren't repeats)
                             self._commit(proj, fp, rel, f"Build {unit.source} with {c}\n\n{fn['name']} matches with "
                                                         f"it (found by {agent.name} with decompdecomp).")
                             self.net.filecompilers.tried(slug, unit.source, c)  # (the range checks around it)
-                            return f"{c}: {res['text']}\n{unit.source} is built with {c} from now on."
+                            return outcome(f"{c}: {res['text']}\n{unit.source} is built with {c} from now on.", res)
                         if res.get("broken"):  # the file's other functions need its own compiler
                             res["text"] = (f"the file's matched {', '.join(res['broken'][:8])} no longer match with it. "
                                            f"If {fn['name']} needs it, give it a file of its own first (split_file)")
@@ -5005,10 +5013,10 @@ class ForkEngine:
                 with self.net.project_store(slug).tx() as db:
                     db.execute("DELETE FROM claims WHERE function_id=? AND agent_id=?", (held, agent.id))
         if len(wanted) == 1:
-            return f"{tried[0]}\n{unit.source} stays with {own}."
+            return outcome(f"{tried[0]}\n{unit.source} stays with {own}.", last_result)
         left = wanted[len(tried):]
-        return (f"No compiler matches {fn['name']}; {unit.source} stays with {own}.\n" + "\n".join(tried)
-                + (f"\nNot tried yet (time ran out): {', '.join(left)}. Try them by name." if left else ""))
+        return outcome(f"No compiler matches {fn['name']}; {unit.source} stays with {own}.\n" + "\n".join(tried)
+                       + (f"\nNot tried yet (time ran out): {', '.join(left)}. Try them by name." if left else ""), last_result)
 
     def search_flags(self, agent: Agent, slug: str, function: str, compiler: str = "", source: str = "",
                      flags: str = "") -> str:

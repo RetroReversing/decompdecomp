@@ -68,6 +68,11 @@ class App:
         query = {"slug": slug, "name": name, **({"quick": "1"} if quick else {})}
         return self.call("/api/function?" + urllib.parse.urlencode(query))
 
+    def work_history(self, slug, name, since):
+        """Saved attempt/diagnostic metadata only; this route never prepares or compiles the function."""
+        return self.call('/api/function-work-history?' + urllib.parse.urlencode(
+            {'slug': slug, 'name': name, 'since': since}))
+
     def claim(self, slug, name="", strategy="random", max_insns=0):
         """An app started before `nearest` existed refuses it: ask for closest (its near-miss order), then random."""
         result = {}

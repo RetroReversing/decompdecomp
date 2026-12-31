@@ -1143,7 +1143,8 @@ class CompilerMixin:
             return {'text':text,'exact':bool(exact),'score':score,**({'source':source} if rewritten else {})} if structured else text
         rewritten = ''
         if self.fork_slug(slug):  # where the project lets each file have its own compiler (DS), the fork engine's
-            return self.forks.try_compiler(agent, slug, function, compiler, flags, source, keep_match=keep_match)
+            return self.forks.try_compiler(agent, slug, function, compiler, flags, source,
+                                           keep_match=keep_match, **({'structured': True} if structured else {}))
         proj = self._project(slug)
         cfg = self.cfg(proj)
         fn = self._function(function, slug)
