@@ -441,6 +441,21 @@ class Nintendo64(Console):
             return Target(**vars(target), uso={'section': None, 'relocs': None})
         return target
 
+    judge_revision = 1  # 1: a module's call into the resident program is no extra relocation (uso_match, #10910)
+
+    def judge_fix(self, row, cfg):
+        if ('"uso"' not in (row.get('meta') or '') or row.get('size') is None or row.get('target') is None
+                or row.get('relocs') is None):
+            return 0
+        target = self.target_from_row(row, cfg)
+        info = getattr(target, 'uso', None)
+        if not info or info.get('relocs') is None:
+            return 0
+        recorded = {at for at, _, _ in info['relocs']}
+        code = target.code
+        # a `jal` the module's loader records say nothing about calls the resident program
+        return int(any(code[at] >> 2 == 3 and at not in recorded for at in range(0, len(code) - 3, 4)))
+
     def target_object(self, fn, cfg, symbols):
         from ...rom.match import canonical_target
         from .uso_match import Target, symbolic_target

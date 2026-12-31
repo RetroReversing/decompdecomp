@@ -485,6 +485,14 @@ class Console:
                                match.RomTarget.relocs_from_json(json.loads(fn["relocs"])),
                                cfg.get("big_endian", True), cfg.get("gp", 0))
 
+    # Raised with each fix to the judge that changes its verdict on unchanged C (`judge_fix` says for which functions).
+    judge_revision = 0
+
+    def judge_fix(self, row: dict, cfg: dict) -> int:
+        """The newest of this console's judge fixes (`judge_revision`) that could change the verdict on C already saved
+        for this function, or 0. app/judge_rescore.py judges those functions again, once."""
+        return 0
+
     def target_from_split(self, fn, resolve, big_endian: bool, gp: int):
         """ROM mode: a just-split function's target, with the address behind every reference its assembly names."""
         from ..rom import match
