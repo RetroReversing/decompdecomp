@@ -3,11 +3,23 @@ import hashlib
 import json
 import re
 import time
+from contextlib import contextmanager
 
 from .. import consoles
 from ..network import NetworkError
 from ..project import compiler_for
 from . import agent_targets, agent_tokens, compiler_trial_storage
+
+
+@contextmanager
+def running(net, fn, agent):
+    pending = net.__dict__.setdefault('_compiler_experiments_running', {})
+    key = (fn['project_id'], fn['id'], agent.id)
+    pending[key] = time.time()
+    try:
+        yield
+    finally:
+        pending.pop(key, None)
 
 
 def save_trial(net, fn, key, record):
@@ -18,15 +30,21 @@ def save_trial(net, fn, key, record):
     with store.tx() as db:
         if legacy and not compiler_trial_storage.legacy_table(project):
             compiler_trial_storage.install_table(db, legacy=True)
-        db.execute('INSERT OR IGNORE INTO compiler_trial_evidence VALUES(?,?,?,?,?,?)',
-                   (key, fn['project_id'], fn['id'], record['agent'], json.dumps(record), time.time()))
+        inserted = db.execute('INSERT OR IGNORE INTO compiler_trial_evidence VALUES(?,?,?,?,?,?)',
+                              (key, fn['project_id'], fn['id'], record['agent'], json.dumps(record), time.time())).rowcount
+        compiler_trial_storage.install_measurements(db)
+        if inserted:
+            score, known = compiler_trial_storage.measurement(record.get('result'))
+            db.execute(f'INSERT OR IGNORE INTO {compiler_trial_storage.MEASUREMENTS} '
+                       'SELECT id,project_id,function_id,agent_id,?,?,created_at FROM compiler_trial_evidence WHERE id=?',
+                       (score, int(known), key))
 
 
 def run(net,agent,slug,function,revision,trials):
     if not isinstance(trials,list) or not 1<=len(trials)<=6:
         raise NetworkError('Send 1–6 source/compiler trials.')
     fn=net._function(function,slug)
-    with net.attempt_turn(agent,fn):
+    with net.attempt_turn(agent,fn), running(net, fn, agent):
         source,actual=agent_tokens.candidate(net,agent,slug,function)
         if actual!=revision:
             raise agent_tokens.stale(net,agent,fn,revision,source,actual)
@@ -76,7 +94,7 @@ def run(net,agent,slug,function,revision,trials):
             if cached:
                 result=cached['result'];tag='cached diagnostic'
             else:
-                result=net.try_compiler(agent,slug,function,t['compiler'],t.get('flags',''),text,keep_match=False,**({'structured':True} if not fork else {}))
+                result=net.try_compiler(agent,slug,function,t['compiler'],t.get('flags',''),text,keep_match=False,structured=True)
                 if isinstance(result,dict) and result.get('source'):
                     text=result['source']  # (what built and was judged: a C text rewritten for IDO's C++ front end)
                 from .session_followups import diagnostic_completed

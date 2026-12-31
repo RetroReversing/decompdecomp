@@ -1864,6 +1864,10 @@ def register(app: App) -> None:
         fn = net._function(request.query_params.get('name', ''), slug)
         return notes_page(net.project_store(fn['project_id']), fn, request.query_params.get('before'), net=net)
 
+    def p_function_work_history(slug, request, data):
+        from ..function_work_history import read
+        return read(net, slug, request.query_params.get('name', ''), request.query_params.get('since'))
+
     from ..function_searches import Searches
     function_searches = net.function_searches = Searches(jobs)
 
@@ -2429,6 +2433,7 @@ def register(app: App) -> None:
         "/api/transcript/image": (g_transcript_image, ["GET"]),
         "/api/function": (p_function, ["GET"]),
         "/api/function-notes": (p_function_notes, ["GET"]),
+        "/api/function-work-history": (p_function_work_history, ["GET"]),
         "/api/diff": (lambda s, r, d: net.function_diff(s, r.query_params.get("name", ""),
                                                         r.query_params.get("which", "latest")), ["GET"]),
         "/api/symbol-names": (p_symbol_names, ["POST"]),

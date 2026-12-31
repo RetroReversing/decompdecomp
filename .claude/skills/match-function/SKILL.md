@@ -1834,8 +1834,11 @@ context running low: then it writes the note with `handoff.py` so the next agent
 Persistence is the default: a near-match nobody finishes is worth more than three abandoned ones. A hand-off is allowed
 only when `clock.py <holder>` (or `clock.py --slug S --function F --agent NAME --since T`) prints **"hand-off allowed"**:
 at least 45 minutes on the function **and** 45 minutes since your last improvement, read from the app's attempt history,
-not judged by you. Submit every new best to the app (`setup.py try <holder> CAND.c`) as soon as `fast_judge` finds it, or the clock
-can't see it. Before that verdict, or while the score still improves, keep going (step 1 again: read the diff). Even
+not judged by you. Submit every new best to the app (`setup.py try <holder> CAND.c`, or a recorded
+`compiler_experiments` diagnostic for another profile) as soon as `fast_judge` finds it, or the clock can't see it.
+The clock uses each measurement's original owner and completion time; diagnostics change no saved best or match credit.
+An old app or incomplete history produces an advisory verdict, never permission to hand off. Before an allowed verdict,
+or while the score still improves, keep going (step 1 again: read the diff). Even
 with the verdict, hand off only when you are near 0 and stuck on the last rows, or can state the stall precisely
 (a compiler behaviour with no known source shape); a run that is still learning keeps working.
 

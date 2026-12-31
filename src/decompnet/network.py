@@ -478,8 +478,9 @@ def quiet_minutes(rows, claimed_at, baseline, now=None) -> float:
 def handoff_due(status) -> bool:
     """Whether the hand-off clock has run out: a near-match (by its best on this claim or the inherited one) with no
     better score in HANDOFF_MINUTES."""
-    best = status.get("best") if status.get("best") is not None else status.get("inherited_best")
-    return bool(status.get("claimed_at")) and near_match(best) and (status.get("quiet_minutes") or 0) >= HANDOFF_MINUTES
+    best = status.get('clock_best', status.get("best") if status.get("best") is not None else status.get("inherited_best"))
+    return (status.get('clock_history_complete', True) and bool(status.get("claimed_at"))
+            and near_match(best) and (status.get("quiet_minutes") or 0) >= HANDOFF_MINUTES)
 
 
 def handoff_clock_ran_out(status, now=None) -> bool:
@@ -489,13 +490,16 @@ def handoff_clock_ran_out(status, now=None) -> bool:
     "hand-off allowed" and the compile-count rule then refused the release it had just asked for."""
     now = time.time() if now is None else now
     claimed = status.get("claimed_at")
-    return bool(claimed) and (now - claimed) / 60 >= HANDOFF_MINUTES and (status.get("quiet_minutes") or 0) >= HANDOFF_MINUTES
+    return (status.get('clock_history_complete', True) and bool(claimed)
+            and (now - claimed) / 60 >= HANDOFF_MINUTES and (status.get("quiet_minutes") or 0) >= HANDOFF_MINUTES)
 
 
 def handoff_line(status) -> str:
     """The clock as compile results and release push-backs show it, for a near-match only; past the clock on any
     other function, the way to hand it off."""
-    best = status.get("best") if status.get("best") is not None else status.get("inherited_best")
+    if status.get('claimed_at') and not status.get('clock_history_complete', True):
+        return ' Hand-off clock: saved measurement history is incomplete; no timed hand-off verdict.'
+    best = status.get('clock_best', status.get("best") if status.get("best") is not None else status.get("inherited_best"))
     if status.get("handoff_clock") and not near_match(best):
         return (f" ⏱ Hand-off clock: {int(status.get('quiet_minutes') or 0)} min without a better score. To hand off, "
                 "write a hand-off note with add_note (edits tried with scores, rows left, next idea), then "
@@ -2910,9 +2914,10 @@ class Network:
         STALL_LOOKBACK). Compile results once counted the agent's last compiles across claims while release_function
         counted the claim's and said "no better in 8 compiles in a row" whatever the count was: in one project a
         release was refused with the last 4 of 7 no better, then let through after exactly one more compile, so
-        agents spent a compile to get past the check (446 push-backs, 36 of them improved after it)."""
+        agents spent a compile to get past the check (446 push-backs, 36 of them improved after it).
+        Only the timed hand-off fields include diagnostic measurements; compile budgets still count attempts."""
         store = self.project_store(project_id) if project_id is not None else self.store
-        row = store.one("SELECT n_insns, project_id, abandons, best_score FROM functions WHERE id=?", function_id)
+        row = store.one("SELECT id,name,n_insns,project_id,abandons,best_score FROM functions WHERE id=?", function_id)
         custom = self.agent_stall_budget(row, agent_id=agent_id) if row else None
         after = custom if custom is not None else stall_budget((row["n_insns"] if row else 0) or 0,
                                                                row["best_score"] if row else None)
@@ -2936,6 +2941,15 @@ class Network:
             digests = [r["diff_digest"] for r in reversed(rows)]
         status = {"claimed_at": start, "compiles": len(scores), "no_better": _no_better(scores, baseline, digests), "after": after, "inherited_best": baseline,
                   "best": min((s for s in scores if s is not None), default=None), "quiet_minutes": quiet}
+        if claim is not None and row is not None:
+            from .app.function_work_history import for_function, timing
+            history = for_function(self, store, row, start)
+            owner = self.store.one('SELECT name FROM agents WHERE id=?', agent_id)
+            clock = timing(history, owner['name'] if owner else None, start)
+            status.update(clock_best=clock['best'], clock_history_complete=clock['complete'],
+                          clock_history_note='; '.join(history['reasons']),
+                          recorded_diagnostics=clock['recorded_diagnostics'],
+                          quiet_minutes=clock['quiet_minutes'] if clock['complete'] else None)
         status["handoff"] = handoff_due(status)
         status["handoff_clock"] = handoff_clock_ran_out(status)
         return status

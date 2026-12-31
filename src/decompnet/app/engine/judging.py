@@ -724,7 +724,10 @@ class JudgeMixin:
         if notes.strip() and progress is not None and not progress['compiles'] and not not_c and not start_from.strip():
             # A small model released a function it never compiled, with move_on and notes saying "no better score
             # in 6 compiles", and those notes are what the next agent starts from. Say what the app knows.
-            notes = '[Released without compiling it once; notes not checked by a compile.] ' + notes
+            prefix = ('[Released with no scored attempts; compiler diagnostics are recorded separately.] '
+                      if progress.get('recorded_diagnostics') else
+                      '[Released without compiling it once; notes not checked by a compile.] ')
+            notes = prefix + notes
         handoff = None
         stale_handoff = False
         if next_experiment is not None and not not_c and progress is not None:
