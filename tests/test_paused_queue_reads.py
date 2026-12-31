@@ -1,4 +1,5 @@
 """Large paused queues use bounded metadata reads, without making old verdicts current."""
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -101,12 +102,17 @@ def test_imported_external_source_is_rechecked_without_database_revision_change(
                                      'integer_repair_support.py', 'mips_live_return_address.py',
                                      'mips_addresses.py'])
 def test_changed_hardware_or_initializer_helper_reopens_cached_candidate(tmp_path,monkeypatch,helper):
-    original=claim_stalls.file_digest
+    original=claim_stalls._file_stamp
     changed=False
-    def digest(path):
-        if changed and path.name==helper:return 'updated-helper'
-        return original(path)
-    monkeypatch.setattr(claim_stalls,'file_digest',digest)
+    def stamp(path):  # an edited file has another stamp, and is read again
+        found=original(path)
+        if changed and Path(path).name==helper:return (found[0]+1,*found[1:])
+        return found
+    monkeypatch.setattr(claim_stalls,'_file_stamp',stamp)
+    digest=claim_stalls._code_digest
+    monkeypatch.setattr(claim_stalls,'_code_digest',
+                        lambda path,*at:'updated-helper' if changed and path.name==helper else digest(path,*at))
+    monkeypatch.setattr(claim_stalls,'_rules_cache',{})
     net,(agent,_,_)=setup(tmp_path,1);proj=net._project('game');pause_all(net,agent)
     assert claim_stalls.blocked(net,proj,agent)
     changed=True
@@ -155,11 +161,11 @@ def test_standalone_callee_cache_and_batch_signatures_keep_current_evidence(tmp_
         db.execute("INSERT INTO functions(project_id,name,status,matched_source,unit) "
                    "VALUES(1,'helper','matched','void helper(){}','a')")
     proj=net._project('game');fn=net._function('f0','game')
-    calls=[];original=candidate_scope.callees
-    def callees(*args,**kwargs):
-        calls.append(1)
-        return original(*args,**kwargs)
-    monkeypatch.setattr(candidate_scope,'callees',callees)
+    calls=[];original=candidate_scope._callee_rows
+    def callee_rows(store,project_id,names,*args):
+        if names:calls.append(names)  # (none missing from the project's memo: nothing is read)
+        return original(store,project_id,names,*args)
+    monkeypatch.setattr(candidate_scope,'_callee_rows',callee_rows)
     first=candidate_scope.key(net,proj,fn)
     assert candidate_scope.key(net,proj,fn)==first and len(calls)==1
     assert candidate_scope.key(net,proj,fn,candidate_scope.batch_context(net,proj))==first

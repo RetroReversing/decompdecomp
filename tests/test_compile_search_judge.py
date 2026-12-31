@@ -5,6 +5,7 @@ import pytest
 
 from decompnet import compile_sessions, consoles
 from decompnet.app.engine.judging import JudgeMixin, search_evaluation
+from decompnet.network import Network
 from decompnet.rom.match import LinkResult
 from tests.test_candidate_diagnostics import object_file
 
@@ -129,6 +130,7 @@ def test_lean_search_retains_physical_register_cycles_without_relinking(monkeypa
     target = struct.pack('>III', 0x27bdffc0, 0x26f4ffff, 0x0003ac03)
     linked = struct.pack('>III', 0x27bdffc0, 0x26f5ffff, 0x0003a403)
     net = object.__new__(JudgeMixin)
+    net._compare_candidate = Network._compare_candidate.__get__(net)
     net.console = lambda _: consoles.get("n64")
     net.is_rom = lambda _: True
     net._rom_target = lambda _: SimpleNamespace(code=target)
