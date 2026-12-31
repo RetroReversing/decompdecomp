@@ -1665,3 +1665,37 @@ def test_reimport_binding_retry_returns_only_exact_result(monkeypatch):
     assert reimport_bindings.retry(FakeNet(True), {}, fn, 'source') is None
 
 
+
+
+@pytest.mark.parametrize('toolchain', ['gcc-2.7.2-kmc', 'ido-7.1'])
+@pytest.mark.parametrize('name', ['func_80002BB0', 'func_002BB0', 'D_80002BB0'])
+def test_overlay_call_into_the_resident_program_needs_no_loader_record(tmp_path, toolchain, name):
+    """A module's `jal` to the resident program has no loader record: the cartridge holds the address, and the listing
+    names the callee by it. Such calls were refused as an unexpected relocation, so no function with one could match."""
+    from decompnet.elfobj import extract_function
+
+    if toolchains.installed(toolchain) is None:
+        pytest.skip('needs the pinned compiler')
+    cfg = compiler_config(tmp_path, {'compiler': {'toolchain': toolchain, 'flags': toolchains.get(toolchain).flags}})
+    built = compile_source(cfg, f'void {name}(void);', f'void example(void) {{ {name}(); }}')
+    assert built.ok, built.log
+    body = extract_function(built.obj, 'example')
+    call, = body.relocs
+    target = bytearray(body.code)
+    target[call.offset:call.offset + 4] = (0x0c000000 | 0x2BB0 >> 2).to_bytes(4, 'big')
+    target = bytes(target)
+    info = {'section': 64, 'start': 0, 'size': len(target), 'relocs': []}
+    elsewhere = target[:call.offset] + (0x0c000000 | 0x2BC0 >> 2).to_bytes(4, 'big') + target[call.offset + 4:]
+
+    # (rust_overlay_parity runs each through both linkers when the gateway is built)
+    linked = uso_match.verify(built.obj, 'example', target, info)
+    assert linked.exact and linked.linked_code == target, linked.problems
+    assert linked.candidate.code == target and linked.candidate.relocs == []
+    wrong = uso_match.verify(built.obj, 'example', elsewhere, info)
+    assert not wrong.exact and 'no relocation' in wrong.problems[0]
+    # and the cartridge rebuilds from that object
+    cartridge = bytes(64) + _module(target)
+    region, = uso.read(cartridge)
+    placed = info | {'section': region.offset, 'relocs': uso.function_relocations(region, 0, len(target))}
+    assert placed['relocs'] == []
+    assert uso.rebuild(cartridge, [('example', placed, built.obj)]) == cartridge
