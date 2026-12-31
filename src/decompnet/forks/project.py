@@ -37,7 +37,7 @@ from pathlib import Path
 
 from decompnet.hostenv import NO_WINDOW, console_python, stop_process_tree
 
-from .. import consoles, toolchains
+from .. import atomic_files, consoles, toolchains
 from ..limits import CompilerMemoryWatchdog, attach_job, capped, default_cap, killed_for_memory, release_job, stop_group
 from ..network import NetworkError
 from ..spawn_diagnostics import LAUNCH_PAUSES, PASSING
@@ -504,7 +504,7 @@ def write_manifest(root: Path, manifest: dict) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         tmp.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-        os.replace(tmp, path)
+        atomic_files.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

@@ -1,12 +1,15 @@
 """Faults that crash reports from users' apps showed, each one's smallest case."""
 import errno
+import json
 import logging
 import os
+import shutil
 import sqlite3
 import subprocess
 import urllib.error
 from collections import OrderedDict
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -414,3 +417,97 @@ def test_a_range_check_reads_what_a_ps3_target_needs():
                ('f', 0x10000, bytes(4), '[]', json.dumps({'toc': 0x2000})))
     row = db.execute(f'SELECT {JUDGE_COLUMNS} FROM functions').fetchone()
     assert consoles.get('ps3').target_from_row(row, {}).toc == 0x2000
+
+
+@pytest.mark.parametrize('write', ['source', 'manifest'])
+def test_a_source_file_windows_holds_open_for_a_moment_is_still_written(tmp_path, monkeypatch, write):
+    """A compile's trial, or its undo, could not replace a unit's source while a build read it (WinError 5): the tool call
+    failed, and a failed undo left the trial's C in the project."""
+    from decompnet import atomic_files
+    from decompnet.app import forkengine
+    from decompnet.forks import project as fork_project
+    refused, real = [], os.replace
+
+    def replace(temporary, target):
+        if len(refused) < 2:
+            refused.append(target)
+            raise PermissionError(13, 'Access is denied')
+        real(temporary, target)
+    path = tmp_path / ('unit.c' if write == 'source' else '.decomp.wtf.json')
+    path.write_text('int trial;\n')
+    monkeypatch.setattr(atomic_files, 'os', SimpleNamespace(name='nt', replace=replace))
+    monkeypatch.setattr(atomic_files.time, 'sleep', lambda seconds: None)
+    if write == 'source':
+        forkengine._rewrite(path, 'int original;\n')
+        assert path.read_text() == 'int original;\n'
+    else:
+        fork_project.write_manifest(tmp_path, {'a': 1})
+        assert json.loads(path.read_text()) == {'a': 1}
+    assert len(refused) == 2 and list(tmp_path.iterdir()) == [path]  # (no temporary file stays)
+
+
+def test_a_search_stopped_while_library_units_are_built_ends_without_a_fault(monkeypatch, caplog):
+    """The compile that prepares a unit raises the Stop: it was logged as a fault and the search went on."""
+    from decompnet.app import library_units
+    stopped = RuntimeError('Deep pass stopped.')
+
+    def raises(*_):
+        raise stopped
+    monkeypatch.setattr(library_units, 'trials', raises)
+    with pytest.raises(RuntimeError, match='Deep pass stopped'):
+        library_units.run(SimpleNamespace(net=None, check=raises), None, {}, {'name': 'f'}, '', '', {})
+    assert not caplog.records
+    assert not library_units.run(SimpleNamespace(net=None, check=lambda: None), None, {}, {'name': 'f'}, '', '', {})
+    assert 'library units could not be built for f' in caplog.text  # a real fault is still said
+
+
+@pytest.mark.parametrize('always_run', [False, True])
+def test_the_threads_of_a_job_wait_for_shared_metadata_as_the_job_does(monkeypatch, always_run):
+    """The identical-code search of every game ended on one trial whose game another task was still reading: the job
+    waits up to ten minutes for that, its trials' threads asked once each."""
+    from decompnet.app.purpose_work import Executor
+    monkeypatch.setattr(read_cache, 'PATIENT_PAUSE', 0)
+    misses = [read_cache.PATIENT_ATTEMPTS + 2]
+
+    def prints():
+        if misses[0]:
+            misses[0] -= 1
+            raise ReadPending('Synthetic metadata is in flight')
+        return 'prints'
+    with Executor(1, purpose='Synthetic', always_run=always_run) as pool:
+        with read_cache.patient(attempts=read_cache.JOB_ATTEMPTS):
+            waited = pool.submit(read_cache.patiently, prints)
+        assert waited.result(10) == 'prints'
+        assert pool.submit(read_cache.patience).result(10) is None  # nothing stays on the borrowed thread
+
+
+def test_an_archived_piece_at_a_functions_address_is_no_overlap_in_the_export():
+    from decompnet.rom.export import ExportError, _by_place, _symbol_lines
+    net = SimpleNamespace(symbols=lambda project: SimpleNamespace(by_name={}))
+    rows = [dict(name='piece', vram=0x80001000, size=8, rom_offset=0x100, gone_mark='joined'),
+            dict(name='whole', vram=0x80001000, size=16, rom_offset=0x100, gone_mark=None),
+            dict(name='alone', vram=0x80002000, size=8, rom_offset=0x1100, gone_mark='joined')]
+    assert _symbol_lines(net, {'id': 1}, rows) == ['whole = 0x80001000; // type:func size:0x10',
+                                                   'alone = 0x80002000; // type:func size:0x8']
+    assert [_by_place(some)[0x80001000, 0x100]['name'] for some in (rows, rows[::-1])] == ['whole', 'whole']
+    rows[0]['gone_mark'] = None
+    with pytest.raises(ExportError, match='Overlapping function'):  # two functions of the build still are
+        _symbol_lines(net, {'id': 1}, rows)
+
+
+@pytest.mark.skipif(not shutil.which('node'), reason='needs node')
+def test_a_page_error_without_a_message_says_which_kind_it_was():
+    """A crash report said only "undefined": neither what failed nor whether it was a promise or an event."""
+    script = (Path(linuxvm.__file__).parent / 'app/static/js/base.js').read_text(encoding='utf-8')
+    start = script.index('window.addEventListener("error"')
+    handlers = script[start:script.index('const TOAST_MS', start)]
+    program = ('const on={}, said=[], window={addEventListener:(kind,run)=>{on[kind]=run}};'
+               'const reportPageError=(...a)=>said.push(a), showPageError=()=>{};' + handlers +
+               'on.error({target:window}); on.unhandledrejection({});'
+               'on.error({target:window,message:"broken",filename:"http://x/a.js",lineno:1,colno:2});'
+               'on.unhandledrejection({reason:new Error("refused")});'
+               'console.log(JSON.stringify(said.map(a=>a.slice(0,2))));')
+    done = subprocess.run(['node', '-e', program], capture_output=True, text=True, timeout=30)
+    assert json.loads(done.stdout) == [
+        ['An error event without a message', ''], ['A promise was rejected without a reason', 'a promise'],
+        ['broken', 'http://x/a.js:1:2'], ['refused', 'a promise']], done.stderr

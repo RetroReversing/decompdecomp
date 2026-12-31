@@ -181,12 +181,13 @@ window.addEventListener("error", (e) => {
     return showPageError(`Could not load ${src}`, "");
   }
   if (e.target && e.target !== window) return;  // a picture or a stylesheet that failed to load is no script error
-  const where = `${e.filename}:${e.lineno}:${e.colno}`;
-  reportPageError(e.message, where, e.error && e.error.stack);
-  showPageError(e.message, where.replace(/^https?:\/\/[^/]+/, ""));
+  // (an event some script sent itself has neither: a crash report said only "undefined")
+  const message = e.message || "An error event without a message", where = e.filename ? `${e.filename}:${e.lineno}:${e.colno}` : "";
+  reportPageError(message, where, e.error && e.error.stack);
+  showPageError(message, where.replace(/^https?:\/\/[^/]+/, ""));
 }, true);
 window.addEventListener("unhandledrejection", (e) => {
-  const message = e.reason && e.reason.message || e.reason;
+  const message = e.reason && e.reason.message || e.reason || "A promise was rejected without a reason";
   reportPageError(message, "a promise", e.reason && e.reason.stack);
   showPageError(message, "a promise");
 });
