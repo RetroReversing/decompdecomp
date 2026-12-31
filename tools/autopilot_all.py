@@ -144,6 +144,9 @@ def describe(status, twins=None):
     if phase == 'repairs':
         return (f"repairs: {_count(status.get('repair_done'))}/{_count(status.get('repair_total'))} saved C checked, "
                 f"{_count(status.get('repair_matched'))} matched")
+    if phase == 'profiles':
+        return (f"other profiles: {_count(status.get('profiles_done'))}/{_count(status.get('profiles_total'))} tried, "
+                f"{_count(status.get('profiles_matched'))} matched")
     if phase == 'drafts':
         near = f", {_count(status['near'])} 90%+" if status.get('near') else ''
         return f"drafts: {_count(status.get('tried'))}/{_count(status.get('total'))} tried, {_count(status.get('matched'))} matched{near}"
@@ -158,6 +161,8 @@ def finished(status):
         parts.append(f"{_count(status['tried'])} drafts tried")
     if status.get('repair_done'):
         parts.append(f"{_count(status['repair_done'])} saved C repairs checked")
+    if status.get('profiles_done'):
+        parts.append(f"{_count(status['profiles_done'])} tried under other profiles")
     return ', '.join(parts)
 
 
@@ -260,7 +265,7 @@ def out_of_memory(path, state, slug, error):
     return outcome
 
 
-TOTALS = ('matched', 'twins', 'tried', 'repair_done')  # the counts `finished` shows, added up over a pass
+TOTALS = ('matched', 'twins', 'tried', 'repair_done', 'profiles_done')  # the counts `finished` shows, added up over a pass
 
 
 def done(path, state, slug, status=None):

@@ -52,7 +52,9 @@ the kept attempt and the profiles) only when every pair was judged, so a Stop or
 draft, a new saved C or a profile's first match makes it worth one more pass (whose old pairs need no compile). A
 function another worker holds is left for the next look. The drafter runs the pass while the project is being worked
 on (project_activity), on its own low-priority worker group ("Drafts under other profiles" in Background work, whose
-Stop ends the pass until the drafter starts again).
+Stop ends the pass until the drafter starts again). A run of Autopilot, which the user started and which goes on when
+they leave the project, ends with the same pass over the functions whose code contradicts their flag
+(`contradicted`): under their own settings nothing it does before can match them.
 
 ROM mode only, like the profile probe: a project-mode build gives each source file its compiler and flags
 (ROADMAP.md, "Drafts under other profiles in project mode, and on the PS3"). In a room the host's copy judges.
@@ -509,16 +511,45 @@ def look(net, proj) -> tuple:
     return tuple(key(p) for p in used_profiles(net, proj))
 
 
+def contradicts_flag(cfg, fn, big_endian=True) -> bool:
+    """Whether the function's own code shows the other instruction set than its flags name (opt_levels.ido_isa): no
+    pass under those flags can match it."""
+    from ..project import compiler_for
+    own = compiler_for(cfg, fn["vram"], fn)
+    if own.get("cmd") or not own.get("toolchain"):
+        return False
+    words = words_of(bytes(fn["target"] or b""), big_endian)
+    return bool(opt_levels.ido_isa(own["toolchain"], own.get("flags") or [], words))
+
+
+def contradicted(net, proj, ids) -> list[int]:
+    """Those of `ids` whose code contradicts their flag, in the pass's order (open_functions)."""
+    if (proj["arch"] if "arch" in proj.keys() else "mips") != "mips":
+        return []
+    cfg, store = net.cfg(proj), net.project_store(proj["id"])
+    big = bool(proj["big_endian"]) if "big_endian" in proj.keys() else True
+    wanted = set(ids)
+    found = {r["id"] for r in store.all("SELECT * FROM functions WHERE project_id=? AND status='open'", proj["id"])
+             if r["id"] in wanted and contradicts_flag(cfg, r, big)}
+    return [f for f in open_functions(net, proj) if f in found]
+
+
 def open_functions(net, proj) -> list[int]:
     """The open functions a pass looks at: those the compiler comparison has a lead for first, the largest gain first
     (comparison_leads.py: two functions at a time, smallest first, reached a handful of a game's 2,000 while hundreds
-    had a profile ten points better waiting), then the rest smallest first; those under a boundary review are left
-    alone."""
+    had a profile ten points better waiting), then those whose code contradicts their instruction-set flag (where a
+    sample of four games matched about one in four), then the rest, smallest first in each; those under a boundary
+    review are left alone."""
     from .boundary_repairs import blocked
     held = blocked(net, proj)
-    rows = net.project_store(proj["id"]).all("SELECT id FROM functions WHERE project_id=? AND status='open' "
+    rows = net.project_store(proj["id"]).all("SELECT * FROM functions WHERE project_id=? AND status='open' "
                                              "ORDER BY n_insns, vram", proj["id"])
-    todo = [r["id"] for r in rows if r["id"] not in held]
+    cfg = net.cfg(proj)
+    big = bool(proj["big_endian"]) if "big_endian" in proj.keys() else True
+    mips = (proj["arch"] if "arch" in proj.keys() else "mips") == "mips"
+    rows = sorted((r for r in rows if r["id"] not in held),
+                  key=lambda r: not (mips and contradicts_flag(cfg, r, big)))  # (stable)
+    todo = [r["id"] for r in rows]
     gains = comparison_leads.gains(net, proj)
     led = sorted((f for f in todo if f in gains), key=lambda f: -gains[f])  # (stable: equal gains stay smallest first)
     return led + [f for f in todo if f not in gains]

@@ -988,6 +988,11 @@ function renderAutopilot(ov) {
     $("apSub").textContent = `${(ap.repair_done || 0).toLocaleString()} of ${(ap.repair_total || 0).toLocaleString()} checked after ${ap.tried.toLocaleString()} machine drafts. ${autopilotErrors(ap)}Agents work alongside it.${perm}`;
     updateWorkProgress({_workBar: $('apBar'), _workStatus: {textContent: ''}}, {phase: 'Repairing saved C', done: ap.repair_done || 0, total: ap.repair_total || 0});
     $("apBtn").textContent = "Stop";
+  } else if (running && ap.phase === 'profiles') {
+    $("apTitle").textContent = `Autopilot: trying other compiler settings · ${ap.matched.toLocaleString()} matched for free`;
+    $("apSub").textContent = `${(ap.profiles_done || 0).toLocaleString()} of ${(ap.profiles_total || 0).toLocaleString()} functions whose code was not built with their current settings, ${(ap.profiles_matched || 0).toLocaleString()} matched. A function's settings change only with an exact match. ${autopilotErrors(ap)}Agents work alongside it.${perm}`;
+    updateWorkProgress({_workBar: $('apBar'), _workStatus: {textContent: ''}}, {phase: 'Trying other compiler settings', done: ap.profiles_done || 0, total: ap.profiles_total || 0});
+    $("apBtn").textContent = "Stop";
   } else if (running) {
     $("apTitle").textContent = `Autopilot: trying each function's machine draft · ${ap.matched.toLocaleString()} matched for free`;
     $("apSub").textContent = `${ap.tried.toLocaleString()} of ${ap.total.toLocaleString()} tried${ap.near ? ` · ${ap.near} more are 90%+ there` : ""}${ap.twins ? ` · ${ap.twins.toLocaleString()} from reused C` : ""}. ${autopilotErrors(ap)}Agents work alongside it.${perm}`;
@@ -1002,6 +1007,7 @@ function renderAutopilot(ov) {
     if (tw && tw.asm) parts.push(`${tw.asm.toLocaleString()} copies of assembly set aside (not for agents)`);
     if (ap && ap.tried) parts.push(`${ap.tried.toLocaleString()} machine drafts tried${ap.near ? `, ${ap.near} more 90%+ there` : ""}`);
     if (ap && ap.repair_done) parts.push(`${ap.repair_done.toLocaleString()} saved-source repairs checked`);
+    if (ap && ap.profiles_done) parts.push(`${ap.profiles_done.toLocaleString()} tried under other compiler settings, ${(ap.profiles_matched || 0).toLocaleString()} matched`);
     if (ap && ap.no_drafts && !ap.tried) $("apTitle").textContent = "Autopilot could not try machine drafts";
     $("apSub").textContent = (parts.length ? parts.join(" · ") + ". " : "") + autopilotErrors(ap) + (ap && ap.no_drafts ? ap.no_drafts : "Run it again after agents add types and names: drafts get better.") + perm;
     $("apBtn").textContent = "Run again";
