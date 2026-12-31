@@ -245,7 +245,7 @@ class AutopilotMixin:
         return True
 
     def _autopilot_work(self, slug, ids, state, workers, try_one):
-        from .. import maintenance
+        from .. import library_round, maintenance
         from ..autopilot_timing import Timings, database_reads
         timing=state['_timings']=Timings()
         automatic_workers, width = workers if isinstance(workers, tuple) else (workers, workers)
@@ -293,6 +293,11 @@ class AutopilotMixin:
         # the judge would match for free minutes later (both queues go smallest first: they met at the front).
         state["_pending"] = set(ids)
 
+        def cut_short(error):
+            # A saved-source step that raised: the library round after it never saw the function.
+            if state['phase'] == 'repairs' and not state['stop'].is_set():
+                library_round.tally(state, f'cut short by an error ({type(error).__name__})')
+
         def one(fid: int) -> None:
             if state["stop"].is_set():
                 return
@@ -312,10 +317,12 @@ class AutopilotMixin:
                         compiler._SLOTS.capacity(width) if manual else nullcontext(), \
                         compiler.throughput_slots(manual):
                     outcome = try_one(agent, proj, fid)
-            except (NetworkError, ForkError):  # (what the engine says on purpose: claimed, stopped, can't be tried)
+            except (NetworkError, ForkError) as error:  # (what the engine says on purpose: claimed, stopped, can't be tried)
                 outcome = "fail"
+                cut_short(error)
             except Exception as error:  # one odd function must not stop the rest
                 outcome = "fail"
+                cut_short(error)
                 # A pass that failed for every function looked like one that found nothing: said in the log and the panel.
                 logging.getLogger("decompdecomp").warning("autopilot: internal error on function %s of %s", fid, slug, exc_info=True)
                 with queue_lock:
@@ -401,12 +408,15 @@ class AutopilotMixin:
             state["_pending"] = set()
             state["state"] = "stopped" if state["stop"].is_set() else "done"
             state["finished_at"] = time.time()
+            if said := library_round.summary(state.get('library_round')):
+                logging.getLogger("decompdecomp").info("autopilot library round for %s: %s", slug, said)
             state['timings']=timing.snapshot()
             with self.project_store(proj['id']).tx() as db:
                 cfg = json.loads(db.execute("SELECT config FROM projects WHERE id=?", (proj["id"],)).fetchone()["config"])
                 cfg["autopilot"] = {k: state.get(k) for k in ("total", "tried", "matched", "near", "twins", "started_at",
                                                               "finished_at", "no_drafts", "repair_total", "repair_done", "repair_matched", "profiles_total",
-                                                              "profiles_done", "profiles_matched", "timings", "errors", "error")}
+                                                              "profiles_done", "profiles_matched", "timings", "errors", "error",
+                                                              "library_round")}
                 db.execute("UPDATE projects SET config=? WHERE id=?", (json.dumps(cfg), proj["id"]))
             drafts = state["matched"] - state.get("twins", 0)
             if drafts:  # (twins announce their own)

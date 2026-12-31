@@ -8,8 +8,13 @@ This is `prove_chain.chain` with a small cap, inside the pass that already holds
 store_order_autopilot.py): a child of every family first, up to `STEPS` improving steps, `ALLOWANCE` judged children.
 What it judges goes through the search's own judge, so an improvement is saved as any other and a child tried before
 costs no compile. ROM projects only, like `prove_chain`, whose judge worker is. A saved C is
-run once for the same build inputs; a source the run itself saved is not run again."""
+run once for the same build inputs; a source the run itself saved is not run again.
+
+Every function of the pass that reaches the round is counted (`tally`): why it was skipped, or that it ran. The run's end
+says the counts once and keeps them with its summary. Nothing said that for five weeks, while an earlier step raised for
+every function and no live run ever got here (#10794)."""
 import logging
+import threading
 
 from ..project import compiler_for
 from ..repair_feedback import trial as repair_trial
@@ -24,20 +29,53 @@ MINUTES = 5
 SIGNATURE = 'library-round-v1:'
 
 
+_counting = threading.Lock()
+
+
+def tally(state, reason):
+    """Count one function of the pass under `reason` in the Autopilot run's state."""
+    if state is None:
+        return
+    with _counting:
+        # replaced whole, never changed: the worker's status thread writes the state out meanwhile
+        counts = state.get('library_round') or {}
+        state['library_round'] = {**counts, reason: counts.get(reason, 0) + 1}
+
+
+def summary(counts) -> str:
+    return ', '.join(f'{number:,} {reason}' for reason, number in sorted((counts or {}).items(), key=lambda item: -item[1]))
+
+
+def skip_reason(net, proj, fn) -> str | None:
+    """Why the round is not for this function, or None."""
+    if not net.is_rom(proj) or proj['slug'] in net.links:
+        return "skipped: the project is judged elsewhere (project mode or a friend's room)"
+    if fn['status'] != 'open':
+        return 'skipped: no longer open'
+    if not fn['best_source'] or not fn['best_score']:
+        return 'skipped: no saved C with a score'
+    if fn['best_score'] > CLOSE:
+        return f'skipped: score over {CLOSE}'
+    if (fn['n_insns'] or 0) > SIZE:
+        return f'skipped: over {SIZE} instructions'
+    return None
+
+
 def eligible(net, proj, fn) -> bool:
-    score = fn['best_score']
-    return bool(net.is_rom(proj) and proj['slug'] not in net.links and fn['status'] == 'open' and fn['best_source']
-                and score and score <= CLOSE and (fn['n_insns'] or 0) <= SIZE)
+    return skip_reason(net, proj, fn) is None
 
 
 def run(net, agent, proj, fn) -> bool:
     """True on a match."""
-    if not eligible(net, proj, fn):
+    state = net.autopilots.get(proj['slug'])
+    if reason := skip_reason(net, proj, fn):
+        tally(state, reason)
         return False
     source = fn['best_source']
     if store_order_climb._read(net, proj, fn, SIGNATURE + store_order_climb._scope(net, fn, source)) is not None:
+        tally(state, 'skipped: already run on this C')
         return False
-    stop = net.autopilots.get(proj['slug'], {}).get('stop')
+    stop = (state or {}).get('stop')
 
     class Log:
         def __call__(self, text):
@@ -55,6 +93,10 @@ def run(net, agent, proj, fn) -> bool:
 
     def score(sources):
         nonlocal lowest
+        if lowest == 0:
+            # The chain goes on through its batches after a match, and judging anything more for a function that is no
+            # longer open raises: the run then counted the match as a failure.
+            return [None] * len(sources)
         found = []
         for text in sources:
             search.check()
@@ -90,4 +132,7 @@ def run(net, agent, proj, fn) -> bool:
     for text in {source, final}:
         store_order_climb._write(net, proj, fn, SIGNATURE + store_order_climb._scope(net, fn, text), 'ran', record,
                                  'library round')
+    tally(state, 'ran')
+    if best == 0:
+        tally(state, 'of them matched')
     return best == 0
