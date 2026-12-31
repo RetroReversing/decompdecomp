@@ -180,3 +180,39 @@ def test_the_saved_source_pass_judges_a_best_at_score_zero_first(tmp_path, monke
     agent, _ = net.local_agent('autopilot')
     assert net._autopilot_repair_one(agent, proj, fid) == 'match'
     assert judged == [{'exact_only': True}] and bool(later) is not exact
+
+
+def test_the_saved_source_pass_reaches_the_library_round_and_says_when_it_does_not(tmp_path, monkeypatch, caplog):
+    """#10794: the store-order step raised for every ROM function, so no live run ever reached the library round, and
+    nothing said so."""
+    import logging
+
+    from decompnet.app import library_round
+    net = RomNetwork(tmp_path/'app.db', tmp_path)
+    proj = tiny_game(net)
+    ids = [row['id'] for row in net.store.all('SELECT id FROM functions')]
+    with net.store.tx() as db:
+        db.execute("UPDATE functions SET best_source='int f(void){return 1;}', best_score=2000")
+    monkeypatch.setattr(net.twins, 'full_pass', lambda *a, **kw: SimpleNamespace(matched=0))
+    for step in ('return_repair_autopilot', 'twin_fit_autopilot', 'profile_probe_autopilot'):
+        monkeypatch.setattr(f'decompnet.app.{step}.run', lambda *a: False)
+
+    def run():
+        state = dict(state='running', tried=0, matched=0, near=0, twins=0, stop=threading.Event(),
+                     _foreground=threading.Event())
+        state['_foreground'].set()
+        net.autopilots[proj['slug']] = state
+        with caplog.at_level(logging.INFO, logger='decompdecomp'):
+            net._autopilot_work(proj['slug'], ids, state, (1, 1), lambda *a: 'far')
+        return state
+
+    # the real store-order step, on the project header as the database gives it, then the real library round
+    reached = run()
+    assert reached['library_round'] == {f'skipped: score over {library_round.CLOSE}': len(ids)}
+    assert not reached.get('errors')
+    assert any('autopilot library round for' in record.message for record in caplog.records)
+
+    def broken(*args):
+        raise AttributeError('boom')
+    monkeypatch.setattr('decompnet.app.store_order_autopilot.run', broken)
+    assert run()['library_round'] == {'cut short by an error (AttributeError)': len(ids)}

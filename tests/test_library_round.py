@@ -65,3 +65,26 @@ def test_stop_ends_it_and_leaves_it_to_be_run_again(net):
     with pytest.raises(deep_permuter.SearchLimit):
         library_round.run(net, None, PROJ, FN)
     assert not net.judged and not net.rows
+
+
+def test_the_run_counts_why_each_function_was_skipped(net):
+    net.autopilots = {'game': {}}
+    library_round.run(net, None, PROJ, {**FN, 'best_score': library_round.CLOSE + 1})
+    library_round.run(net, None, PROJ, {**FN, 'n_insns': library_round.SIZE + 1})
+    assert library_round.run(net, None, PROJ, FN)
+    library_round.run(net, None, PROJ, FN)
+    counts = net.autopilots['game']['library_round']
+    assert counts == {f'skipped: score over {library_round.CLOSE}': 1, f'skipped: over {library_round.SIZE} instructions': 1,
+                      'ran': 1, 'of them matched': 1, 'skipped: already run on this C': 1}
+    assert '1 ran' in library_round.summary(counts)
+
+
+def test_nothing_is_judged_after_a_match(net, monkeypatch):
+    """The chain can ask for another batch after the exact child: judging it raised 'no longer open' and the run counted
+    the match as a failure."""
+    def chain(source, generate, score, **kwargs):
+        assert score(['exact']) == [0]
+        assert score(['closer', 'worse']) == [None, None]
+        return 'exact', 0, [('family',)], []
+    monkeypatch.setattr(prove_chain, 'chain', chain)
+    assert library_round.run(net, None, PROJ, FN) and net.judged == ['exact']
