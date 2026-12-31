@@ -1,7 +1,7 @@
 ---
 title: Ten faithful native layout frontiers remain nonexact
 kind: experiment
-compiler: IDO 5.3 -O2 -mips1 (complete per-function profiles below)
+compiler: IDO 5.3 and IDO 7.1 -O2 -mips1 (complete per-function profiles below)
 evidence: observation
 date: 2026-12-31
 ---
@@ -145,6 +145,47 @@ The separately measured source SHA-256 is
 `e9ee41bc03dd0c2857f7f46b9eadb6334dde544352c388eb2228fef03c06940d`,
 under profile 2 above. It is outside the ten sidecar inputs. The tied result
 does not authorize more address/arithmetic variants or size forcing.
+
+## Finite unchanged-source IDO 7.1 continuation
+
+A later exact-hash history audit found these ten IDO 7.1 pairs had not been
+measured: earlier IDO 7.1 tests on different hashes were not substitutes for
+these inputs. One authorized local control per selected function changed only
+IDO 5.3 to IDO 7.1. The full source SHA-256 values in the first table and every
+flag in each associated profile above were retained, including debug flags,
+ABI level, warning suppressions and donor defines where present. Source hashes
+were checked unchanged, and full local result/diff/profile evidence was kept.
+
+| Function | IDO 5.3 score | IDO 7.1 local score |
+| --- | --- | --- |
+| `func_800239CC` | 10 | 10 |
+| `bspFindLump` | 11 | 11 |
+| `func_8003D4C0` | 20 | 20 |
+| `func_80028D9C` | 2 | 1012 |
+| `func_80044260` | 37 | 850 |
+| `func_8004713C` | 5 | 5 |
+| `gameMainLoop` | 100 | 100 |
+| `func_8003B420` | 2405 | 2405 |
+| `func_8003A60C` | 2 | 2 |
+| `func_80039A10` | 19 | 9027 |
+
+Seven scores tie and three regress; none is zero. Host_Main and safe Host_Frame
+also have identical selected code and identical full diffs between these two
+compiler versions, not merely equal scores. Their shared genuine translation
+unit, safe named clock read and existing alignment/source-domain limits are
+unchanged. A tied score on another function alone is not proof of byte-identical
+output. The larger center-string, push-move and encoder results are nonzero
+regressions, not evidence for an isolated compiler-pass cause.
+
+These are ten finite local profile controls, with no C edits, new storage,
+claims, app requests, waiver or additional durable trial IDs. The IDO 5.3
+sidecar trial table below remains the durable record; it must not be relabeled
+as IDO 7.1 evidence. No suggest/apply, main-state update or saved match follows
+from this continuation. The two pending user decisions remain pending. This
+matrix does not exhaust compiler versions, flags or possible legitimate source
+contexts, and does not authorize an expanded grid, unused declarations or
+padding tests. The existing source-quality, provenance and repair limits still
+apply.
 
 ## Durable status and repair limits
 
