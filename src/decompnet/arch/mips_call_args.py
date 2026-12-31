@@ -168,8 +168,8 @@ def _walk(words, jumps):
     return None
 
 
-def _most(words, jumps, callees, count):
-    """{callee: the most arguments `count` finds at any one of its calls}."""
+def _each(words, jumps, callees, count):
+    """{callee: the arguments `count` finds at each of its calls, fewest first}."""
     walked = _walk(words, jumps)
     if walked is None:
         return None
@@ -178,7 +178,9 @@ def _most(words, jumps, callees, count):
     for i, state in calls.items():
         callee = callees.get(i)
         if callee is not None:
-            out[callee] = max(out.get(callee, 0), count(state, code))
+            out.setdefault(callee, []).append(count(state, code))
+    for counts in out.values():
+        counts.sort()
     return out
 
 
@@ -210,11 +212,12 @@ def _unread(state, code):
 
 
 def passed(words, jumps, callees):
-    """{callee: how many arguments the code certainly passes it}. `callees`: {index of a call: whom it calls}."""
-    return _most(words, jumps, callees, _certain)
+    """{callee: how many arguments the code certainly passes it at each call, fewest first}. `callees`: {index of a
+    call: whom it calls}."""
+    return _each(words, jumps, callees, _certain)
 
 
 def unread(words, jumps, callees):
-    """{callee: how many arguments the code sets up and reads nothing of before the call}: `passed` without its doubt
-    about locals, asked of a candidate, whose own temporaries in argument registers must not count."""
-    return _most(words, jumps, callees, _unread)
+    """{callee: how many arguments the code sets up and reads nothing of before each call, fewest first}: `passed`
+    without its doubt about locals, asked of a candidate, whose own temporaries in argument registers must not count."""
+    return _each(words, jumps, callees, _unread)

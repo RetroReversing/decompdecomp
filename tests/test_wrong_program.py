@@ -373,22 +373,24 @@ def test_what_a_call_is_passed_is_read_from_the_code():
     def passed(*code, how=mips_call_args.passed):
         return how(list(code), {}, {i: 'g' for i, w in enumerate(code) if w == jal})
 
-    assert passed(one, two, jal, three) == {'g': 3}             # (the delay slot sets the third)
-    assert passed(one, two, three, four, jal, stack) == {'g': 5}
+    assert passed(one, two, jal, three) == {'g': [3]}             # (the delay slot sets the third)
+    assert passed(one, two, three, four, jal, stack) == {'g': [5]}
     # a register set before the call before is lost with it
-    assert mips_call_args.passed([three, jal, 0, one, jal, two], {}, {4: 'g'}) == {'g': 2}
+    assert mips_call_args.passed([three, jal, 0, one, jal, two], {}, {4: 'g'}) == {'g': [2]}
     # one the code also reads is a temporary for all this knows: sw $a2,0($a1)
-    assert passed(one, two, three, 0xACA60000, jal, 0) == {'g': 1}
+    assert passed(one, two, three, 0xACA60000, jal, 0) == {'g': [1]}
     # set on one way to the call only: beq $v0,$zero,+2 ; nop ; addiu $a0
-    assert passed(0x10400002, 0, one, jal, 0) == {'g': 0}
+    assert passed(0x10400002, 0, one, jal, 0) == {'g': [0]}
     # a likely branch runs its slot when taken: the way past it has no $a1
-    assert passed(0x54400002, two, 0, jal, one) == {'g': 1}
+    assert passed(0x54400002, two, 0, jal, one) == {'g': [1]}
     # `daddu $a1,$s0,$zero` is a move, and a saved register put on the stack is no argument
-    assert passed(one, 0x0200282D, jal, 0) == {'g': 2}
-    assert passed(0xAFB00010, one, two, three, four, jal, 0) == {'g': 4}
-    assert passed(one, two, three, 0xACA60000, jal, 0, how=mips_call_args.unread) == {'g': 1}
+    assert passed(one, 0x0200282D, jal, 0) == {'g': [2]}
+    assert passed(0xAFB00010, one, two, three, four, jal, 0) == {'g': [4]}
+    assert passed(one, two, three, 0xACA60000, jal, 0, how=mips_call_args.unread) == {'g': [1]}
     # $a0 handed on untouched: the registers set after it show it is passed
-    assert passed(two, jal, three) == {'g': 3}
+    assert passed(two, jal, three) == {'g': [3]}
+    # each call of one callee is counted, fewest first
+    assert mips_call_args.passed([one, two, jal, 0, one, jal, 0], {}, {2: 'g', 5: 'g'}) == {'g': [1, 2]}
 
 
 def test_a_64_bit_move_is_run():
@@ -422,3 +424,16 @@ def test_an_argument_the_target_passes_is_not_left_out(game, arguments, fewer):
     assert check(net, proj, fn, reader, *objects[::-1], dropped, truth) is None
     assert check(net, proj, fn, reader, objects[1], objects[1], dropped, dropped) is None
     assert wrong_program.refusal(net, proj, fn, truth, dropped)
+
+
+def test_one_call_that_lost_an_argument_does_not_hide_behind_another_that_passes_more(game):
+    """Indirect calls share one key and a function often calls a callee twice: the most passed at any call hid a drop."""
+    net, proj, fn = game
+    truth = TRUTH.replace('play(b, 0xA0)', 'play(b, 0xA0); play(b, 1, 2)')
+    fn = built(net, proj, fn, truth)
+    dropped = truth.replace('play(b, 0xA0)', 'play(b)')
+    reader = arch.get('mips')
+    objects = [net._compile(proj, HEADER, source, fn).obj for source in (truth, dropped)]
+    check = wrong_program.dropped_arguments
+    assert 'arguments' in check(net, proj, fn, reader, *objects, truth, dropped)
+    assert check(net, proj, fn, reader, *objects[::-1], dropped, truth) is None
