@@ -1806,7 +1806,8 @@ def _build(repo: Path, *, console: str, log, steps, leave_out, universal: bool =
     quiet = ["-w", "-I", out / "recomp"]  # recompiled C: thousands of generated functions, warnings off
     arch = host_arch_flags(universal)
     cc = [*host_compiler(zig), *arch]
-    host_flags = ["-O1", "-g", "-fno-inline"]
+    # no fused multiply-adds: the console rounds each operation, and GCC fuses across statements where the CPU can
+    host_flags = ["-O1", "-g", "-fno-inline", "-ffp-contract=off"]
     host_flags += host_import_flags((out / "c" / "game.h").read_text(encoding="utf-8"))
     if byte_order:  # the recorder's hooks in host.c, and the recorder itself
         host_flags.append("-DPORT_BYTE_ORDER=1")

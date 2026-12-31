@@ -269,6 +269,19 @@ it is; a prototype an agent adds to the header for it is judged with it, and the
 to the rest. Not caught by compiling yet: `Gfx` commands built by hand as two words, which compile for a PC and
 are wrong there. Building the port 32-bit first (Linux, Windows) defers most pointer fixes; macOS needs 64-bit.
 
+#### Floats as the console calculates them
+
+`port_wasm/console_floats.h` holds what the N64's floats do that a PC's don't by default. The host and the behaviour check's
+harness both use it:
+- **Tiny results are 0.** libultra starts every thread with FCR31's FS bit set, so a result below about 1.2e-38 becomes 0.
+  The host sets the same mode on the thread that runs the game's code (x86's MXCSR, ARM's FPCR or FPSCR) and follows a game
+  that changes FS. The rounding mode isn't followed. WebAssembly has no such mode, so the browser and iPhone/iPad builds
+  keep tiny results.
+- **`sinf` and `cosf` are libultra's**, in every build: the same bits as its C for every float. A computer's own `sinf` rounds
+  some angles another way. A game's `__sinf` and `__cosf` were always its own code. The double `sin` and `cos` are still the
+  computer's: libultra has none, and which library a game took them from isn't known here.
+- **Each operation rounds** (`-ffp-contract=off`): no fused multiply-adds, which some compilers make on ARM.
+
 #### Byte-order findings
 
 The console is big-endian and a PC little-endian, so code that writes a value at one size and reads the bytes at

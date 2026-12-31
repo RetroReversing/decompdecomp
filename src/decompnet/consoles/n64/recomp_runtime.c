@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include "port_wasm/console_floats.h"
 #include "recomp.h"
 
 typedef struct { uint32_t vram; recomp_func_t *func; } HarnessFunction;
@@ -82,6 +83,7 @@ static uint8_t *read_rdram(const char *path, size_t *size) {
 }
 
 int main(int argc, char **argv) {
+    console_float_mode(CONSOLE_FCSR);
     if (argc != 6) { fprintf(stderr, "usage: harness vram state rdram-in rdram-out result-out\n"); return 2; }
     uint32_t vram = (uint32_t)strtoul(argv[1], NULL, 16);
     recomp_context ctx;

@@ -100,6 +100,7 @@ What was built, beyond the plan below:
 - **Decompiled side:** the port's host runs it through the decompiled C (`PORT_CALL`; `funcs.c`'s invokers take each
   function's arguments as o32 passed them).
 - **Compare:** $v0, $v1, $f0 and the memory each leaves outside the call's stack, named by symbol.
+- Both sides calculate with the console's float mode (docs/PORTING.md, "Floats as the console calculates them").
 
 On a racing game, with the backwards race start's `$v0` bug put back in the port, both recorded calls of the
 start-heading helper report `$v0: recompiled 00000800, decompiled 00000000`. With the fix, they're the same. A first

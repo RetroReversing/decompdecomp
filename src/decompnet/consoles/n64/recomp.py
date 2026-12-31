@@ -649,7 +649,7 @@ def harness(out: Path, entry: int, log=print, stop=lambda: False) -> Path:
     build.mkdir(exist_ok=True)
     (build / "harness_table.c").write_text("\n".join(lines) + "\n", encoding="utf-8")
     include = Path(toolchain_folder()) / "include"
-    flags = ["-O1", "-w", "-I", str(include), "-I", str(out / "funcs"), "-include", str(out / "funcs" / "runtime.h")]
+    flags = ["-O1", "-ffp-contract=off", "-w", "-I", str(include), "-I", str(out / "funcs"), "-include", str(out / "funcs" / "runtime.h")]
     header = (include / "recomp.h").read_bytes() + (out / "funcs" / "runtime.h").read_bytes() + \
         ((out / "funcs" / "funcs.h").read_bytes() if (out / "funcs" / "funcs.h").is_file() else b"")
     units = [*funcs, build / "harness_table.c", Path(__file__).with_name("recomp_runtime.c")]

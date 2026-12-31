@@ -36,7 +36,8 @@ from . import build as native
 from . import touch
 
 TARGET = ["-target", "aarch64-linux-musl"]
-FLAGS = ["-O2", "-g0", "-fno-strict-aliasing", "-fwrapv", "-fno-delete-null-pointer-checks", "-Wno-everything"]
+FLAGS = ["-O2", "-g0", "-ffp-contract=off", "-fno-strict-aliasing", "-fwrapv",
+         "-fno-delete-null-pointer-checks", "-Wno-everything"]
 STEPS = (*native.STEPS, "Building for Android")
 MIN_SDK, TARGET_SDK = 26, 34  # AAudio is Android 8.0's
 PAGE = ["-Wl,-z,max-page-size=16384"]  # Android 15's 16 KB pages
