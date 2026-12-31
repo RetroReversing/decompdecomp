@@ -8,7 +8,7 @@ import pytest
 from decompnet import arch, consoles, toolchains
 from decompnet.app import wrong_program
 from decompnet.app.engine import RomNetwork
-from decompnet.arch import mips_run
+from decompnet.arch import mips_call_args, mips_run
 from decompnet.elfobj import extract_function
 from decompnet.rom.symbols import Symbol
 
@@ -262,7 +262,7 @@ def built(net, proj, fn, source):
     words = [w & 0xfc000000 | program.calls[i] >> 2 & 0x3ffffff if i in program.calls else w
              for i, w in enumerate(program.words)]
     target = struct.pack(f'>{len(words)}I', *words)
-    relocs = [[r.offset, r.type, ADDRESSES[r.symbol]] for r in extract_function(result.obj, 'f').relocs]
+    relocs = [[r.offset, r.type, {**ADDRESSES, 'f': START}[r.symbol]] for r in extract_function(result.obj, 'f').relocs]
     with net.project_store(proj['id']).tx() as db:
         db.execute('UPDATE functions SET target=?,size=?,n_insns=?,relocs=? WHERE id=?',
                    (target, len(target), len(words), json.dumps(relocs), fn['id']))
@@ -362,3 +362,63 @@ def test_a_fault_in_the_interpreter_still_leaves_the_listing_to_decide(game, mon
     net, proj, fn = game
     monkeypatch.setattr(mips_run, 'run', lambda *args, **kw: 1 / 0)
     assert 'call' in wrong_program.refusal(net, proj, fn, TRUTH, NO_CALL)
+
+
+def test_what_a_call_is_passed_is_read_from_the_code():
+    jal = 0x0C000800
+    one, two, three = 0x24040001, 0x24050002, 0x24060003      # addiu $a0/$a1/$a2,$zero,n
+    stack = 0xAFA20010                                          # sw $v0,0x10($sp)
+    four = 0x24070004                                           # addiu $a3,$zero,4
+
+    def passed(*code, how=mips_call_args.passed):
+        return how(list(code), {}, {i: 'g' for i, w in enumerate(code) if w == jal})
+
+    assert passed(one, two, jal, three) == {'g': 3}             # (the delay slot sets the third)
+    assert passed(one, two, three, four, jal, stack) == {'g': 5}
+    # a register set before the call before is lost with it
+    assert mips_call_args.passed([three, jal, 0, one, jal, two], {}, {4: 'g'}) == {'g': 2}
+    # one the code also reads is a temporary for all this knows: sw $a2,0($a1)
+    assert passed(one, two, three, 0xACA60000, jal, 0) == {'g': 1}
+    # set on one way to the call only: beq $v0,$zero,+2 ; nop ; addiu $a0
+    assert passed(0x10400002, 0, one, jal, 0) == {'g': 0}
+    # a likely branch runs its slot when taken: the way past it has no $a1
+    assert passed(0x54400002, two, 0, jal, one) == {'g': 1}
+    # `daddu $a1,$s0,$zero` is a move, and a saved register put on the stack is no argument
+    assert passed(one, 0x0200282D, jal, 0) == {'g': 2}
+    assert passed(0xAFB00010, one, two, three, four, jal, 0) == {'g': 4}
+    assert passed(one, two, three, 0xACA60000, jal, 0, how=mips_call_args.unread) == {'g': 1}
+    # $a0 handed on untouched: the registers set after it show it is passed
+    assert passed(two, jal, three) == {'g': 3}
+
+
+def test_a_64_bit_move_is_run():
+    # daddu $v0,$a0,$zero
+    moved, added = jr_ra(0x0080102D), jr_ra(0x00801021)
+    assert run(moved).final == run(added).final
+
+
+def test_a_best_wrong_on_every_input_still_protects_what_it_gets_right(game):
+    net, proj, fn = game
+    wrong_everywhere = TRUTH.replace('a + 4', 'a + 5')
+    assert wrong_program.refusal(net, proj, fn, wrong_everywhere, TRUTH) is None
+    both = wrong_everywhere.replace('0xA0', '1')
+    assert 'arguments' in wrong_program.refusal(net, proj, fn, wrong_everywhere, both)
+    # as often wrong, somewhere else: nothing says which is closer
+    elsewhere = TRUTH.replace('D_A = a', 'D_A = a + 1')
+    assert wrong_program.refusal(net, proj, fn, wrong_everywhere, elsewhere) is None
+
+
+@pytest.mark.parametrize('arguments, fewer', [('b, 0xA0, 1', 'b, 0xA0'), ('b, 0xA0, a, 2, 7', 'b, 0xA0, a, 2')])
+def test_an_argument_the_target_passes_is_not_left_out(game, arguments, fewer):
+    net, proj, fn = game
+    truth = TRUTH.replace('play(b, 0xA0)', f'play({arguments})')
+    fn = built(net, proj, fn, truth)
+    dropped = truth.replace(f'play({arguments})', f'play({fewer})')
+    reader = arch.get('mips')
+    objects = [net._compile(proj, HEADER, source, fn).obj for source in (truth, dropped)]
+    check = wrong_program.dropped_arguments
+    assert 'arguments' in check(net, proj, fn, reader, *objects, truth, dropped)
+    # never the matching source, and never one that passes as few as the best does
+    assert check(net, proj, fn, reader, *objects[::-1], dropped, truth) is None
+    assert check(net, proj, fn, reader, objects[1], objects[1], dropped, dropped) is None
+    assert wrong_program.refusal(net, proj, fn, truth, dropped)
