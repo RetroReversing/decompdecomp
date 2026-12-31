@@ -64,12 +64,13 @@ def test_the_native_host_compiles_with_its_sdl3_window_and_only_opens_it_when_as
 void port_live_start(void);
 int port_live_active(void);
 void port_live_pump(void);
+uint8_t *port_memory(void) { return 0; }
 int main(void) { port_live_start(); port_live_pump(); printf("active %d\n", port_live_active()); return 0; }
 """)
     program = tmp_path / "host"
     libs = ["-lpthread"] + (["-ldl"] if sys.platform.startswith("linux") else [])
-    done = subprocess.run(["cc", "-O1", "-o", str(program), str(main), str(KIT / "live.c"), str(KIT / "window" / "sdl.c"),
-                           *libs], capture_output=True, text=True)
+    done = subprocess.run(["cc", "-O1", "-o", str(program), str(main), str(KIT / "live.c"), str(KIT / "mod_options.c"),
+                           str(KIT / "window" / "sdl.c"), *libs], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     env = {"PATH": os.environ.get("PATH", ""), "PORT_SDL": str(tmp_path / "missing.dylib"), "HOME": str(tmp_path)}
     plain = subprocess.run([str(program)], capture_output=True, text=True, env=env, timeout=30)
@@ -85,8 +86,8 @@ def _host_with_window(tmp_path, main_source: str) -> Path:
     main.write_text(main_source)
     program = tmp_path / "host"
     libs = ["-lpthread"] + (["-ldl"] if sys.platform.startswith("linux") else [])
-    done = subprocess.run(["cc", "-O1", "-o", str(program), str(main), str(KIT / "live.c"), str(KIT / "window" / "sdl.c"),
-                           *libs], capture_output=True, text=True)
+    done = subprocess.run(["cc", "-O1", "-o", str(program), str(main), str(KIT / "live.c"), str(KIT / "mod_options.c"),
+                           str(KIT / "window" / "sdl.c"), *libs], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     return program
 
@@ -100,6 +101,7 @@ def test_an_apps_game_opened_with_no_rom_takes_its_settings_from_beside_it(tmp_p
 #include <stdlib.h>
 #include <unistd.h>
 void port_live_app(const char *argv0);
+unsigned char *port_memory(void) { return 0; }
 int main(int argc, char **argv) { (void)argc; port_live_app(argv[0]); char cwd[4096];
   printf("%s|%s|%s|%s|%s\n", getenv("PORT_TITLE"), getenv("PORT_SAVE"), getenv("PORT_ROM_MEMORY"),
          getenv("PORT_WINDOW") ? getenv("PORT_WINDOW") : "-", getcwd(cwd, sizeof cwd)); return 0; }

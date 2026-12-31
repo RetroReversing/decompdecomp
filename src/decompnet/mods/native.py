@@ -10,6 +10,10 @@ it compiles, so the mod's C is unchanged.
 - An event (`RECOMP_DECLARE_EVENT(void on_x(...))`) gets a definition in the file that declares it, calling every
   callback registered for it by any mod in the set, in the mods' order.
 - Exports and imports are plain C functions and prototypes, joined by the linker.
+- The runtime's option getters (`recomp_get_config_u32` and its siblings, options.py) are written here, one set per
+  mod because each mod has its own options: `mods_options.c`. In a port with a host they ask it for the player's
+  value (consoles/n64/port_wasm/mod_options.c); elsewhere they give the default until the build's own code calls
+  `decomp_mod_option_set`.
 
 `apply` returns the files to write and what couldn't be applied, in sentences for the Modding tab: nothing is applied
 by halves (a mod with a problem is left out whole), because a game with half a mod is harder to debug than one
@@ -23,10 +27,13 @@ from dataclasses import dataclass, field, replace
 
 from ..forks import csource
 from . import api
+from . import options as mod_options
 
 ORIGINAL = "mod_original_{}"
 HEADER = "modding.h"
 RUNTIME = "mods_runtime.c"
+OPTIONS = "mods_options.c"
+_READS = re.compile(r"\brecomp_(?:get_config_(?:u32|double|string)|free_config_string)\b")
 _KINDS = (("i", "long long"), ("d", "double"), ("f", "float"), ("p", "void *"))
 _RETURN = ("#ifndef DECOMP_MOD_RETURN\n#define DECOMP_MOD_RETURN\nunion decomp_mod_return { "
            + " ".join(f"{c_type} {member};".replace("* ", "*") for member, c_type in _KINDS)
@@ -44,12 +51,121 @@ def runtime_source() -> str:
                       for name, c_type, member in _GETTERS))
 
 
+# How a mod's options are read, after its table. Text goes round a few buffers instead of the recompiler's heap, so a
+# mod that keeps one string while reading the next still has it; freeing one is then nothing to do.
+_OPTION_READER = r"""
+#define DECOMP_MOD_TEXTS 16
+static char decomp_mod_texts[DECOMP_MOD_TEXTS][256];
+static int decomp_mod_next_text;
+
+static struct decomp_mod_option *decomp_mod_option_find(struct decomp_mod_option *o, const char *id) {
+    int i;
+    for (; o->id; o++) {
+        for (i = 0; o->id[i] && o->id[i] == id[i]; i++) {}
+        if (o->id[i] == id[i]) return o;
+    }
+    return 0;
+}
+
+static double decomp_mod_option_double(struct decomp_mod_option *o) {
+    if (!o || o->text) return 0;
+    READ_NUMBER
+}
+
+static unsigned long decomp_mod_option_u32(struct decomp_mod_option *o) {
+    double value = decomp_mod_option_double(o); /* a whole number the way the runtime cuts it, signed first */
+    if (value >= 2147483647.0) return 2147483647UL;
+    if (value <= -2147483648.0) return 2147483648UL;
+    return (unsigned int)(int)value;
+}
+
+static char *decomp_mod_option_string(struct decomp_mod_option *o) {
+    char *out = decomp_mod_texts[decomp_mod_next_text];
+    int i;
+    if (!o || !o->text) return 0;
+    decomp_mod_next_text = (decomp_mod_next_text + 1) % DECOMP_MOD_TEXTS;
+    READ_TEXT
+    for (i = 0; i < 255 && o->text[i]; i++) out[i] = o->text[i];
+    out[i] = 0;
+    return out;
+}
+"""
+_FROM_HOST = ("return decomp_mod_option_number(o->key, o->number);",
+              "if (decomp_mod_option_text(o->key, out, 256)) return out;")
+_FROM_TABLE = ("return o->number;", "")
+_SETTER = """
+/* For the build's own settings: give a mod's option the player's value (a switch's 0 or 1, a choice's number from 0,
+   a number; or a text, which must stay where it is). Nothing here checks it against the option's range. */
+int decomp_mod_option_set(const char *mod, const char *id, double number, const char *text) {
+    int m;
+    for (m = 0; decomp_mods[m].id; m++) {
+        int i;
+        struct decomp_mod_option *o;
+        for (i = 0; decomp_mods[m].id[i] && decomp_mods[m].id[i] == mod[i]; i++) {}
+        if (decomp_mods[m].id[i] != mod[i] || !(o = decomp_mod_option_find(decomp_mods[m].options, id))) continue;
+        if (o->text) { if (text) o->text = text; }
+        else o->number = number;
+        return 1;
+    }
+    return 0;
+}
+"""
+
+
+def _c(text: str) -> str:
+    """A C string of the text's UTF-8 bytes. Octal, whose three digits end by themselves, unlike hex."""
+    return '"' + "".join(chr(b) if 32 <= b < 127 and chr(b) not in '"\\?' else f"\\{b:03o}"
+                         for b in text.encode("utf-8")) + '"'
+
+
+def options_source(mods: list["Mod"], host: bool) -> str:
+    """The C behind the option getters of the mods that read options."""
+    number, text = _FROM_HOST if host else _FROM_TABLE
+    out = ["/* decompdecomp mods: the mods' options and the functions that read them (mods/native.py, docs/MODDING.md). */",
+           "struct decomp_mod_option { const char *key, *id; double number; const char *text; };"]
+    if host:
+        out += ["double decomp_mod_option_number(const char *key, double fallback);",
+                "int decomp_mod_option_text(const char *key, char *out, int size);"]
+    out.append(_OPTION_READER.replace("READ_NUMBER", number).replace("READ_TEXT", text))
+    for mod in mods:
+        rows = []
+        for o in mod.options:
+            value = o.choices.index(o.default) if o.type == "Enum" else 0 if o.type == "String" else float(o.default)
+            rows.append(f"    {{{_c(mod_options.line_key(mod.id, o.id))}, {_c(o.id)}, {float(value)!r}, "
+                        f"{_c(o.default) if o.type == 'String' else 0}}},\n")
+        table = f"decomp_mod_{mod.id}_options"
+        out.append(f"static struct decomp_mod_option {table}[] = {{\n{''.join(rows)}    {{0, 0, 0, 0}}}};")
+        out += [f"{c_type}mod_{mod.id}_get_config_{name}(const char *id) "
+                f"{{ return decomp_mod_option_{name}(decomp_mod_option_find({table}, id)); }}"
+                for name, c_type in (("u32", "unsigned long "), ("string", "char *"))]
+        out += [f"double mod_{mod.id}_get_config_double(const char *id) "
+                f"{{ return decomp_mod_option_double(decomp_mod_option_find({table}, id)); }}",
+                f"void mod_{mod.id}_free_config_string(char *text) {{ (void)text; }}"]
+    if not host:
+        out.append("static struct { const char *id; struct decomp_mod_option *options; } decomp_mods[] = {\n"
+                   + "".join(f"    {{{_c(m.id)}, decomp_mod_{m.id}_options}},\n" for m in mods) + "    {0, 0}};")
+        out.append(_SETTER)
+    return "\n".join(out) + "\n"
+
+
+def _own_getters(mod_id: str, file: str) -> str:
+    """The lines before a mod's file that give it its own option getters, the file's own line numbers kept."""
+    return "".join(f"#define recomp_{name} mod_{mod_id}_{name}\n" for name in (
+        "get_config_u32", "get_config_double", "get_config_string", "free_config_string")) + f'#line 1 "{file}"\n'
+
+
 @dataclass
 class Mod:
-    """A mod's sources: {file name: C}. Headers of its own ride along in `headers`."""
+    """A mod's sources: {file name: C}. Headers of its own ride along in `headers`; `options`: what its manifest
+    declares."""
     id: str
     sources: dict[str, str]
     headers: dict[str, str] = field(default_factory=dict)
+    options: tuple[mod_options.Option, ...] = ()
+
+    @property
+    def reads_options(self) -> bool:
+        return any(_READS.search(text) for text in (*self.sources.values(), *self.headers.values()))
 
 
 @dataclass
@@ -131,19 +247,21 @@ def _wrapper(head: str, sig: api.Signature, entry: list[api.Use], leave: list[ap
     return "\n".join(lines) + "\n" + head.rstrip() + " {\n" + "\n".join(body) + "\n}\n"
 
 
-def apply(mods: list[Mod], *, file_of, text_of, has_code=lambda name: True) -> Applied:
+def apply(mods: list[Mod], *, file_of, text_of, has_code=lambda name: True, host: bool = False) -> Applied:
     """The mods applied to the game's C. `file_of(function)`: the file that defines the function (a ROM project's
     save has one file per function; a project's row names its unit's source), None for none; `text_of(file)`: that
     file's text. `has_code(function)`: whether the build has the function at all when no C defines it (a port runs
-    the original's code for it), for a patch of one. Only the files of the functions the mods name are read."""
-    game, out = _Game(file_of, text_of), Applied(headers={HEADER: api.NATIVE_HEADER})
+    the original's code for it), for a patch of one. Only the files of the functions the mods name are read. `host`:
+    the build is a port whose host answers `decomp_mod_option_number` and `_text` with the player's values."""
+    game, out = _Game(file_of, text_of), Applied(headers={HEADER: api.NATIVE_HEADER,
+                                                          mod_options.HEADER: mod_options.HEADER_TEXT})
     uses: dict[str, list[tuple[str, api.Use]]] = {}
     for mod in mods:
         problems = []
         uses[mod.id] = []  # (a mod whose last file was deleted has none: the tab still lists it)
         for file, text in sorted(mod.sources.items()):
             found, unread = api.scan(text)
-            problems += [f"{file}, {p}" for p in unread]
+            problems += [f"{file}, {p}" for p in (*unread, *api.option_problems(text, mod.options))]
             # A mod names itself "." (its own events and exports). Its id there builds here and is refused by
             # RecompModTool ("not a registered dependency"), so it is refused here too: one source, both ways.
             problems += [f'{file}, line {use.line}: a mod names itself "." in RECOMP_{use.kind.upper()}, not by its '
@@ -221,12 +339,14 @@ def apply(mods: list[Mod], *, file_of, text_of, has_code=lambda name: True) -> A
             if glue:
                 text = (text.rstrip("\n") + "\n\n/* decompdecomp mods: this file's events call their callbacks "
                         "(docs/MODDING.md). */\n" + "\n".join(glue) + "\n")
-            changed[file_name(mod.id, file)] = text
+            changed[file_name(mod.id, file)] = _own_getters(mod.id, file) + text if mod.reads_options else text
         for name, text in mod.headers.items():
             if name != HEADER:
                 out.headers[name] = text
     if any(how["hook_return"] for how in targets.values()):
         changed[RUNTIME] = runtime_source()
+    if reading := [m for m in left if m.reads_options]:
+        changed[OPTIONS] = options_source(reading, host)
     out.sources = changed
     return out
 

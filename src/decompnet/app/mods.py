@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
-from ..mods import api, common_specs, native, store
+from ..mods import api, common_specs, native, options, store
 from ..mods import manifest as manifests
 from ..network import IN_BUILD, NetworkError
 
@@ -116,7 +117,7 @@ class Game:
 
 def _mod(folder: Path, mod_id: str) -> tuple[dict, native.Mod]:
     record = store.read(folder, mod_id)
-    return record, native.Mod(mod_id, record["files"]["src"], record["files"]["include"])
+    return record, native.Mod(mod_id, record["files"]["src"], record["files"]["include"], record["manifest"].options)
 
 
 def capabilities(net, proj) -> dict:
@@ -178,6 +179,7 @@ def status(net, slug: str) -> dict:
                              "at": written["at"] if written else 0},
                     "short_description": manifest.short_description, "authors": manifest.authors,
                     "enabled": mod_id in on, "problems": problems, "uses": uses,
+                    "options": _options(folder, mod_id, manifest),
                     "files": sum(len(v) for v in record["files"].values())})
     return {"mods": out, "folder": str(folder), "notes": checks["on"].notes,
             "functions": len(game.names), "matched": game.matched, "inline_asm": game.inline_asm,
@@ -186,6 +188,37 @@ def status(net, slug: str) -> dict:
             "specs": common_specs.offered(net.console(proj), folder),
             "specs_not_offered": [{"title": s.title, "why": s.summary}
                                   for s in common_specs.not_offered(net.console(proj))]}
+
+
+def _options(folder: Path, mod_id: str, manifest) -> list[dict]:
+    """The mod's options for the page, each with the value a player has now."""
+    now = options.values(folder, mod_id, manifest.options)
+    return [o.view() | {"value": now[o.id]} for o in manifest.options]
+
+
+def set_option(net, slug: str, data: dict) -> dict:
+    """Keep the player's value of one option ({"id", "option", "value"}; None: the mod's default again). A game that
+    is running with its mods reads it within a moment: nothing is built."""
+    proj = _project(net, slug)
+    folder, mod_id = root(net, proj), str(data.get("id") or "")
+    manifest = store.read(folder, mod_id)["manifest"]
+    option = next((o for o in manifest.options if o.id == data.get("option")), None)
+    if option is None:
+        raise NetworkError(f"{mod_id} has no option called {data.get('option')!r}: open the tab again to see the ones it has")
+    options.choose(folder, mod_id, option, data.get("value"))
+    return {"id": mod_id, "options": _options(folder, mod_id, manifest)}
+
+
+def option_environment(net, slug: str, out: Path) -> dict[str, str]:
+    """What tells the running game its mods' options (mod_options.c): what they declare, written beside the build,
+    and the project's file of the player's values, which the game writes too when they change in its menu."""
+    proj = _project(net, slug)
+    folder = root(net, proj)
+    declared = out / "mod-options.txt"
+    manifests_ = [(m, store.read(folder, m)["manifest"]) for m in enabled(net, proj)]
+    declared.write_text(options.rows([(m, manifest.display_name or m, manifest.options) for m, manifest in manifests_]),
+                        encoding="utf-8")
+    return {"PORT_MOD_OPTIONS": str(declared), "PORT_MOD_VALUES": str(folder / options.VALUES)}
 
 
 def _being_written(net, proj) -> set[str]:
@@ -200,6 +233,7 @@ def detail(net, slug: str, mod_id: str) -> dict:
     m = record["manifest"]
     return {"id": mod_id, "problem": record["problem"], "files": record["files"], "enabled": mod_id in enabled(net, proj),
             "spec": record["spec"], "spec_waiting": store.spec_waiting(record), "written": record["written"],
+            "options": "\n".join(o.toml() for o in m.options),  # as mod.toml has them, for the tab's box
             "manifest": {"version": m.version, "display_name": m.display_name, "description": m.description,
                          "short_description": m.short_description, "authors": m.authors, "game_id": m.game_id,
                          "minimum_recomp_version": m.minimum_recomp_version, "dependencies": m.dependencies}}
@@ -257,7 +291,10 @@ def save(net, slug: str, data: dict) -> dict:
     proj = _project(net, slug)
     folder, mod_id = root(net, proj), str(data.get("id") or "")
     if isinstance(data.get("manifest"), dict):
-        store.save_manifest(folder, mod_id, _manifest(mod_id, data["manifest"], ""))
+        store.save_manifest(folder, mod_id, replace(_manifest(mod_id, data["manifest"], ""),
+                                                    options=store.read(folder, mod_id)["manifest"].options))
+    if "options" in data:
+        declare(net, proj, mod_id, data["options"])
     if "spec" in data:
         if not isinstance(data["spec"], str):
             raise NetworkError("A mod's spec is text: what the mod should do")
@@ -269,6 +306,17 @@ def save(net, slug: str, data: dict) -> dict:
             raise NetworkError("A file is saved with its text")
         store.write_file(folder, mod_id, str(data.get("folder") or "src"), str(data["name"]), data["text"])
     return {"id": mod_id}
+
+
+def declare(net, proj, mod_id: str, text) -> None:
+    """Set which options the mod has, from their `[[manifest.config_options]]` tables."""
+    if not isinstance(text, str):
+        raise NetworkError("A mod's options are saved as the text of their [[manifest.config_options]] tables")
+    folder = root(net, proj)
+    record = store.read(folder, mod_id)
+    if record["problem"]:
+        raise NetworkError(f"{mod_id}'s options can't be saved until its manifest is fixed: {record['problem']}")
+    store.save_manifest(folder, mod_id, replace(record["manifest"], options=manifests.parse_options(text)))
 
 
 def keep_spec(net, slug: str, data: dict) -> dict:
@@ -343,7 +391,8 @@ The game's own source with this project's mods applied by decompdecomp (docs/MOD
   is renamed `mod_original_<name>` there, and a hooked one gets a new function of its old name that calls the hooks.
   Copy them over a checkout of the decomp.
 - `mods/` holds the mods' own C, `modding.h` (N64Recomp's mod API as plain C) and, when a mod reads a hooked
-  function's result, `mods_runtime.c`. Add the folder's `.c` files to the build and its folder to the include path.
+  function's result, `mods_runtime.c`, or its own options, `mods_options.c` (each option has its default there; your
+  build changes one with `decomp_mod_option_set`). Add the folder's `.c` files to the build and its folder to the include path.
 
 Built this way the game no longer matches its original bytes, and a console build needs code that can move
 (decompdecomp's Check shiftability says whether this one's can). Nothing here is the game's original code or data
@@ -379,7 +428,7 @@ def export(net, slug: str, mod_id: str, kind: str) -> dict:
     import zipfile
 
     out = io.BytesIO()
-    mod_files = {native.file_name(m.id, f) for m in mods for f in m.sources} | {native.RUNTIME}
+    mod_files = {native.file_name(m.id, f) for m in mods for f in m.sources} | {native.RUNTIME, native.OPTIONS}
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
         top = f"{mod_id}-native"
         for name, text in sorted(applied.sources.items()):
@@ -498,7 +547,7 @@ def build_plan(net, slug: str):
         # Against what the build really compiles (the save's files, less what the host provides): a function the
         # database has matched C for may be left out of the port, and then a hook has nothing to wrap.
         applied = native.apply(mods, file_of=lambda name: _source_file(name) if _source_file(name) in texts else None,
-                               text_of=texts.get, has_code=game.has_code)
+                               text_of=texts.get, has_code=game.has_code, host=True)
         if applied.problems:
             first = next(iter(applied.problems.items()))
             raise NetworkError(f"{first[0]} can't be built into this port: {first[1][0]}")

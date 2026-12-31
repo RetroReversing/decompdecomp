@@ -2350,7 +2350,7 @@ def register(app: App) -> None:
 
     def p_mods(slug, request, data):
         """The Modding tab (app/mods.py). GET: every mod and what it does to the game, or one mod's files (`id`).
-        POST {action}: create, save, delete, enable, export (a zip in Downloads), build (a job: the mod as the file
+        POST {action}: create, save, delete, enable, option (a player's value), export (a zip in Downloads), build (a job: the mod as the file
         the recompiler's loader takes, in Downloads), import (a shared zip's path), keep_spec (a spec the project
         keeps to start mods from) or forget_spec."""
         from .. import mods
@@ -2372,6 +2372,8 @@ def register(app: App) -> None:
             return mods.save(net, slug, data)
         if action == "delete":
             return mods.remove(net, slug, data)
+        if action == "option":
+            return mods.set_option(net, slug, data)
         if action == "enable":
             return mods.enable(net, slug, str(data.get("id") or ""), bool(data.get("on")))
         if action == "export":
@@ -2388,7 +2390,7 @@ def register(app: App) -> None:
             return mods.keep_spec(net, slug, data)
         if action == "forget_spec":
             return mods.forget_spec(net, slug, data)
-        raise NetworkError("Unknown mods action: create, save, delete, enable, export, build, import, keep_spec "
+        raise NetworkError("Unknown mods action: create, save, delete, enable, option, export, build, import, keep_spec "
                            "or forget_spec")
 
     def p_split_rom(slug, request, data):

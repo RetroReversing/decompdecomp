@@ -16,14 +16,15 @@ has those. ROADMAP.md, "What works where", has the rows; what isn't built yet is
 
 ```
 my_game_faster_text/
-  mod.toml        the manifest: id, version, name, authors, game id, the mods it needs
+  mod.toml        the manifest: id, version, name, authors, game id, the mods it needs, its options
   src/*.c         its code
   include/*.h     its own headers
 ```
 
 Mods are the user's files: `mods/` in a ROM project's folder, `.decomp-wtf/mods/` in a project that has its own
 checkout (beside the app's other state, so the decomp's tree stays as it was). Edit them in the tab or in any editor;
-the tab reads the folder each time it opens. `mod.toml` has the keys `RecompModTool` reads (`[manifest]`, `[inputs]`).
+the tab reads the folder each time it opens. `mod.toml` has the keys `RecompModTool` reads (`[manifest]`, `[inputs]`,
+`[[manifest.config_options]]`).
 
 ## The API
 
@@ -45,6 +46,59 @@ Written as N64Recomp's own `modding.h` takes it, so the same file builds both wa
 (`RECOMP_DECLARE_EVENT(on_x(s32 a));`, the header adds `void`), a mod names itself `"."` and never by its id, and
 what comes from the runtime is imported before it is used, the result readers too:
 `RECOMP_IMPORT("*", s32 recomphook_get_return_s32(void));`. The tab's checks refuse the first two.
+
+## Options: what a player can change
+
+A mod declares options in its manifest and reads them in its C; a player changes them without a build, while the
+game runs. The format and the functions are N64Recomp's own, so nothing differs between the two ways a mod runs:
+
+```toml
+[[manifest.config_options]]
+id = "aspect"                  # what the C asks for
+name = "Picture shape"
+description = "How wide the picture is drawn."
+type = "Enum"
+options = ["16:9", "21:9"]
+default = "16:9"
+
+[[manifest.config_options]]
+id = "speed"
+name = "Text speed"
+type = "Number"
+min = 1
+max = 8
+step = 1                       # also precision (decimals shown) and percent
+default = 2
+```
+
+| Type | A player sees | The C reads |
+|---|---|---|
+| `Bool` | a switch | `recomp_get_config_u32("id")`: 0 or 1 |
+| `Enum` | a choice | `recomp_get_config_u32("id")`: the choice's number, from 0 |
+| `Number` | a number between `min` and `max` | `recomp_get_config_double("id")`, or `_u32` for a whole one |
+| `String` | one line of text (255 bytes) | `recomp_get_config_string("id")`, freed with `recomp_free_config_string` |
+
+`#include "recompconfig.h"` declares them; both builds supply it. Read an option where it is used, so a change shows
+at once. `hidden_from` and `disabled_from` (`{ id = "other", matches = … }`) are kept for a recompiled port and
+followed in the tab; the port's menus list every option.
+
+**Declaring.** A mod's editor has *Options players can change*, a box with the tables as they are in `mod.toml`. They
+are checked when saved (a type, a default outside its choices or range, two options of one id), and more strictly
+than `RecompModTool`, which checks nothing. The C is checked too: reading an id that isn't declared, or a text as a
+number, is a problem that keeps the mod out of a build, where the runtime would quietly give 0.
+
+**Choosing.** A mod with options has an **Options** button in the tab. Play with mods shows the same options under
+*Mod options* on the game's page, and the port's own window lists them in its settings menu (Tab or F1), before the
+game's rows; a text can be typed only in the tab and on the page. All of them read and write one file, and a running
+game reads it again within a quarter of a second.
+
+**Where the values are.** `_options.ini` in the project's mods folder, a `mod/option=value` line each, outside every
+mod: updating a mod, or deleting and importing it, keeps them, and a shared zip never holds them. A value the option
+no longer takes (a choice the new version dropped, a line edited wrongly) reads as the default and stays in the file.
+
+**In an export.** *Export modded game source* has the defaults in `mods_options.c`; the project's own build changes
+one with `decomp_mod_option_set(mod, id, number, text)`. The port's app, browser and handheld exports carry no mods
+yet, so the browser build's settings page has no mod options either.
 
 ## Specs: a mod written from what you ask for
 
@@ -117,7 +171,7 @@ the mod's C is unchanged:
   (`RECOMP_CALLBACK("*", recomp_on_init)`) have no native copy. The tab notes the events; a call of a runtime
   function is an import the port's host logs and skips.
 - A function the compiler inlined into another is still inlined there: its copy inside the caller isn't hooked.
-- A mod's config options and native libraries aren't read.
+- A mod's native libraries aren't read. Its options are ([above](#options-what-a-player-can-change)).
 
 ### Play with mods (the port)
 
@@ -161,18 +215,21 @@ The file is saved in Downloads as `<id>.nrm`; a recompiled port of the game load
 shows the compiler's and the tool's own messages: C that doesn't compile, a function the game doesn't have, a mod
 imported from but not listed under "Needs these mods". The first build installs the tools, most of a minute.
 
-Checked here: a mod using every part of the API builds, and the file holds what `RecompModTool` wrote. Not checked:
+Checked here: a mod using every part of the API builds, and the file holds what `RecompModTool` wrote. A mod with
+options compiles and links for it, its manifest in the tool's format; the tool itself hasn't been run on one. Not checked:
 loading one in a recompiled port, which needs a port of a game made from the same split (the port's `game_id` and
 its symbols must be the mod's). `RecompModTool` packs with the system's `zip`; the app packs the three files it
 wrote itself, so a computer without `zip` builds too.
 
 ## Where the code is
 
-- `mods/manifest.py`, `mods/api.py`, `mods/native.py`, `mods/store.py`: console-neutral, text in and text out.
+- `mods/manifest.py`, `mods/options.py`, `mods/api.py`, `mods/native.py`, `mods/store.py`: console-neutral, text in and text out.
 - `app/mods.py`: a project's functions and C for the checks (`Game`), the exports, and the port's build plan.
 - `mods/common_specs.py`, `mods/specs/`, `consoles/<id>/mod_specs/`: the common specs. `app/mod_agents.py`: the
   helpers that write a mod from its spec (the `mods` task, its tools `claim_mod`, `get_mod`, `write_mod_file`,
-  `delete_mod_file`, `finish_mod`, `release_mod`, and `guide("mods")`, `app/guide/mods.md`).
+  `write_mod_options`, `delete_mod_file`, `finish_mod`, `release_mod`, and `guide("mods")`, `app/guide/mods.md`).
 - `Console.recomp_mods`: what a console's recompiler needs for a mod (`consoles/n64/recomp_mods.py`).
 - `app/routes/projects.py` (`/api/mods`, and `mods` on `/api/play`), `app/static/js/modding.js`.
-- Tests: `tests/test_mods.py`, `tests/test_mod_specs.py`, `tests/gui_modding.js`.
+- `consoles/n64/port_wasm/mod_options.c`: the options in a running port, for the mods' getters, the page (`live.c`)
+  and the window's menu (`window/settings.h`).
+- Tests: `tests/test_mods.py`, `tests/test_mod_options.py`, `tests/test_mod_specs.py`, `tests/gui_modding.js`.

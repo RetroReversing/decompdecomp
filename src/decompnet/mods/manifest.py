@@ -1,5 +1,5 @@
 """A mod's manifest, `mod.toml`, with the keys and sections N64Recomp's RecompModTool reads (`[manifest]` and
-`[inputs]`), so a mod made here builds there unchanged. Kept as a file in the mod's folder: it is what gets shared."""
+`[inputs]`, and an option per `[[manifest.config_options]]`: options.py), so a mod made here builds there unchanged. Kept as a file in the mod's folder: it is what gets shared."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import tomllib
 from dataclasses import dataclass, field
 
 from ..network import NetworkError
+from . import options as mod_options
 
 # What a mod's id may be: it names a folder, a zip and C identifiers' prefixes, and N64Recomp uses it in section names.
 ID = re.compile(r"[A-Za-z][A-Za-z0-9_]{1,62}")
@@ -32,6 +33,8 @@ class Manifest:
     # [inputs]: where the recompiler's mod tool finds the built mod and the game's reference symbols
     func_reference_syms_file: str = ""
     data_reference_syms_files: list[str] = field(default_factory=list)
+    # [[manifest.config_options]]: what a player can change without a rebuild
+    options: tuple[mod_options.Option, ...] = ()
 
     def checked(self) -> "Manifest":
         """This manifest, or a NetworkError naming the field to fix."""
@@ -74,7 +77,19 @@ class Manifest:
             f"data_reference_syms_files = {array(self.data_reference_syms_files)}",
             "additional_files = []",
             "",
-        ])
+        ]) + "".join("\n" + option.toml() for option in self.options)
+
+
+def parse_options(text: str) -> tuple[mod_options.Option, ...]:
+    """The options in a text of `[[manifest.config_options]]` tables alone, as the tab's box has them."""
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise NetworkError(f"The options aren't valid TOML: {error}") from None
+    manifest = data.get("manifest", {})
+    if set(data) - {"manifest"} or not isinstance(manifest, dict) or set(manifest) - {"config_options"}:
+        raise NetworkError("Options are written as [[manifest.config_options]] tables, and nothing else goes here")
+    return mod_options.parse(manifest.get("config_options", []))
 
 
 def parse(text: str) -> Manifest:
@@ -106,4 +121,5 @@ def parse(text: str) -> Manifest:
         minimum_recomp_version=one(manifest, "minimum_recomp_version", MINIMUM_RECOMP),
         dependencies=many(manifest, "dependencies"),
         func_reference_syms_file=one(inputs, "func_reference_syms_file"),
-        data_reference_syms_files=many(inputs, "data_reference_syms_files")).checked()
+        data_reference_syms_files=many(inputs, "data_reference_syms_files"),
+        options=mod_options.parse(manifest.get("config_options", []))).checked()

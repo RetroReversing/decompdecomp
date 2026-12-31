@@ -25,12 +25,12 @@ from ..network import NetworkError
 from . import mods
 
 TASK = "mods"
-TOOLS = frozenset({"project_info", "claim_mod", "get_mod", "write_mod_file", "delete_mod_file", "finish_mod",
-                   "release_mod", "list_functions", "get_function", "get_callers", "search_code", "read_file",
+TOOLS = frozenset({"project_info", "claim_mod", "get_mod", "write_mod_file", "write_mod_options",
+                   "delete_mod_file", "finish_mod", "release_mod", "list_functions", "get_function", "get_callers", "search_code", "read_file",
                    "get_context", "get_class", "guess_struct", "read_data", "list_polished_globals",
                    "watch_in_emulator", "get_function_trace", "guide"})
 REQUIRED = frozenset({"project_info", "claim_mod", "write_mod_file", "finish_mod", "release_mod"})
-WRITES = frozenset({"write_mod_file", "delete_mod_file", "finish_mod", "release_mod"})
+WRITES = frozenset({"write_mod_file", "write_mod_options", "delete_mod_file", "finish_mod", "release_mod"})
 LEASE = 1800  # seconds a claim lasts without a write
 SHOWN = 24_000  # characters of a mod's own files a brief shows; a longer mod is read with get_mod
 PROMPT = (
@@ -43,7 +43,8 @@ PROMPT = (
     "game's code does, not from what such games usually do: confirm each function you change by reading it. "
     "Write the mod with write_mod_file(mod, name, source): each write answers with the checks ({checked}), so fix "
     "what they say and write again. A hook needs the function's C in the project (matched); a function without it "
-    "can only be replaced whole with RECOMP_PATCH. Keep the mod small and say in comments what each change is "
+    "can only be replaced whole with RECOMP_PATCH. What the user may want to change is an option "
+    "(write_mod_options), not a #define. Keep the mod small and say in comments what each change is "
     "for.\n"
     "When the checks pass and the mod does what the spec asks, finish_mod(mod, summary): the summary is for the "
     "user, in plain sentences: what the mod changes (which functions, how), and what the spec asked for that it "
@@ -204,6 +205,9 @@ def brief(net, proj, mod_id: str) -> str:
                    + (f"What the user changed in the spec since:\n```diff\n{changed[:6000]}\n```\n"
                       "Change the mod to meet the spec as it is now; keep what still serves it."
                       if changed else "The user asked for another try at the same spec."))
+    if manifest.options:
+        out.append("Its options now (what the player can change without a rebuild):\n```toml\n"
+                   + "\n".join(o.toml() for o in manifest.options).rstrip() + "\n```")
     out.append("Its files now:\n" + _files(record))
     out.append(checked(net, proj, mod_id)[1])
     return "\n\n".join(out)
@@ -236,6 +240,16 @@ def write(net, agent, slug, mod: str, name: str, source: str, folder: str = "") 
         _hold(net, proj, agent, mod)
         _worked(net, proj, agent, "mod_write", f"{mod}/{folder}/{name}")
         return f"Wrote {mod}/{folder}/{name}.\n" + checked(net, proj, mod)[1]
+
+
+def declare(net, agent, slug, mod: str, options: str) -> str:
+    """Set the mod's options, all of them, from their tables, then say what the checks make of the mod."""
+    with net.progress.view():
+        proj = _project(net, slug)
+        mods.declare(net, proj, mod, options)
+        _hold(net, proj, agent, mod)
+        _worked(net, proj, agent, "mod_write", f"{mod}/mod.toml options")
+        return f"Set {mod}'s options.\n" + checked(net, proj, mod)[1]
 
 
 def delete(net, agent, slug, mod: str, name: str, folder: str = "") -> str:

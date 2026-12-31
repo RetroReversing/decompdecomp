@@ -25,7 +25,9 @@ round. The HUD and menus keep their shape; HUD elements that sit at the screen's
 - Widen culling by the same factor.
 - Leave 2D elements at their size. Move the ones anchored to the left and right edges out to the new edges if their
   positions come from one place; if not, leave them and say so.
-- Put the ratio in one `#define` at the top of the mod so the user can change it (21:9, 16:10).
+- Make the ratio an option of the mod (`write_mod_options`), so the player changes it as the game runs: an Enum with
+  id `aspect`, choices `4:3`, `16:10`, `16:9` and `21:9`, default `16:9`. Read it each time the projection is made
+  and work the width and the culling out from it; `4:3` gives the game's own picture back.
 
 ## Done when
 

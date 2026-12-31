@@ -961,6 +961,7 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "get_mod": lambda net, agent, slug, mod, name="": _mod_agents().get(net, slug, mod, name),
     "write_mod_file": lambda net, agent, slug, mod, name, source, folder="":
         _mod_agents().write(net, agent, slug, mod, name, source, folder),
+    "write_mod_options": lambda net, agent, slug, mod, options: _mod_agents().declare(net, agent, slug, mod, options),
     "delete_mod_file": lambda net, agent, slug, mod, name, folder="":
         _mod_agents().delete(net, agent, slug, mod, name, folder),
     "finish_mod": lambda net, agent, slug, mod, summary: _mod_agents().finish(net, agent, slug, mod, summary),
@@ -2214,6 +2215,12 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
         Answers with the checks on the mod: each use of the mod API against the project's functions, and whether it
         compiles where this computer can tell."""
         return await run(ctx, "write_mod_file", mod=mod, name=name, source=source, folder=folder)
+
+    @tool
+    async def write_mod_options(ctx: Context, mod: str, options: str) -> str:
+        """Mod helpers: set what the player can change of the mod you hold without a rebuild, all of its options at
+        once, as N64Recomp's [[manifest.config_options]] TOML tables (guide("mods"), "Options"). Empty text: none."""
+        return await run(ctx, "write_mod_options", mod=mod, options=options)
 
     @tool
     async def delete_mod_file(ctx: Context, mod: str, name: str, folder: str = "") -> str:
