@@ -18,6 +18,10 @@ class FileCache:
     def scan(self):
         return _Scan(self)
 
+    def readonly(self):
+        """A bounded view for capture outside the project lock; shared LRU/admissions stay untouched."""
+        with self.lock:return _ReadOnly(dict(self.files))
+
     def get(self, path, info):
         with self.lock:return self._get(path,info)
 
@@ -76,3 +80,17 @@ class _Scan:
 
     def put(self, path, info, text):
         with self.cache.lock:self.cache._put(path,info,text,self.protected)
+
+
+class _ReadOnly:
+    def __init__(self, files):
+        self.files=files
+
+    def scan(self):
+        return self
+
+    def get(self, path, info):
+        return self.files.get(FileCache.key(path,info))
+
+    def put(self, path, info, text):
+        pass  # A miss is read normally, but capture never admits it to a shared cache.

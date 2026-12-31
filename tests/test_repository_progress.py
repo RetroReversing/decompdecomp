@@ -584,3 +584,158 @@ def test_draft_cleanup_batches_names_without_reading_unrelated_sources(progress,
     draft.write_text('new unacknowledged draft\n')
     assert net.progress.prune_matched_drafts('game') == 0
     assert draft.read_text() == 'new unacknowledged draft\n'
+
+
+@pytest.mark.parametrize('slow_part', ['files', 'baseline'])
+@pytest.mark.parametrize('nested', [False, True])
+def test_slow_capture_releases_recursive_lock_for_match_write(progress, monkeypatch, slow_part, nested):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import nullcontext
+
+    net, root, _ = progress
+    store = net.project_store('game')
+    lock = net.progress._project_lock('game')
+    original_read, original_baseline = saves._read_owned, repository_progress._disk_hashes
+    active, paused, finished = False, False, threading.Event()
+    newer = 'void f(void) { /* newer verified match */ return; }'
+    def write_match():
+        with lock, store.tx() as db:
+            db.execute("UPDATE functions SET matched_source=? WHERE name='f'", (newer,))
+        finished.set()
+    def pause():
+        nonlocal paused
+        if active and not paused:
+            paused = True
+            future = pool.submit(write_match)
+            assert finished.wait(2), 'Slow snapshot reading blocked a match writer'
+            future.result(timeout=2)
+    def read(folder):
+        files = original_read(folder)
+        if slow_part == 'files':pause()
+        return files
+    def baseline(*args):
+        rows = original_baseline(*args)
+        if slow_part == 'baseline':pause()
+        return rows
+    def log(_):pass
+    def phase(value):
+        nonlocal active
+        active = value['phase'] == 'Reading saved progress'
+    log.progress = phase
+    monkeypatch.setattr(saves, '_read_owned', read)
+    monkeypatch.setattr(repository_progress, '_disk_hashes', baseline)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        # Automatic commits already hold the lock when snapshot recursively enters it.
+        with lock if nested else nullcontext():
+            files, _, _ = repository_progress.snapshot(net, 'game', root, log)
+    assert paused and finished.is_set()
+    assert files['src/f.c'] == (newer + '\n').encode()
+
+
+def test_capture_retries_are_bounded_and_folder_rebinding_is_refused(progress, monkeypatch, tmp_path):
+    net, root, _ = progress
+    store = net.project_store('game')
+    original = saves._read_owned
+    active, reads, rebind = False, [], False
+    def log(_):pass
+    def phase(value):
+        nonlocal active
+        active = value['phase'] == 'Reading saved progress'
+    log.progress = phase
+    def read(folder):
+        files = original(folder)
+        if active:
+            reads.append(True)
+            with store.tx() as db:
+                if rebind:
+                    row = db.execute("SELECT config FROM projects WHERE slug='game'").fetchone()
+                    cfg = json.loads(row['config'])
+                    cfg['progress_folder'] = str(tmp_path/'different-save')
+                    db.execute("UPDATE projects SET config=? WHERE slug='game'", (json.dumps(cfg),))
+                else:
+                    db.execute("UPDATE functions SET matched_source=? WHERE name='f'",
+                               (f'void f(void) {{ /* match {len(reads)} */ return; }}',))
+        return files
+    monkeypatch.setattr(saves, '_read_owned', read)
+    before = git(root, 'rev-parse', 'HEAD')
+    with pytest.raises(NetworkError, match='kept changing'):
+        repository_progress.snapshot(net, 'game', root, log)
+    assert len(reads) == repository_progress.CAPTURE_ATTEMPTS
+    assert git(root, 'rev-parse', 'HEAD') == before
+    rebind = True
+    with pytest.raises(NetworkError, match='folder changed'):
+        repository_progress.snapshot(net, 'game', root, log)
+    assert git(root, 'rev-parse', 'HEAD') == before
+
+
+def test_snapshot_read_exception_restores_outer_lock(progress, monkeypatch):
+    net, root, _ = progress
+    lock, active = net.progress._project_lock('game'), False
+    original = saves._read_owned
+    def log(_):pass
+    def phase(value):
+        nonlocal active
+        active = value['phase'] == 'Reading saved progress'
+    log.progress = phase
+    def read(folder):
+        if active:raise OSError('synthetic read failure')
+        return original(folder)
+    monkeypatch.setattr(saves, '_read_owned', read)
+    with lock:
+        with pytest.raises(OSError, match='synthetic read failure'):
+            repository_progress.snapshot(net, 'game', root, log)
+        assert lock._is_owned() and lock.owner().depth == 1
+    assert lock.owner() is None
+
+
+def test_detached_legacy_disk_hashes_do_not_migrate_or_cache():
+    import threading
+    from types import SimpleNamespace
+
+    from decompnet.app.progress import _Snapshot
+    content = {'src/f.c': 'void f(void) {}\n'}
+    class Legacy:
+        def one(self, sql, *args):
+            return {'format': 1, 'disk': json.dumps(content)}
+    net = SimpleNamespace(progress=SimpleNamespace(lock=threading.RLock(), baselines={}))
+    assert repository_progress._disk_hashes(net, Legacy(), 1) == _Snapshot.of(content).files
+    assert net.progress.baselines == {}
+
+
+@pytest.mark.parametrize('progress', ['n64'], indirect=True)
+def test_target_only_change_retries_even_without_a_progress_dirty_change(progress, monkeypatch):
+    net, root, _ = progress
+    store = net.project_store('game')
+    original, active, reads = saves._read_owned, False, []
+    def log(_):pass
+    def phase(value):
+        nonlocal active
+        active = value['phase'] == 'Reading saved progress'
+    log.progress = phase
+    def read(folder):
+        files = original(folder)
+        if active:
+            reads.append(True)
+            if len(reads) == 1:
+                before = net.progress.publish_token('game')
+                with store.tx() as db:
+                    db.execute("UPDATE functions SET target=? WHERE name='f'", (b'changed target',))
+                assert net.progress.publish_token('game') == before
+        return files
+    monkeypatch.setattr(saves, '_read_owned', read)
+    repository_progress.snapshot(net, 'game', root, log)
+    assert len(reads) == 2
+
+
+@pytest.mark.parametrize('progress', ['n64'], indirect=True)
+def test_snapshot_does_not_unlock_an_existing_write_transaction(progress, monkeypatch):
+    net, root, _ = progress
+    lock = net.progress._project_lock('game')
+    original = saves._read_owned
+    def read(folder):
+        assert lock._is_owned()
+        return original(folder)
+    monkeypatch.setattr(saves, '_read_owned', read)
+    with net.project_store('game').tx():
+        repository_progress.snapshot(net, 'game', root, print)

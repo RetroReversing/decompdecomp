@@ -231,3 +231,27 @@ def test_split_manifest_cache_and_split_manifest_dict():
     # Mutating caller's dict must not poison the cached split.
     from_text[saves.MANIFEST] = 'mutated'
     assert saves.split_manifest(joined) == from_dict
+
+
+def test_readonly_view_reuses_warm_files_without_shared_mutation(tmp_path, monkeypatch):
+    (tmp_path/'src').mkdir()
+    first, second = tmp_path/'src/a.c', tmp_path/'src/b.c'
+    first.write_text('int a;')
+    cache = FileCache()
+    _read(tmp_path, cache=cache)
+    view = cache.readonly()
+    before = list(cache.files.items()), dict(cache.sizes), cache.bytes
+    original, reads = Path.read_text, []
+    def read(path, *args, **kwargs):
+        reads.append(path.name)
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, 'read_text', read)
+    second.write_text('int b;')
+    assert _read(tmp_path, cache=view) == {'src/a.c':'int a;', 'src/b.c':'int b;'}
+    assert reads == ['b.c']
+    assert (list(cache.files.items()), dict(cache.sizes), cache.bytes) == before
+    first.write_text('int changed;')
+    reads.clear()
+    assert _read(tmp_path, cache=view)['src/a.c'] == 'int changed;'
+    assert set(reads) == {'a.c', 'b.c'}
+    assert (list(cache.files.items()), dict(cache.sizes), cache.bytes) == before
