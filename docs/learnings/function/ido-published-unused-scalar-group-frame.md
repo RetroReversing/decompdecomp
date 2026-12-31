@@ -17,7 +17,7 @@ initially combined, so the historical 9 → 0 comparison alone did not isolate t
 
 A subsequent controlled ablation began from the independently verified exact source and deleted
 **only the entire five-scalar group**. It kept the goal pointer type, the vector declaration, all other
-declarations and every used statement unchanged. The full executable body was byte-identical.
+declarations and every used statement unchanged. The used C statement text was byte-identical.
 One attach-only private compile measured this child against the same target; it did not reopen,
 edit or submit the matched function.
 
