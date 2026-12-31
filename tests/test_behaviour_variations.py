@@ -216,6 +216,14 @@ def test_a_change_depends_on_the_seed_the_call_and_its_number_only():
     assert first != [values(2, PICK, 1, n) for n in range(20)] and first != [values(1, PICK, 2, n) for n in range(20)]
 
 
+def test_a_size_stays_a_size():
+    """A game's allocator asked for -444,167 bytes instead of 460,800 differed only in how each side writes a word to an
+    address the console can't."""
+    plan = variations.Plan([variations.Target(("gpr", 5), "a1", 460800)])
+    values = [variations._signed(variations.changed(plan, 1, PICK, 1, n)[0][1], 4) for n in range(300)]
+    assert all(v >= 0 and v % 4 == 0 for v in values) and len(set(values)) > 50
+
+
 def test_the_constants_are_the_ones_the_code_compares_with():
     asm = "addiu $sp, $sp, -0x18\nslti $at, $v0, 0x64\nlw $v0, 0x44($a0)\nsll $v0, $v0, 2\nlui $at, 0x42C8\n" \
           "lui $v0, %hi(D_80001000)\naddiu $at, $zero, -3\nbeqz $v0, .L80001000\n"

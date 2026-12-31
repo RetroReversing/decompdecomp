@@ -234,18 +234,23 @@ def _integer(rng: random.Random, target: Target, constants: list[int]) -> int:
     width = target.value_width
     low, high = (-(1 << 8 * width - 1), (1 << 8 * width - 1) - 1) if target.signed else (0, (1 << 8 * width) - 1)
     now = _signed(target.now, width) if target.signed else target.now & ((1 << 8 * width) - 1)
+    # A large multiple of 4 is usually a size or an offset, so it stays one: a word at an odd address stops the console,
+    # and each side's build writes it in its own way. What isn't negative stays so, but for -1, which often means none:
+    # asked for -444,167 bytes, a game's allocator wrote wherever that led.
+    step = 4 if abs(now) >= 64 and not now % 4 else 1
+    least = (0 if step == 4 else -1) if now >= 0 else low
     ways: list[Callable[[], int]] = [
-        lambda: now + rng.choice((-4, -3, -2, -1, 1, 2, 3, 4)),
-        lambda: now ^ 1 << rng.randrange(8 * min(width, 2)),
-        lambda: rng.randint(0, 16),
-        lambda: rng.randint(-2 * abs(now) - 8, 2 * abs(now) + 8),
-        lambda: rng.choice((0, 1, -1) if width >= 4 else (0, 1, -1, low, high))]
+        lambda: now + step * rng.choice((-4, -3, -2, -1, 1, 2, 3, 4)),
+        lambda: now ^ step << rng.randrange(8 * min(width, 2) - (2 if step == 4 else 0)),
+        lambda: step * rng.randint(0, 16),
+        lambda: step * rng.randint(min(0, 2 * now) // step, (max(0, 2 * now) + 8) // step),
+        lambda: 0 if step == 4 else rng.choice((0, 1, -1) if width >= 4 else (0, 1, -1, low, high))]
     if constants:
         ways += [lambda: rng.choice(constants), lambda: rng.choice(constants) + rng.choice((-1, 0, 1))] * 2
     value = now
     for _ in range(8):  # (a way that gives the value it has already, or one that doesn't fit: another)
         value = rng.choice(ways)()
-        if value != now and low <= value <= high:
+        if value != now and low <= value <= high and (value >= least or value in constants):
             break
     else:
         value = now + 1 if now < high else now - 1
@@ -299,13 +304,14 @@ def run(planner: Planner, side, name: str, vram: int, base: Path, label, call: i
     out = Outcome(seed, count)
     if count <= 0:
         return out
-    side_of, started = planner.side_of, time.monotonic()
+    side_of = planner.side_of
     work = Path(f"{base}.variation")
     try:
         plan = planner.plan(name, base)
         if not plan.targets:
             out.why = "it takes no number and reads none through its arguments"
             return out
+        started = time.monotonic()  # (the first plan of a game recovers its struct layouts: not this function's time)
         for number in range(1, count + 1):
             if stop() or time.monotonic() - started >= seconds:
                 out.why = "stopped" if stop() else f"out of time after {seconds:.0f} s"
