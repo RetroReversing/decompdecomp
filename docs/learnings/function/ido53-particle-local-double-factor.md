@@ -6,7 +6,7 @@ evidence: verified
 date: 2026-12-31
 ---
 
-**LOCAL BYTE-EXACT / NOT SAVED.** The local judge returned 0 and byte-identical for a 450-instruction particle renderer; a separate coordinator independently recompiled the same source hash with terminal exit 0 and the same verdict. At the time of recording, the application has not saved this source or applied its compiler profile. This entry claims local verification only; it adds no saved match or progress credit.
+**SAVED / INDEPENDENTLY VERIFIED.** On 2026-12-31, a fresh owned compiler trial returned EXACT, and one ordinary suggestion reverified and saved the exact source, header and function-specific compiler profile together. Root independently confirmed `matched`, best score 0 and all 450 instruction rows equal. A separate audit of all 1,384 saved sources reported no errors and included this exact source hash. The original record in PR #10864 described the earlier local-only stage; this follow-up updates publication status without changing the measured experiments below.
 
 The function is `renderParticles`, native `func_8002F968`, address `0x8002F968`, unit `main`, in the user-owned Quake project. The exact profile is IDO 5.3:
 
@@ -73,6 +73,10 @@ Other inherited controls: the supplied full SDK source under IDO 7.1 with the sa
 
 The exact score came from the app's attach-only ROM judge via `fast_judge.py`, including ordinary linking and data checks. Root then independently compiled the final source under the exact profile and confirmed score 0/byte-identical. The original local fast-judge run retained its complete diff but did not retain an exact ELF; do not infer one from the earlier retained IDO 7.1 object.
 
+Publication used fresh diagnostic trial `bf40de63b481cb4ff216`, whose stored source and header hashes matched those above. The single suggestion completed successfully after 78 seconds; the supported client collected the same pending call rather than launching another submission. Read-only saved state confirmed source content key `43f99acdc4062572afb2c6be92ad58961293ced2b220d4233b4551bd1cc289c5`, status `matched` and best score 0. Both the older owned session and the publication session were revoked and removed, with no claim left. Neighbouring compiler settings were unchanged.
+
+Root's independent saved diff contains 450 rows, zero unequal rows and no error; its private `diff.json` has SHA-256 `2e226c4f18af53f86645520b647bce6cef3898fc2c77852b0c52825f67a40c5c`. This is saved-state verification in addition to the independent local compilation above.
+
 Actual native literals are float 1.3, double 0.02 and exact 4. The unresolved anonymous 1.3f diagnostic in the 1862 baseline disappears at 312 once instruction positions align; the existing fine-grained linker then places it. A proposed anonymous-literal fallback investigation was therefore not needed for this match and must not be described as its fix. There is no compiler/literal-pool workaround in the exact C.
 
 ## Repair audit and limits
@@ -89,4 +93,4 @@ The audit of pinned decomprepair 0.6.716 found nearby families:
 
 A scoped extension for a real shared double arithmetic factor was queued as repair request `1798724937-3003`, with private 12-point before/exact after sources and the full evidence. Filing used `--anyway`, deliberately skipping the automatic compiler preflight after exactness. The audit did not exhaustively execute every existing family or prove that no existing chain reaches the same result.
 
-An unrestricted JSON numeric regex would not prove the expression's existing double conversions, lexical binding or the safety of sharing a local. A builder should first reuse existing typed/scope analysis, then extend the nearest family with explicit rejection of integer/single-only arithmetic, rounding changes, macros, shadowing, volatile/address-taken operands and initializer-order changes. No rule, Rust module, release, pin or app change is claimed here. The factor-only child scores 10; only the recorded used-declaration grouping reaches 0.
+An unrestricted JSON numeric regex would not prove the expression's existing double conversions, lexical binding or the safety of sharing a local. A builder should first reuse existing typed/scope analysis, then extend the nearest family with explicit rejection of integer/single-only arithmetic, rounding changes, macros, shadowing, volatile/address-taken operands and initializer-order changes. No repair rule, Rust module, library release or dependency pin is claimed here; only the function-specific save described above was applied. The factor-only child scores 10; only the recorded used-declaration grouping reaches 0.
