@@ -57,7 +57,7 @@ if (r/'fail-full').exists():sys.exit(1)
           {'id':2,'name':'curated','vram':8192,'matched_source':'void curated(void) { changed(); }','unit':''}]
     class Store:
         def all(self,query,*args):
-            if "status='matched'" in query:return rows
+            if "status='matched'" in query:return [{'target':b'',**x} for x in rows]
             if 'FROM symbols' in query or "status='asm'" in query or 'rom_offset' in query:return []
             return [{'name':x['name'],'vram':x['vram']}for x in rows]
         def one(self,query,*args):return None if 'FROM attempts' in query else {'n':len(rows)}
