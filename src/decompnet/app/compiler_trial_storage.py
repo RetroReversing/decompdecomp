@@ -41,6 +41,8 @@ def install_measurements(db):
                'score NUMERIC,score_known INTEGER NOT NULL,created_at REAL NOT NULL)')
     db.execute(f'CREATE INDEX IF NOT EXISTS compiler_measurements_function '
                f'ON {MEASUREMENTS}(project_id,function_id,created_at)')
+    db.execute(f'CREATE INDEX IF NOT EXISTS compiler_measurements_minimum '
+               f'ON {MEASUREMENTS}(project_id,function_id,score_known,score,created_at)')
 
 
 def measurement(result):
@@ -79,10 +81,12 @@ def work_rows(store, pid, function, since, limit, legacy_limit):
         for row in source.all(query+'AND (t.created_at>=? OR t.created_at IS NULL) '
                               'ORDER BY t.created_at DESC,t.id DESC LIMIT ?', pid, function, since, limit + 1):
             current[row['id']] = row
-        missing = 'AND m.trial_id IS NULL ' if compact else ''
-        for row in source.all(query+'AND t.created_at<? '+missing+
+        # Bound the candidates before looking for missing old summaries. Filtering missing summaries in SQL
+        # before LIMIT would scan an arbitrarily long modern history just to discover it has no old payloads.
+        for row in source.all(query+'AND t.created_at<? '+
                               'ORDER BY t.created_at DESC,t.id DESC LIMIT ?', pid, function, since, legacy_limit):
-            older[row['id']] = row
+            if row['score_known'] is None:
+                older[row['id']] = row
     order = lambda row: (row['created_at'] if type(row['created_at']) in (int, float) else float('inf'), row['id'])
     return {'baseline': baseline,
             'current': sorted(current.values(), key=order, reverse=True)[:limit + 1],
