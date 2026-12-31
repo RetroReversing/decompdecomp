@@ -51,7 +51,7 @@ def apply(net, agent, proj, bundle, toolchain, flags):
     if claim and claim['agent_id']!=agent.id:
         raise NetworkError('This function is being worked on by another agent. Apply the suggestion after it is released.')
     acquired=not claim
-    if acquired and not net.permuter._hold(agent,fn,count_turn=False,seconds=60):
+    if acquired and not net.permuter._hold(agent,fn,count_turn=False,seconds=prepared_evidence.SAVE_HOLD_SECONDS):
         raise NetworkError('This function became busy. Apply the suggestion after it is released.')
     try:
         fresh=net.project_row(proj['slug']);fn=net._function(fn['name'],proj['slug'])
