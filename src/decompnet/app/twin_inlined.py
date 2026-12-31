@@ -20,8 +20,10 @@ from itertools import zip_longest
 
 from ..arch.mips_flow import Flow, add
 from ..forks import csource
+from ..store import rows_of
 from . import lookalike_profiles as literal_text
 from . import regional_adapt, twin_evidence, twins
+from .lookalike_donors import matched_version
 from .twin_arms import _kind
 from .twin_statements import Unwritten, partly, places
 from .twin_statements import signature as signed
@@ -37,8 +39,13 @@ FEW = .15         # of them, past a call of the caller's own, that only happen t
 REPEATS = 6       # times one function may be inlined in another
 STARTS = 16       # sources judged for one function
 PROJECTS = 2
-_CACHE: OrderedDict = OrderedDict()  # project -> {function id: (hash of its code, its runs)}
+_CACHE: OrderedDict = OrderedDict()  # project -> _Runs
 _LOCK = threading.Lock()
+
+
+class _Runs(dict):
+    """{function id: its runs}, and the matched_version they were read at."""
+    version = None
 
 
 def core(words):
@@ -58,14 +65,18 @@ def _runs(kinds):
 
 
 def _indexed(store, proj, big):
-    """{function id: its runs} of the project's matched functions; only new or changed ones are read."""
+    """{function id: its runs} of the project's matched functions; only new or changed ones are read, and nothing
+    while the matched ones are the same (lookalike_donors.matched_version)."""
+    version = matched_version(store, proj['id'])
     with _LOCK:
-        held = _CACHE.setdefault((id(store), proj['id']), {})
+        held = _CACHE.setdefault((id(store), proj['id']), _Runs())
         _CACHE.move_to_end((id(store), proj['id']))
         while len(_CACHE) > PROJECTS:
             _CACHE.popitem(last=False)
-        rows = store.all("SELECT id,size FROM main.functions WHERE project_id=? AND status='matched' AND n_insns BETWEEN ? AND ?",
-                         proj['id'], SHORTEST, LONGEST)
+        if version is not None and held.version == version:
+            return dict(held)
+        rows = rows_of(store, ('id', 'size'), "SELECT * FROM main.functions WHERE project_id=? AND status='matched' "
+                       'AND n_insns BETWEEN ? AND ?', proj['id'], SHORTEST, LONGEST)
         wanted = [r['id'] for r in rows if r['id'] not in held]
         for start in range(0, len(wanted), 500):
             some = wanted[start:start + 500]
@@ -73,6 +84,7 @@ def _indexed(store, proj, big):
                 held[row['id']] = array('Q', _runs([k for _, k in core(twin_evidence.words(row['target'] or b'', big))]))
         for gone in held.keys() - {r['id'] for r in rows}:
             del held[gone]
+        held.version = version  # (taken before the read: a change made meanwhile is read next time)
         return dict(held)
 
 

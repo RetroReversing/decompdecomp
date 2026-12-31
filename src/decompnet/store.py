@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+import json
 import logging
 import os
 import sqlite3
@@ -593,6 +594,12 @@ def code_stamp() -> str | None:
 _SHM_LOCK = threading.Lock()  # opening and closing any Store's -shm descriptor (moments; never held for a read)
 
 
+def rows_of(store, columns: tuple[str, ...], sql: str, *args) -> list:
+    """Store.in_one_step, or every row the usual way from a stand-in that hasn't got it."""
+    read = getattr(store, 'in_one_step', None)
+    return store.all(sql, *args) if read is None else read(columns, sql, *args)
+
+
 class Store:
     has_functions = True  # (a transcript's database has none)
     project_slug = None  # set on a project's own database, for diagnostics (db_diagnostics)
@@ -1099,7 +1106,9 @@ class Store:
         commits = getattr(self, '_commit_seq', 0)
         kept = getattr(self, '_revision_snapshot', None)
         if kept is None or kept[0] != (commits, stamp):
-            revisions = {row['kind']: row['revision'] for row in self.all('SELECT kind,revision FROM read_revisions')}
+            # (one step: every compile asks this again after each commit, and see in_one_step)
+            row = self.one('SELECT json_group_object(kind,revision) AS revisions FROM read_revisions')
+            revisions = json.loads(row['revisions'])
             kept = self._revision_snapshot = ((commits, stamp), revisions)  # (stamp taken before the read)
         return kept[1].get(key, 0)
 
@@ -1472,6 +1481,16 @@ class Store:
 
     def all(self, sql: str, *args) -> list[sqlite3.Row]:
         return self._read(sql, args, single=False)
+
+    def in_one_step(self, columns: tuple[str, ...], sql: str, *args) -> list[dict]:
+        """The rows of `sql` as dicts of its `columns` (integers and text, never blobs), read in one SQLite step.
+
+        sqlite3 lets the interpreter go at every step and has to get it back: with Autopilot's lanes all busy, a few
+        thousand rows took 4 to 12 s of wall time for a quarter of a second of work. One step that gathers them as JSON
+        waits for the interpreter once."""
+        names = ','.join(columns)
+        row = self.one(f'SELECT json_group_array(json_array({names})) AS rows FROM (SELECT {names} FROM ({sql}))', *args)
+        return [dict(zip(columns, values)) for values in json.loads(row['rows'])]
 
     def scan(self, sql, consume, *args):
         """Consume a query's rows before releasing its reader, without a temporary result list."""
