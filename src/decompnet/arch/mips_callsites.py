@@ -25,7 +25,7 @@ _LABEL = re.compile(r'^\s*(?:\.L\w+|\w+):\s*$')
 _REG = re.compile(r'\$(\w+)')
 # the float result register, as the listing names it ($fv0 in the N64's and PlayStation's, $f0 elsewhere)
 # (and the float argument registers, $f12/$f14 as $fa0/$fa1, a double's second half with its first)
-_ALIAS = {'f0': 'fv0', 'fv0f': 'fv0', 'f1': 'fv0', 'f12': 'fa0', 'fa0f': 'fa0', 'f13': 'fa0', 'f14': 'fa1',
+_ALIAS = {'2': 'v0', '3': 'v1', 'f0': 'fv0', 'fv0f': 'fv0', 'f1': 'fv0', 'f12': 'fa0', 'fa0f': 'fa0', 'f13': 'fa0', 'f14': 'fa1',
           'fa1f': 'fa1', 'f15': 'fa1'}
 
 _STORES = frozenset({'sb', 'sh', 'sw', 'swl', 'swr', 'sd', 'sdl', 'sdr', 'swc1', 'sdc1', 'swc2', 'sc', 'scd', 'sq'})
@@ -84,7 +84,7 @@ def _kind(op):
 
 
 
-def _scan(rows, start):
+def _scan(rows, start, stop_at_labels=False):
     """The use of the call at rows[start]: {'use', 'kind', 'at'} (see the module docstring)."""
     state = {r: None for r in _TRACKED}  # 'read' | 'written'
     reads_v1 = False
@@ -95,6 +95,8 @@ def _scan(rows, start):
     for at in range(start + 2, min(len(rows), start + 2 + WINDOW)):
         _, op, rest, _, label = rows[at]
         if label:
+            if stop_at_labels:
+                break
             continue
         read, written = effects(op, rest)
         # a call's delay slot is the instruction after it; handled by pending_stop below
@@ -136,9 +138,10 @@ def _scan(rows, start):
     return {'use': 'unknown', 'kind': None, 'at': None}
 
 
-def sites(asm, name, before=3, after=7):
+def sites(asm, name, before=3, after=7, *, stop_at_labels=False):
     """Every call of `name` in a function's assembly: [{kind ('call' or 'tail'), index, use, result kind, excerpt}].
 
+    `stop_at_labels` prevents prototype inference from crossing an incoming control-flow join.
     `excerpt` is the instructions around the call (`before` setting up arguments, the call, its delay slot and
     `after` more), each as the listing wrote it."""
     rows = parse(asm)
@@ -146,7 +149,7 @@ def sites(asm, name, before=3, after=7):
     for i, (address, op, rest, raw, label) in enumerate(rows):
         if label or op not in ('jal', 'j') or rest.split()[:1] != [name]:
             continue
-        verdict = {'use': 'unknown', 'kind': None, 'at': None} if op == 'j' else _scan(rows, i)
+        verdict = {'use': 'unknown', 'kind': None, 'at': None} if op == 'j' else _scan(rows, i, stop_at_labels)
         lo, hi = max(0, i - before), min(len(rows), i + 2 + after)
         out.append({'kind': 'tail' if op == 'j' else 'call', 'index': i, 'address': address, 'use': verdict['use'],
                     'result': verdict['kind'], 'excerpt': [r[3] for r in rows[lo:hi]], 'mark': i - lo})

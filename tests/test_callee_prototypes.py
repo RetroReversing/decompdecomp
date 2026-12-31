@@ -150,3 +150,40 @@ def test_a_void_callee_whose_result_the_caller_reads_is_left_to_m2c():
     assert not read('jal spawn\naddu $s0, $v0, $zero\nlui $v0, 1\nsw $v0, 0($s0)\n', 'spawn')  # (the slot runs before the call)
     assert not read('jal spawn\nnop\n.L800:\naddu $s0, $v0, $zero\n', 'spawn')
     assert not read('jal spawn\nnop\njal other\nnop\naddu $s0, $v0, $zero\n', 'spawn')
+
+
+def test_float_result_evidence_respects_overwrites_and_control_flow():
+    read = callee_prototypes.result_read
+    for result in ('f0', 'fv0', 'fv0f'):
+        assert read(f'jal length\nnop\ncvt.d.s $f2, ${result}\n', 'length')
+        assert read(f'jal length\nnop\nswc1 ${result}, 0($s0)\n', 'length')
+        assert not read(f'jal length\nnop\nmtc1 $zero, ${result}\nswc1 ${result}, 0($s0)\n', 'length')
+    assert read('jal length\nnop\ncvt.s.d $f4, $f0\n', 'length')
+    assert read('jal length\nnop\nmfc1 $s0, $f0\n', 'length')
+    assert read('jal length\nnop\njal consume\nmov.s $f12, $f0\n', 'length')
+    assert not read('jal length\nmov.s $f12, $f0\njr $ra\nnop\n', 'length')
+    assert not read('jal length\nnop\nlwc1 $f0, 0($s0)\nmov.s $f12, $f0\n', 'length')
+    assert not read('jal length\nnop\njal other\nnop\nmov.s $f12, $f0\n', 'length')
+    assert not read('jal length\nnop\nb label\nnop\nmov.s $f12, $f0\n', 'length')
+    assert not read('jal length\nnop\nlabel:\nmov.s $f12, $f0\n', 'length')
+    assert read('jal length\nnop\naddu $s0, $2, $zero\n', 'length')
+
+
+def test_float_consumption_prevents_matched_void_prototype_injection():
+    class Store:
+        def all(self, *args):
+            return [{'name': 'length', 'matched_source': 'void length(float *v) { helper(v); }'}]
+
+    class Net:
+        def project_store(self, project):
+            return Store()
+
+    def prototypes(assembly, processor='mips'):
+        return callee_prototypes.of_callees(Net(), {'id': 1, 'arch': processor}, {'name': 'outer'}, assembly, '')[0]
+
+    assert prototypes('jal length\nnop\ncvt.d.s $f2, $f0\n') == []
+    assert prototypes('jal length\nnop\nmtc1 $zero, $f0\ncvt.d.s $f2, $f0\n') == [
+        f'void length(float *); {CALLEE_MARK}']
+    # Other processors have no call-site reader yet; do not interpret their assembly as MIPS.
+    for processor in ('arm', 'ppc', 'x86'):
+        assert not callee_prototypes.result_read('jal length\nnop\ncvt.d.s $f2, $f0\n', 'length', processor)
