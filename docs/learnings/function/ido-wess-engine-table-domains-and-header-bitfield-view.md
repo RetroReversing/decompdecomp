@@ -171,7 +171,7 @@ rows and receipts remain outside the repository. This entry publishes no game C 
 Before narrowing the match, 16 complete genuine WESS C units plus the unchanged remainder of `wessarc.c` compiled
 under the same profile. Every downloaded C/H file was verified against the pinned public commit's git blob hash,
 with SHA-256 receipts. Only source C and required headers were fetched. The already installed pinned libultra
-headers were used; no SDK C, media, assets or audio files were compiled or downloaded.
+headers were used; no libultra C, media, assets or audio files were compiled or downloaded.
 
 | Public source unit | Bounded functions | Same-size eligible-target pairs |
 | --- | ---: | ---: |
