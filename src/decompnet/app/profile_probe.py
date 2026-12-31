@@ -873,7 +873,8 @@ def marker_lead(net, proj, fn, own):
 def _target_lead(net, proj, own, words, lead):
     """`lead` with what newer rules read in the target's code, so that passes finished before them are made again for
     the functions they apply to and no others: a console hint that refutes the function's own compiler, doubles in
-    register pairs under `-mfp64`, and a C++ function with a four-entry jump table."""
+    register pairs under `-mfp64`, a C++ function with a four-entry jump table, and moves written as `daddu` (the
+    split-addresses build of gcc-2.8.1-pm)."""
     from .. import consoles
     from . import fp_fingerprints, ido_releases
     try:
@@ -887,6 +888,7 @@ def _target_lead(net, proj, own, words, lead):
     except Exception:  # noqa: BLE001 - it only decides whether to look again
         return lead
     lead = (lead, 'refuted', *refuted) if refuted else lead
+    lead = (lead, 'split moves') if any(h['family'] == 'gcc281_split_addresses' for h in hints) else lead
     lead = (lead, 'tabled c++') if tabled else lead
     return (lead, 'double pairs') if pairs else lead
 
