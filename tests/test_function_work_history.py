@@ -124,9 +124,15 @@ def test_missing_diagnostic_payload_only_blocks_the_applicable_session(tmp_path,
 @pytest.mark.parametrize('result', [
     {'score': 18, 'matched': False}, {'score': None, 'held_score': 7, 'matched': False},
     {'score': 0, 'exact': True, 'matched': True}, {'score': None, 'matched': False}])
-def test_project_diagnostic_returns_raw_structured_measurement_without_parsing_text(monkeypatch, result):
-    console = SimpleNamespace(file_compiler=lambda *a: 'own', project_compilers=lambda *a: [SimpleNamespace(id='own')])
+@pytest.mark.parametrize('compiler', ['current', 'alternate'])
+def test_project_diagnostic_returns_raw_structured_measurement_without_parsing_text(monkeypatch, result, compiler):
+    restored = []
+    console = SimpleNamespace(
+        file_compiler=lambda *a: 'own', file_flags=lambda *a: ['-O2'],
+        project_compilers=lambda *a: [SimpleNamespace(id='own'), SimpleNamespace(id='alternate')],
+        set_file_compiler=lambda fp, source, value: restored.append(value))
     monkeypatch.setattr('decompnet.app.forkengine.consoles.get', lambda *a: console)
+    monkeypatch.setattr('decompnet.app.forkengine.profile_attempts.keep', lambda *a: None)
     unit = SimpleNamespace(source='source.c', name='unit')
     fp = SimpleNamespace(unit=lambda *a: unit, source_is_linked=lambda *a: False)
     # A real Path keeps the mock boundary at source reading, never at a compiler command.
@@ -138,13 +144,15 @@ def test_project_diagnostic_returns_raw_structured_measurement_without_parsing_t
         _fn=lambda *a: {'name': 'f', 'unit': 'unit', 'status': 'open'},
         net=SimpleNamespace(links=SimpleNamespace(get=lambda *a: None)),
         _hold_for_try=lambda *a: None,
+        _build_locks={1: nullcontext()}, _build_unit=lambda *a: restored.append('rebuilt original'),
         _tree=lambda *a: SimpleNamespace(shared=nullcontext, exclusive=nullcontext),
         _unit_lock=lambda *a: nullcontext(), _baseline=lambda *a: None,
         _attempt=lambda *a, **k: result | {'text': 'unparseable display text'})
-    got = ForkEngine.try_compiler(engine, None, 'game', 'f', 'current', source='new', keep_match=False, structured=True)
+    got = ForkEngine.try_compiler(engine, None, 'game', 'f', compiler, source='new', keep_match=False, structured=True)
     assert got['score'] == (0 if result.get('exact') else result.get('held_score', result['score']))
     assert got['exact'] == bool(result.get('exact', result['matched']))
-    legacy = ForkEngine.try_compiler(engine, None, 'game', 'f', 'current', source='new', keep_match=False)
+    assert restored == (['alternate', 'own', 'rebuilt original'] if compiler == 'alternate' else [])
+    legacy = ForkEngine.try_compiler(engine, None, 'game', 'f', compiler, source='new', keep_match=False)
     assert isinstance(legacy, str) and 'unparseable display text' in legacy
 
 
