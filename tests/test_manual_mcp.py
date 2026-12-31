@@ -226,3 +226,99 @@ def test_all_projects_connection_lists_every_project_tool_before_choosing(tmp_pa
     names = set(tools.any_project_tools(net, net.authenticate(net.register_agent('all', 'you'))))
     assert {'claim_function', 'compile_and_diff', 'release_function', 'get_function'} <= names
     assert set(tools.project_tools(net, 'game')) <= names
+
+
+@pytest.mark.parametrize('kind', ['rom', 'fork'])
+@pytest.mark.parametrize('has_claim', [True, False])
+def test_fixed_project_revocation_finishes_while_another_project_writer_is_held(tmp_path, monkeypatch, kind, has_claim):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from decompnet.network import Network
+    from tests.test_lazy_project_stores import upgraded
+    from tests.test_project_database_migration import close
+
+    net = RomNetwork(upgraded(tmp_path), tmp_path, project_databases=True)
+    settings = Settings(tmp_path / 'settings.json')
+    try:
+        monkeypatch.setattr(net, 'project_row', lambda slug: Network._project(net, slug))
+        first, second = net.project_store('first'), net.project_store('second')
+        with first.tx() as db:
+            db.execute('UPDATE projects SET config=?', (json.dumps({'kind': kind}),))
+        connection = manual_mcp.create(net, settings, 'first')
+        other = manual_mcp.create(net, settings, 'second')
+        if has_claim:
+            with first.tx() as db:
+                db.execute('INSERT INTO claims VALUES(10,?,1,1e12)', (connection['id'],))
+        with second.tx() as db:
+            db.execute('INSERT INTO claims VALUES(20,?,1,1e12)', (other['id'],))
+        # A real unrelated writer must remain held until revocation has answered.
+        # The old all-project sweep queued here even when this connection held no claim.
+        with ThreadPoolExecutor(1) as pool:
+            with second.tx():
+                pool.submit(manual_mcp.revoke, net, settings, connection['id']).result(timeout=5)
+        assert not first.one('SELECT 1 FROM claims WHERE agent_id=?', connection['id'])
+        assert first.one("SELECT 1 FROM events WHERE kind='freed' AND agent_id=?", connection['id'])
+        assert second.one('SELECT 1 FROM claims WHERE agent_id=?', other['id'])
+        assert not second.one("SELECT 1 FROM events WHERE kind='freed' AND agent_id=?", connection['id'])
+        assert net.store.one('SELECT origin FROM agents WHERE id=?', connection['id'])['origin'] == 'manual-mcp:revoked'
+        assert not any(item['id'] == connection['id'] for item in manual_mcp.connections(settings))
+    finally:
+        close(net)
+
+
+@pytest.mark.parametrize('removal', ['removed', 'being_removed'])
+def test_fixed_project_connection_can_be_revoked_after_project_removal(tmp_path, monkeypatch, removal):
+    from decompnet.network import Network
+    from tests.test_lazy_project_stores import upgraded
+    from tests.test_project_database_migration import close
+
+    net = RomNetwork(upgraded(tmp_path), tmp_path, project_databases=True)
+    settings = Settings(tmp_path / 'settings.json')
+    first = net.project_store('first')
+    try:
+        monkeypatch.setattr(net, 'project_row', lambda slug: Network._project(net, slug))
+        connection = manual_mcp.create(net, settings, 'first')
+        if removal == 'removed':
+            net._project_files.remove(Network._project(net, 'first'))
+        else:
+            net._project_files._mark_removed(first)
+        manual_mcp.revoke(net, settings, connection['id'])
+        assert not manual_mcp.connections(settings)
+        assert net.store.one('SELECT origin FROM agents WHERE id=?', connection['id'])['origin'] == 'manual-mcp:revoked'
+        assert not net.project_store('second').one("SELECT 1 FROM events WHERE kind='freed' AND agent_id=?", connection['id'])
+    finally:
+        close(net)
+        if removal == 'removed':
+            first.close()
+
+
+def test_all_projects_connection_revocation_still_frees_claims_in_every_project(tmp_path):
+    from tests.test_lazy_project_stores import upgraded
+    from tests.test_project_database_migration import close
+
+    net = RomNetwork(upgraded(tmp_path), tmp_path, project_databases=True)
+    settings = Settings(tmp_path / 'settings.json')
+    try:
+        connection = manual_mcp.create(net, settings, manual_mcp.ALL)
+        for slug, fid in (('first', 10), ('second', 20)):
+            with net.project_store(slug).tx() as db:
+                db.execute('INSERT INTO claims VALUES(?,?,1,1e12)', (fid, connection['id']))
+        manual_mcp.revoke(net, settings, connection['id'])
+        for slug in ('first', 'second'):
+            assert not net.project_store(slug).one('SELECT 1 FROM claims WHERE agent_id=?', connection['id'])
+            assert net.project_store(slug).one("SELECT 1 FROM events WHERE kind='freed' AND agent_id=?", connection['id'])
+    finally:
+        close(net)
+
+
+def test_fixed_project_revocation_keeps_lookup_errors_for_an_existing_project(tmp_path, monkeypatch):
+    net, _ = _game(tmp_path, [('held', 4, 'open')])
+    settings = Settings(tmp_path / 'settings.json')
+    connection = manual_mcp.create(net, settings, 'game')
+
+    def fail(*args, **kwargs):
+        raise NetworkError('Existing project lookup failed.')
+
+    monkeypatch.setattr(net, 'release_stopped', fail)
+    with pytest.raises(NetworkError, match='Existing project lookup failed'):
+        manual_mcp.revoke(net, settings, connection['id'])
