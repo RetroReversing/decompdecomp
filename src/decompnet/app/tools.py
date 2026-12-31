@@ -945,7 +945,8 @@ HANDLERS: dict[str, Callable[..., str]] = {
     "get_call_hints": lambda net, agent, slug, function, calls=4, vis=3600, from_vi=0, input="",
         expansion_pak=False: _get_call_hints(net, slug, function, calls, vis, from_vi, input, expansion_pak),
     "compare_behaviour": lambda net, agent, slug, function, calls=3, vis=3600, from_vi=0, input="",
-        expansion_pak=False: _compare_behaviour(net, slug, function, calls, vis, from_vi, input, expansion_pak),
+        expansion_pak=False, variations=16, seed=1: _compare_behaviour(net, slug, function, calls, vis, from_vi, input,
+                                                                       expansion_pak, variations, seed),
     "watch_in_emulator": lambda net, agent, slug, target, kind="write", vis=600, from_vi=0, input="", length=4,
         max_hits=40, expansion_pak=False: _watch_in_emulator(net, slug, target, kind, vis, from_vi, input, length,
                                                              max_hits, expansion_pak),
@@ -2324,16 +2325,19 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]],
 
     @tool
     async def compare_behaviour(ctx: Context, function: str, calls: int = 3, vis: int = 3600, from_vi: int = 0,
-                                input: str = "", expansion_pak: bool = False) -> str:
+                                input: str = "", expansion_pak: bool = False, variations: int = 16,
+                                seed: int = 1) -> str:
         """Does a function behave like the original once built by another compiler? Records its first `calls` real
         calls (1-8) in the console's reversing emulator from your ROM (N64 and GBA), runs each on the original's
         instructions and through its decompiled C as another compiler builds it, and compares the result
         ($v0/$v1/$f0; r0, r1) and the memory each leaves. For matched C that a port runs differently (a
         result from a void function, a wrong prototype or type). vis/from_vi/input as in watch_in_emulator: the game
         must reach the function (without input it sits at its title). The first run builds a lot: it answers
-        "still running"; call again with the same arguments. Changes nothing in the project."""
+        "still running"; call again with the same arguments. Changes nothing in the project.
+        Each call that agrees is also run with changed arguments and fields (`variations` of it, 0-64; the same for the
+        same `seed`), for branches it didn't take: a difference there is reported apart, as the game may never reach it."""
         return await run(ctx, "compare_behaviour", function=function, calls=calls, vis=vis, from_vi=from_vi,
-                         input=input, expansion_pak=expansion_pak)
+                         input=input, expansion_pak=expansion_pak, variations=variations, seed=seed)
 
     @tool
     async def get_call_hints(ctx: Context, function: str, calls: int = 4, vis: int = 3600, from_vi: int = 0,

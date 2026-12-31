@@ -733,6 +733,13 @@ def describe(report: dict) -> str:
                      + (f", {behaviour['inconclusive']} inconclusive" if behaviour.get("inconclusive") else "") + ". compare_behaviour "
                      "shows one in full.")
         lines += [f"- {e}" for e in behaviour["examples"]]
+        if varied := behaviour.get("variations"):
+            lines.append(f"Variations of those calls ({varied['ran']} of {varied['functions']} functions' that were the same, "
+                         f"with changed arguments and fields; {varied['inconclusive']} can't be told): "
+                         f"{len(varied['differing'])} functions differ on one. The game may never reach these states: check "
+                         "a function's callers before changing its C.")
+            lines += [f"- {d['name']} (seed {d['seed']}, variation {d['variation']}: {', '.join(d['changed'])}): {d['found'][0]}"
+                      for d in varied["differing"][:8]]
     pictures = report.get("pictures")
     if pictures:
         lines.append(f"Pictures against the console (Check pictures, {pictures['compared']} drawn from RAM at the game's own "

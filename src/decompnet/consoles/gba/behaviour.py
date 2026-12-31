@@ -22,6 +22,11 @@ INTRO = ("each replayed from the same memory and registers on the ROM's own code
 MEANS = ("A difference is the matched C doing something the original doesn't, once built by another compiler: its "
          "declarations, types, what it returns or what it leaves uninitialised.")
 RUNS = "building your matched C the first time"
+# Variations of a recorded call (app/behaviour_variations.py): AAPCS's argument registers (a float is a word in them),
+# and seconds a side has. The C has longer, so a busy computer isn't taken for a call that doesn't return.
+ARGUMENTS = (0, 1, 2, 3)
+FLOATS = ()
+VARIED_SECONDS = (15, 60)
 PHASES = (0, 99_000, 223_000)  # cycles into a frame: on screen, further down it, in the vertical blank
 DEAD_SLACK = 0x400  # bytes below the deepest the ROM's code pushed that the C's own frames may use
 RESUME = range(0x0F000000, 0x0F000400)  # where runtime.c's C is told to return to
@@ -91,6 +96,61 @@ def prepare(net, slug: str, proj, console, log, stop=lambda: False, attempts: di
     takers = {r["callee"] for records in calls.values() for r in records if r.get("kind") == "void-result"}
     return Side(original_path(proj, net.cfg(proj)), kit.library(folder), log, built,
                 {f["name"]: f["why"] for f in summary["refused"]}, returns, takers)
+
+
+def argument_name(index: int) -> str:
+    return f"r{index}"
+
+
+def is_address(value: int) -> bool:
+    from ...arch.arm_call_hints import MEMORY
+
+    return any(low <= value & ~1 < high for low, high in MEMORY)
+
+
+def places(types: list[str]) -> list[tuple[str, int] | None]:
+    """Where agbcc's calls pass parameters of these types: ("gpr", n), or ("stack", bytes above sp) past the fourth
+    word. None: a 64-bit one, which takes two."""
+    from ...app.behaviour_variations import declared_kind
+
+    out: list[tuple[str, int] | None] = []
+    word = 0
+    for ctype in types:
+        wide = declared_kind(ctype)[1] == 8
+        out.append(None if wide else ("gpr", word) if word < 4 else ("stack", 4 * (word - 4)))
+        word += 2 if wide else 1
+    return out
+
+
+def place_name(place: tuple[str, int], index: int) -> str:
+    return argument_name(place[1]) if place[0] == "gpr" else f"argument {index + 1}"
+
+
+def locate(recording, place: tuple[str, int]) -> tuple[str, int]:
+    return ("memory", recording.gpr[13] + place[1]) if place[0] == "stack" else place
+
+
+def current(recording, where: tuple[str, int], width: int) -> int | None:
+    return recording.read(where[1], width) if where[0] == "memory" else recording.gpr[where[1]]
+
+
+def vary(base: Path, out: Path, changes: list[tuple[tuple[str, int], int, int]]) -> None:
+    """The recording `base` with [(where, bytes, value)] changed, written as `out`. What is in the cartridge stays:
+    a dump doesn't hold it, and the game can't change it."""
+    from .emulator import REGIONS
+
+    head, _, rom = Path(f"{base}.state").read_text().partition("\n")
+    words = head.split()
+    memory = bytearray(Path(f"{base}.mem").read_bytes())
+    for (kind, n), width, value in changes:
+        if kind == "gpr":
+            words[1 + n] = f"{value:08x}"
+            continue
+        for start, size, at in REGIONS:
+            if start <= n and n + width <= start + size:
+                memory[at + n - start:at + n - start + width] = value.to_bytes(width, "little")
+    Path(f"{out}.state").write_text(" ".join(words) + "\n" + rom)
+    Path(f"{out}.mem").write_bytes(memory)
 
 
 def result_width(returns: str, taken: bool) -> int:
@@ -197,9 +257,10 @@ def _loaded(runs) -> list[dict]:
     return [{"r0": r.r0, "r1": r.r1, "low": r.low, "memory": Path(r.memory).read_bytes()} for r in runs]
 
 
-def one_call(side: Side, name: str, vram: int, base: Path, label) -> tuple[str, list[str], dict]:
+def one_call(side: Side, name: str, vram: int, base: Path, label, varied: bool = False) -> tuple[str, list[str], dict]:
     """One recorded call of `name` (base.state, base.mem) both ways: ("same" | "differs" | "inconclusive" | "error",
-    what differs or why, {"args", "v0", "notes", "runtime"})."""
+    what differs or why, {"args", "v0", "notes", "runtime"}). `varied`: a changed one, which the game may never make:
+    the ROM's code dying on it says nothing, and the C dying where the ROM's code returns is a difference."""
     from .emulator import read_recording
     from .matched import headless
 
@@ -214,14 +275,15 @@ def one_call(side: Side, name: str, vram: int, base: Path, label) -> tuple[str, 
         return [(recording.pc, recording.gpr, recording.cpsr, memory, Path(f"{base}.{tag}{n}"), phase)
                 for n, phase in enumerate(PHASES)]
 
-    rom, _ = headless.replay(side.rom, calls("rom"), log=side.log)
+    limits = [{"timeout": seconds} for seconds in VARIED_SECONDS] if varied else [{}, {}]
+    rom, _ = headless.replay(side.rom, calls("rom"), log=side.log, **limits[0])
     if died := next((r for r in rom if r.status == "died"), None):
-        return "error", [f"the ROM's code couldn't be replayed: {died.why}"], info
+        return "inconclusive" if varied else "error", [f"the ROM's code couldn't be replayed: {died.why}"], info
     if bad := next((r for r in rom if r.status != "ok"), None):
         return "inconclusive", [f"the ROM's own code can't be replayed here: {_WHY.get(bad.status, bad.status)}"], info
-    c, ran = headless.replay(side.rom, calls("c"), library=side.library, only=vram, log=side.log)
+    c, ran = headless.replay(side.rom, calls("c"), library=side.library, only=vram, log=side.log, **limits[1])
     if died := next((r for r in c if r.status == "died"), None):
-        return "error", [f"your C couldn't be run: {died.why}"], info
+        return "differs" if varied else "error", [f"your C couldn't be run: {died.why}"], info
     if not ran.get(vram & ~1):
         return "error", ["its C never ran: the library didn't answer for its address"], info
     stopped = [r for r in c if r.status != "ok"]
@@ -242,8 +304,8 @@ def one_call(side: Side, name: str, vram: int, base: Path, label) -> tuple[str, 
     return ("differs" if found else "same"), found, info
 
 
-def check(side: Side, name: str, vram: int, base: Path, label) -> tuple[str, list[str], dict]:
-    return one_call(side, name, vram, base, label)
+def check(side: Side, name: str, vram: int, base: Path, label, varied: bool = False) -> tuple[str, list[str], dict]:
+    return one_call(side, name, vram, base, label, varied)
 
 
 def heading(info: dict) -> str:

@@ -856,8 +856,15 @@ def register(app: App) -> None:
             raise NetworkError("How far to run is a number of VIs (60 a second)") from None
         if not 60 <= vis <= 60 * 60 * 5:
             raise NetworkError("Run the game for 60 to 18,000 VIs (one second to five minutes)")
+        kinds = behaviour.variations
+        try:
+            vary = int(data.get("variations", kinds.BATCH_COUNT))
+        except (TypeError, ValueError):
+            vary = -1
+        if not 0 <= vary <= kinds.MOST:
+            raise NetworkError(f"Variations of each call are 0 (none) to {kinds.MOST}")
         text = str(data.get("input") or "")[:20000]
-        return {"job": jobs.start("behaviour-check", lambda log: behaviour.batch(net, slug, vis, text, log=log),
+        return {"job": jobs.start("behaviour-check", lambda log: behaviour.batch(net, slug, vis, text, vary=vary, log=log),
                                   project=slug)}
 
     def p_render_scan(slug, request, data):

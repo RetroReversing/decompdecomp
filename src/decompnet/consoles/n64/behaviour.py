@@ -17,6 +17,11 @@ INTRO = ("each run through its recompiled C (the original's instructions) and it
 MEANS = ("A difference is the decompiled C doing something the original doesn't, once built by another compiler: its "
          "declarations, types or what it returns.")
 RUNS = "building the recompiled and decompiled C the first time"
+# Variations of a recorded call (app/behaviour_variations.py): o32's argument registers, and seconds a side has. The
+# decompiled side has longer, so a busy computer isn't taken for a call that doesn't return.
+ARGUMENTS = (4, 5, 6, 7)
+FLOATS = (12, 14)
+VARIED_SECONDS = (5, 30)
 
 
 @dataclass
@@ -33,6 +38,72 @@ def _state(path: Path) -> dict:
     words = path.read_text().split()
     return {"pc": int(words[0], 16), "gpr": [int(w, 16) for w in words[1:33]],
             "fpr": [int(w, 16) for w in words[35:67]]}
+
+
+def argument_name(index: int) -> str:
+    return f"a{index}"
+
+
+def is_address(value: int) -> bool:
+    """A word that points into RAM, cached or not (not all of KSEG1: -1.0 is 0xBF800000)."""
+    return 0x80000000 <= value & 0xDFFFFFFF < 0x80800000
+
+
+def places(types: list[str]) -> list[tuple[str, int] | None]:
+    """Where o32 passes parameters of these types: ("gpr", n), ("fpr", n) for the first two when they lead, or
+    ("stack", bytes above $sp). None: a 64-bit integer, which takes two."""
+    from ...app.behaviour_variations import declared_kind
+    out: list[tuple[str, int] | None] = []
+    word, leading = 0, True
+    for index, ctype in enumerate(types):
+        kind, width, _ = declared_kind(ctype)
+        if width == 8:
+            word += word & 1
+        leading = leading and kind == "float" and index < len(FLOATS)
+        if leading:
+            out.append(("fpr", FLOATS[index]))
+        elif width == 8 and kind == "int" or word < 4 and width == 8:
+            out.append(None)
+        else:
+            out.append(("gpr", ARGUMENTS[word]) if word < 4 else ("stack", 4 * word))
+        word += 2 if width == 8 else 1
+    return out
+
+
+def place_name(place: tuple[str, int], index: int) -> str:
+    kind, n = place
+    return argument_name(n - 4) if kind == "gpr" else f"f{n}" if kind == "fpr" else f"argument {index + 1}"
+
+
+def locate(recording, place: tuple[str, int]) -> tuple[str, int]:
+    return ("memory", (recording.gpr[29] + place[1]) & 0xFFFFFFFF) if place[0] == "stack" else place
+
+
+def current(recording, where: tuple[str, int], width: int) -> int | None:
+    """The bits a value has in a recording. A double's registers: the low word is the even one."""
+    kind, n = where
+    if kind == "memory":
+        return recording.read(n, width)
+    if kind == "fpr":
+        return recording.fpr[n] | (recording.fpr[n + 1] << 32 if width == 8 else 0)
+    return recording.gpr[n] & 0xFFFFFFFF
+
+
+def vary(base: Path, out: Path, changes: list[tuple[tuple[str, int], int, int]]) -> None:
+    """The recording `base` with [(where, bytes, value)] changed, written as `out`."""
+    words = Path(f"{base}.state").read_text().split()
+    memory = bytearray(Path(f"{base}.rdram").read_bytes())
+    for (kind, n), width, value in changes:
+        if kind == "gpr":  # 64 bits, sign-extended as the processor keeps a word
+            words[1 + n] = f"{value | (0xFFFFFFFF00000000 if value >> 31 else 0):016X}"
+        elif kind == "fpr":
+            words[35 + n] = f"{value & 0xFFFFFFFF:08X}"
+            if width == 8:
+                words[36 + n] = f"{value >> 32:08X}"
+        else:
+            memory[n & 0x1FFFFFFF:(n & 0x1FFFFFFF) + width] = value.to_bytes(width, "big")
+    Path(f"{out}.state").write_text(" ".join(words) + "\n")
+    Path(f"{out}.rdram").write_bytes(memory)
 
 
 def _result(path: Path) -> tuple[int, ...]:
@@ -135,15 +206,24 @@ def prepare(net, slug: str, proj, console, log, stop=lambda: False) -> Side:
 
 
 def one_call(console, harness, program, port_rom, vram: int, base: Path, label,
-             v0_taken: bool = True) -> tuple[str, list[str], dict]:
+             v0_taken: bool = True, varied: bool = False) -> tuple[str, list[str], dict]:
     """One recorded call (base.state, base.rdram) both ways: ("same" | "differs" | "error", what differs or why,
-    {"v0", "runtime", "args"})."""
+    {"v0", "runtime", "args"}). `varied`: a changed one, which the game may never make: "inconclusive" when the
+    original's side doesn't return or reaches a runtime stub; when it does return and the decompiled C doesn't, that is
+    a difference."""
     state, rdram = Path(f"{base}.state"), Path(f"{base}.rdram")
     regs = _state(state)
     sp = regs["gpr"][29] & 0xFFFFFFFF
     info = {"args": [regs["gpr"][r] & 0xFFFFFFFF for r in (4, 5, 6, 7)], "runtime": []}
-    recomp = console.recompiler.run_one(harness, vram, state, rdram, Path(f"{base}.recomp"))
-    port = _port_call(program, port_rom, vram, state, rdram, Path(f"{base}.port"))
+    limits = [{"timeout": seconds} for seconds in VARIED_SECONDS] if varied else [{}, {}]
+    recomp = console.recompiler.run_one(harness, vram, state, rdram, Path(f"{base}.recomp"), **limits[0])
+    if varied and not recomp["ok"]:
+        return "inconclusive", [f"recompiled C: {recomp['error']}"], info
+    if varied and recomp["runtime"]:
+        return "inconclusive", [f"the recompiled call reached the runtime's {', '.join(recomp['runtime'])}"], info
+    port = _port_call(program, port_rom, vram, state, rdram, Path(f"{base}.port"), **limits[1])
+    if varied and not port["ok"]:
+        return "differs", [f"the decompiled C didn't get back, the recompiled did: {port['error']}"], info
     if not recomp["ok"] or not port["ok"]:
         return "error", [f"{side} C: {r['error']}" for side, r in (("recompiled", recomp), ("decompiled", port))
                          if not r["ok"]], info
@@ -154,9 +234,9 @@ def one_call(console, harness, program, port_rom, vram: int, base: Path, label,
     return ("differs" if found else "same"), found, info
 
 
-def check(side: Side, name: str, vram: int, base: Path, label) -> tuple[str, list[str], dict]:
-    """`one_call` for the shared half: a recording of `name` (at `vram`)."""
-    return one_call(side.console, side.harness, side.program, side.rom, vram, base, label, name in side.takers)
+def check(side: Side, name: str, vram: int, base: Path, label, varied: bool = False) -> tuple[str, list[str], dict]:
+    """`one_call` for the shared half: a recording of `name` (at `vram`), or a variation of one."""
+    return one_call(side.console, side.harness, side.program, side.rom, vram, base, label, name in side.takers, varied)
 
 
 def heading(info: dict) -> str:

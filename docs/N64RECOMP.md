@@ -126,6 +126,22 @@ inconclusive. The existing exact compiler judge still decides matches.
   check redoes only what's new or changed.
 - **Shown:** Port readiness has a step ("Behaves like the original"), the counts, and the functions that differ.
 
+**Variations** (`app/behaviour_variations.py`, N64 and GBA, both tools): a recorded call takes one path through a function,
+so once it agrees it is run again with changed state, the same on both sides, as
+[OpenRoad64](https://github.com/MistakenMuffins/OpenRoad64) does.
+- **What changes:** the arguments, as the matched C declares them (a `u8` stays a `u8`), and the scalar fields the
+  function reads through its pointer arguments, with those of the recovered struct layouts (`structs.py`), two pointers
+  deep. Pointers, and words that hold an address, stay. The constants the code compares with are tried often, since
+  that is where its branches are. 64-bit integer arguments and what a function reads from globals aren't changed.
+- **Seed:** a change depends only on the seed (1 unless given), the function's address, the call and the variation's
+  number, all in the report, so `compare_behaviour(function, seed=..., variations=...)` gives a difference again.
+- **Verdict:** a variation where the recompiled side crashes, doesn't return in time or reaches a runtime stub is
+  inconclusive. A difference is counted and listed apart from recorded calls' ("differ when varied"), and isn't a
+  blocker: the game may never reach the changed state, so check the callers first.
+- **Bounds:** `compare_behaviour` runs 16 variations of each agreeing call (0 to 64) and starts none after 30 s for the
+  function; Check behaviour runs 4 of each function's first call (a setting) and starts none after 8 s. A run that is cut
+  short says so.
+
 
 - Take a function's entry state from the reversing emulator: an execution breakpoint at its address gives the
   registers and RDRAM at that moment.

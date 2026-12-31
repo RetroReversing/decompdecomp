@@ -976,11 +976,14 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
         "compare_behaviour": ("Does a function behave like the original in a port? Records its first real calls in "
                               "the reversing emulator (N64, GBA), runs each on the original's code and its decompiled C, and "
                               "compares results and memory. Slow the first time: 'still running' means call again "
-                              "with the same arguments.",
+                              "with the same arguments. Agreeing calls also run with changed inputs (variations): a "
+                              "difference there is reported apart, as the game may never reach it.",
                               s(function=st("function", True), calls=it("1-8 (3)"),
                                 vis=it("how far to run, VIs, 60 a second (3600)"), from_vi=it("record from this VI"),
                                 input=st("controller script vi:A+START,...; none: the game sits at its title"),
-                                expansion_pak=bo("8 MB instead of 4"))),
+                                expansion_pak=bo("8 MB instead of 4"),
+                                variations=it("changed inputs per agreeing call, 0-64 (16)"),
+                                seed=it("which changes: the same seed gives the same (1)"))),
         "watch_in_emulator": ("Run the user's ROM in the console's reversing emulator (N64): kind=write lists the code "
                               "writing target (data symbol or hex address), kind=call each call of target (a function) "
                               "with a0-a3. For C that matches but behaves differently in a port. A long run says "

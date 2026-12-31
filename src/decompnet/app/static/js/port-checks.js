@@ -16,8 +16,9 @@ async function checkBehaviour(existing = null) {
   if (existing?.progress) updateWorkProgress(log, existing.progress);
   try {
     const vis = Number($("portBehaviourVis").value) || 3600, input = $("portBehaviourInput").value || "";
+    const asked = $("portBehaviourVariations").value, variations = asked === "" ? 4 : Number(asked);
     let result = existing ? { job: existing.id }
-      : await api("/api/behaviour-check", { method: "POST", body: { slug, vis, input } });
+      : await api("/api/behaviour-check", { method: "POST", body: { slug, vis, input, variations } });
     if (result.job) { behaviourJob = result.job; await followJob(result.job, log, null, () => S.slug === slug); }
   } catch (error) {
     showJobError(log, error.message);
@@ -26,6 +27,17 @@ async function checkBehaviour(existing = null) {
     stop.hidden = true;
   }
   if (S.slug === slug) loadPortReadiness();
+}
+
+// Functions the same on their recorded call and different on a variation of it (app/behaviour_variations.py).
+function openBehaviourVariations(varied) {
+  openPortTable(`${varied.differing.length.toLocaleString()} functions differ on a changed call`,
+    "Each behaves the same on its recorded call. With these values changed, its C does something else than the original. The "
+    + "game may never pass such values: check the function's callers before changing its C.", varied.differing, [
+      {label: "Function", get: (f) => f.name},
+      {label: "Changed", get: (f) => f.changed.join(", ")},
+      {label: "First difference", get: (f) => f.found[0] || ""},
+      {label: "Seed", num: true, get: (f) => f.seed}, {label: "Variation", num: true, get: (f) => f.variation}]);
 }
 
 async function stopBehaviour() {
