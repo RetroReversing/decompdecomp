@@ -13,7 +13,9 @@ An ordinary app diagnostic subsequently returned EXACT. The original save reques
 then completed with MATCH after 1,017 seconds of collecting the same pending call;
 no duplicate save was sent. Read-only verification confirmed matched score 0, both
 persisted source hashes equal to the exact child below, and its complete IDO 5.3
-profile. This supersedes the earlier LOCAL BYTE-EXACT / NOT SAVED status. No game C,
+profile. A separate coordinator reread of the saved source then completed with exit 0:
+matched best 0, all 446 instruction rows equal, and the full persisted source hash
+verified. This supersedes the earlier LOCAL BYTE-EXACT / NOT SAVED status. No game C,
 assembly, ROM bytes or assets are included here.
 
 The public counterpart is `R_RocketTrail` in
