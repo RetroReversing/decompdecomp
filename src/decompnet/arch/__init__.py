@@ -112,7 +112,8 @@ class Arch:
     source_return_paths: Callable[..., dict | None] | None = None
     source_return_contract: Callable[..., dict | None] | None = None
     # each call of a function in a caller's assembly and whether the caller reads its result: (asm, name, before,
-    # after) -> [site dicts] (app/call_evidence.py, get_callers; MIPS only, the others ROADMAP)
+    # after, *, stop_at_labels=False) -> [site dicts] (app/call_evidence.py, get_callers;
+    # MIPS only, the others ROADMAP). Prototype injection uses the conservative label barrier.
     call_sites: Callable[..., list] | None = None
     # the argument registers a function's own code reads before writing them: asm -> {'count', 'registers',
     # 'evidence'}, and for each call of a listing the instruction that last left a value in each argument register:
