@@ -275,3 +275,21 @@ def test_a_background_thread_holding_a_project_lock_compiles_in_the_foreground()
     worker.join(5)
     assert seen == {'idle': True, 'held': False, 'still held': False, 'restored': False, 'released': True,
                     'after error': True}
+
+
+def test_read_unlocked_restores_recursive_ownership_on_exception():
+    lock = project_lock.ProjectLock('synthetic')
+    with pytest.raises(RuntimeError, match='requires'):
+        with lock.read_unlocked():pass
+    with ThreadPoolExecutor(1) as pool:
+        with lock, lock:
+            depth = lock.owner().depth
+            with pytest.raises(ValueError, match='read failed'):
+                with lock.read_unlocked():
+                    assert lock.owner() is None
+                    def write():
+                        with lock:return True
+                    assert pool.submit(write).result(timeout=2)
+                    raise ValueError('read failed')
+            assert lock._is_owned() and lock.owner().depth == depth
+        assert lock.owner() is None

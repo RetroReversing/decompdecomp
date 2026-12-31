@@ -10,6 +10,7 @@ import os
 import threading
 import time
 import weakref
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 from .. import compiler
@@ -179,6 +180,21 @@ class ProjectLock:
 
     def _is_owned(self):
         return self._lock._is_owned()
+
+    @contextmanager
+    def read_unlocked(self):
+        """Temporarily release every recursion depth for read-only work.
+
+        Callers must revalidate their captured inputs after return. Ownership/depth and
+        diagnostic metadata are restored on exceptions too, as for Condition.wait.
+        """
+        if not self._is_owned():
+            raise RuntimeError('read_unlocked requires the project lock')
+        held = self._release_save()
+        try:
+            yield
+        finally:
+            self._acquire_restore(held)
 
     def _release_save(self):
         # Condition.wait releases *all* recursive acquisitions. Keep its opaque

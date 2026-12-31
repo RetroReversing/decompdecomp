@@ -9,6 +9,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from ..network import NetworkError
+from ..store import in_transaction
 from . import repository_git, repository_sync, save_readme, saves
 
 CAPTURE_ATTEMPTS = 3
@@ -179,8 +180,24 @@ def _capture_bytes(path, text):
     return data
 
 
+def _disk_hashes(net, store, project_id):
+    """Copy acknowledged hashes without hydrating/migrating the mutable baseline cache."""
+    from .progress import _Snapshot
+    with net.progress.lock:
+        if project_id in net.progress.baselines:
+            baseline = net.progress.baselines[project_id]
+            return None if baseline is None else dict(baseline.disk.files)
+    row = store.one('SELECT format,disk FROM progress_state WHERE project_id=?', project_id)
+    if row is None:
+        return None
+    if (row['format'] or 1) < 2:
+        return _Snapshot.of(json.loads(row['disk'])).files
+    return {r['name']: r['hash'] for r in store.all(
+        "SELECT name,hash FROM progress_files WHERE project_id=? AND side='disk'", project_id)}
+
+
 def snapshot(net, slug, root, log, *, recover=True, allow_unrelated_edits=False, directories=None):
-    """Read contributions through the ordinary judge, then capture files under the autosave lock.
+    """Judge contributions, read files without blocking match writers, then validate under the autosave lock.
 
     Per-function commits request only the saved directories they read. Their caller selects
     the actual paths to commit, so only checkpoints compare the entire checkout with Git.
@@ -202,14 +219,28 @@ def snapshot(net, slug, root, log, *, recover=True, allow_unrelated_edits=False,
                 log(f'Removed {removed} redundant best drafts with verified matched sources.')
             progress({'phase': 'Reading saved progress', 'finished': 1, 'total': 3})
             saves._check_save_paths(folder, chosen=True)
-            with saves._using_read_cache(net.progress.file_cache):
-                files = saves._read_owned(folder)
-            # project_row synchronizes saved files. A second sync here can rejudge recovered
-            # sources and replace the baseline after files were read, producing a false race.
-            proj = store.one('SELECT * FROM projects WHERE slug=?', slug)
-            baseline = net.progress._baseline(proj['id'])
-            changed = sorted(name for name, value in _Snapshot.of(files).files.items()
-                             if baseline is None or baseline.disk.files.get(name) != value)
+            before = net.progress.publish_token(slug)
+            inputs = store.read_version('inputs')
+            read_cache = net.progress.file_cache.readonly()
+            lock = net.progress._project_lock(slug)
+            # Auto-commits own an outer recursive acquisition too. Release all depths only for
+            # read-only capture, and restore ownership even on errors before making any decisions.
+            # Never invert project/DB lock order for a caller already holding a SQL transaction.
+            with nullcontext() if in_transaction() else lock.read_unlocked():
+                with saves._using_read_cache(read_cache):
+                    files = saves._read_owned(folder)
+                hashes = _Snapshot.of(files).files
+                proj = store.one('SELECT * FROM projects WHERE slug=?', slug)
+                if proj is None:
+                    raise NetworkError('The project was removed while capturing progress.')
+                baseline = _disk_hashes(net, store, proj['id'])
+                changed = sorted(name for name, value in hashes.items()
+                                 if baseline is None or baseline.get(name) != value)
+            if saves.default_folder(net, slug).resolve() != folder:
+                raise NetworkError('The progress folder changed while capturing it. Retry in its new checkout.')
+            saves._check_save_paths(folder, chosen=True)
+            if not net.progress.unchanged(slug, before) or store.read_version('inputs') != inputs:
+                changed = sorted(set(changed) | {saves.MANIFEST})
             if not changed:
                 break
             log(f'{changed[0]}' + (f' and {len(changed)-1} more file(s)' if len(changed) > 1 else '')
