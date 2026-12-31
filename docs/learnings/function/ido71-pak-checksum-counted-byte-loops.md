@@ -3,7 +3,7 @@ title: IDO 7.1 Pak checksum wrapper with counted byte loops
 kind: function
 compiler: ido-7.1 -O2 -mips1 -G 0 -non_shared -Xcpluscomm -Wab,-r4300_mul -woff 649,838,712
 evidence: verified
-date: 2026-12-26
+date: 2026-12-31
 ---
 
 A native Controller Pak save wrapper sums the bytes after a four-byte checksum header in a 0x300-byte image.
