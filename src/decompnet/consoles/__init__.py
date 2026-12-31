@@ -119,6 +119,12 @@ class Console:
         return tuple(Compiler(c.version, c.name, "your own copy") for c in kits.compilers(self.kits)
                      if not c.like or c.like in mine)
 
+    # app/wrong_program.py runs a function's code here (its processor's interpreter), rather than only counting what its
+    # listing does: only where the exact matching source of matched functions was seen never to differ from its target
+    runs_code = False
+    # the (first, past the end) addresses of its device registers, as the code names them: the order of accesses to them
+    # is part of what the code does
+    device_ranges: tuple[tuple[int, int], ...] = ()
     rust_desktop_judge = False  # ordinary ROM candidates can use the native attempt worker
     rust_deep_judge = ''  # the processor the gateway's deep judge links this console's misses for ('arm'); MIPS: rust_desktop_judge
     id = ""  # what project configs store as their platform ("n64")
@@ -500,6 +506,10 @@ class Console:
     def export_overlay(self, target):
         """Return the checked cartridge placement for an independently loaded function."""
         return None
+
+    def overlay_binding(self, name: str) -> str:
+        """The loader binding a source name stands for (`separate_overlay_reference`'s way back)."""
+        return name
 
     def separate_overlay_reference(self, binding, number):
         """Return a separate source name for the same loader binding, where supported."""

@@ -28,18 +28,21 @@ from . import (
     mips_debug,
     mips_debugger,
     mips_drafts,
+    mips_effects,
     mips_entry_arguments,
     mips_fields,
     mips_gcc_leaf,
     mips_hazards,
     mips_immediates,
     mips_learning_tags,
+    mips_load,
     mips_local_storage,
     mips_object_drafts,
     mips_pointer_lifetime,
     mips_regions,
     mips_return_paths,
     mips_returns,
+    mips_run,
     mips_search,
     mips_shape,
     mips_source_recovery,
@@ -85,6 +88,13 @@ class Arch:
     # what C change could turn one instruction into another (target's text, compiled text) -> a hint tuple, for
     # the search that edits the other release's C where the releases differ (app/regional_edits.py; MIPS)
     edit_hint: Callable[[str, str], tuple | None] | None = None
+    # what app/wrong_program.py needs to tell whether a machine-made source does something else than the target:
+    # the interpreter (arch/mips_run.py: Program, run, difference, Unsupported) and its loader of a compiled object
+    # (object bytes, name, address, resolve, gp) -> Program (MIPS only, the others ROADMAP), and a listing's calls and
+    # stores counted, (code, refs by byte offset, name_of, big_endian, address) -> Counter, for code that isn't run
+    interpreter: Any = None
+    load_compiled: Callable[..., Any] | None = None
+    listing_effects: Callable[..., Any] | None = None
     build_tool_paths: Callable[[Any], list[Any]] | None = None
     # a decompiler's draft of a method shown as `Class::method`, with `this` (x86: Ghidra's, `this` in ecx):
     # (draft, function's address name, class, name, role, found from) -> the draft, or None (forkengine)
@@ -190,7 +200,8 @@ ARCHES = [
          frozenset({COMPILER_MAP, CODE_HABITS, CLASSES, BOUNDARIES, STRUCTS}), mips_fields.read_facts, called_code_extent=mips_code_recovery.called_extent, debugger=mips_debugger, padding_reason=mips.padding_reason, access_shape=mips_shape.access_shape, code_shape=_mips_code_shape, gcc_register_aliases=mips.gcc_register_aliases,
          asset_flow=mips_assets.read, source_local_storage=mips_local_storage.read, source_scalar_destination=mips_local_storage.scalar_destination, initial_draft_evidence=mips_drafts.read, source_hazard_rows=mips_hazards.rows_witness, source_return_paths=mips_return_paths.read, return_contract=mips_return_paths.contract, call_sites=mips_callsites.sites, entry_arguments=mips_entry_arguments.read, call_argument_holders=mips_entry_arguments.holders, argument_unused=mips_entry_arguments.ignores, call_hints=mips_call_hints.summarize, call_hint_lines=mips_call_hints.lines, source_return_contract=mips_returns.result, source_stack_call_store=mips_returns.stack_call_store, repair_search_hints=mips_search.read, learning_tags=mips_learning_tags.read, object_functions=mips_debug.functions, object_placeholders=mips_debug.placeholders, instruction_regions=mips_regions.read, build_tool_paths=mips_tools.build_paths, stack_frame_growth=mips_stack.frame_growth, stack_layout=mips_stack.repair_layout, source_operand_changes=mips_source_recovery.operand_changes, source_extra_narrowing=mips_source_recovery.extra_narrowing, source_private_abi=mips_source_recovery.private_abi, source_pointer_lifetime=mips_pointer_lifetime.read, source_pointer_snapshot=mips_source_recovery.pointer_snapshot_order, source_switch_blocks=mips_source_recovery.blocks, source_recovery_hints=mips_source_recovery.recovery_hints, source_tail_branch=mips_source_recovery.tail_branch, source_tail_dispatch=mips_tail_dispatch.read, source_symbol_bindings=mips_source_symbols.bindings, boundary_reason=mips.boundary_reason, boundary_instruction=mips.boundary_instruction, built_floats=mips.built_floats, edit_hint=mips.edit_hint, variants={mips.ALLEGREX: mips.allegrex_lines},
          is_padding=mips.is_padding, ends_in_delay_branch=mips.ends_in_delay_branch, split_immediates=mips_immediates.split_immediates,
-         object_draft_assembly=mips_object_drafts.assembly, gcc_asm_reason=mips_gcc_leaf.reason, register_names=_MIPS_REGISTERS),
+         object_draft_assembly=mips_object_drafts.assembly, gcc_asm_reason=mips_gcc_leaf.reason, register_names=_MIPS_REGISTERS, interpreter=mips_run, load_compiled=mips_load.load,
+         listing_effects=mips_effects.read),
     Arch("ppc", "PowerPC", ppc.CAPSTONE, ppc.RELOC_MASKS, ppc.asm_reason, is_padding=ppc.is_padding,
          register_names=_PPC_REGISTERS),
     Arch("ppc64", "PowerPC64", ppc64.CAPSTONE, ppc64.RELOC_MASKS, ppc64.asm_reason, features=frozenset({BOUNDARIES}), is_padding=ppc.is_padding, code_shape=ppc.code_shape,

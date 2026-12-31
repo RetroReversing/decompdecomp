@@ -87,6 +87,8 @@ class Nintendo64(Console):
     status = RECOMMENDED  # tested on real games (Super Mario 64, GoldenEye, Perfect Dark), rebuilt byte for byte
     arch = "mips"
     rust_desktop_judge = True
+    runs_code = True
+    device_ranges = ((0xA4000000, 0xA4900000), (0xBFC00000, 0xBFC00800))  # the RCP and PIF, through KSEG1
     asset_calls = {
         'osPiRawStartDma': dict(role='dma',source=1,destination=2,length=3,domain='rom',direction=0,source_alignment=2,destination_alignment=8,length_alignment=2,max_length=16*1024*1024),
         'osPiStartDma': dict(role='dma',source=3,destination=4,length=5,domain='rom',direction=2,source_alignment=2,destination_alignment=8,length_alignment=2,max_length=16*1024*1024),
@@ -391,6 +393,11 @@ class Nintendo64(Console):
         from .reimport_bindings import retry
 
         return retry(net, project, fn, source)
+
+    def overlay_binding(self, name):
+        from .uso_match import binding
+
+        return binding(name)
 
     def separate_overlay_reference(self, binding, number):
         from .uso_match import separate_reference
