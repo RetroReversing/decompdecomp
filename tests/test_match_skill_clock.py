@@ -105,6 +105,30 @@ def test_incomplete_or_old_api_never_authorizes_handoff_or_calls_the_full_functi
     assert not result['history_complete'] and result['note']
 
 
+@pytest.mark.parametrize('patch', [
+    {'scores': [dict(row(18, 44, owner), kind='compiler_trial')]} for owner in (None, '', ' ', 123)
+] + [{'reasons': 7}, {'reasons': ['partial', {}]}, {'reasons': 'partial'}])
+def test_malformed_owner_or_reasons_is_advisory_in_main(patch, monkeypatch, capsys):
+    module = load()
+    history = {'version': 1, 'complete': True, 'since': START, 'through': START + 45 * MIN,
+               'scores': [dict(row(100, -1, None), kind='baseline')]}
+    history.update(patch)
+
+    class App:
+        def __init__(self, home):
+            pass
+
+        def work_history(self, *args):
+            return history
+
+    monkeypatch.setattr(module.judge, 'App', App)
+    monkeypatch.setattr(module.time, 'time', lambda: START + 45 * MIN)
+    assert module.main(['--slug', 'game', '--function', 'f', '--agent', 'me', '--since', str(START)]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result['verdict'] == 'advisory only' and result['wait_min'] is None
+    assert not result['history_complete'] and result['note']
+
+
 def test_diagnostic_ties_worse_scores_and_another_owner_do_not_restart_our_clock():
     rows = [row(100, -1, 'other'), dict(row(90, 10), kind='compiler_trial'),
             dict(row(90, 50), kind='compiler_trial'), dict(row(95, 55), kind='compiler_trial'),

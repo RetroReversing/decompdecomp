@@ -65,8 +65,11 @@ def measured_history(detail, since):
     """Validate the metadata contract without parsing tool prose or falling back to a compiling function view."""
     if not isinstance(detail, dict):
         detail = {}
-    valid, reasons = [], list(detail.get('reasons') or [])
-    complete = detail.get('version') == 1 and detail.get('complete') is True and detail.get('since') == since
+    valid, reasons = [], detail.get('reasons', [])
+    valid_reasons = isinstance(reasons, list) and all(isinstance(reason, str) for reason in reasons)
+    reasons = list(reasons) if valid_reasons else ['The app returned invalid history reasons.']
+    complete = (detail.get('version') == 1 and detail.get('complete') is True
+                and detail.get('since') == since and valid_reasons)
     through = detail.get('through')
     snapshot = type(through) in (int, float) and math.isfinite(through) and through >= since
     if not snapshot:
@@ -83,6 +86,8 @@ def measured_history(detail, since):
         if (not isinstance(row, dict) or not isinstance(row.get('t'), (int, float))
                 or isinstance(row.get('t'), bool) or not math.isfinite(row['t'])
                 or 'agent' not in row or 'score' not in row
+                or row.get('kind') != 'baseline' and row.get('score') is not None
+                    and (not isinstance(row.get('agent'), str) or not row['agent'].strip())
                 or row.get('kind') not in ('baseline', 'attempt', 'compiler_trial')
                 or row.get('kind') == 'baseline' and row['t'] >= since
                 or row.get('kind') != 'baseline' and (not snapshot or not since <= row['t'] <= through)
