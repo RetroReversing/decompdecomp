@@ -345,8 +345,23 @@ def reexport(net, slug, root, log):
                     continue  # (the app has its own match for it now)
                 target = repository_sync.inside(stage, relative)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(repository_sync.inside(root, relative), target)
+                written = repository_sync.inside(root, relative).read_bytes()
+                if before['name'] != fn['name']:
+                    # The rest of the new build calls it by the name it has now (an N64 game's pfsRepairCorruptDirs,
+                    # still func_802DD200 in its C, was an undefined reference). Only its own name: what else it uses
+                    # is declared under the earlier names in its headers. Latin-1 keeps every other byte.
+                    written = repository_sync.source_text(written.decode('latin-1'), before['name'], fn['name']).encode('latin-1')
+                target.write_bytes(written)
                 fn['c'], fn['own'] = relative, before.get('own') or {}
+                if before.get('entry_only'):  # (its object holds more than the function: only the entry is linked)
+                    fn['entry_only'] = True
+                    # Where the ROM keeps the constants it reads (a switch's table in an overlay): the new export
+                    # records this only for the app's own matches.
+                    mappings = manifest.setdefault('data_mappings', [])
+                    mappings += [m for m in old.get('data_mappings') or [] if m not in mappings and not any(
+                        m['vram'] - m['rom_start'] != n['vram'] - n['rom_start']  # (the same memory, another place)
+                        and m['vram'] < n['vram'] + n['rom_end'] - n['rom_start']
+                        and n['vram'] < m['vram'] + m['rom_end'] - m['rom_start'] for n in mappings)]
                 kept.add(relative)
             for name in tracked:  # (headers hand-written C includes)
                 if name.startswith('include/') and not (stage/name).exists():
