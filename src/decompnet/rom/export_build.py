@@ -426,6 +426,7 @@ def standalone_compiler_for(cfg: dict, vram: int | None, function=None) -> dict:
 
 
 GCC2_MANGLED = re.compile(r"([A-Za-z_]\w*?)__(?:[FQCtH]|\d)")
+MANGLED_IN_OBJECT = re.compile(rb"\w__(?:[FQCtH]|\d)")  # (read before parsing: thousands of C objects have none)
 SNC_LENGTHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
 
@@ -1062,8 +1063,7 @@ def build_objects(todo: list[tuple[str, str, str]], overlays=()) -> None:
     configs = {}
     as_ = binutils("as")
 
-    names = ({*B["symbols"], *(f["name"] for f in B["functions"])}
-             if any(src.endswith(".cpp") for kind, src, _ in todo if kind == "c") else set())
+    names = {*(B.get("symbols") or ()), *(B.get("labels") or ()), *(f["name"] for f in B["functions"])}
 
     def assemble(item):
         _, src, obj = item
@@ -1101,8 +1101,13 @@ def build_objects(todo: list[tuple[str, str, str]], overlays=()) -> None:
             res = run_in(cfg, ROOT, argv, inputs=[src, "include"], outputs=[obj])
         if res.returncode != 0 or not target.exists():
             fail(f"compiling {src} failed:\n{(res.stdout + res.stderr)[-3000:]}")
-        if src.endswith(".cpp"):  # C++ names back to the game's, as decompdecomp judged it
-            target.write_bytes(unmangle(target.read_bytes(), lambda n: n in names or bool(AUTO_NAME.match(n))))
+        # C++ names back to the game's, as decompdecomp judged it: C calls methods by them too (LEGO Racers'
+        # setExtension__13GolFileParserPCc was an undefined reference).
+        compiled = target.read_bytes()
+        if src.endswith(".cpp") or MANGLED_IN_OBJECT.search(compiled):
+            own = unmangle(compiled, lambda n: n in names or bool(AUTO_NAME.match(n)))
+            if own != compiled:
+                target.write_bytes(own)
         entry = entry_of.get(src)
         if overlay:
             return
@@ -1306,7 +1311,10 @@ def normalize_entry(fn, path):
 
 def weaken_data(obj: str) -> None:
     """`s32 g_score;` in a header is a common symbol to GCC's C, but a definition in every file to CodeWarrior (.sbss)
-    and to C++ (.sdata): made weak, the game's own definition (asm/data) wins, as decompdecomp's matcher judged it."""
+    and to C++ (.sdata): made weak, the game's own definition (asm/data) wins, as decompdecomp's matcher judged it.
+
+    So is a name nothing defines that only its data reads: a C++ file brings its class's whole vtable (LEGO Racers'
+    _vt.11GolFontBase, with __pure_virtual), which stays out of the image. One its code reads still has to exist."""
     from elftools.elf.elffile import ELFFile
 
     with open(ROOT / obj, "rb") as f:
@@ -1315,6 +1323,13 @@ def weaken_data(obj: str) -> None:
         names = {s.name for s in (symtab.iter_symbols() if symtab else ())
                  if s["st_info"]["bind"] == "STB_GLOBAL" and isinstance(s["st_shndx"], int) and s["st_shndx"] < 0xFF00
                  and not elf.get_section(s["st_shndx"])["sh_flags"] & 0x4}  # not in code (SHF_EXECINSTR)
+        read = {True: set(), False: set()}  # by code, by data
+        for section in elf.iter_sections():
+            if section["sh_type"] in ("SHT_REL", "SHT_RELA"):
+                code = bool(elf.get_section(section["sh_info"])["sh_flags"] & 0x4)
+                read[code].update(r["r_info_sym"] for r in section.iter_relocations())
+        symbols = (symtab.get_symbol(i) for i in read[False] - read[True])
+        names |= {s.name for s in symbols if s.name and s["st_shndx"] == "SHN_UNDEF"}
     if names:
         run([binutils("objcopy"), *(f"--weaken-symbol={n}" for n in sorted(names)), obj])
 

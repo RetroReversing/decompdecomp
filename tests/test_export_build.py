@@ -52,6 +52,57 @@ def test_building_many_functions_reads_each_source_path_once(tmp_path, monkeypat
     assert len(list((tmp_path/'build').glob('*.o'))) == len(functions)
 
 
+def test_c_that_calls_a_cpp_method_links_to_the_games_name(tmp_path, monkeypatch):
+    from .test_export_standalone import _mips_object
+
+    module = builder(tmp_path, [{'name': 'caller', 'vram': 0, 'c': 'src/caller.c'},
+                                {'name': 'setExtension', 'vram': 16, 'c': 'src/setExtension.c'}], monkeypatch)
+    monkeypatch.setattr(module, 'c_source', lambda fn: fn['c'])
+    compiled = _mips_object(bytes(8), [('caller', 0, 8, 0x12), ('setExtension__13GolFileParserPCc', 0, 0, 0x10, 0),
+                                       ('unknown__3Abc', 0, 0, 0x10, 0)])
+
+    def compile_object(cfg, root, argv, *, inputs, outputs):
+        (root/outputs[0]).write_bytes(compiled)
+        return SimpleNamespace(returncode=0, stdout='', stderr='')
+    monkeypatch.setattr(module, 'run_in', compile_object)
+    module.build_objects([('c', 'src/caller.c', 'build/caller.o')])
+    built = (tmp_path/'build/caller.o').read_bytes()
+    assert b'\0setExtension\0' in built and b'unknown__3Abc' in built
+
+
+def test_a_missing_name_only_unplaced_data_reads_is_weak(tmp_path, monkeypatch):
+    import subprocess
+
+    import pytest
+
+    from decompnet import toolchains
+
+    if toolchains.installed('binutils-mips') is None:
+        pytest.skip('needs binutils-mips')
+    tools = toolchains.binary('binutils-mips').parent
+    builder(tmp_path, [], monkeypatch)  # (replaces weaken_data in its own copy: this test loads another)
+    spec = importlib.util.spec_from_file_location('test_export_weaken', tmp_path/'build.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, 'binutils', lambda tool: str(tools/f'mips-ps2-decompals-{tool}'))
+    (tmp_path/'a.s').write_text(""".text
+.globl caller
+caller: jal called
+nop
+lui $2, %hi(both)
+lw $2, %lo(both)($2)
+.section .rdata,"a"
+.globl _vt
+_vt: .word __pure_virtual, both, caller
+""")
+    subprocess.run([tools/'mips-ps2-decompals-as', '-EB', '-mips2', '-o', 'a.o', 'a.s'], cwd=tmp_path, check=True)
+    module.weaken_data('a.o')
+    listed = subprocess.run([tools/'mips-ps2-decompals-nm', 'a.o'], cwd=tmp_path, check=True, capture_output=True,
+                            text=True).stdout
+    kinds = {line.split()[-1]: line.split()[-2] for line in listed.splitlines()}
+    assert kinds == {'_vt': 'W', '__pure_virtual': 'w', 'both': 'U', 'called': 'U', 'caller': 'T'}
+
+
 def test_source_aliases_keep_existing_compiler_and_entry_selection(tmp_path, monkeypatch):
     functions = [{'name':'first','vram':0,'c':'src/shared.c','entry_only':True},
                  {'name':'last','vram':16,'c':'src/shared.c'}]
