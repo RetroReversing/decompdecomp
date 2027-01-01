@@ -121,6 +121,7 @@ class Nintendo64(Console):
         Compiler("gcc-2.8.1-pm-sn-as", "GCC 2.8.1 + SN ASN64 2.56", "GCC code generation with original SN assembly", released=1998),
         Compiler("gcc-2.8.1-pm", "GCC 2.8.1 (PM matching)", "patched GCC with its paired GNU assembler", released=1998),
         Compiler("gcc-2.95.1-n64", "GCC 2.95.1 + ASN64-style assembly", "Factor 5's Battle for Naboo; per-function", automatic=False, released=1999),
+        Compiler("egcs-1.1.0-mips", "EGCS 1.1.0 + SN ASN64", "EGCS 1.1.0 code with SN assembly (Road Rash 64 and other games); per-function; macOS", automatic=False, released=1998),
         Compiler("gcc-egcs-2.91.66", "EGCS 1.1.2 / GCC 2.91.66", "later iQue rebuild toolchains", released=1999),
         Compiler("sn-n64-272-970404", "Reconstructed SN64 GCC 2.7.2 (970404)", "reconstructed SN codegen with compatibility assembly", released=1997),
         Compiler("ido-5.3-cxx", "IDO 5.3 C++", "separate SGI C++ frontend; Linux, WSL or native on macOS", automatic=False, released=1995),
@@ -757,7 +758,7 @@ class Nintendo64(Console):
     def up_front_guide(self, compiler: str) -> str:
         compiler = compiler.lower()  # (a fork of a public decomp: "project", its own build's)
         if compiler in ("gcc-2.8.1-pm-sn-as", "gcc-2.8.1-pm", "gcc-egcs-2.91.66", "gcc-egcs-1.1.2-4", "gcc-4.4.0-n64",
-                        "gcc-2.95.1-n64"):
+                        "gcc-2.95.1-n64", "egcs-1.1.0-mips"):
             return "gcc-variants"
         return "ido" if "ido" in compiler or "mipspro" in compiler else "sn64" if compiler.startswith("sn-n64") else "gcc-kmc" if "gcc" in compiler else ""
 

@@ -2,9 +2,14 @@
 
 import json
 
+import pytest
+
 from decompnet import toolchains
+from decompnet.compiler import compile_source
+from decompnet.elfobj import extract_function
 from decompnet.forks import rr64_unit, rr64kit
 from decompnet.forks.project import ForkProject
+from decompnet.project import compiler_config
 
 
 def layout(tmp_path):
@@ -58,4 +63,26 @@ def test_a_build_that_is_not_the_rom_keeps_the_last_targets(tmp_path, monkeypatc
 
 def test_the_compiler_is_built_from_the_pinned_source():
     compiler = toolchains.get("egcs-1.1.0-mips")
-    assert compiler.kind == "tool"
+    assert compiler.kind == "compiler"
+
+
+def test_rom_projects_can_give_a_function_egcs_110():
+    """StarCraft 64 and others had functions only this compiler reproduces: it is a per-function ROM profile."""
+    from decompnet.consoles.n64 import N64
+
+    compiler = toolchains.get("egcs-1.1.0-mips")
+    profile = next(c for c in N64.compilers if c.id == compiler.id)
+    assert not profile.automatic and compiler.family == "gcc" and compiler.platform == "N64"
+    assert {"sn-n64-272-0006", "wibo", "psyq-obj-parser"} <= set(compiler.requires)
+    assert "{tc:sn-n64-272-0006}/asn64.exe" in compiler.cmd and "-G0" in compiler.flags
+    assert N64.up_front_guide(compiler.id) == "gcc-variants"
+
+
+def test_egcs_110_compiles_to_a_linkable_object(tmp_path):
+    tid = "egcs-1.1.0-mips"
+    if any(toolchains.installed(t) is None for t in [tid, *toolchains.get(tid).requires]):
+        pytest.skip("needs the built EGCS 1.1.0 and SN's assembler (macOS, proprietary pack accepted)")
+    cfg = compiler_config(tmp_path, {"compiler": {"toolchain": tid}})
+    result = compile_source(cfg, "", 'extern int f(const char*);int probe(void){return f("hi");}')
+    assert result.ok, result.log
+    assert any(r.symbol == "f" for r in extract_function(result.obj, "probe").relocs)
