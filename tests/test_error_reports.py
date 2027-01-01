@@ -144,6 +144,22 @@ def test_the_app_quitting_is_not_a_crash_report():
     assert error_reports.report(logged(TimeoutError(), "uvicorn.error", "Exception in ASGI application", ())) is not None
 
 
+def test_a_task_group_interrupted_by_quitting_is_not_a_crash_report():
+    """Two reports of one quit: "unhandled errors in a TaskGroup" from the server's lifespan and asyncio's shutdown."""
+    import asyncio
+
+    def logged(*errors):
+        try:
+            raise BaseExceptionGroup("unhandled errors in a TaskGroup", errors)
+        except BaseExceptionGroup:
+            return logging.LogRecord("asyncio", logging.ERROR, __file__, 1,
+                                     "unhandled exception during asyncio.run() shutdown", (), sys.exc_info())
+    assert error_reports.report(logged(KeyboardInterrupt())) is None
+    assert error_reports.report(logged(BaseExceptionGroup("inner", [asyncio.CancelledError()]))) is None
+    assert error_reports.report(logged(KeyboardInterrupt(), ValueError("broken"))) is not None
+    assert error_reports.report(logged(ValueError("broken"))) is not None
+
+
 def test_an_interrupted_deep_lane_is_not_a_crash_report():
     """A report: Ctrl-C reached a deep lane's child, whose KeyboardInterrupt the parent raised as a RuntimeError
     ("Deep search failed"). A lane's other failures still report."""

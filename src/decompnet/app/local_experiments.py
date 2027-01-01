@@ -36,6 +36,7 @@ from decomprepair import (
 
 from ..network import NetworkError
 from ..project import compiler_for
+from ..read_cache import drop_oldest
 from . import (
     adaptive_repairs,
     agent_evidence,
@@ -487,8 +488,7 @@ def summary(net, agent, slug, fn, source, revision, *, discover=True):
             cached = (total,counts,getattr(pools,"incomplete",False))
             if not cached[2]:
                 cache[key] = cached
-                while len(cache)>32:
-                    del cache[next(iter(cache))]
+                drop_oldest(cache, 32)
         total,counts,incomplete = cached
         if incomplete:
             return f'Remaining local repairs [{revision}]: at least {total} known proposals; discovery paused at its generation budget. Cached stages resume on the next pass; this is not exhaustion.'

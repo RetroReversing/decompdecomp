@@ -7,6 +7,7 @@ import re
 from .. import scoring, toolchains
 from ..forks.project import ForkError
 from ..network import NetworkError
+from ..read_cache import drop_oldest
 
 
 def scope(net,agent,fn):
@@ -56,8 +57,7 @@ def shared_baseline(net, agent, slug, fn, source, diagnostic=False):
         return None  # Inputs changed during the diagnostic; no comparable score is inferred.
     saved=net.__dict__.setdefault('_saved_rechecks',{})
     saved[fn['id']]=(stamp,result)
-    while len(saved)>64:
-        del saved[next(iter(saved))]
+    drop_oldest(saved, 64)
     measured=copy.deepcopy(result)
     # A shared diagnostic may have been built for another worker/lease. Publish its
     # independently copied rows in this request's scope so last_diff can read them.
@@ -86,8 +86,7 @@ def _baseline(net,agent,slug,fn,source,diagnostic=False):
                 'after_attempt':net.project_store(fn['project_id']).one('SELECT MAX(id) AS id FROM attempts WHERE function_id=?',fn['id'])['id'] or 0}
         restored_key=scope(net,agent,fn)+(hashlib.sha256(source.encode()).hexdigest(),)
         failures[restored_key]=result
-        while len(failures)>64:
-            del failures[next(iter(failures))]
+        drop_oldest(failures, 64)
         return result if diagnostic else None
     proj=net._project(slug)
     # Core coordination-only projects need not have a local judge/compiler.
@@ -145,8 +144,7 @@ def _remember_baseline(net,request_scope,source,measured):
         net._unchanged_output=states
         fingerprint=hashlib.sha256(repr((measured['score'],measured['rows'])).encode()).hexdigest()
         states.setdefault(request_scope,{'seen':{fingerprint},'repeated':0})
-    while len(cache)>64:
-        del cache[next(iter(cache))]
+    drop_oldest(cache, 64)
 
 
 def current_submission(net, fn, source, measurement):
@@ -192,8 +190,7 @@ def track(net,agent,slug,fn):
         seen={fingerprint}
         count=0
     states[key]={'seen':seen,'repeated':count}
-    while len(states)>128:
-        del states[next(iter(states))]
+    drop_oldest(states, 128)
     from .focused_agents import scope as focused_scope
     limit=0 if focused_scope(net,agent) else net.selection(slug,agent.name).get('unchanged_compiles',8)
     if limit and count>=limit and net._function(fn['name'],slug)['status']=='open':
@@ -276,7 +273,7 @@ def remember_log(net,agent,fn,text):
         logs=getattr(net,'_raw_compiler_logs',{})
         logs[scope(net,agent,fn)+(hashlib.sha256(text.encode()).hexdigest(),)]=text
         net._raw_compiler_logs=logs
-        while len(logs)>64:del logs[next(iter(logs))]
+        drop_oldest(logs, 64)
 
 
 def warning(net,agent,fn,text):
@@ -290,8 +287,7 @@ def warning(net,agent,fn,text):
     if key in seen:
         return 'Same compiler warnings as earlier in this claim; full text: get_function(section=warnings).'
     seen[key]=text
-    while len(seen)>128:
-        del seen[next(iter(seen))]
+    drop_oldest(seen, 128)
     return text[:250]
 
 

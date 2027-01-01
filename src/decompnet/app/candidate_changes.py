@@ -2,14 +2,14 @@
 import hashlib
 import json
 
+from ..read_cache import drop_oldest
+
 
 def remember(net, agent, fn, source, *, attempt=None, selection=''):
     cache=net.__dict__.setdefault('_candidate_origins',{})
     cache[agent.id,fn['id']]={'revision':hashlib.sha256(source.encode()).hexdigest()[:20],
                              'attempt':attempt,'selection':selection}
-    while len(cache)>128:
-        # (popped, not deleted: two agents' calls can pick the same oldest entry at once; an error report's KeyError)
-        cache.pop(next(iter(cache),None),None)
+    drop_oldest(cache, 128)
 
 
 def describe(net, agent, fn, source):

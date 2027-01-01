@@ -46,6 +46,18 @@ def _estimate_bytes(value, *, _depth: int = 0) -> int:
     return size + (sum(sample) * count // len(sample) if sample else 0)
 
 
+def drop_oldest(cache: dict, limit: int) -> None:
+    """The oldest entries of a dict that several threads fill without a lock go, until `limit` are left.
+
+    `del cache[next(iter(cache))]` failed an agent's call when another thread added or dropped an entry between its
+    steps: a crash report's "dictionary changed size during iteration", or a KeyError for an entry both picked."""
+    while len(cache) > limit:
+        try:
+            cache.pop(next(iter(cache)), None)
+        except (RuntimeError, StopIteration):  # (changed or emptied under it: look again)
+            continue
+
+
 class ReadPending(TimeoutError):
     """Another reader owns this metadata build; retry without treating it as a broken tool."""
 

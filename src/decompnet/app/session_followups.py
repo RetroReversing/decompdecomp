@@ -4,6 +4,8 @@ import json
 import re
 import time
 
+from ..read_cache import drop_oldest
+
 # Long analysis-only sessions can evade the existing fast-failure backoff forever.
 NO_PROGRESS_SESSIONS = 3
 
@@ -143,8 +145,7 @@ def diagnostic_completed(net, agent, function="", slug=None):
         fn=net._function(function,slug)
         ledger=net.__dict__.setdefault('_function_diagnostic_compiles',{})
         ledger[agent.id,fn['id']]=time.time()
-        while len(ledger)>256:
-            del ledger[next(iter(ledger))]
+        drop_oldest(ledger, 256)
 
 
 def configuration_key(session):

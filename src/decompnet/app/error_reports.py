@@ -106,6 +106,10 @@ def _ending(record: logging.LogRecord, value) -> bool:
     if (getattr(value, "errno", None) == errno.EIO and record.name == "decompdecomp"
             and any("/textual/drivers/" in frame for frame in _frames(value.__traceback__))):
         return True
+    # A task group cancelled or interrupted as the app quits (Ctrl-C in the server's lifespan: two reports) raises a group
+    # of nothing but that. With a real error among them it is still a fault.
+    if isinstance(value, BaseExceptionGroup) and value.subgroup(Exception) is None:
+        return True
     # Ctrl-C reaches a deep lane's child too, and its parent raises the child's KeyboardInterrupt as a RuntimeError
     # (deep_lanes.LaneFailure keeps the child's type): a report showed it as "Deep search failed".
     seen = set()

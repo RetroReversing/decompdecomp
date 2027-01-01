@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import __version__, agents, arch, candidate_quality, claim_stalls, consoles
 from ..network import CLAIM_ORDERS, Agent, Network, NetworkError
+from ..read_cache import drop_oldest
 from ..release_receipts import operation as release_operation
 from ..repair_feedback import AGENT_CATEGORIES, track_matches
 from . import (
@@ -1418,8 +1419,7 @@ def _dispatch(net,agent,slug,name,args, *, count_usage=True):
             cases = dict(matches)
             pending_repairs = net.__dict__.setdefault('_pending_repair_classifications', {})
             pending_repairs.setdefault(repair_key, {}).update(cases)
-            while len(pending_repairs) > 128:
-                del pending_repairs[next(iter(pending_repairs))]
+            drop_oldest(pending_repairs, 128)
             result += '\n' + _repair_request(cases, automatic=automatic)
         if focused and name in focused_agents.CANDIDATE_TOOLS and named.get('function'):
             fn = net._function(named['function'], slug)

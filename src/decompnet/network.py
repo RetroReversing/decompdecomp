@@ -41,6 +41,7 @@ from .candidate_work import trial
 from .compiler import compile_source
 from .elfobj import FunctionObj, Reloc, extract_function
 from .project import compiler_config, compiler_for, place_function, settings
+from .read_cache import drop_oldest
 from .release_receipts import operation as release_operation
 from .request_timing import build as timed_build
 from .store import Store
@@ -3189,8 +3190,7 @@ class Network:
             if improves:
                 kept = self.__dict__.setdefault("_parent_rows", {})
                 kept[fn["id"], hashlib.sha256(source.encode()).hexdigest()] = list(rows)
-                while len(kept) > self.PARENT_ROWS_KEPT:
-                    del kept[next(iter(kept))]
+                drop_oldest(kept, self.PARENT_ROWS_KEPT)
             if not improves or not parent or parent == source or not steering.dead_looking(parent, source):
                 return None
             return steering.encode(steering.classify(self.parent_rows(fn, parent), rows, parent, source))
