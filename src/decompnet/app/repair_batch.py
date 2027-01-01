@@ -33,6 +33,9 @@ BATCH_SECONDS = 5 * bounded.SECONDS
 # A piece of the batch holds one repair per this many characters of context: each call parses the context again, so a huge
 # function's goes with several repairs, and a usual one's alone (measured: 4% more CPU at 40,000 characters).
 CHUNK_CHARS = 65536
+# The stage a proposal worker is in while its library threads run (proposal_crashes.py). A crash there can't say which
+# repair did it, so once it is skipped for a function the batch goes one repair at a time, each under its own stage.
+BATCH_STAGE = 'decompnet.app.repair_batch.serve'
 
 _LOCK = threading.Lock()
 _STATE = {}
@@ -130,11 +133,14 @@ def run_many(requests, threads=THREADS):
     return answers if isinstance(answers, list) and len(answers) == len(requests) else None
 
 
-def run_within(requests, seconds, threads=THREADS):
+def run_within(requests, seconds, threads=THREADS, stages=None):
     """(answers, unfinished, running): `run_many` in pieces, stopped after `seconds`. `answers[i]` is None where the
-    library gave none; `unfinished` holds the indexes the deadline left without one, `running` the modules then at work."""
+    library gave none; `unfinished` holds the indexes the deadline left without one, `running` the modules then at work.
+    `stages` (one name per request): run one at a time, naming each as it runs, so a crash is blamed on it."""
     size = sum(len(value) for value in requests[0]['context'].values() if isinstance(value, str)) if requests else 0
     step = 1 + size // CHUNK_CHARS
+    if stages:
+        step, threads = 1, 1
     starts = iter(range(0, len(requests), step))
     answers, running, done = [None] * len(requests), {}, set()
     lock, stop = threading.Lock(), threading.Event()
@@ -147,6 +153,8 @@ def run_within(requests, seconds, threads=THREADS):
                     return
                 piece = requests[start:start + step]
                 running[start] = [request['module'] for request in piece]
+                if stages:
+                    repair_generation._mark([stages[start]])
             try:
                 got = run_many(piece, 1)
             except (OSError, ValueError, TypeError) as error:
@@ -156,6 +164,8 @@ def run_within(requests, seconds, threads=THREADS):
                 if stop.is_set():
                     return
                 running.pop(start)
+                if stages:
+                    repair_generation._mark([])
                 done.update(range(start, start + len(piece)))
                 if got is not None:
                     answers[start:start + len(piece)] = got
@@ -221,7 +231,12 @@ def serve(repairs, context):
     seconds = bounded.left(BATCH_SECONDS)
     if state is not None and state.deadline is not None:
         seconds = min(seconds, state.deadline - time.monotonic())
-    answers, unfinished, running = run_within(requests, seconds)
+    with repair_generation.marked(BATCH_STAGE) as together:
+        if together:
+            answers, unfinished, running = run_within(requests, seconds)
+    if not together:
+        answers, unfinished, running = run_within(requests, seconds,
+                                                  stages=[repair_generation.stage(function) for _, function in pending])
     served = {}
     if unfinished:
         if state is not None:

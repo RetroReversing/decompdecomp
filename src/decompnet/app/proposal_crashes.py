@@ -26,8 +26,16 @@ KNOWN = {}  # function name -> stages that crashed a worker on it
 _LOCK = threading.Lock()
 
 
-def _function(args):
-    return args[1] if len(args) > 1 and isinstance(args[1], str) else ''
+def _function(args, kwargs):
+    """The function a request is about: a draft pass's second argument, else the `name` a library call is given (a
+    batch is the calls about one function)."""
+    if kwargs.get('_call') == 'batch':
+        first = args[0] if args else None
+        kwargs = first[2] if isinstance(first, list) and len(first) > 2 else {}
+    elif not kwargs.get('_call') and len(args) > 1 and isinstance(args[1], str):
+        return args[1]
+    name = kwargs.get('name') if isinstance(kwargs, dict) else None
+    return name if isinstance(name, str) else ''
 
 
 class Crashes:
@@ -41,7 +49,7 @@ class Crashes:
             self.args, self.kwargs = json.loads(request)
         except (TypeError, ValueError):
             self.args, self.kwargs = [], {}
-        self.function = _function(self.args)
+        self.function = _function(self.args, self.kwargs)
         self.blame = Counter()
         self.lost = 0
         self.unknown = 0

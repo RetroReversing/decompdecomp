@@ -222,16 +222,25 @@ def loop_texts(fn) -> list[tuple[str, str]]:
 def record_children(net, proj, fn, text) -> list[tuple[str, str]]:
     """[(family, C)]: the indexed-record rewrites of `text`, at most RECORD_CHILDREN."""
     from . import library_registry, prove_chain, repair_asm
+    from .purpose_work import checkpoint
     try:
         text = prove_chain.current_name(text, fn["name"], fn["vram"], dict(fn).get("asm") or "")
         context = net._context(proj["id"], fn["unit"])
         given = library_registry.draft_context(text, fn["name"], context["header"] if context else "", proj["arch"],
                                                repair_asm.current(net, proj, fn, text), ())
-        return [pair for repair in library_registry.everything() if set(repair.families) & RECORD_FAMILIES
-                for pair in repair.function()(**repair.arguments(given))][:RECORD_CHILDREN]
+        repairs = [repair for repair in library_registry.everything() if set(repair.families) & RECORD_FAMILIES]
     except Exception:  # noqa: BLE001 - a text the rewrites can't read gives no child
+        checkpoint()
         log.info("drafts under other profiles: no record rewrite of %s", fn["name"], exc_info=True)
         return []
+    children = []
+    for repair in repairs:  # one call each: a repair that fails, or ends its worker, takes only its own children
+        try:
+            children += library_registry.run_declared(repair.module, given)
+        except Exception:  # noqa: BLE001 - as above
+            checkpoint()  # (a Stop while waiting for the worker is not a failed rewrite)
+            log.info("drafts under other profiles: no %s rewrite of %s", repair.module, fn["name"], exc_info=True)
+    return children[:RECORD_CHILDREN]
 
 
 def _digest(text) -> str:

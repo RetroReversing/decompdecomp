@@ -62,7 +62,10 @@ def _json_ready(value):
 class RunError(RuntimeError):
     def __init__(self, module, kind, message):
         super().__init__(f'{module}: {message} ({kind})')
-        self.kind = kind
+        self.module, self.kind, self.message = module, kind, message
+
+    def __reduce__(self):  # (it crosses the proposal worker's pipe pickled, offload.py)
+        return type(self), (self.module, self.kind, self.message)
 
 
 def run_json(module, context):

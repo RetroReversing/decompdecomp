@@ -32,7 +32,6 @@ _log = logging.getLogger('decompdecomp')
 def children(net, proj, fn, header: str, source: str | None = None) -> list[str]:
     """The refused children of `source` (default: `fn`'s saved best), the modules' before the rules', or [] without a
     library that has them."""
-    from ..repairs import _registry
     from . import library_registry, repair_asm
     try:
         if source is None:
@@ -40,7 +39,7 @@ def children(net, proj, fn, header: str, source: str | None = None) -> list[str]
         else:  # (the listing under the names this source calls)
             asm = repair_asm.current(net, proj, fn, source)
         context = library_registry.draft_context(source, fn['name'], header, proj['arch'], asm, _flags(net, proj, fn))
-        found = _registry.run_json(NAME, context)
+        found = library_registry.run_rule(NAME, **context)
     except Exception:  # noqa: BLE001 - an older library, or none built: there is nothing to ask it for
         _log.debug('no refused call children for %s', fn['name'], exc_info=True)
         return []
