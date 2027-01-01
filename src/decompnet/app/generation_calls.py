@@ -69,6 +69,18 @@ class RemoteSymbols:
         return self.ask('resolve', name)
 
 
+def _stage(name, args, module, function):
+    """The stage a crash in this call is blamed on. A declared repair or rule goes by the name the draft pass gives it,
+    so one that crashed there is skipped here."""
+    if name in ('decomprepair.registry.run', 'library_registry.run_rule') and args:
+        from . import library_registry, repair_generation
+        for repair in library_registry.everything():
+            if repair.module == args[0]:
+                return repair_generation.stage(repair_generation.for_repair(repair))
+        return f'{name}:{args[0]}'
+    return f'{module}.{function}'
+
+
 def serve(name, args, kwargs, ask):
     """In the child: run call `name`, its `_callbacks` answered by the app through `ask`."""
     if name == 'batch':
@@ -79,7 +91,9 @@ def serve(name, args, kwargs, ask):
                 return results + [[] for _ in args[at:]]
             results.append(serve(item[0], item[1], dict(item[2]) if len(item) > 2 else {}, ask))
         return results
+    from . import repair_generation
     module, function = _target(name)
+    stage = _stage(name, args, module, function)
     callbacks = set(kwargs.pop('_callbacks', ()))
     if 'resolve' in callbacks:
         kwargs['resolve'] = lambda symbol: ask('resolve', symbol)
@@ -93,7 +107,8 @@ def serve(name, args, kwargs, ask):
     for key in ('flags', 'jump_tables'):
         if isinstance(kwargs.get(key), list):
             kwargs[key] = tuple(kwargs[key])
-    result = getattr(import_module(module), function)(*args, **kwargs)
+    with repair_generation.marked(stage) as run:  # a crash names this call, and the batch's others still answer
+        result = getattr(import_module(module), function)(*args, **kwargs) if run else []
     return [list(item) if isinstance(item, (tuple, list)) else item for item in result]
 
 

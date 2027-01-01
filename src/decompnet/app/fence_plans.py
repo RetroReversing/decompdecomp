@@ -21,6 +21,10 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from ..network import NetworkError
+
+log = logging.getLogger('decompdecomp')
+
 FAMILY = 'fence_depth_plan'
 FAMILIES = (FAMILY,)
 SINGLE = 'deep_statement_fence'  # the library's own family for one fence
@@ -82,6 +86,15 @@ class Dumps:
 
 def library(function, *arguments):
     """An answer of the Rust library's `fence_depths`, or None when it has none."""
+    try:
+        return rust_answer(function, *arguments)
+    except NetworkError as error:  # it kept ending its proposal worker: no plan, and the other repairs go on
+        log.warning('%s', error)
+        return None
+
+
+def rust_answer(function, *arguments):
+    """`library`'s call; the server's runs in a proposal worker (offload.EXTRA)."""
     from ..repairs import _library, _rust
     try:
         return _rust.call(f'fence_depths.{function}', *arguments)

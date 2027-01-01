@@ -35,7 +35,11 @@ MAX_BYTES = 4_000_000
 DEADLINE_SECONDS = 600
 ENTRY = re.compile(r'(\w*variants|proposals|rewrite\w*|machine_drafts|machine_draft_copies|mutate)\Z')
 EXTRA = {'decomprepair.switch_loop_repairs.combine', 'decomprepair.normalization_repairs.extend_frame',
-         'decomprepair.repair_localisation.proposals'}
+         'decomprepair.repair_localisation.proposals',
+         # Calls that take a draft and go to the Rust library by ctypes: a repair that aborts or overflows its stack there
+         # must end a worker, never the app (the trigger that found it: typed_draft under profile_drafts).
+         'decompnet.app.library_registry.run_declared', 'decompnet.app.library_registry.run_rule',
+         'decompnet.app.fence_plans.rust_answer'}
 EXCLUDED = ('decompnet.app.draft_repairs', 'decompnet.app.generation_calls', 'decompnet.app.offload',
             'decompnet.app.deep_proposals', 'decompnet.app.repair_generation')  # these already run in the subprocess
 APP_SUFFIX = '_repairs'

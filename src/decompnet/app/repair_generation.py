@@ -247,19 +247,27 @@ def _mark(stages):
     except (OSError, ValueError):_MARKER[:] = [None, None, b'']
 
 
-def _call(function,*args,**kwargs):
-    name = stage(function)
+@contextmanager
+def marked(name):
+    """Name the stage this thread runs while it runs, so that a crash is blamed on it; yields False, and marks nothing,
+    for a stage that already crashed on this function (the caller leaves it out)."""
     if name in SKIP_STAGES.get():
         state = ACTIVE.get()
         if state is not None:state.incomplete = True
-        return []
+        yield False
+        return
     stages = _STAGES.__dict__.setdefault('stack', [])
     stages.append(name)
     _mark(stages)
-    try:return _call_stage(function,*args,**kwargs)
+    try:yield True
     finally:
         stages.pop()
         _mark(stages)
+
+
+def _call(function,*args,**kwargs):
+    with marked(stage(function)) as run:
+        return _call_stage(function,*args,**kwargs) if run else []
 
 
 @functools.lru_cache(maxsize=64)

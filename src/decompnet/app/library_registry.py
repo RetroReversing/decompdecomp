@@ -104,8 +104,16 @@ def everything():
     return sorted([*kept, *rust], key=lambda repair: getattr(repair, 'order', 1000))
 
 
+def run_declared(module, context):
+    """What the declared repair `module` gives for `context` (`draft_context`). The server's call goes to a proposal
+    worker (offload.EXTRA), so a repair that ends its process costs only itself."""
+    repair = next(repair for repair in everything() if repair.module == module)
+    return repair.function()(**repair.arguments(context))
+
+
 def run_rule(module, **context):
-    """[(family, source)] of a repair of `library_rules`, for the local lane's subprocess (RULE_CALL)."""
+    """[(family, source)] of a library repair asked for by name (a rule of `library_rules`, or one no lane lists), for
+    the local lane's subprocess (RULE_CALL) and, through a proposal worker (offload.EXTRA), for the server."""
     from ..repairs import _registry as rust
     return rust.run_json(module, context)
 

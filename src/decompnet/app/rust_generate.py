@@ -40,6 +40,7 @@ from contextlib import contextmanager
 from importlib import import_module
 
 from ..repairs import _bounded as bounded
+from . import proposal_crashes
 
 log = logging.getLogger('decompdecomp')
 DISABLED = ('0', 'off', 'false', 'no')
@@ -129,6 +130,16 @@ def resolve(name, args, kwargs):
     return {'kind': 'dispatch', 'name': f'{twin}.variants', 'args': wire}
 
 
+def _crashed_before(name, args, kwargs):
+    """Whether this library call already crashed a worker on its function: the lane process is shared by every search,
+    so it isn't asked again (the worker leaves it out)."""
+    known = proposal_crashes.KNOWN.get(kwargs.get('name') if isinstance(kwargs.get('name'), str) else '')
+    if not known:
+        return False
+    from . import generation_calls
+    return generation_calls._stage(name, args, *generation_calls._target(name)) in known
+
+
 def plan(request):
     """(calls, kwargs, single, {index: Rust call}) of a worker request (its JSON bytes), or None when nothing in it is routed."""
     if isinstance(request, (bytes, bytearray)):
@@ -156,7 +167,8 @@ def plan(request):
             else [list(item) + [{}] * (3 - len(item)) for item in args]
         from . import draft_repairs  # noqa: F401  (installs the Rust twins as the worker does)
         routed = {index: rust for index, (name, call_args, call_kwargs) in enumerate(calls)
-                  if (rust := resolve(name, list(call_args), dict(call_kwargs))) is not None}
+                  if not _crashed_before(name, call_args, call_kwargs)
+                  and (rust := resolve(name, list(call_args), dict(call_kwargs))) is not None}
     except Exception as error:  # noqa: BLE001 (routing is optional: the worker answers as before)
         log.info('Rust proposal routing skipped a request: %s', error)
         return None
@@ -404,7 +416,8 @@ def plan_draft(request):
         return None
     gen_families = set(generation['families']) if isinstance(generation, dict) and 'families' in generation else None
     partition = kwargs.get('_partition')
-    skip_stages = frozenset(kwargs.get('_skip_stages') or ())
+    # (what already crashed a worker on this function must not be asked of the lane process, which every search shares)
+    skip_stages = frozenset(kwargs.get('_skip_stages') or ()) | proposal_crashes.KNOWN.get(name, set())
     try:
         from decomprepair import m2c_spelling
 

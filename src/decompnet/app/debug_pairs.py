@@ -82,8 +82,8 @@ def _near_g(net, proj, fn, own):
 def _library(module, context):
     """The pinned Rust library's children, or [] where it isn't built or predates the module."""
     try:
-        from ..repairs import _registry
-        return [source for _, source in _registry.run_json(module, context)]
+        from . import library_registry
+        return [source for _, source in library_registry.run_rule(module, **context)]
     except Exception as error:  # noqa: BLE001 - one more text to judge: without it the pass goes on as before
         log.debug("debug pairs: %s not run: %s", module, error)
         return []

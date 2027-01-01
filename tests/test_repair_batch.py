@@ -82,7 +82,8 @@ def test_stages_this_session_would_not_run_are_not_sent(fake_library):
         served = repair_batch.serve(repairs, CONTEXT)
     finally:
         repair_generation.SKIP_STAGES.reset(token)
-    assert 'b' not in served and {request['module'] for request in fake_library[0]} == {'a', 'c', 'd', 'e'}
+    sent = {request['module'] for piece in fake_library for request in piece}  # (a piece per repair, on threads)
+    assert 'b' not in served and sent == {'a', 'c', 'd', 'e'}
 
 
 def test_a_failed_call_serves_nothing(monkeypatch):
