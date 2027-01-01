@@ -15,6 +15,10 @@ native x86_64 packs. Windows uses the Linux packs through WSL. Their normal
 compile and byte-match paths have been checked on macOS, not physical Linux
 or Windows hosts. Imported projects retain their own build configuration.
 
+`egcs-1.1.0-mips` is EGCS 1.1.0 (gcc 2.91.57) writing assembly for SN's asn64 (macOS only). Set it per function:
+it reproduces some functions of SN-assembled games that no SN or KMC compiler here does, while much of the same game
+may need another profile. `-G0` is its default; some functions want `-G8`.
+
 `gcc-egcs-1.1.2-4` is the original Linux EGCS release, distinct from the
 reconstructed `gcc-egcs-2.91.66` profile. It needs the pinned i386 runtime.
 `gcc-4.4.0-n64` is an experimental later MIPS64 ELF compiler configured for

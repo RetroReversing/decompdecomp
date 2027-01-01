@@ -2272,11 +2272,17 @@ subdir = "gcc-papermario-d97824ffc7517675646960442b3f512a473e4404"
 drop = ["testsuite"]
 
 ["egcs-1.1.0-mips"]
-name = "EGCS 1.1.0 (gcc 2.91.57) for N64"
-kind = "tool"
+family = "gcc"
+name = "EGCS 1.1.0 (gcc 2.91.57) + SN ASN64"
+platform = "N64"
+arch = "mips"
 license = "GPL-2.0-or-later"
-source = "https://gcc.gnu.org/pub/gcc/old-releases/egcs/egcs-1.1b.tar.bz2"
-description = "Road Rash 64's compiler (RR64_Decomp), built from source on a Mac at install (needs Xcode's command line tools). It writes assembly for SN's asn64."
+source = "https://gcc.gnu.org/pub/gcc/old-releases/egcs/egcs-1.1b.tar.bz2 and the preserved SN64 0006 assembler"
+description = "EGCS 1.1.0 writing assembly for SN's asn64: Road Rash 64 and other N64 games' functions. Per function. Built from source on a Mac at install (needs Xcode's command line tools)."
+requires = ["sn-n64-272-0006", "wibo", "psyq-obj-parser"]
+driver = "consoles/n64/sn64.py"
+flags = ["-G0", "-O2", "-mips2", "-mcpu=r4300", "-mno-abicalls", "-fno-PIC", "-msplit-addresses", "-D_LANGUAGE_C", "-D__n64__"]
+cmd = ["{python}", "{driver}", "--gcc", "{tc}/gcc", "--assembler", "{tc:sn-n64-272-0006}/asn64.exe", "--converter", "{tc:psyq-obj-parser}/psyq-obj-parser", "--runner", "{tc:wibo}/wibo", "{src}", "{obj}", "{include}", "{flags}"]
 [["egcs-1.1.0-mips".parts]]
 url = "https://gcc.gnu.org/pub/gcc/old-releases/egcs/egcs-1.1b.tar.bz2"
 sha256 = "c62c34cf622cd9b696b199251408ae7eac06dab53b12149d6910b50199b20ff7"
