@@ -1,15 +1,28 @@
 import pytest
 
 from decompnet.app import agent_tokens, repair_ranking, tools
+from decompnet.repairs import _registry
 from decomprepair import captured_repairs
+
+# The target's set-up of `send`: $a0 and $a1 only, so a later argument the draft passes is one too many.
+TWO_ARGUMENTS = 'addiu $a1, $zero, 0\njal send\naddiu $a0, $zero, 0\njr $ra\nnop\n'
+
+
+def call_arity(source, name, asm):
+    """The library's arity repair that reads the listing (a module of the library only, so asked by name)."""
+    return _registry.run_json('captured_call_arity', {'source': source, 'name': name, 'asm': asm, 'arch': 'mips'})
 
 
 def test_coordinated_arity_changes_call_and_prototype():
     source='void send(int,int,int,char); void f(Obj *p){send(0,0,p->x,p->y);}'
-    out=captured_repairs.variants(source,'f')
-    assert any('void send(int, int);' in text and 'send(0, 0)' in text for family,text in out if family=='call_arity')
-    assert not any(f=='call_arity' for f,_ in captured_repairs.variants(source.replace('p->y','read()'),'f'))
-    assert not any(f=='call_arity' for f,_ in captured_repairs.variants(source.replace('send(0,0,p->x,p->y);','send(0,0,p->x,p->y);send(0,0,p->x,p->y);'),'f'))
+    out=call_arity(source,'f',TWO_ARGUMENTS)
+    assert [family for family,_ in out]==['call_arity']   # (send(0) would lose the $a1 the target sets)
+    assert 'void send(int, int);' in out[0][1] and 'send(0, 0)' in out[0][1]
+    assert not call_arity(source.replace('p->y','read()'),'f',TWO_ARGUMENTS)
+    assert not call_arity(source.replace('send(0,0,p->x,p->y);','send(0,0,p->x,p->y);send(0,0,p->x,p->y);'),'f',TWO_ARGUMENTS)
+    # a third register the target sets for the call is an argument: nothing is dropped
+    assert not call_arity(source,'f','addiu $a2, $zero, 1\n'+TWO_ARGUMENTS)
+    assert not any(f=='call_arity' for f,_ in captured_repairs.variants(source,'f'))   # it has no listing to ask
 
 
 def test_struct_byte_offsets_are_coordinated_and_bounded():
@@ -88,12 +101,16 @@ def test_new_families_use_normal_mode_judge(imported,family,source):
     net=setup_repair_net()
     with net.store.tx() as db:
         db.execute('UPDATE functions SET best_source=?',(source,))
+        if family=='call_arity':  # offered only from the target's listing
+            db.execute('UPDATE functions SET asm=?',(TWO_ARGUMENTS,))
     if imported:
         net.fork_slug=lambda slug:'fork'
         class Fork(ProjectStub):
             def permuter_header(self,slug,function):return ''
         net.forks=Fork()
-    expected=next(s for f,s in captured_repairs.variants(source,'f1') if f==family)
+    offered=(call_arity(source,'f1',TWO_ARGUMENTS) if family=='call_arity'
+             else captured_repairs.variants(source,'f1'))
+    expected=next(s for f,s in offered if f==family)
     perm=ScriptedPermuter(net,{expected:0});state=State()
     perm._repair_round(AGENT,net.project_row('game'),state)
     assert state.matched==1
