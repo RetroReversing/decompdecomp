@@ -511,3 +511,51 @@ def test_a_page_error_without_a_message_says_which_kind_it_was():
     assert json.loads(done.stdout) == [
         ['An error event without a message', ''], ['A promise was rejected without a reason', 'a promise'],
         ['broken', 'http://x/a.js:1:2'], ['refused', 'a promise']], done.stderr
+
+
+class _ChangedMeanwhile(dict):
+    """A dict another thread adds to just as its oldest entry is looked up."""
+    changes = 1
+
+    def __iter__(self):
+        if self.changes:
+            self.changes -= 1
+            raise RuntimeError('dictionary changed size during iteration')
+        return super().__iter__()
+
+
+def test_evidence_remembered_while_another_call_adds_its_own_still_answers():
+    from decompnet.app import agent_evidence
+    kept = _ChangedMeanwhile({n: {} for n in range(64)})
+    net = SimpleNamespace(_baseline_evidence=kept)
+    agent_evidence._remember_baseline(net, (1, 2), 'int f(void);', {'score': 3, 'rows': None})
+    assert len(kept) == 64 and 0 not in kept and {'score': 3, 'rows': None} in kept.values()
+
+
+def test_the_oldest_entry_taken_by_another_thread_is_no_error():
+    class Taken(dict):
+        def __iter__(self):
+            oldest = next(super().__iter__())
+            dict.pop(self, oldest)  # the other thread drops it first
+            return iter([oldest])
+    cache = Taken({n: n for n in range(5)})
+    read_cache.drop_oldest(cache, 3)
+    assert dict.keys(cache) == {2, 3, 4}
+
+
+def test_a_source_header_check_waits_for_shared_metadata_as_its_job_does(monkeypatch):
+    """Claiming the function gave up after the minute a plain read waits, and the job ended before it compiled."""
+    from decompnet.app import prepared_evidence
+    monkeypatch.setattr(read_cache, 'PATIENT_PAUSE', 0)
+    misses = [read_cache.PATIENT_ATTEMPTS + 2]
+
+    def prepare():
+        if misses[0]:
+            misses[0] -= 1
+            raise ReadPending('Synthetic metadata is in flight')
+        return frozenset()
+    shared = read_cache.ReadCache()
+    net = SimpleNamespace(permuter=SimpleNamespace(
+        _hold=lambda agent, fn, **_: shared.get('nonexclusive-agent-ids', 1, prepare) == frozenset()))
+    with read_cache.patient(attempts=read_cache.JOB_ATTEMPTS):
+        assert prepared_evidence._claim(net, None, {'id': 1})

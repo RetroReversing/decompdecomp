@@ -5,6 +5,7 @@ import json
 import time
 
 from ..network import NetworkError
+from ..read_cache import drop_oldest
 from . import efficiency_feedback, permuter_focus, region_repairs
 
 GOALS = {
@@ -113,8 +114,7 @@ def objective(net, proj, fn, agent, source, rows, measured, claim=None):
     if not saved or saved['claim'] != claim['claimed_at'] or saved['scope'] != build:
         saved = {'kind': '', 'sites': [], 'scope': build, 'claim': claim['claimed_at'], 'checked': None}
         active[identity] = saved
-        while len(active) > 64:
-            active.pop(next(iter(active)))
+        drop_oldest(active, 64)
     if rows and measured.get('input_scope') == build:
         if not saved.get('target'):
             resolution = region_repairs.resolution(rows, rows)

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from .. import consoles
 from ..network import NetworkError
 from ..project import compiler_for
+from ..read_cache import drop_oldest
 from . import agent_targets, agent_tokens, compiler_trial_storage
 
 
@@ -105,8 +106,7 @@ def run(net,agent,slug,function,revision,trials):
                 ledger[key].update(seed_scope=seed_scope,header=header,source_sha256=hashlib.sha256(text.encode()).hexdigest(),
                                    header_sha256=hashlib.sha256(header.encode()).hexdigest())
                 save_trial(net,fn,key,ledger[key])
-                while len(ledger)>64:
-                    del ledger[next(iter(ledger))]
+                drop_oldest(ledger, 64)
                 tag='diagnostic'
             # ROM trials carry the linked judge's boolean; never infer exactness from score zero.
             # Imported builds still expose their legacy textual diagnostic.

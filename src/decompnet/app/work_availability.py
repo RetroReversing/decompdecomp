@@ -3,6 +3,8 @@ import hashlib
 import json
 import time
 
+from ..read_cache import drop_oldest
+
 
 def version(net, agent, slug):
     pid=net.project_row(slug)['id']
@@ -66,8 +68,7 @@ def observe(net, agent, slug, text):
             'counts':{'eligible':0,'open':counts['open'],'held':counts['held'] or 0}}
     cache=net.__dict__.setdefault('_idle_claims',{})
     cache[agent.id,slug]=record
-    while len(cache)>64:
-        del cache[next(iter(cache))]
+    drop_oldest(cache, 64)
     from .session_budget import current
     budget=current(net,agent,slug)
     if budget:

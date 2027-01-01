@@ -11,6 +11,7 @@ from decomprepair import expression_repairs, pattern_repairs
 from .. import scoring
 from ..network import NetworkError
 from ..project import compiler_for
+from ..read_cache import drop_oldest
 from ..repair_feedback import trial
 from . import agent_targets
 
@@ -25,8 +26,7 @@ def _keep_outcome(net, key, value):
         outcomes = net.__dict__['_agent_outcomes'] = {}
     outcomes.pop(key, None)
     outcomes[key] = value
-    while len(outcomes) > MAX_AGENT_OUTCOMES:
-        del outcomes[next(iter(outcomes))]
+    drop_oldest(outcomes, MAX_AGENT_OUTCOMES)
 
 def candidate(net, agent, slug, function):
     fn = net._function(function, slug)
@@ -51,11 +51,9 @@ def candidate(net, agent, slug, function):
     if snapshots is None:
         snapshots = net._agent_snapshots = {}
     history = snapshots.setdefault((agent.id,fn['id']),{})
-    while len(snapshots)>64:
-        snapshots.pop(next(iter(snapshots),None),None)  # (as candidate_changes.remember: several threads trim it)
+    drop_oldest(snapshots, 64)
     history[revision] = source
-    while len(history)>8:
-        history.pop(next(iter(history),None),None)
+    drop_oldest(history, 8)
     return source, revision
 
 
@@ -110,8 +108,7 @@ def get_candidate(net, agent, slug, function, base='current', option=0):
                 net.keep_diff(agent.id, fn['id'], measurement['rows'], measurement.get('legend', scoring.LEGEND))
         if not hasattr(net,'_agent_selected'):net._agent_selected = {}
         net._agent_selected[agent.id,fn['id']] = {'stamp':stamp,'source':selected,'cause':'You selected '+base+' for continuation; no compile occurred'}
-        while len(net._agent_selected)>64:
-            del net._agent_selected[next(iter(net._agent_selected))]
+        drop_oldest(net._agent_selected, 64)
         note = f'Selected {base} for continuation; historical score is not reverified. No compile, file write or match was performed.\n'
     source, revision = candidate(net, agent, slug, function)
     from . import agent_evidence, local_experiments
@@ -353,8 +350,7 @@ def brief(net, text, slug=None, agent=None):
                             if not hasattr(net, '_agent_selected'):
                                 net._agent_selected = {}
                             net._agent_selected[agent.id,fn['id']] = {'stamp':stamp, 'source':prepared, 'cause':'The app selected a prepared recovery candidate for your continuation'}
-                            while len(net._agent_selected) > 64:
-                                del net._agent_selected[next(iter(net._agent_selected))]
+                            drop_oldest(net._agent_selected, 64)
                             source, revision = candidate(net, agent, slug, fn['name'])
                             text += '\nKnown declarations restored and diagnostic build verified; candidate-local only. Submit through the normal judge to save any match.\n'
                         elif report and report.get('score') is None:
@@ -435,8 +431,7 @@ def claim_packet(net, agent, slug, text):
         'SELECT c.function_id,c.claimed_at FROM claims c JOIN functions f ON f.id=c.function_id '
         'WHERE c.agent_id=? AND f.project_id=(SELECT id FROM projects WHERE slug=?) ORDER BY c.function_id', agent.id, slug))
     sent[key] = (stamp, leases)
-    while len(sent) > 64:
-        del sent[next(iter(sent))]
+    drop_oldest(sent, 64)
     if previous == (stamp, leases) and leases:
         names = re.findall(r'^## CLAIMED: (.+?)(?:  \([^\n]*\))?$', rendered, re.M)
         revisions = re.findall(r'candidate revision [0-9a-f]+', rendered)
@@ -970,8 +965,7 @@ def variants(net, agent, slug, function, revision, patches, family="explicit pat
         if not hasattr(net,'_local_trial_observations'):
             net._local_trial_observations = {}
         net._local_trial_observations[agent.id,fn['id']] = observations
-        while len(net._local_trial_observations)>64:
-            del net._local_trial_observations[next(iter(net._local_trial_observations))]
+        drop_oldest(net._local_trial_observations, 64)
         if time.monotonic() >= deadline:
             return 'No variants submitted. ' + budget_reached
         checked = None
@@ -1199,8 +1193,7 @@ def variants(net, agent, slug, function, revision, patches, family="explicit pat
                 eligible = {index: (src, evidence) for _, src, evidence, index in choices
                             if index and evidence.get('rows') is not None and evidence.get('input_scope') == build_scope}
                 options[agent.id, fn['id']] = {'stamp': stamp, 'choices': eligible}
-                while len(options) > 64:
-                    options.pop(next(iter(options)))
+                drop_oldest(options, 64)
                 if eligible:
                     results.append('Choose a measured option with get_candidate(base="measured_option", option=NUMBER), '
                                    'or keep the current continuation. Choosing one uses no compile.')
@@ -1220,15 +1213,13 @@ def variants(net, agent, slug, function, revision, patches, family="explicit pat
             if best_region and best_region[0]:
                 recovered, _, index, alternate, evidence = best_region
                 alternatives[agent.id, fn['id']] = {'stamp': stamp, 'source': alternate, 'measurement': evidence}
-                if len(alternatives) > 64:
-                    del alternatives[next(iter(alternatives))]
+                drop_oldest(alternatives, 64)
                 results.append(f'Variant {index} improves a target region over the chosen continuation. '
                                'Try a complementary edit from get_candidate(base="regional_alternative") if useful.')
             if not hasattr(net,'_agent_selected'):
                 net._agent_selected = {}
             net._agent_selected[agent.id,fn['id']] = {'stamp':stamp,'source':selected,'cause':('Your '+family+' batch retained its starting candidate' if selected_index==0 else f'Your {family} batch selected variant {selected_index}')}
-            while len(net._agent_selected)>64:
-                del net._agent_selected[next(iter(net._agent_selected))]
+            drop_oldest(net._agent_selected, 64)
             _keep_outcome(net, (agent.id, fn['id']), dict(measurement, source=selected))
             rows = measurement.get('rows')
             if rows is not None:

@@ -3,6 +3,7 @@ import hashlib
 import json
 import time
 
+from .. import read_cache
 from ..network import NetworkError
 from . import source_preparation as prep
 
@@ -92,6 +93,13 @@ def publish_profile(net, db, fn, expected, settings, agent):
     return prep.inputs(net,{**dict(proj),'config':json.dumps(cfg)},fn)
 
 
+def _claim(net, agent, fn):
+    """Hold `fn` for a save the user asked for, waiting for the shared metadata the claim reads as long as its job may:
+    with the minute a plain read waits, a busy app ended the job before it had compiled anything (a crash report)."""
+    return read_cache.patiently(lambda: net.permuter._hold(agent,fn,count_turn=False,seconds=SAVE_HOLD_SECONDS),
+                                what='the claims of other workers')
+
+
 def apply(net, proj, key, log, refresh=False, include_assembly=False, agent=None):
     from .compiler_context import acceptable
     if not net.is_rom(proj) or net.fork_slug(proj['slug']):
@@ -107,7 +115,7 @@ def apply(net, proj, key, log, refresh=False, include_assembly=False, agent=None
             or (not refresh and item['inputs']!=digest(net,proj,fn))):
         raise NetworkError('This prepared bundle is stale or not exact. Run preparation again.')
     if agent is None:agent,_=net.local_agent('autopilot')
-    if not net.permuter._hold(agent,fn,count_turn=False,seconds=SAVE_HOLD_SECONDS):
+    if not _claim(net,agent,fn):
         raise NetworkError('This function is being worked on. Wait until it is released.')
     try:
         starting_digest=digest(net,proj,fn)
@@ -153,7 +161,7 @@ def try_pair(net, proj, function, source, header, log, settings=None):
     if toolchains.installed(settings['toolchain']) is None:
         raise NetworkError('Install this compiler in Compilers & tools before submitting a source/header pair.')
     agent,_=net.local_agent('autopilot')
-    if not net.permuter._hold(agent,fn,count_turn=False,seconds=SAVE_HOLD_SECONDS):
+    if not _claim(net,agent,fn):
         raise NetworkError('This function is being worked on. Wait until it is released.')
     try:
         proj=net.project_row(proj['slug']);fn=net._function(function,proj['slug'])
