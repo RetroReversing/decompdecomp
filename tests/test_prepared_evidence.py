@@ -9,9 +9,9 @@ from decompnet.network import Agent, NetworkError
 from tests.test_source_preparation import prepared_net as base_net
 
 
-def prepared_net():
+def prepared_net(best=40):
     net,proj,fn=base_net()
-    with net.store.tx() as db:db.execute("UPDATE functions SET size=4")
+    with net.store.tx() as db:db.execute("UPDATE functions SET size=4,best_score=?",(best,))
     return net,proj,net.store.one("SELECT * FROM functions WHERE id=1")
 
 
@@ -42,6 +42,22 @@ def test_bundle_publication_rolls_back_on_stale_claim_overlap_or_nonexact(change
         net._record(fn,Agent(1,'autopilot',None),1 if change=='miss' else 0,'new',0,matched=change!='miss',
                     prepared_header='new header',prepared_inputs=expected,prepared_compiler={'toolchain':'ido-5.3','flags':['-O3']})
     assert net.store.one('SELECT config FROM projects')['config']==before
+    assert net.store.one('SELECT COUNT(*) n FROM attempts')['n']==0
+
+
+@pytest.mark.parametrize('score,matched,used',[
+    (0,False,None),                                          # the instructions agree, the linked data doesn't
+    (20,False,None),
+    (0,True,{'toolchain':'ido-5.3','flags':['-O3']}),        # exact, but under a profile the function no longer has
+])
+def test_an_open_function_at_score_zero_still_refuses_anything_but_a_fresh_exact_match(score,matched,used):
+    net,proj,fn=prepared_net(best=0);expected=prep.inputs(net,proj,fn)
+    with pytest.raises(NetworkError,match='no longer improves'):
+        net._record(fn,Agent(1,'autopilot',None),score,'new',0,matched=matched,
+                    effective_settings={'compiler':used} if used else None,
+                    prepared_header='new header',prepared_inputs=expected)
+    current=net.store.one('SELECT * FROM functions WHERE id=1')
+    assert (current['status'],current['best_source'])==('open','old source')
     assert net.store.one('SELECT COUNT(*) n FROM attempts')['n']==0
 
 
@@ -128,12 +144,15 @@ def test_data_diagnostics_do_not_override_verdict():
     assert 'Linked bytes verified identical' not in message
 
 
-def test_review_recompiles_outside_transaction_and_records_exact_bundle(monkeypatch):
+# An open function at best score 0: new compiler settings scored its saved C again and nothing recorded the match
+# (an N64 game's 17-instruction function had every byte-exact save refused).
+@pytest.mark.parametrize('best',[40,0])
+def test_review_recompiles_outside_transaction_and_records_exact_bundle(monkeypatch,best):
     from types import SimpleNamespace
 
     from decompnet.app.permute import Permuter
     from decompnet.rom import export
-    net,proj,fn=prepared_net();net.is_rom=lambda p:True;net.fork_slug=lambda s:None
+    net,proj,fn=prepared_net(best);net.is_rom=lambda p:True;net.fork_slug=lambda s:None
     net.project_row=lambda slug:net.store.one('SELECT * FROM projects WHERE id=1')
     net.local_agent=lambda name:(Agent(1,'autopilot',None),'')
     net.permuter=Permuter(net)
@@ -155,14 +174,15 @@ def test_review_recompiles_outside_transaction_and_records_exact_bundle(monkeypa
     assert not net.store.one('SELECT * FROM claims')
 
 
+@pytest.mark.parametrize('best',[40,0])
 @pytest.mark.parametrize('verdict',[True,False])
-def test_explicit_pair_keeps_body_separate_and_only_publishes_exact_bundle(monkeypatch,verdict):
+def test_explicit_pair_keeps_body_separate_and_only_publishes_exact_bundle(monkeypatch,verdict,best):
     from types import SimpleNamespace
 
     from decompnet import scoring, toolchains
     from decompnet.app.permute import Permuter
     from decompnet.rom import export
-    net,proj,fn=prepared_net();net.is_rom=lambda p:True;net.fork_slug=lambda s:None
+    net,proj,fn=prepared_net(best);net.is_rom=lambda p:True;net.fork_slug=lambda s:None
     net.project_row=lambda slug:net.store.one('SELECT * FROM projects WHERE id=1')
     net._function=lambda *args:net.store.one('SELECT * FROM functions WHERE id=1')
     net.local_agent=lambda name:(Agent(1,'autopilot',None),'');net.permuter=Permuter(net)

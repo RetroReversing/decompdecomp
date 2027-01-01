@@ -3095,8 +3095,11 @@ class Network:
                 raise NetworkError('Saved-match restoration requires a fresh exact source/header verdict.')
             if prepared_header is not None:
                 from .app.source_preparation import promote_context
+                # An open function's best can already be 0: new compiler settings scored its saved C again and nothing
+                # recorded the match. Bytes verified just now still finish it, though 0 doesn't beat 0.
+                finishes = matched and score == 0 and current['status'] == 'open'
                 if stale or score is None or (current['best_score'] is not None and score >= current['best_score']
-                        and not (restoring_exact and current['status']=='open' and matched and score==0)):
+                        and not finishes):
                     raise NetworkError("The prepared candidate no longer improves this function. Run the pass again.")
                 ctx_version = promote_context(self, db, current, prepared_inputs, prepared_header, agent)
                 current = db.execute("SELECT * FROM functions WHERE id=?", (fn['id'],)).fetchone()
