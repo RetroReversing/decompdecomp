@@ -467,7 +467,7 @@ def run(net, agent, slug, function, revision, families=None, steps=STEPS, childr
     proj = net._project(slug)
     own = compiler_for(net.cfg(proj), fn['vram'], fn)
     flags = own['flags'].split() if isinstance(own.get('flags'), str) else own.get('flags') or []
-    from . import judge_pool, native_agent_judge, register_settle
+    from . import judge_pool, native_agent_judge, refused_calls, register_settle
     deadline = time.monotonic() + SECONDS
 
     def check():
@@ -479,22 +479,25 @@ def run(net, agent, slug, function, revision, families=None, steps=STEPS, childr
     def extra(judge):
         return {} if in_order else {'settle': register_settle.settler(net, proj, fn, generate, judge, check)}
 
+    def climb(score, rows):
+        # first, the exact C the library's call-argument guard would withhold: no step of the chain can reach it
+        if not _families(families) and (found := refused_calls.exact(net, proj, fn, source, score)):
+            return found
+        return search(source, generate, score, _families(families), steps, children, check, max_judged, **extra(rows))
+
     with native_agent_judge.session(net, proj, fn) as native:
         if native is not None:
             with native_agent_judge.BatchScorer(
                 native, slug, fn, own['toolchain'], flags, check, deadline, pool_workers=WORKERS
             ) as scorer:
-                final, best, taken, notes = search(source, generate, scorer.score_many, _families(families), steps, children,
-                                                   check, max_judged, **extra(scorer.rows_many))
+                final, best, taken, notes = climb(scorer.score_many, scorer.rows_many)
                 if best is None:
                     scorer.ensure_error(source)
                 errors = scorer.errors
         else:
             with judge_pool.JudgePool(slug, fn, own['toolchain'], flags, size=WORKERS, net=net) as pool:
-                final, best, taken, notes = search(source, generate,
-                                                   lambda sources: pool.judge_many(sources, check=check, chunk=WORKERS * 4),
-                                                   _families(families), steps, children, check, max_judged,
-                                                   **extra(lambda sources: pool.judge_rows_many(sources, check, WORKERS * 4)))
+                final, best, taken, notes = climb(lambda sources: pool.judge_many(sources, check=check, chunk=WORKERS * 4),
+                                                  lambda sources: pool.judge_rows_many(sources, check, WORKERS * 4))
                 errors = list(pool.errors)
     from . import repair_rules
     return report(net, agent, slug, function, final, best, taken, notes + repair_rules.skipped_notes(), errors,

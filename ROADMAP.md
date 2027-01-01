@@ -1426,8 +1426,9 @@ Where to start on a gap:
   aren't listed. A game's PDB has to be beside its program, or dropped with it, at import: a project made before
   can't take one in yet.
 - **Exact C among refused repair children** (`app/refused_calls.py`): the last step of Autopilot's passes judges, for
-  exactness only, what the repair library's call-argument guard refused of a saved best. ROM mode on MIPS (the guard reads
-  MIPS calls only); project mode's drafts don't ask yet.
+  exactness only, what the repair library's call-argument guard refused of a saved best, and `prove_chain` (without named
+  families) what it refused of the revision. ROM mode on MIPS (the guard reads MIPS calls only); project mode's drafts
+  don't ask yet, nor do the profile climb and the Deep Permuter.
 - **Function-end reports** cut MIPS, ARM/Thumb and PPC functions (`engine._cut`) and, in project mode, a console's own
   (`Console.cut_function`: PC's functions.json). DS and GameCube/Wii projects need theirs, so their agents aren't
   offered `report_boundary` yet.

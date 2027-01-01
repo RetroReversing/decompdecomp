@@ -75,6 +75,18 @@ def test_a_far_draft_and_a_library_without_the_answer_compile_nothing(setup, mon
     assert not refused_calls.run(net, agent, proj, row()) and not compiled
 
 
+def test_a_search_that_records_nothing_gets_only_an_exact_child(setup):
+    net, proj, _, row, asked = setup
+    before = everything(net)
+    judged = []
+
+    def scores(value):
+        return lambda sources: judged.extend(sources) or [value] * len(sources)
+    assert refused_calls.exact(net, proj, row(), BEST, scores(100)) is None and judged == [CHILD]
+    assert refused_calls.exact(net, proj, row(), BEST, scores(0)) == (CHILD, 0, [(refused_calls.FAMILY, 0, 1, 1)], [])
+    assert asked == [(refused_calls.NAME, BEST)] * 2 and everything(net) == before
+
+
 def test_the_saved_source_pass_ends_with_it(setup, monkeypatch):
     net, proj, agent, row, _ = setup
     verdict(monkeypatch, 0)
