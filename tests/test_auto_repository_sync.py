@@ -293,6 +293,51 @@ def test_a_sync_commits_the_save_without_the_copies_the_build_now_holds(project,
     assert auto_repository_sync.drop_copies(net, 'game', repository, lines.append) is None
 
 
+@pytest.mark.parametrize('now', ['repairDirs', 'func_1000'])
+def test_c_written_by_hand_follows_its_functions_new_name(project, monkeypatch, tmp_path, now):
+    """The other files of the new build call the function by the name it has now: the old one didn't link."""
+    from decompnet.app import repository_git, repository_sync_build
+    net, pid, repository, calls = project
+    path = 'src/main/func_1000.c'
+    source = b'/* func_1000, caf\xe9 */\r\nint func_1000(int n) { return n ? func_1000(n - 1) : func_2000("func_1000"); }\r\n'
+    manifest = {'name': 'func_1000', 'vram': 4096, 'rom': 0, 'seg': 'main', 'c': path, 'own': {'table': 4},
+                'entry_only': True}
+    table, moved, other, wide = ({'rom_start': rom, 'rom_end': rom + size, 'vram': vram} for rom, size, vram in (
+        (0x100, 16, 0x5000), (0x200, 16, 0x6000), (0x300, 16, 0x6008), (0x2F8, 8 + 64, 0x6000)))
+    (repository / 'build.json').write_text(json.dumps({'functions': [manifest], 'data_mappings': [table, moved, wide, other]}))
+    (repository / path).parent.mkdir(parents=True, exist_ok=True)
+    (repository / path).write_bytes(source)
+    git = lambda *args: subprocess.run(
+        ['git', '-C', str(repository), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid', *args],
+        check=True, capture_output=True)
+    git('init', '-q')
+    git('add', '.')
+    git('commit', '-qm', 'first')
+    stage = tmp_path / 'stage'
+    stage.mkdir()
+    (stage / 'build.json').write_text(json.dumps({
+        'functions': [{'name': now, 'vram': 4096, 'rom': 0, 'seg': 'main'}], 'data_mappings': [other]}))
+    kept = []
+
+    def export(net, slug, root, record, hashes, log, carry):
+        kept.extend(carry(stage))
+        return set()
+
+    monkeypatch.setattr(rebuildable_repository, '_export_again', export)
+    monkeypatch.setattr(repository_sync, 'command', lambda *args: (0, ''))
+    monkeypatch.setattr(repository_sync_build, 'verify_image', lambda *args: None)
+    monkeypatch.setattr(repository_git, 'commit_files', lambda *args: 'commit')
+    assert rebuildable_repository.reexport(net, 'game', repository, lambda line: None) == 'commit'
+    assert kept == [path]
+    assert (stage / path).read_bytes() == source.replace(b'int func_1000', b'int ' + now.encode()).replace(
+        b'n ? func_1000', b'n ? ' + now.encode())
+    built = json.loads((stage / 'build.json').read_text())
+    assert built['data_mappings'] == [other, table, wide]  # (not one that puts the same memory elsewhere)
+    assert built['functions'] == [
+        {'name': now, 'vram': 4096, 'rom': 0, 'seg': 'main', 'c': path, 'own': {'table': 4},
+         'entry_only': True}]
+
+
 def test_matches_a_new_export_cannot_take_do_not_have_every_sync_export_again(project, monkeypatch):
     net, pid, repository, calls = project
     from decompnet.app import rebuildable_repository

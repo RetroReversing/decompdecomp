@@ -436,7 +436,7 @@ def _export_segments(config: dict, functions) -> dict:
     already recovered that word in the function; exporting the old boundary
     would put it in both the compiled function and a data object.
     """
-    from .reviewed import extend_config, restore_cut_banks, restore_matched_entries
+    from .reviewed import declare_entries_in_data, extend_config, restore_cut_banks, restore_matched_entries
     # An archived row is out of the build: the bytes it covered can be data now (a graphics microcode image set
     # aside as data still blocked every split that declared it).
     functions = [f for f in functions if dict(f).get('gone_mark') is None]
@@ -510,7 +510,9 @@ def _export_segments(config: dict, functions) -> dict:
                 sub[0] = end
             else:
                 sub['start'] = end
-    return config
+    # A match can sit in what the project's split still calls data (nine of LEGO Racers' behind one rodata label).
+    # Splat writes no function there, and the whole export stopped with "Splat did not emit 9 matched functions".
+    return declare_entries_in_data(config, [f for f in functions if dict(f).get('status') == 'matched'])
 
 
 def _single_definition(obj: bytes, name: str) -> bool:

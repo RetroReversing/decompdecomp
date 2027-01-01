@@ -335,6 +335,18 @@ def test_export_moves_data_boundary_past_known_function_tail():
     assert _export_segments(config, [{'vram': 0x80000010, 'size': 8}])['segments'] == config['segments']
 
 
+@pytest.mark.parametrize('status', ['matched', 'open'])
+def test_export_declares_a_match_inside_data_as_code(status):
+    from decompnet.rom.export import _export_segments
+
+    config = {'segments': [{'name': 'main', 'type': 'code', 'start': 0x100, 'vram': 0x80000000, 'subsegments': [
+        [0x100, 'c', 'first'], [0x110, 'rodata', 'second'], [0x140, 'c', 'third']]}, [0x150]]}
+    rows = [{'name': 'second', 'vram': 0x80000010, 'rom_offset': 0x110, 'size': 0x20, 'status': status}]
+    kinds = [(s[0], s[1]) for s in _export_segments(config, rows)['segments'][0]['subsegments']]
+    assert kinds == ([(0x100, 'c'), (0x110, 'c'), (0x130, 'rodata'), (0x140, 'c')] if status == 'matched' else
+                     [(0x100, 'c'), (0x110, 'rodata'), (0x140, 'c')])
+
+
 @pytest.mark.parametrize('status', ['matched', 'open', 'asm', None])
 def test_export_removes_source_cuts_inside_a_known_function(status):
     from decompnet.rom.export import _export_segments
