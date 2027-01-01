@@ -47,7 +47,7 @@ def _missing_net(listing, matched=()):
     def rows(sql, *_):
         if "matched_source" in sql:
             return [{"name": name} for name in matched]
-        return [{"name": "callee", "vram": 0x80002000, "asm": listing}]
+        return [{"name": "callee", "vram": 0x80002000, "unit": None, "asm": listing}]
     return SimpleNamespace(project_store=lambda _: SimpleNamespace(all=rows))
 
 
