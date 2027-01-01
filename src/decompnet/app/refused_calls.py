@@ -4,8 +4,9 @@ decomp-repair refuses any child that passes a call less than the target may pass
 one instruction closer and calling its callee wrongly, such a child was saved as a function's best. The listing cannot
 always show that a register is no argument, so a few refused children are the function's exact C (eight functions in two
 measured samples). A byte-identical result is right by definition, so Autopilot, when nothing else matched, asks the
-library for what it refused of the saved best and judges it for exactness only: what is not exact is dropped, never saved
-as a best or a near match, recorded as repair evidence or searched from.
+library for what it refused of the saved best, and `prove_chain`, before its first step, for what it refused of the
+revision. Both judge it for exactness only: what is not exact is dropped, never saved as a best or a near match, recorded
+as repair evidence or searched from.
 
 Nothing else receives these children: the library answers them only under `NAME`, which no repair pass runs. A library
 older than that answers that it knows no such repair, and then this step does nothing.
@@ -28,14 +29,17 @@ FAMILY = 'refused_call_argument'
 _log = logging.getLogger('decompdecomp')
 
 
-def children(net, proj, fn, header: str) -> list[str]:
-    """The refused children of `fn`'s saved best, the modules' before the rules', or [] without a library that has them."""
+def children(net, proj, fn, header: str, source: str | None = None) -> list[str]:
+    """The refused children of `source` (default: `fn`'s saved best), the modules' before the rules', or [] without a
+    library that has them."""
     from ..repairs import _registry
-    from . import library_registry
-    source = fn['best_source']
+    from . import library_registry, repair_asm
     try:
-        context = library_registry.draft_context(source, fn['name'], header, proj['arch'], net._asm_text(fn, proj),
-                                                 _flags(net, proj, fn))
+        if source is None:
+            source, asm = fn['best_source'], net._asm_text(fn, proj)
+        else:  # (the listing under the names this source calls)
+            asm = repair_asm.current(net, proj, fn, source)
+        context = library_registry.draft_context(source, fn['name'], header, proj['arch'], asm, _flags(net, proj, fn))
         found = _registry.run_json(NAME, context)
     except Exception:  # noqa: BLE001 - an older library, or none built: there is nothing to ask it for
         _log.debug('no refused call children for %s', fn['name'], exc_info=True)
@@ -74,6 +78,21 @@ def run(net, agent, proj, fn) -> bool:
     with store.tx() as db:
         db.execute('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', (key, asked))
     return False
+
+
+def exact(net, proj, fn, source: str, score):
+    """For a search that records nothing by judging (`prove_chain`): what `prove_chain.chain` returns for a refused
+    child of `source` that `score([sources])` finds exact, or None. The others are dropped, never searched from."""
+    if proj['arch'] != 'mips':
+        return None
+    from . import prove_chain
+    source = prove_chain.current_name(source, fn['name'], fn['vram'], fn['asm'] or '', prove_chain._meta(fn))
+    ctx = net._context(proj['id'], fn['unit'])
+    found = children(net, proj, fn, ctx['header'] if ctx else '', source)
+    for child, value in zip(found, score(found) if found else []):
+        if value == 0:
+            return child, 0, [(FAMILY, 0, len(found), len(found))], []
+    return None
 
 
 def _library() -> str:

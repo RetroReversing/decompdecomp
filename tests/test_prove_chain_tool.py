@@ -97,7 +97,7 @@ def test_the_cap_ends_the_call_and_says_how_many_children_were_left():
 
 @pytest.mark.parametrize('asked, judged_variants', [(None, 400), (0, 400), (5, 5), (-3, 1), (10_000, 2000)])
 def test_a_call_judges_400_variants_unless_the_caller_asks_up_to_the_maximum(monkeypatch, asked, judged_variants):
-    from decompnet.app import agent_tokens, judge_pool
+    from decompnet.app import agent_tokens, judge_pool, refused_calls
     judged, many, score = _flat(2500)
 
     class Net(_Net):
@@ -127,6 +127,7 @@ def test_a_call_judges_400_variants_unless_the_caller_asks_up_to_the_maximum(mon
 
     net = Net(30)
     net._function = lambda function, slug: {'vram': 0, 'best_score': 30}
+    monkeypatch.setattr(refused_calls, 'exact', lambda *a: None)   # (this mock has no listing to ask about)
     monkeypatch.setattr(agent_tokens, 'candidate', lambda *a: ('a', 'r'))
     monkeypatch.setattr(prove_chain, 'compiler_for', lambda *a: {'toolchain': 't', 'flags': ''})
     monkeypatch.setattr(prove_chain, 'generator', lambda *a: lambda source: many)
@@ -151,6 +152,59 @@ def test_only_a_final_source_beating_the_saved_best_is_recorded(monkeypatch):
     assert not recorded and 'nothing saved' in out
     out = prove_chain.report(_Net(12), None, 's', 'f', 'best', 4, [('x', 4, 3, 3)], [], [])
     assert recorded == ['best'] and 'Final 4' in out
+
+
+@pytest.mark.parametrize('families', [None, ['fam_a']])
+def test_an_exact_refused_child_of_the_revision_is_recorded_before_any_step(monkeypatch, families):
+    from decompnet.app import agent_tokens, judge_pool, refused_calls
+    asked, generated, recorded = [], [], []
+
+    class Net(_Net):
+        def fork_slug(self, slug):
+            return False
+
+        def _project(self, slug):
+            return {'arch': 'mips'}
+
+        def cfg(self, proj):
+            return {}
+
+        def _function(self, function, slug):
+            return {'vram': 0, 'best_score': 30, 'name': 'f', 'asm': ''}
+
+    class Pool:
+        errors = []
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def judge_many(self, sources, check, chunk):
+            return [30] * len(sources)
+
+        def judge_rows_many(self, sources, check, chunk):
+            return [None] * len(sources)
+
+    def exact(net, proj, fn, source, score):
+        asked.append(source)
+        return 'child', 0, [(refused_calls.FAMILY, 0, 1, 1)], []
+
+    monkeypatch.setattr(agent_tokens, 'candidate', lambda *a: ('int f(void){return g(1, 2);}', 'r'))
+    monkeypatch.setattr(prove_chain, 'compiler_for', lambda *a: {'toolchain': 't', 'flags': ''})
+    monkeypatch.setattr(prove_chain, 'generator', lambda *a: lambda source: generated.append(source) or [])
+    monkeypatch.setattr(judge_pool, 'JudgePool', Pool)
+    monkeypatch.setattr(refused_calls, 'exact', exact)
+    monkeypatch.setattr(tools, '_compile', lambda net, agent, slug, function, source: recorded.append(source) or 'ok')
+    out = prove_chain.run(Net(30), None, 's', 'f', 'r', families=families)
+    if families:   # named families are what was asked about: nothing else is judged
+        assert not asked and not recorded
+    else:
+        assert recorded == ['child'] and refused_calls.FAMILY in out and not generated
 
 
 def test_project_mode_says_what_to_use_instead():
