@@ -1717,6 +1717,27 @@ def rebuild_overlays(base, selected):
         fail(str(error))
 
 
+LOAD_ORDER = ".decompdecomp_load_order"  # a section no object has
+_SCRIPT_OBJECT = re.compile(r"(?<=[ ;{])build/[^\s()*?\[\]]+\.o(?=\()")
+
+
+def write_linker_script(path: Path, script: str) -> None:
+    """Write a linker script with each object's name as a pattern only that file matches (`[b]uild/src/f.o`).
+
+    For each section of each object, GNU ld 2.40 tries every script line that names such a section, and for a line
+    with a plain file name it first looks that name up among all the objects, one by one. That is the number of
+    objects cubed: LEGO Racers' 7,000 took most of half an hour. A pattern is compared with the one file instead.
+
+    ld also loads the objects in the order the script names them, which picks between weak definitions of one name,
+    but only for plain names. So they are listed once more, for a section none has, and the output stays the same."""
+    names = dict.fromkeys(_SCRIPT_OBJECT.findall(script))
+    script = _SCRIPT_OBJECT.sub(lambda m: "[b]" + m[0][1:], script)
+    if names:
+        order = "".join(f"        {name}({LOAD_ORDER})\n" for name in names)
+        script = script.replace("SECTIONS\n{\n", f"SECTIONS\n{{\n    /DISCARD/ :\n    {{\n{order}    }}\n", 1)
+    path.write_text(script, encoding="utf-8")
+
+
 def link(compiled: list[str], *, ld_file: str = "build/game.ld", elf_file: str = "build/game.elf") -> None:
     argv = [binutils("ld"), "--no-keep-memory", *B["ld_flags"], "-T", ld_file, "-o", elf_file,
             "@build/objects.txt"]
@@ -1743,10 +1764,8 @@ def build_shifted(shift: dict[str, int], output: Path, *, info_path: Path | None
     info: dict = {}
     ld_rel = "build/game_shifted.ld"
     elf_rel = "build/game_shifted.elf"
-    (ROOT / ld_rel).write_text(
-        linker_script(provides, placed, gaps, shift=shift, shift_info=info, shift_after=shift_after),
-        encoding="utf-8",
-    )
+    write_linker_script(ROOT / ld_rel, linker_script(provides, placed, gaps, shift=shift, shift_info=info,
+                                                     shift_after=shift_after))
     objs = sorted({obj for _, _, obj in todo} | {obj for _, _, obj in gaps})
     (ROOT / "build" / "objects.txt").write_text("\n".join(objs) + "\n", encoding="utf-8")
     link([obj for kind, _, obj in todo if kind == "c"], ld_file=ld_rel, elf_file=elf_rel)
@@ -1767,7 +1786,7 @@ def build() -> bool:
     build_objects(todo)
     report_build(5, 'Linking and comparing the exported image')
     gaps = fill_gaps(placed)
-    (ROOT / "build" / "game.ld").write_text(linker_script(provides, placed, gaps), encoding="utf-8")
+    write_linker_script(ROOT / "build" / "game.ld", linker_script(provides, placed, gaps))
     objs = sorted({obj for _, _, obj in todo} | {obj for _, _, obj in gaps})
     # the objects in a response file: a PSP game with its modules has 48,000 functions, past the command line's limit
     (ROOT / "build" / "objects.txt").write_text("\n".join(objs) + "\n", encoding="utf-8")

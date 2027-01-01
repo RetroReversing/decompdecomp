@@ -367,3 +367,70 @@ def test_assembly_extracted_before_a_boundary_change_is_extracted_again(tmp_path
     assert not module.stale_extraction()
     (tmp_path/'splat.yaml').write_text('new boundaries\n')
     assert module.stale_extraction()  # the recorded extraction no longer matches splat's inputs
+
+
+def test_the_linker_script_names_objects_by_patterns_and_keeps_their_load_order(tmp_path, monkeypatch):
+    module = builder(tmp_path, [], monkeypatch)
+    module.write_linker_script(tmp_path/'game.ld', """/* Generated */
+SECTIONS
+{
+    .raw 0x0 : AT(0x0) { build/asm/b.o(.data .text .rodata) build/asm/a.o(.data .text .rodata) }
+    .main 0x80000000 : AT(0x40) SUBALIGN(4)
+    {
+        . = 0x0; build/src/seg/f.o(.text)
+    }
+    .own_0 0x80000100 (NOLOAD) : SUBALIGN(1) { build/src/seg/f.o(.rodata) }
+    .unplaced 0xF0000000 (NOLOAD) : { build/src/*(.rodata .data) }
+}
+PROVIDE("build/x.o" = 0x0);
+""")
+    text = (tmp_path/'game.ld').read_text()
+    order = [line.strip() for line in text.splitlines() if module.LOAD_ORDER in line]
+    assert order == [f'build/{name}.o({module.LOAD_ORDER})' for name in ('asm/b', 'asm/a', 'src/seg/f')]
+    # a plain name on a line for a real section is looked up among every object, for every section of every object
+    assert '{ [b]uild/asm/b.o(.data .text .rodata) [b]uild/asm/a.o(.data .text .rodata) }' in text
+    assert '. = 0x0; [b]uild/src/seg/f.o(.text)' in text and '{ [b]uild/src/seg/f.o(.rodata) }' in text
+    assert '{ build/src/*(.rodata .data) }' in text  # what nobody placed stays out of the image
+    assert 'PROVIDE("build/x.o" = 0x0);' in text
+
+
+def test_patterns_link_the_same_file_as_plain_names(tmp_path, monkeypatch):
+    """Byte for byte, symbol table included, with two weak definitions of one name: the object the script names first
+    wins, though the other comes first on the command line."""
+    import subprocess
+
+    import pytest
+
+    from decompnet import toolchains
+
+    if toolchains.installed('binutils-mips') is None:
+        pytest.skip('needs binutils-mips')
+    module = builder(tmp_path, [], monkeypatch)
+    prefix = str(toolchains.binary('binutils-mips').parent/'mips-ps2-decompals-')
+    monkeypatch.setattr(module, 'binutils', lambda tool: prefix + tool)
+    module.B['ld_flags'] = ['-EB']
+    (tmp_path/'build/src').mkdir(parents=True)
+    names = ['a', 'b', 'z']
+    for i, name in enumerate(names):
+        (tmp_path/f'{name}.s').write_text(f""".text
+.globl f_{name}
+f_{name}: .word shared, {i + 1}
+.data
+.weak shared
+shared: .word {i + 0x10}
+""")
+        subprocess.run([module.binutils('as'), '-EB', '-no-pad-sections', '-o', f'build/src/{name}.o', f'{name}.s'],
+                       cwd=tmp_path, check=True)
+    (tmp_path/'build/objects.txt').write_text(''.join(f'build/src/{name}.o\n' for name in names))
+    script = ('SECTIONS\n{\n    .main 0x80000000 : SUBALIGN(4)\n    {\n'
+              + ''.join(f'        . = 0x{i * 8:X}; build/src/{name}.o(.text)\n' for i, name in enumerate('zab'))
+              + '    }\n    .pools 0xF0000000 (NOLOAD) : { '
+              + ' '.join(f'build/src/{name}.o(.data)' for name in names) + ' }\n'
+              + f'    /DISCARD/ : {{ {module.DISCARD} }}\n}}\n')
+    (tmp_path/'build/plain.ld').write_text(script)
+    module.write_linker_script(tmp_path/'build/quick.ld', script)
+    for kind in ('plain', 'quick'):
+        module.link([], ld_file=f'build/{kind}.ld', elf_file=f'build/{kind}.elf')
+    assert (tmp_path/'build/quick.elf').read_bytes() == (tmp_path/'build/plain.elf').read_bytes()
+    module.run([module.binutils('objcopy'), '-O', 'binary', '-j', '.main', 'build/quick.elf', 'build/quick.bin'])
+    assert (tmp_path/'build/quick.bin').read_bytes()[:4] == bytes.fromhex('f0000008')  # z's, which the script names first
