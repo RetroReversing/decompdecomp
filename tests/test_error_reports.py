@@ -233,3 +233,19 @@ def test_the_code_on_disk_is_named_by_its_commit_and_its_installed_files(monkeyp
     monkeypatch.setattr(code_watch, "commit", lambda root: "moved")
     monkeypatch.setattr("decompnet.app.edition.DEV", True)
     assert error_reports.code_on_disk() not in (before, rebuilt)
+
+
+def test_a_connection_the_other_side_reset_is_not_a_crash_report():
+    """A report from Windows: asyncio's own clean-up of a connection that was already reset (WinError 10054). Another
+    callback's failure, or another error in this one, still reports."""
+    def logged(error, callback):
+        try:
+            raise error
+        except Exception:
+            return error_reports.report(logging.LogRecord(
+                "asyncio", logging.ERROR, __file__, 1, f"Exception in callback {callback}(None)", (), sys.exc_info()))
+    closing = "_ProactorBasePipeTransport._call_connection_lost"
+    reset = "[WinError 10054] An existing connection was forcibly closed by the remote host"
+    assert logged(ConnectionResetError(reset), closing) is None
+    assert logged(ConnectionResetError(reset), "send_progress") is not None
+    assert logged(ValueError("broken"), closing) is not None
