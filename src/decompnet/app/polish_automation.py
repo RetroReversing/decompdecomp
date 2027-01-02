@@ -17,6 +17,7 @@ from ..forks.csource import _blank, find
 from ..forks.project import ForkProject
 from ..network import NetworkError
 from ..project import compiler_for
+from ..read_cache import ReadPending
 from ..seeds import HeaderIndex
 from . import polish_edits
 
@@ -322,6 +323,9 @@ def brief(net, proj, fn, source):
 
 def safe_brief(net, proj, fn, source):
     try:return brief(net,proj,fn,source)
+    except ReadPending as error:  # Another task is still building what it reads: no fault (a crash report said so).
+        logging.getLogger('decompdecomp').info('Claimed without polish evidence: %s', error)
+        return '\nPrepared evidence unavailable; use get_function/get_context or read_file.\n'
     except Exception:  # Optional evidence must not prevent claiming a matched function.
         logging.getLogger('decompdecomp').exception('Could not prepare polish evidence')
         return '\nPrepared evidence unavailable; use get_function/get_context or read_file.\n'

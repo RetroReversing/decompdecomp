@@ -3259,9 +3259,12 @@ def _install_python_env(tc: Toolchain, dest: Path, log) -> None:
     elif tc.git:
         specs = [f"{tc.id} @ git+{tc.git}@{tc.commit}"]
     log(f"  creating an isolated environment for {f'{tc.git} @ {tc.commit[:10]}' if tc.git else tc.name}")
-    subprocess.run([uv, "venv", "--quiet", "--python", "3.12", str(dest / "venv")], check=True, creationflags=NO_WINDOW)
+    # What uv says is kept for the job's error (support.job_error): it went to a console nobody sees, so the user read
+    # only "uv failed (1)", not that the network or git refused.
+    subprocess.run([uv, "venv", "--quiet", "--python", "3.12", str(dest / "venv")], check=True, capture_output=True,
+                   creationflags=NO_WINDOW)
     subprocess.run([uv, "pip", "install", "--quiet", "--python", str(venv_bin(dest / "venv", "python")), *specs,
-                    *tc.pip_extra], check=True, creationflags=NO_WINDOW)
+                    *tc.pip_extra], check=True, capture_output=True, creationflags=NO_WINDOW)
 
 
 def binary(tid: str) -> Path:

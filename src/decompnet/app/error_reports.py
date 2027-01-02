@@ -97,8 +97,8 @@ def report(record: logging.LogRecord, commit: str = "") -> dict | None:
 
 
 def _ending(record: logging.LogRecord, value) -> bool:
-    """The app quitting, not a fault: background work refused by an interpreter that is exiting, and uvicorn cancelling the
-    requests still open after the graceful-shutdown deadline the app sets on purpose (cli.server_config: 5 s). Reports showed
+    """The app quitting or a connection ending, not a fault: background work refused by an interpreter that is exiting,
+    and uvicorn cancelling the requests still open after the graceful-shutdown deadline the app sets on purpose (cli.server_config: 5 s). Reports showed
     both at every quit; a save that the exit stopped is reported where it fails (progress.flush saves in place)."""
     if isinstance(value, RuntimeError) and str(value) == "cannot schedule new futures after interpreter shutdown":
         return True
@@ -109,6 +109,11 @@ def _ending(record: logging.LogRecord, value) -> bool:
     # A task group cancelled or interrupted as the app quits (Ctrl-C in the server's lifespan: two reports) raises a group
     # of nothing but that. With a real error among them it is still a fault.
     if isinstance(value, BaseExceptionGroup) and value.subgroup(Exception) is None:
+        return True
+    # Windows: asyncio shuts down a connection the other side already reset (a page or an agent that went away) and logs
+    # the refusal of its own clean-up step; nothing was being sent or read any more.
+    if (record.name == "asyncio" and isinstance(value, ConnectionError)
+            and "_call_connection_lost" in record.getMessage()):
         return True
     # Ctrl-C reaches a deep lane's child too, and its parent raises the child's KeyboardInterrupt as a RuntimeError
     # (deep_lanes.LaneFailure keeps the child's type): a report showed it as "Deep search failed".

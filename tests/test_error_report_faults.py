@@ -559,3 +559,37 @@ def test_a_source_header_check_waits_for_shared_metadata_as_its_job_does(monkeyp
         _hold=lambda agent, fn, **_: shared.get('nonexclusive-agent-ids', 1, prepare) == frozenset()))
     with read_cache.patient(attempts=read_cache.JOB_ATTEMPTS):
         assert prepared_evidence._claim(net, None, {'id': 1})
+
+
+def test_polish_evidence_still_being_prepared_is_not_logged_as_a_fault(monkeypatch, caplog):
+    """The evidence is optional: the function is claimed without it while another task builds the shared metadata."""
+    from decompnet.app import polish_automation
+
+    def pending(*_):
+        raise ReadPending('Shared metadata is still being prepared. Try again shortly.')
+    monkeypatch.setattr(polish_automation, 'brief', pending)
+    with caplog.at_level(logging.INFO, logger='decompdecomp'):
+        assert 'unavailable' in polish_automation.safe_brief(None, {}, {}, '')
+    assert [r.levelno for r in caplog.records] == [logging.INFO]
+    monkeypatch.setattr(polish_automation, 'brief', lambda *_: {}['gone'])  # a real fault still is one
+    polish_automation.safe_brief(None, {}, {}, '')
+    assert caplog.records[-1].levelno == logging.ERROR
+
+
+@pytest.mark.parametrize('failing', ['venv', 'pip'])
+def test_a_python_tool_that_uv_could_not_install_says_why(tmp_path, monkeypatch, failing):
+    """The job's error was "uv failed (1)" alone: what uv said went to a console nobody sees."""
+    import sys
+
+    from decompnet.app.support import job_error
+    run = subprocess.run
+
+    def uv(argv, **options):
+        code = f"import sys; sys.stderr.write('error: git refused'); sys.exit({int(argv[1] == failing)})"
+        return run([sys.executable, '-c', code], **options)
+    monkeypatch.setattr(toolchains, 'find_uv', lambda: 'uv')
+    monkeypatch.setattr(toolchains.subprocess, 'run', uv)
+    tool = SimpleNamespace(id='tool', name='Tool', git='', commit='', pip_extra=['toml==0.10.2'])
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        toolchains._install_python_env(tool, tmp_path, lambda *_: None)
+    assert 'git refused' in job_error(failed.value)
