@@ -21,6 +21,7 @@ import time
 
 from ..network import NetworkError
 from ..project import compiler_for, function_compiler_key
+from . import isa_profiles
 
 HYPOTHESES = 'unverified_function_compilers'
 PAGE = 25
@@ -55,6 +56,13 @@ def _exact_seen(net, proj, fn, entry) -> bool:
                for r in result.get('ranked') or [])
 
 
+def _from_code(net, proj, cfg, fn, entry) -> bool:
+    """The function's own instructions show this setting (isa_profiles): that is proof without a match."""
+    row = net.project_store(proj['id']).one('SELECT vram, target FROM functions WHERE id=?', fn['id'])
+    found = row and isa_profiles.shown(cfg, row)
+    return bool(found) and _profile(found) == _profile(entry)
+
+
 def unverified(net, proj) -> list[tuple[str, dict, dict]]:
     """(key, entry, function) for each function-only setting that no match or exact comparison supports."""
     cfg = net.cfg(proj)
@@ -71,7 +79,7 @@ def unverified(net, proj) -> list[tuple[str, dict, dict]]:
     found = []
     for key, entry in entries.items():
         fn = by_key.get(key)
-        if fn is None or fn['status'] in ('matched', 'asm') or _exact_seen(net, proj, fn, entry):
+        if fn is None or fn['status'] in ('matched', 'asm') or _exact_seen(net, proj, fn, entry) or _from_code(net, proj, cfg, fn, entry):
             continue
         found.append((key, entry, fn))
     return found
